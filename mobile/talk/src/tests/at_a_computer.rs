@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
-use super::place::{Meets, Peer, Phone, plain, sentences, settle, stood, typed};
+use super::place::{LONG_AGO, Meets, Peer, Phone, plain, sentences, settle, stood, typed};
 use crate::{Asked, By, End, Event, OnScreen, Outgoing, Standing, Step};
 
 const STOP: &str = "POST /api/desk/dm/scout/stop";
@@ -2117,6 +2117,18 @@ async fn several_are_answered_as_the_latest_that_waits() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_written_long_ago_still_goes_to_a_computer() {
+    let old = Outgoing {
+        at: LONG_AGO.into(),
+        ..typed("Written long ago")
+    };
+    let mut phone = Phone::with(false, vec![old.clone()], |_| {});
+    let _peer = opened(&mut phone, json!([])).await;
+    phone.until(&Event::Kept { id: old.id }).await;
+    assert_eq!(phone.place.said(), [old.id]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn one_the_page_knows_was_stopped_is_neither_sent_nor_in_the_way() {
     let gone = Outgoing {
         state: Standing::Stopped,
@@ -2701,8 +2713,9 @@ async fn a_batch_is_told_again_only_with_one_in_it_that_wasnt() {
             .waits(vec![need(("agent", "scout"), batch, "Send some letters")]);
     };
     waits(&phone, &["a", "b"]);
-    let mut peer = signals(&mut phone).await;
-    phone.told().await;
+    let mut peer = opened(&mut phone, json!([])).await;
+    let told = plain(phone.told().await);
+    assert_eq!(told, [Event::Connected, asks("Send some letters")]);
     for (which, is_told) in [
         (&["a", "b"][..], false),
         (&["b"], false),
@@ -2718,29 +2731,51 @@ async fn a_batch_is_told_again_only_with_one_in_it_that_wasnt() {
     }
 }
 
+/// `seconds` go by in which the computer is heard.
+async fn passes(peer: &Peer, seconds: u64) {
+    for _ in 0..seconds {
+        peer.say(frame("pong", json!({}))).await;
+        sleep(Duration::from_secs(1)).await;
+    }
+    settle().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waits_is_asked_for_afresh_in_each_connection_and_in_none_between() {
+    let (mut phone, peer) = connected().await;
+    let asked = |phone: &Phone| phone.place.asked("GET /api/desk/floor").len();
+    settle().await;
+    drop(peer);
+    let peer = listens(&mut phone, json!([])).await;
+    for (after, times) in [(13, 2), (4, 3)] {
+        passes(&peer, after).await;
+        assert_eq!(asked(&phone), times, "{after} s later");
+    }
+    drop(peer);
+    let peer = listens(&mut phone, json!([])).await;
+    passes(&peer, 5).await;
+    assert_eq!(asked(&phone), 4);
+    drop(peer);
+    sleep(Duration::from_secs(30)).await;
+    assert_eq!(asked(&phone), 4);
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_waits_is_asked_for_again_in_one_connection_when_it_cant_be_read() {
     let (mut phone, peer) = connected().await;
     let asked = |phone: &Phone| phone.place.asked("GET /api/desk/floor").len();
-    let passes = async |seconds: u64| {
-        for _ in 0..seconds {
-            peer.say(frame("pong", json!({}))).await;
-            sleep(Duration::from_secs(1)).await;
-        }
-        settle().await;
-    };
     assert_eq!(asked(&phone), 1);
     for (after, times) in [(13, 1), (4, 2), (56, 2), (6, 3), (54, 3)] {
-        passes(after).await;
+        passes(&peer, after).await;
         assert_eq!(asked(&phone), times, "{after} s later");
     }
     let one = json!({ "kind": "prompt", "requestId": "a" });
     phone
         .place
         .waits(vec![need(("agent", "scout"), one, "Run ls")]);
-    passes(10).await;
+    passes(&peer, 10).await;
     assert_eq!(plain(phone.told().await), [asks("Run ls")]);
-    passes(200).await;
+    passes(&peer, 200).await;
     assert_eq!(asked(&phone), 4);
 }
 

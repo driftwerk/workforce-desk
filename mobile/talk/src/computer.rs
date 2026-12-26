@@ -35,14 +35,14 @@ const NOT_ALLOWED: u16 = 1008;
 const NAMED: usize = 50;
 /// How soon a message is sent again under its own id: one the computer holds
 /// until its agent is free, one that may not have arrived, and one of too
-/// How soon what waits for the person is asked for again when that failed, and
-/// when it fails again.
-const LOOKS_AGAIN: Duration = Duration::from_secs(15);
-const LOOKS_AGAIN_LATER: Duration = Duration::from_secs(60);
 /// many.
 const HELD_FOR: Duration = Duration::from_secs(3);
 const FAILED_FOR: Duration = Duration::from_secs(5);
 const BUSY_FOR: Duration = Duration::from_secs(15);
+/// How soon what waits for the person is asked for again when that failed, and
+/// when it fails again.
+const LOOKS_AGAIN: Duration = Duration::from_secs(15);
+const LOOKS_AGAIN_LATER: Duration = Duration::from_secs(60);
 /// How long after a hold what lifts it may have been told before it.
 const LATE_BY: Duration = Duration::from_secs(3);
 /// How long a kept message may go without a word of where it stands.
