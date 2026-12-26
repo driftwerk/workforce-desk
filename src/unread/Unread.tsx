@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { NeedRow } from "../floor/NeedRow";
+import { notNeeded } from "../needs/bulk";
+import { useShown } from "../needs/shown";
 import { useFloorTick, useMerged } from "../floor/store";
 import { AccountNeeds, useAccountsAsk } from "../floor/AccountNeeds";
 import { WentAheadRow } from "../floor/WentAheadRow";
@@ -329,6 +331,7 @@ function useRowKeys(page: RefObject<HTMLElement | null>): void {
 export function Unread() {
   const now = useMinute();
   const { needs, wentAhead } = useMerged();
+  const listed = useShown();
   const accountsAsk = useAccountsAsk();
   // What needs you is read every minute while it's listed here.
   useFloorTick(true);
@@ -437,7 +440,7 @@ export function Unread() {
           <Card label="Needs you" tone="blocked" count={needing}>
             {needs.map((n) => (
               <div key={n.key} role="listitem">
-                <NeedRow need={n} now={now} />
+                <NeedRow need={n} now={now} onNotNeeded={() => notNeeded(n, listed)} />
               </div>
             ))}
             {stuck.map(({ room, draft }) => (

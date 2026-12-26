@@ -32,7 +32,7 @@ const tagged = { hubId: "local", local: true, stale: false };
 describe("a session's question in Needs you", () => {
   it("offers Go to session and Dismiss, not an answer", async () => {
     const n = { ...need("line:q1", who("s1", "acme-web"), { ask: "May I push to main?" }), ...tagged, key: "local/line:q1" };
-    render(<NeedRow need={n} now={Date.now()} />);
+    render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
     expect(screen.getByText(/it’s paused until you answer/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Reply/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open acme-web" })).toBeNull();
@@ -73,7 +73,7 @@ describe("a session's question in Needs you", () => {
       ...tagged,
       key: "local/line:w7",
     };
-    const { container } = render(<NeedRow need={n} now={Date.now()} />);
+    const { container } = render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
     expect(container.textContent).toContain("Should PR 2 include the stub service?");
     expect(container.textContent).toContain("It chose: include it, as the design says");
     expect(container.querySelector("details")).toBeNull();

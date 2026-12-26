@@ -5,7 +5,7 @@ import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
 import type { RoomMessage } from "../hub/types";
 import { useNeedsDismissed } from "../unread/needsSeen";
-import { listAgain, listNeedsAgain, notNeeded, setNeedsAside, watchAside } from "./aside";
+import { fromRow, listAgain, listNeedsAgain, setNeedsAside, watchAside } from "./aside";
 import type { FloorNeed } from "./merge";
 import { useFloor, useMerged } from "./store";
 import { agent, approval, fakeFetch, fakeHub, hub, need, view, type FakeHub } from "./testing";
@@ -26,6 +26,7 @@ const aside = () => lists.result.current.setAside.map((n) => n.id);
 const listed = (id: string): FloorNeed => [...lists.result.current.needs, ...lists.result.current.setAside].find((n) => n.id === id)!;
 const marks = () => [...useNeedsDismissed.getState().gone];
 const keeps = (can: boolean) => useChat.setState({ hubFeatures: { b: new Set(can ? [FEATURES.needsAside] : []) } });
+const notNeeded = fromRow(setNeedsAside);
 const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
 
 /** Holds the hub's answer to what is asked at `path`, until called. */
@@ -137,8 +138,77 @@ describe("a need set aside", () => {
   });
 });
 
+describe("where its hub can't be told or read just then", () => {
+  it("keeps what was set aside off the lists until its floor is read again", async () => {
+    const answer = holds("/api/desk/floor");
+    await act(async () => expect(await setNeedsAside([listed("q-1")])).toEqual([]));
+    b.down = true;
+    answer();
+    await settled();
+    expect(useFloor.getState().hubs.b!.stale).toBe(true);
+    expect(waiting()).toEqual(["q-2", "ap-1"]);
+    await read();
+    expect(waiting()).toEqual(["q-2", "ap-1"]);
+    b.down = false;
+    await read();
+    expect([waiting(), aside(), useFloor.getState().moving]).toEqual([["q-2", "ap-1"], ["q-1"], {}]);
+  });
+
+  it("lists again what its floor says it keeps, before its link has said hello", async () => {
+    b.aside.set("q-1", { revision: "r1", why: "not_needed" });
+    useChat.setState({ hubFeatures: {} });
+    await read();
+    act(() => listAgain(listed("q-1")));
+    await settled();
+    expect([b.asides, waiting(), aside()]).toEqual([[{ needs: ["q-1"] }], ["q-1", "q-2", "ap-1"], []]);
+  });
+
+  it("is told by its hub that an approval stays, wherever it is given", async () => {
+    b.floor = view({ needs: [approval("ap-2", "s-1", { revision: "r1", answer: { kind: "terminal" } })] });
+    await read();
+    await act(async () => expect(await setNeedsAside([listed("ap-2")])).toMatchObject([{ why: "It has to be decided, so it stays." }]));
+    expect(waiting()).toEqual(["ap-2"]);
+  });
+});
+
 describe("what Desk held for a hub", () => {
   const hold = (...ids: string[]) => useNeedsDismissed.setState({ gone: new Set(ids.map((id) => `b/${id}`)) });
+
+  it("hides no approval, whether its hub is older or can't be reached", async () => {
+    b.floor = view({ needs: [asks("q-1"), approval("ap-1", "s-1"), approval("ap-2", "s-1", { answer: { kind: "terminal" } })] });
+    keeps(false);
+    await read();
+    act(() => hold("q-1", "ap-1", "ap-2"));
+    expect(waiting()).toEqual(["ap-1", "ap-2"]);
+    b.down = true;
+    await read();
+    expect(waiting()).toEqual(["ap-1", "ap-2"]);
+  });
+
+  it("is handed over as Desk starts, and as another window sets more aside", async () => {
+    hold("q-1");
+    stop = watchAside();
+    await settled();
+    expect(aside()).toEqual(["q-1"]);
+    act(() => hold("q-2"));
+    await settled();
+    expect([aside(), marks()]).toEqual([["q-1", "q-2"], []]);
+  });
+
+  it("waits while its floor is as it was last read, or doesn't say what it asks now", async () => {
+    b.down = true;
+    await read();
+    b.down = false;
+    hold("q-1");
+    stop = watchAside();
+    await settled();
+    expect(b.asides).toEqual([]);
+
+    b.floor = view({ needs: [asks("q-1", { revision: undefined })] });
+    await read();
+    await settled();
+    expect([b.asides, waiting(), marks()]).toEqual([[], [], ["b/q-1"]]);
+  });
 
   it("is handed over once it can keep it, and never again after it's listed again elsewhere", async () => {
     keeps(false);

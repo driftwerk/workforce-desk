@@ -12,6 +12,7 @@ import { usePlans as useBossPlans } from "../crew/planStore";
 import { missing } from "../overview/store";
 import { plainError } from "../ui/plainError";
 import { useWatching, watched } from "../unread/watching";
+import { toDecide } from "../needs/waiting";
 import { answeredInRoom, stillNeeds, useNeedsDismissed, useNeedsSeen, yourPosts } from "../unread/needsSeen";
 import { merged, type Merged } from "./merge";
 import { countsByItem } from "./needs";
@@ -341,7 +342,7 @@ export const useMerged = (seenSettles = true): Merged => {
   return useMemo(() => {
     const all = merged(hubs, list);
     const needs = all.needs.filter(
-      (n) => (!seenSettles || stillNeeds(n, seen, (key) => watched(w, key))) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && moving[n.key] !== "aside" && !answeredInRoom(n, posts),
+      (n) => (!seenSettles || stillNeeds(n, seen, (key) => watched(w, key))) && !lineSettled(n, asked, NOT_WAITING) && (toDecide(n) || !gone.has(n.key)) && moving[n.key] !== "aside" && !answeredInRoom(n, posts),
     );
     const setAside = all.setAside.filter((n) => moving[n.key] !== "back");
     const wentAhead = all.wentAhead.filter((n) => !lineSettled(n, asked, CLOSED));

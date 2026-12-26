@@ -61,7 +61,9 @@ const { NeedsView } = await import("./NeedsView");
 const { DecisionCard, answerOf } = await import("./NeedsView");
 const { NeedsPage, fromOf } = await import("./NeedsPage");
 const { NeedsRow } = await import("./NeedsRow");
-const { useBulk } = await import("./bulk");
+const { notNeeded, useBulk } = await import("./bulk");
+const { shownOf } = await import("./list");
+const { merged } = await import("../floor/merge");
 const { useNeedsDismissed } = await import("../unread/needsSeen");
 const { notifying } = await import("../alarms/alarm");
 const { chipsOf } = await import("../notices/NoticesView");
@@ -472,6 +474,7 @@ describe("the page", () => {
       fireEvent.click(group);
       expect(titles()).toEqual(["Which branch?"]);
       expect(screen.queryByRole("checkbox")).toBeNull();
+      expect([...lines().children].map((l) => l.querySelectorAll(".need-check").length)).toEqual([1, 1]);
       const row = screen.getByRole("button", { name: /^Which branch/ });
       row.focus();
       fireEvent.keyDown(row, { key: " " });
@@ -515,7 +518,7 @@ describe("the page", () => {
       expect(screen.getByRole("alert").textContent).toContain("1 wasn’t taken");
     });
 
-    it("never asks it to keep a session's own question, which its session is told of", async () => {
+    it("keeps a session's own question off every device while Undo is offered, and only then tells the session", async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
       vi.setSystemTime(NOW);
       const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" }));
@@ -532,13 +535,61 @@ describe("the page", () => {
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
       expect(screen.getByRole("button", { name: "Questions and decisions (1)" })).toBeTruthy();
       expect(dismissLine).not.toHaveBeenCalled();
+      const kept = { needs: [{ id: "line:l-1", revision: "r1" }], why: "not_needed" };
+      expect(floor.asides).toEqual([kept, { needs: ["line:l-1"] }]);
 
       await setAside();
+      expect(floor.aside.has("line:l-1")).toBe(true);
       floor.floor = view();
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 1));
       expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
-      expect([floor.asides, useNeedsDismissed.getState().gone.size, useFloor.getState().moving]).toEqual([[], 0, {}]);
+      expect([useNeedsDismissed.getState().gone.size, useFloor.getState().moving]).toEqual([0, {}]);
       expect(screen.getByText("Nothing needs you.")).toBeTruthy();
+    });
+
+    const copied = (over: Partial<Need> = {}) => need("a", { session: "s-1", title: "Which branch?", choices: [], ...over });
+    const floorNeeds = () => merged(useFloor.getState().hubs, useChat.getState().hubs).needs;
+    const bySession = (id: string) => floorNeed(id, session("s-1"), { ...lately, ask: "Which branch?", revision: "r1" });
+
+    it("takes a row's copy on the list with it from its own button, so nothing takes its place", async () => {
+      hub.items = [copied()];
+      const floor = await setUp({ floor: view({ needs: [bySession("q-1")] }) });
+      expect(screen.getByText("1 waiting")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: /: not needed$/ }));
+      await settled();
+      await settled();
+      expect(floor.aside.has("q-1")).toBe(true);
+      expect(hub.items[0]!.state).toBe("dismissed");
+      expect(screen.queryByText(/waiting$/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    });
+
+    it("takes the copy of what a session asked with it, on Dismiss", async () => {
+      hub.items = [copied()];
+      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
+      await settled();
+      await settled();
+      expect(hub.items[0]!.state).toBe("dismissed");
+      expect(screen.queryByText(/waiting$/)).toBeNull();
+    });
+
+    it("takes the copy with it from a row elsewhere too, even one the list shows in its place, and says there why it couldn't", async () => {
+      const choices = [{ label: "main", then: "", suggested: true }];
+      hub.items = [copied({ choices })];
+      const floor = await setUp({ floor: view({ needs: [bySession("q-1")] }) });
+      const [shown] = shownOf(floorNeeds(), { dw: useNeedsYou.getState().items.dw! }, () => null, () => false);
+      expect([shown!.need, shown!.item!.id]).toEqual([null, "a"]);
+      const asked = floorNeeds()[0]!;
+      hub.items[0]!.state = "resolved";
+      act(() => notNeeded(asked, [shown!]));
+      await settled();
+      expect(useFloor.getState().problems["dw/q-1"]).toBeTruthy();
+      expect(floor.asides).toEqual([]);
+      hub.items = [copied({ choices })];
+      act(() => notNeeded(asked, [shown!]));
+      await settled();
+      expect([hub.items[0]!.state, floor.aside.has("q-1"), useFloor.getState().problems]).toEqual(["dismissed", true, {}]);
     });
   });
 

@@ -18,6 +18,7 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useFloor, useNeeds } = await import("../floor/store");
 const { NeedRow } = await import("../floor/NeedRow");
+const { notNeeded } = await import("../needs/bulk");
 const { agent, need, ready, view } = await import("../floor/testing");
 const { useNeedsDismissed } = await import("./needsSeen");
 const { useRoomMarker } = await import("./Marks");
@@ -86,7 +87,7 @@ describe("an agent's question in a room", () => {
     render(
       <>
         <Probe />
-        <NeedRow need={n} now={Date.parse(at(70))} />
+        <NeedRow need={n} now={Date.parse(at(70))} onNotNeeded={() => notNeeded(n, [])} />
       </>,
     );
     expect(badge.count).toBe(1);
