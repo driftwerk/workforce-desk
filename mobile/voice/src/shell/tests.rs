@@ -387,7 +387,10 @@ async fn what_was_said_is_saved_as_unsure_before_it_leaves() {
 async fn held_to_talk_only_what_is_held_is_heard() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
     test.talks.asks(Person::Listen(Listening::Held)).unwrap();
-    sleep(Duration::from_millis(50)).await;
+    until("listening so", || {
+        (test.view().listens == Listening::Held).then_some(())
+    })
+    .await;
     test.says().await;
     sleep(Duration::from_millis(200)).await;
     assert!(test.place.said().is_empty());
