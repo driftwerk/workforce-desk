@@ -6,6 +6,9 @@ import { StubNative } from "../dev/native";
 import type { Need, Session } from "../../src/hub/types";
 import type { Computer } from "./native";
 
+// Each loads the whole app anew.
+vi.setConfig({ testTimeout: 20_000 });
+
 let native: StubNative;
 let stop: () => void;
 
@@ -107,6 +110,102 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("a lost message that shows up after all", () => {
+  const appears = (hub: SharedHub, id: string) => act(async () => void hub.tellLine("sam", "one", tells(id, "one", "Go on", { at: new Date(Date.now() + hub.ahead).toISOString() })));
+  const lost = async (): Promise<SharedHub> => {
+    const hub = await inSession();
+    hub.tells.push("lost");
+    await send("Go on");
+    await pass(6_000);
+    return hub;
+  };
+  const free = (hub: SharedHub): void => {
+    expect(rows(hub)).toEqual(["Go on", "Next"]);
+    expect(JSON.parse(native.saved.get("mac/line")!)).toEqual([]);
+  };
+
+  it("lets the next go, when it comes late", async () => {
+    const hub = await lost();
+    await appears(hub, "late");
+    await send("Next");
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("lets go what was written before it came", async () => {
+    const hub = await lost();
+    await send("Next");
+    await appears(hub, "late");
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("lets the next go, when the same words come from elsewhere minutes later", async () => {
+    const hub = await lost();
+    await pass(180_000);
+    await appears(hub, "mac");
+    await send("Next");
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("frees a phone that is stuck already, as it reads the messages again", async () => {
+    const hub = hubOf({ sessions: [session("one")], lines: { one: [tells("late", "one", "Go on")] } });
+    const at = new Date(Date.now() - 60_000).toISOString();
+    native.saved.set("mac/line", JSON.stringify([
+      { id: "a", agent: "one", text: "Go on", at, state: "refused", tried: true, triedAt: at, left: at, before: [], why: "Your computer doesn’t have it." },
+      { id: "b", agent: "one", text: "Next", at, state: "waiting", tried: false },
+    ]));
+    await open();
+    fireEvent.click(await screen.findByText("one"));
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("frees the queue, when Try again was pressed while the computer was away", async () => {
+    const hub = await lost();
+    await appears(hub, "late");
+    await send("Next");
+    act(() => native.set("mac", { link: "asleep" }));
+    await pass(100);
+    await again();
+    fireEvent.click(await screen.findByText("one"));
+    await pass(50);
+    // Of the message, not the computer's own card, which has one too.
+    const old = document.querySelector<HTMLElement>(".over .outgoing .link");
+    if (old?.textContent === "Try again") await act(async () => void fireEvent.click(old));
+    await pass(50);
+    act(() => native.set("mac", { link: "online" }));
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("frees a session whose page isn’t open, once its computer is reached", async () => {
+    const hub = await lost();
+    await send("Next");
+    act(() => native.set("mac", { link: "asleep" }));
+    await pass(100);
+    hub.people.sam!.lines.one = [tells("late", "one", "Go on", { at: new Date(Date.now() + hub.ahead).toISOString() })];
+    await again();
+    act(() => native.set("mac", { link: "online" }));
+    await pass(6_000);
+    free(hub);
+  });
+
+  it("looks again, when its computer has it only after it was looked for", async () => {
+    const hub = await lost();
+    await send("Next");
+    act(() => native.set("mac", { link: "asleep" }));
+    await pass(100);
+    act(() => native.set("mac", { link: "online" }));
+    await pass(1_000);
+    expect(rows(hub)).toEqual([]);
+    await appears(hub, "late");
+    await pass(6_000);
+    free(hub);
+  });
+});
+
 describe("writing to a session", () => {
   it("shows what was written until the conversation does", async () => {
     const hub = await inSession();
@@ -166,7 +265,7 @@ describe("writing to a session", () => {
     hub.tells.push("lost");
     await send("Go on");
     await pass(6_000);
-    await act(async () => void hub.tellLine("sam", "one", tells("late", "one", "Go on")));
+    hub.people.sam!.lines.one = [tells("late", "one", "Go on")];
     await does("Try again");
     expect(rows(hub)).toEqual(["Go on"]);
     expect(posts(LINE)).toHaveLength(1);
