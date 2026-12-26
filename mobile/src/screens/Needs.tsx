@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import { groupsOf, type Group, type GroupId } from "../../../src/needs/page";
@@ -164,7 +164,12 @@ export function Card({ waiting, computer: place, now, alone = false }: { waiting
   const card = useRef<HTMLElement>(null);
   const answered = useRef(false);
   useGoesOn(card, answered);
-  const open = () => push({ page: "need", computer: waiting.computer, key });
+  const asks = askedOf(waiting);
+  const [seen, see] = useState(asks);
+  const open = () => {
+    see(asks);
+    push({ page: "need", computer: waiting.computer, key });
+  };
   const giving: Giving = { busy: how?.state === "sending", away: !isReached(place), settle: () => void (answered.current = true) };
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
@@ -202,7 +207,8 @@ export function Card({ waiting, computer: place, now, alone = false }: { waiting
           {how.why}
         </p>
       )}
-      <Still className="need-answers" asks={askedOf(waiting)}>
+      {seen !== asks && <p role="alert">This changed since you first saw it.</p>}
+      <Still className="need-answers" asks={asks}>
         {isWorkspace(place) ? (
           <TakesComputer inline>{ANSWERED_THERE}</TakesComputer>
         ) : putOff ? (
