@@ -312,9 +312,73 @@ export interface MissingModel {
   bytes: number;
 }
 
+/** Which page this is, for the native side to tell it from one before it. */
+const PAGE = crypto.randomUUID();
+
+/** What is asked of a spoken conversation, in an order that matters. */
+export type TalkAsk = { what: "mute"; on: boolean } | { what: "hold"; on: boolean; drops: boolean } | { what: "listen"; how: TalkListening };
+
+/** How long an answer is waited for before it is asked again, and then again. */
+const UNANSWERED_MS = 500;
+const AGAIN_MS = 1_000;
+
+let count = 0;
+let asked: { ask: TalkAsk & { at: number }; done: () => void; isRefused: (why: string) => void }[] = [];
+
+/** Asks for `ask`, and again for all that wasn't answered yet: what is asked
+ *  for may arrive in another order, or not at all. None has to be waited
+ *  for. Resolves once it was answered, or the conversation is over. */
+const asksTalk = (ask: TalkAsk): Promise<void> =>
+  new Promise((done, isRefused) => {
+    asked = [...asked, { ask: { ...ask, at: ++count }, done, isRefused }];
+    asksAgain(UNANSWERED_MS);
+    void saysAsked();
+  });
+
+const saysAsked = async (): Promise<void> => {
+  const at = count;
+  try {
+    await invoke("talk_asks", { page: PAGE, asks: asked.map((a) => a.ask) }, { headers: once() });
+    forgetsAsked(at);
+  } catch (e) {
+    // The native side refuses in words. Anything else, it may not have heard.
+    if (typeof e === "string") forgetsAsked(at, e);
+    else console.warn("the spoken conversation may not have heard:", e);
+  }
+};
+
+let again: ReturnType<typeof setTimeout> | undefined;
+
+/** Nothing may be asked for after the last, which could be to let go of
+ *  holding to talk. */
+const asksAgain = (after: number): void => {
+  clearTimeout(again);
+  again = setTimeout(() => {
+    asksAgain(AGAIN_MS);
+    void saysAsked();
+  }, after);
+};
+
+const forgetsAsked = (upTo = count, refused?: string): void => {
+  const settled = asked.filter((a) => a.ask.at <= upTo);
+  asked = asked.filter((a) => a.ask.at > upTo);
+  if (asked.length === 0) clearTimeout(again);
+  settled.forEach((a) => (refused === undefined ? a.done() : a.isRefused(refused)));
+};
+
 /** The spoken conversation, now and each time it changes: null before any. */
 export const followTalk = (heard: (view: TalkView | null) => void): Promise<void> =>
-  invoke("talk_follow", { events: listening(heard) }, { headers: once() });
+  invoke(
+    "talk_follow",
+    {
+      page: PAGE,
+      events: listening((view: TalkView | null) => {
+        if (view?.phase === "ended") forgetsAsked();
+        heard(view);
+      }),
+    },
+    { headers: once() },
+  );
 
 /** Why a conversation can't begin. */
 export interface TalkRefusal {
@@ -326,25 +390,28 @@ export interface TalkRefusal {
 }
 
 /** Begins to talk with `agent`, handing over the messages `held` for them.
- *  Rejects with a {@link TalkRefusal}. */
-export const startTalk = (place: string, agent: string, held: Outbox, listens: TalkListening): Promise<void> =>
-  invoke("talk_start", { place, agent, held, listens });
+ *  Listens all the while, unless it is said how. Rejects with a
+ *  {@link TalkRefusal}. */
+export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening): Promise<void> => {
+  forgetsAsked();
+  return invoke("talk_start", { place, agent, held, listens });
+};
 
 export const endTalk = (): Promise<void> => invoke("talk_end");
 
 /** Stops what is being said, and the agent. */
 export const interruptTalk = (): Promise<void> => invoke("talk_interrupt", {}, { headers: once() });
 
-export const muteTalk = (on: boolean): Promise<void> => invoke("talk_mute", { on });
+export const muteTalk = (on: boolean): Promise<void> => asksTalk({ what: "mute", on });
 
 /** The person taps for a paused conversation to go on. */
 export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 
-/** The person presses to talk, or lets go. */
-export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { on }, { headers: once() });
+/** The person presses to talk, or lets go: `drops`, of what they said too. */
+export const holdToTalk = (on: boolean, drops: boolean): Promise<void> => asksTalk({ what: "hold", on, drops });
 
 /** Whether they are listened to all the while, or only as they press. */
-export const listenAs = (how: TalkListening): Promise<void> => invoke("talk_listen", { how });
+export const listenAs = (how: TalkListening): Promise<void> => asksTalk({ what: "listen", how });
 
 /** Where the phone is as it hears by its own microphone. */
 export type Spot = "hand" | "table" | "car";

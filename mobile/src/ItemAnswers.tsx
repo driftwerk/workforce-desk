@@ -23,6 +23,17 @@ export const Beside = ({ children }: { children: ReactNode }) => <div className=
 export const TakesComputer = ({ inline, children }: { inline: boolean; children: ReactNode }) =>
   inline ? <p className="muted">{children}</p> : <UseComputer>{children}</UseComputer>;
 
+/** What is said in place of answers of something in a workspace: only Desk on
+ *  a computer gives those. */
+export const ANSWERED_THERE = "Answer it in Desk on your computer.";
+
+/** Brings back now what `item` put off. */
+export const Wake = ({ computer, item, at, giving: { busy, away, settle } }: { computer: Computer; item: Item; at: string; giving: Giving }) => (
+  <Button busy={busy} disabled={away} onPress={() => settle(actOn(computer.id, at, item, { act: "wake" }))}>
+    Wake
+  </Button>
+);
+
 export const ItemWords = ({ item }: { item: Item }) => (
   <>
     {item.what && <p>{item.what}</p>}

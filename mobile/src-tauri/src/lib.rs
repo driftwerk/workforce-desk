@@ -212,8 +212,8 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let hears = (Arc::clone(&front), Arc::clone(&talks), Arc::clone(&mine));
     let fronts = move |in_front: bool| {
         hears.0.is(in_front);
+        hears.1.goes_away(!in_front);
         if !in_front {
-            hears.1.lets_go();
             hears.2.stop();
         }
     };
@@ -243,7 +243,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                 if load.event() == PageLoadEvent::Started {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
-                    window.state::<Arc<Talks>>().lets_go();
+                    window.state::<Arc<Talks>>().page_goes();
                     window.state::<Arc<Mine>>().stop();
                     if let Err(why) = window
                         .state::<Pairing>()
@@ -376,13 +376,11 @@ pub fn run() {
             saved_read,
             saved_write,
             style_set,
+            talk::talk_asks,
             talk::talk_carry_on,
             talk::talk_end,
             talk::talk_follow,
-            talk::talk_hold,
             talk::talk_interrupt,
-            talk::talk_listen,
-            talk::talk_mute,
             talk::talk_start,
             talk::talk_taken_back,
             talk::talk_times,

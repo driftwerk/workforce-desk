@@ -4,7 +4,8 @@ use desk_mobile_core::{Front, Hubs, Places};
 use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
 use desk_mobile_voice::{
-    Heat, Listening, Mine, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
+    Asked, Heat, Listening, Mine, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View,
+    load,
 };
 use tauri::async_runtime::spawn;
 use tauri::ipc::Channel;
@@ -49,7 +50,7 @@ pub fn talk_start(
     let start = Start {
         place,
         agent,
-        listens: listens.unwrap_or_default(),
+        listens,
         held,
         knows: app.state::<Arc<Mine>>().inner().clone(),
     };
@@ -72,24 +73,16 @@ pub fn talk_interrupt(talks: Shared<'_>) -> Command {
     talks.asks(Person::Interrupt)
 }
 
+/// `page` says again what wasn't answered yet, as what it says may come in
+/// another order, or not at all.
 #[tauri::command]
-pub fn talk_mute(talks: Shared<'_>, on: bool) -> Command {
-    talks.asks(Person::Mute(on))
+pub fn talk_asks(talks: Shared<'_>, page: Uuid, asks: Vec<Asked>) -> Command {
+    talks.page_asks(page, asks)
 }
 
 #[tauri::command]
 pub fn talk_carry_on(talks: Shared<'_>) -> Command {
     talks.asks(Person::CarryOn)
-}
-
-#[tauri::command]
-pub fn talk_hold(talks: Shared<'_>, on: bool) -> Command {
-    talks.asks(Person::Hold(on))
-}
-
-#[tauri::command]
-pub fn talk_listen(talks: Shared<'_>, how: Listening) -> Command {
-    talks.asks(Person::Listen(how))
 }
 
 #[tauri::command]
@@ -112,8 +105,10 @@ pub fn talk_follow(
     talks: Shared<'_>,
     front: State<'_, Arc<Front>>,
     following: State<'_, Following>,
+    page: Uuid,
     events: Channel<Option<View>>,
 ) {
+    talks.follows(page);
     let tells = move |view| {
         let _ = events.send(view);
     };

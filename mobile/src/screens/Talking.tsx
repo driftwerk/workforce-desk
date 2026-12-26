@@ -358,7 +358,7 @@ function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; appr
   const isUnlisted = cards.length === 0 && !isAnswered && isRead;
   return (
     <>
-      {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />)}
+      {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} alone />)}
       {asks.map(({ what, words }) =>
         what === "signIn" ? (
           <Ask key={what + words} tag="Sign in" title={`${name} needs you to sign in`} words={words}>
@@ -429,7 +429,7 @@ function Controls({ at, view, goes, isEnding }: { at: string; view: TalkView | n
   return (
     <div className="talk-controls">
       <Control icon="chat" label="Chat" onPress={() => toChat(at)} />
-      {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes} /> : <Mute isMuted={isMuted} disabled={!goes} />}
+      {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes || view.microphone !== "on"} /> : <Mute isMuted={isMuted} disabled={!goes} />}
       <Control icon="close" label="End" kind="end" disabled={isEnding} onPress={view ? end : callOff} />
     </div>
   );
@@ -459,22 +459,23 @@ const TAPS_MS = 300;
 
 /** The button the person holds to talk, or taps to begin and taps again to
  *  send. It shows what the native side has, and lets go whatever takes the
- *  finger, or the page, away. */
+ *  finger, or the page, away. What was said is sent only when they let go
+ *  themselves. */
 function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
   const isOn = useRef(false);
   const finger = useRef<{ id: number; since: number } | null>(null);
   const touched = useRef(-Infinity);
   const [isTapped, setIsTapped] = useState(false);
-  const [letGo] = useState(() => (): void => {
+  const [letGo] = useState(() => (sends = false): void => {
     finger.current = null;
     setIsTapped(false);
     if (!isOn.current) return;
     isOn.current = false;
-    hold(false);
+    hold(false, !sends);
   });
   const press = (): void => {
     // The native side may have let go by itself.
-    if (isOn.current && isHeld) return letGo();
+    if (isOn.current && isHeld) return letGo(true);
     setIsTapped(false);
     isOn.current = true;
     hold(true);
@@ -483,7 +484,7 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     if (e.pointerId !== finger.current?.id) return;
     const isTap = performance.now() - finger.current.since < TAPS_MS;
     touched.current = performance.now();
-    if (!isTap) return letGo();
+    if (!isTap) return letGo(true);
     finger.current = null;
     setIsTapped(true);
   };
@@ -494,15 +495,16 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     if (disabled) letGo();
   }, [disabled, letGo]);
   useEffect(() => {
-    const hides = (): void => void (document.visibilityState === "hidden" && letGo());
+    const drop = (): void => letGo();
+    const hides = (): void => void (document.visibilityState === "hidden" && drop());
     document.addEventListener("visibilitychange", hides);
-    window.addEventListener("pagehide", letGo);
-    window.addEventListener("blur", letGo);
+    window.addEventListener("pagehide", drop);
+    window.addEventListener("blur", drop);
     return () => {
       document.removeEventListener("visibilitychange", hides);
-      window.removeEventListener("pagehide", letGo);
-      window.removeEventListener("blur", letGo);
-      letGo();
+      window.removeEventListener("pagehide", drop);
+      window.removeEventListener("blur", drop);
+      drop();
     };
   }, [letGo]);
   const label = !isHeld ? "Hold to talk" : isTapped ? "Tap to send" : "Let go to send";

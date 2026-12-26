@@ -111,7 +111,7 @@ pub enum Person {
     Mute(bool),
     CarryOn,
     Hold(bool),
-    /// The page went away while they held to talk.
+    /// They hold no longer, and what they said since they did isn't wanted.
     LetGo,
     Listen(Listening),
     Typed(Outgoing),
@@ -216,6 +216,8 @@ pub struct Loop {
     mode: Listening,
     /// Since when the person holds to talk.
     held_since: Option<Instant>,
+    /// The conversation's end was what ended a hold.
+    was_held_to_the_end: bool,
     /// Whether the voice is given what the microphone hears.
     is_hearing: bool,
     /// Whether someone talks.
@@ -259,6 +261,7 @@ impl Loop {
             was_connected: false,
             mode,
             held_since: None,
+            was_held_to_the_end: false,
             is_hearing: false,
             hears: false,
             talking: None,
@@ -368,6 +371,11 @@ impl Loop {
             Input::Voice(Voice::Nothing | Voice::Lost) => self.talking = None,
             Input::Voice(Voice::Unclear) | Input::Gone => {
                 self.leaves_what_was_begun();
+            }
+            // Taken back as it ended, though that was known first.
+            Input::Person(Person::LetGo) if self.was_held_to_the_end => {
+                self.talking = None;
+                self.given_up = GivenUp::Known;
             }
             Input::Person(Person::Typed(message)) => self.types(message, now),
             Input::Person(Person::Interrupt) => self.does(Act::Stop),
@@ -556,6 +564,10 @@ impl Loop {
         self.is_interrupted = false;
         self.goes_on_at = None;
         self.does(Act::Leave(text));
+        self.says_left();
+    }
+
+    fn says_left(&mut self) {
         if matches!(self.sound, State::Running { .. }) {
             self.queue.push(Rank::First, Whose::Desk, words::LEFT);
         }
@@ -638,12 +650,8 @@ impl Loop {
             Person::Mute(on) => self.does(Act::Mute(on)),
             Person::CarryOn => self.does(Act::CarryOn),
             Person::Hold(on) => self.holds(on, now),
-            Person::LetGo => {
-                if self.held_since.is_some() {
-                    self.releases(Act::LetGo, now);
-                }
-            }
-            Person::Listen(mode) if mode != self.listening() => {
+            Person::LetGo => self.drops_held(now),
+            Person::Listen(mode) if mode != self.listening() || self.is_put_off => {
                 self.mode = mode;
                 self.is_put_off = false;
                 match mode {
@@ -689,12 +697,20 @@ impl Loop {
         }
     }
 
+    /// They hold no longer, and didn't let go to have it sent.
+    fn drops_held(&mut self, now: Instant) {
+        if self.held_since.is_some() {
+            self.releases(Act::LetGo, now);
+        }
+    }
+
     /// The person no longer holds, and the voice is told so by `act`.
     fn releases(&mut self, act: Act, now: Instant) {
         self.held_since = None;
         self.begins_turn().quiet_at = Some(now);
         self.does(act);
         self.listens(now);
+        self.opens_again(now);
     }
 
     // Whom it listens to.
@@ -744,7 +760,14 @@ impl Loop {
                 .push(Rank::First, Whose::Desk, words::cant_tell(why));
         }
         self.does(Act::Judge(judging));
-        if judging.is_some() && std::mem::take(&mut self.is_put_off) {
+        self.opens_again(now);
+    }
+
+    /// Listens all the while again once only the person is heard, but never
+    /// takes the hold away from under what they are saying.
+    fn opens_again(&mut self, now: Instant) {
+        if self.is_put_off && self.held_since.is_none() && self.knows_you() {
+            self.is_put_off = false;
             self.sets_mode();
             self.listens(now);
         }
@@ -768,7 +791,7 @@ impl Loop {
             State::Starting => {}
         }
         if !matches!(state, State::Running { muted: false, .. }) {
-            self.holds(false, now);
+            self.drops_held(now);
         }
         self.listens(now);
         if let (State::Paused { .. }, Some(talking)) = (state, &mut self.talking) {
@@ -1009,7 +1032,10 @@ impl Loop {
         }
         if self.heard_by().is_some_and(|by| now >= by) {
             self.given_up = match self.leaves_what_was_begun() {
-                true => GivenUp::Known,
+                true => {
+                    self.says_left();
+                    GivenUp::Known
+                }
                 false => GivenUp::Unknown,
             };
             self.is_nothing(now);
@@ -1119,6 +1145,7 @@ impl Loop {
     /// Hears nobody any more. What they were saying is yet to be known whole.
     fn stops_listening(&mut self, now: Instant) {
         if self.held_since.take().is_some() {
+            self.was_held_to_the_end = true;
             self.does(Act::Hold(false));
         }
         self.hears_them(false, now);

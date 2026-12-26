@@ -1,6 +1,6 @@
 import type { FloorNeed } from "../floor/merge";
 import type { Need } from "./api";
-import type { Shown } from "./shown";
+import type { Shown } from "./list";
 import { needTitle } from "./title";
 import { decidedBy } from "./waiting";
 

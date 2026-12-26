@@ -141,7 +141,7 @@ describe("a chat in a workspace", () => {
     paths.forEach((u) => ["card", "channels", "token"].forEach((flag) => expect(u.searchParams.has(flag)).toBe(false)));
     expect(paths[0]!.searchParams.get("rich")).not.toContain("chart_specs");
     expect(native.asked.some((a) => a.path.includes("/desk/dm/"))).toBe(false);
-    expect(native.asked.some((a) => /floor|needs-you|appearance/.test(a.path))).toBe(false);
+    expect(native.asked.some((a) => /needs-you|appearance/.test(a.path))).toBe(false);
   });
 
   it("shows an answer that began on the person’s computer", async () => {
@@ -196,7 +196,7 @@ describe("a chat in a workspace", () => {
     hub.keep("scout", { text: "Pick one", desk: { item: { kind: "decision", itemId: "i1" } } as never });
     await has(() => hub.say("scout", { type: "message", content: "Pick one" }));
     expect(await screen.findByText("The buttons for this are in Desk on your computer.")).toBeDefined();
-    expect(native.asked.some((a) => /floor|needs-you/.test(a.path))).toBe(false);
+    expect(native.asked.filter((a) => a.method !== "GET" && !a.path.endsWith("/read"))).toEqual([]);
   });
 
   it("still says what waits on the person when they come back to it, until they go on", async () => {
@@ -365,6 +365,7 @@ describe("what is being written", () => {
     await has(() => hub.write("Once"));
     await pass(1_000);
     const { useLines } = await import("./lines");
+    vi.setTimerTickMode("manual");
     let changes = 0;
     const stop = useLines.subscribe(() => void changes++);
     const before = drawn;
@@ -385,6 +386,7 @@ describe("what is being written", () => {
     await ready();
     hub.does.push("works");
     await write("A story");
+    vi.setTimerTickMode("manual");
     await has(() => {
       hub.write("Once upon");
       hub.write(" a time");
@@ -1795,7 +1797,6 @@ describe("several places", () => {
     expect(await over.findByRole("heading", { name: "Sam’s MacBook" })).toBeDefined();
     expect(over.getByRole("heading", { name: "Example Works" })).toBeDefined();
     await waitFor(() => expect(over.getAllByRole("button", { name: /^Desk/ })).toHaveLength(2));
-    expect(native.asked.filter((r) => r.path.startsWith("/api/desk/floor")).every((r) => r.computer === "mac")).toBe(true);
   });
 
   it("one disconnected leaves nothing of it here, and all of the other", async () => {

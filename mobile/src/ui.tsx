@@ -7,13 +7,15 @@ import { reconnect, type Computer } from "./native";
 import { back, push } from "./nav";
 import { linkWords, troubleWith } from "./words";
 
-/** Takes VoiceOver to the heading of the screen that is shown. */
-export const readHeading = (within = ".over h1, .screen.plain h1"): void => {
-  const heading = document.querySelector<HTMLElement>(within);
-  if (!heading) return;
-  heading.tabIndex = -1;
-  heading.focus({ preventScroll: true });
+/** Takes VoiceOver to `el`, which nothing is done by. */
+export const goOnFrom = (el: HTMLElement | null | undefined): void => {
+  if (!el) return;
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
 };
+
+/** Takes VoiceOver to the heading of the screen that is shown. */
+export const readHeading = (within = ".over h1, .screen.plain h1"): void => goOnFrom(document.querySelector<HTMLElement>(within));
 
 /** Has each `step` of a screen after its first read out as it comes, by its
  *  heading. */

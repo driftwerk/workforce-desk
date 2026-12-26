@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::*;
-use crate::rules::Listening;
 use crate::scripted::{BREAKS, LOUD, Phone, Reader, loads, running};
 use crate::view::{End, Microphone, Reason};
 
@@ -146,7 +145,7 @@ impl Test {
         let start = Start {
             place: self.id,
             agent: agent.to_owned(),
-            listens: Listening::Open,
+            listens: None,
             held,
             knows: self.knows.clone(),
         };
@@ -415,7 +414,10 @@ async fn what_was_said_is_saved_as_unsure_before_it_leaves() {
 async fn held_to_talk_only_what_is_held_is_heard() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
     test.talks.asks(Person::Listen(Listening::Held)).unwrap();
-    sleep(Duration::from_millis(50)).await;
+    until("listening so", || {
+        (test.view().listens == Listening::Held).then_some(())
+    })
+    .await;
     test.says().await;
     sleep(Duration::from_millis(200)).await;
     assert!(test.place.said().is_empty());
@@ -482,7 +484,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
     let start = |agent: &str| Start {
         place: test.id,
         agent: agent.to_owned(),
-        listens: Listening::Open,
+        listens: None,
         held: vec![typed("Held.")],
         knows: test.knows.clone(),
     };
@@ -607,18 +609,65 @@ async fn let_go_and_ended_at_once_what_was_held_is_left_to_the_person() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_was_held_as_the_page_went_is_never_heard_of() {
+async fn what_was_held_and_not_let_go_of_to_be_sent_is_never_heard_of() {
+    let mutes = || json!({ "at": 3, "what": "mute", "on": true });
+    let drops = || json!({ "at": 4, "what": "hold", "on": false, "drops": true });
+    let asks = |talks: &Talks, page, asks| talks.page_asks(page, asked(asks)).unwrap();
+    // What comes first of a drop and an end is chance.
+    for _ in 0..10 {
+        is_dropped_as(|talks, _| talks.page_goes()).await;
+        is_dropped_as(|talks, _| talks.goes_away(true)).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([drops()]))).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([mutes()]))).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([mutes(), drops()]))).await;
+        is_dropped_as(|talks, page| {
+            asks(talks, page, json!([drops()]));
+            talks.end();
+        })
+        .await;
+    }
+}
+
+async fn is_dropped_as(ends: impl FnOnce(&Talks, Uuid)) {
     let (test, _peer) = Test::talking(&["What the room said."]).await;
-    test.talks.asks(Person::Listen(Listening::Held)).unwrap();
-    test.talks.asks(Person::Hold(true)).unwrap();
+    let page = Uuid::new_v4();
+    test.talks.follows(page);
+    let holds = json!([
+        { "at": 1, "what": "listen", "how": "held" },
+        { "at": 2, "what": "hold", "on": true, "drops": false },
+    ]);
+    test.talks.page_asks(page, asked(holds)).unwrap();
     until("holding", || test.view().is_held.then_some(())).await;
     test.phone.hears(LOUD, WORD);
-    test.talks.lets_go();
+    ends(&test.talks, page);
     until("letting go", || (!test.view().is_held).then_some(())).await;
     test.talks.end();
     test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), []);
     assert!(test.place.said().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_presses_while_the_app_is_away() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let page = Uuid::new_v4();
+    let holds = |at| json!({ "at": at, "what": "hold", "on": true, "drops": false });
+    let listens = json!({ "at": 2, "what": "listen", "how": "held" });
+    test.talks.follows(page);
+    test.talks.goes_away(true);
+    test.talks
+        .page_asks(page, asked(json!([holds(1), listens])))
+        .unwrap();
+    until("listening so", || {
+        (test.view().listens == Listening::Held).then_some(())
+    })
+    .await;
+    assert!(!test.view().is_held);
+    test.talks.goes_away(false);
+    test.talks
+        .page_asks(page, asked(json!([holds(3)])))
+        .unwrap();
+    until("holding", || test.view().is_held.then_some(())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -715,7 +764,7 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
     let start = Start {
         place: test.id,
         agent: "scout".to_owned(),
-        listens: Listening::Open,
+        listens: None,
         held: vec![typed("Held.")],
         knows: test.knows.clone(),
     };
@@ -771,26 +820,132 @@ impl Drop for Slow {
     }
 }
 
+impl Test {
+    /// One that listens, whose models take until they are told to go.
+    async fn slow_to_go(&mut self) -> std::sync::mpsc::Sender<()> {
+        let (lets_go, slow) = std::sync::mpsc::channel();
+        let start = Start {
+            place: self.id,
+            agent: "scout".to_owned(),
+            listens: None,
+            held: Vec::new(),
+            knows: self.knows.clone(),
+        };
+        let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
+        let loads = move |events, opens| {
+            let voice = loads(&["Hi"], &reader, events, opens)?;
+            Ok(Loaded::new(voice, false, Mutex::new(Slow(slow))))
+        };
+        let way = place::way(&self.place);
+        self.talks.start(start, way, || Ok(sound), loads).unwrap();
+        self.connects().await;
+        self.comes_to(Phase::Listening).await;
+        lets_go
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_by_itself_the_microphone_is_off_before_the_page_is_told() {
+    let mut test = Test::new();
+    let lets_go = test.slow_to_go().await;
+    test.talks.removes(test.id);
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.phone.is_now(), State::Off);
+    lets_go.send(()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_never_comes_whole_as_it_ends_is_left_as_far_as_it_was_known() {
+    let (test, _peer) = Test::talking(&["Fix the tests because", BREAKS]).await;
+    test.phone.hears(LOUD, WORD);
+    test.phone.hears(0.0, Duration::from_millis(400));
+    until("being known", || test.view().heard).await;
+    test.phone.hears(LOUD, WORD);
+    test.talks.end();
+    test.comes_to(Phase::Ended).await;
+    let left = ("Fix the tests because".to_owned(), Standing::Refused);
+    assert_eq!(test.saved(), [left]);
+}
+
+fn asked(asks: Value) -> Vec<Asked> {
+    serde_json::from_value(asks).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_press_right_after_an_unmute_is_heard() {
+    for _ in 0..30 {
+        let (test, _peer) = Test::talking(&["Hi"]).await;
+        test.talks.asks(Person::Listen(Listening::Held)).unwrap();
+        test.talks.asks(Person::Mute(true)).unwrap();
+        let is_muted = || test.view().microphone == Microphone::Muted;
+        until("being muted", || is_muted().then_some(())).await;
+        test.talks.asks(Person::Mute(false)).unwrap();
+        test.talks.asks(Person::Hold(true)).unwrap();
+        until("holding", || test.view().is_held.then_some(())).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_page_there_is_is_listened_to() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    let holds = |at, on| asked(json!([{ "at": at, "what": "hold", "on": on, "drops": false }]));
+    let is_held = |held: bool| (test.view().is_held == held).then_some(());
+    test.talks.follows(old);
+    test.talks.page_asks(old, holds(7, true)).unwrap();
+    until("holding", || is_held(true)).await;
+    test.talks.page_goes();
+    until("letting go", || is_held(false)).await;
+    // The old page's comes late, and the new one counts from the start.
+    test.talks.page_asks(old, holds(8, true)).unwrap_err();
+    test.talks.follows(new);
+    test.talks.page_asks(old, holds(9, true)).unwrap_err();
+    test.talks.page_asks(new, holds(1, true)).unwrap();
+    until("holding again", || is_held(true)).await;
+    test.talks.page_asks(new, holds(2, false)).unwrap();
+    until("letting go again", || is_held(false)).await;
+    // Followed anew by the same page, what was done stays done.
+    test.talks.follows(new);
+    test.talks.page_asks(new, holds(1, true)).unwrap();
+    let listens = json!([{ "at": 3, "what": "listen", "how": "held" }]);
+    test.talks.page_asks(new, asked(listens)).unwrap();
+    until("listening so", || {
+        (test.view().listens == Listening::Held).then_some(())
+    })
+    .await;
+    assert!(!test.view().is_held);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn begun_again_it_listens_as_was_asked_for_now() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let begins = |listens| {
+        let start = Start {
+            place: test.id,
+            agent: "scout".to_owned(),
+            listens,
+            held: Vec::new(),
+        };
+        let never = |_, _| -> Result<Loaded> { unreachable!() };
+        let way = place::way(&test.place);
+        test.talks.start(start, way, || unreachable!(), never)
+    };
+    begins(Some(Listening::Held)).unwrap();
+    let is_held = || test.view().listens == Listening::Held;
+    until("being held", || is_held().then_some(())).await;
+    begins(None).unwrap();
+    test.talks.asks(Person::Mute(true)).unwrap();
+    until("being muted", || {
+        (test.view().microphone == Microphone::Muted).then_some(())
+    })
+    .await;
+    assert!(is_held());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn none_begins_until_the_last_is_let_go_of() {
     let mut test = Test::new();
-    let (lets_go, slow) = std::sync::mpsc::channel();
-    let start = Start {
-        place: test.id,
-        agent: "scout".to_owned(),
-        listens: Listening::Open,
-        held: Vec::new(),
-        knows: test.knows.clone(),
-    };
-    let (sound, reader): (SharedSound, _) = (test.phone.clone(), Arc::clone(&test.reader));
-    let loads = move |events, opens| {
-        let voice = loads(&["Hi"], &reader, events, opens)?;
-        Ok(Loaded::new(voice, false, Mutex::new(Slow(slow))))
-    };
-    let way = place::way(&test.place);
-    test.talks.start(start, way, || Ok(sound), loads).unwrap();
-    test.connects().await;
-    test.comes_to(Phase::Listening).await;
+    let lets_go = test.slow_to_go().await;
     test.talks.end();
     test.comes_to(Phase::Ended).await;
     for agent in ["scout", "ada"] {

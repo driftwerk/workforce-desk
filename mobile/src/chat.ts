@@ -11,11 +11,11 @@ import { keyOf, partsOf, withoutPlace } from "./keys";
 import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
-import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
+import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
-import { readKept, restore, save, saveSoon } from "./saved";
+import { restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, runningIn, takes, understood, useSpoken } from "./spoken";
 import { sleep, takingTurns } from "./turns";
 
@@ -99,6 +99,8 @@ const GIVEN_BACK_MS = 10_000;
  *  is, and that one has begun. */
 const FOLLOWS_MS = 5_000;
 const BEGINS_MS = 10_000;
+/** How long to wait before following it is tried again. */
+export const FOLLOWS_AGAIN_MS = 2_000;
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
@@ -121,7 +123,6 @@ const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
 const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_READ;
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
-
 
 const sending = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -156,6 +157,13 @@ const setBox = (key: string, box: Outbox): Outbox => {
   return outbox;
 };
 
+/** Shows `box` as the messages still to go to one agent, and keeps it. */
+const keepBox = (key: string, box: Outbox): Promise<void> =>
+  save(partsOf(key).place, "outbox", setBox(key, box)).catch((e: unknown) => {
+    console.warn("the messages still to go weren’t kept:", e);
+    patch(key, { problem: "This phone couldn’t save your message. Keep the app open until it’s sent." });
+  });
+
 /** Changes the messages still to go to one agent, and keeps them so: one
  *  shown as waiting isn't lost with the app. Not while they are a spoken
  *  conversation's. */
@@ -164,11 +172,7 @@ const patchOutbox = async (key: string, change: (box: Outbox) => Outbox): Promis
   const was = waitingFor(key);
   const box = change(was);
   if (!isOpen(place) || isTaken(key) || box === was) return;
-  const outbox = setBox(key, box);
-  await save(place, "outbox", outbox).catch((e: unknown) => {
-    console.warn("the messages still to go weren’t kept:", e);
-    patch(key, { problem: "This phone couldn’t save your message. Keep the app open until it’s sent." });
-  });
+  await keepBox(key, box);
 };
 
 /** The conversation the person chose last; null when they never did. */
@@ -603,6 +607,8 @@ const sendOne = (key: string, place: Place, message: Outgoing): Promise<Then> =>
 
 /** The conversation whose messages are about to be handed over. */
 let handing: string | null = null;
+/** How it is to be listened to there, if that was said. */
+let listensAs: TalkListening | undefined;
 /** Settled once the last spoken conversation has begun, or couldn't. */
 let begins: Promise<unknown> = Promise.resolve();
 
@@ -686,10 +692,7 @@ const takeOver = takingTurns(async (key): Promise<void> => {
     return tookBack();
   }
   if (!isOpen(place)) return;
-  const all = await readKept<Outbox>(place, "outbox").catch((e: unknown) => {
-    console.warn("what a spoken conversation left couldn’t be read:", e);
-    return null;
-  });
+  const all = await restore<Outbox>(place, "outbox");
   const shown = useSpoken.getState().view?.messages ?? [];
   await tookBack();
   if (!all) typed = typed.map(notByItself);
@@ -725,48 +728,106 @@ const hearTalk = (heard: TalkView | null): void => {
   } else if (isTaken(key)) void takeOver(key);
 };
 
-let talkKnown: Promise<boolean> | null = null;
-
-/** Follows the spoken conversation. Resolves once it's known whether there is
- *  one, as its messages aren't the page's to send; or to false when that can't
- *  be told, and the next who asks tries again. */
-export const followingTalk = (): Promise<boolean> =>
-  (talkKnown ??= new Promise((resolve) => {
-    const settles = (isKnown: boolean): void => {
+/** Follows the spoken conversation from now on: `first` gets how it is, and
+ *  the page hears the rest. Resolves to whether that was told in time. */
+const follows = (first: (view: TalkView | null) => void): Promise<boolean> =>
+  new Promise((resolve) => {
+    let hears = first;
+    const settles = (isTold: boolean): void => {
       clearTimeout(late);
-      if (!isKnown) talkKnown = null;
-      resolve(isKnown);
+      resolve(isTold);
     };
     const late = setTimeout(() => settles(false), FOLLOWS_MS);
-    const heard = (view: TalkView | null): void => {
-      hearTalk(view);
+    followTalk((view) => {
+      const hear = hears;
+      hears = hearTalk;
+      hear(view);
       settles(true);
-    };
-    followTalk(heard).catch((e: unknown) => {
+    }).catch((e: unknown) => {
       console.error("following the spoken conversation failed:", e);
       settles(false);
     });
+  });
+
+let talkKnown: Promise<boolean> | null = null;
+
+/** Resolves once it's known whether there is a spoken conversation, as its
+ *  messages aren't the page's to send; or to false when that can't be told,
+ *  and the next who asks tries again. */
+export const followingTalk = (): Promise<boolean> =>
+  (talkKnown ??= follows(hearTalk).then((isKnown) => {
+    if (!isKnown) talkKnown = null;
+    return isKnown;
   }));
 
+/** No conversation began: `view` is of another that there is instead. */
+class NotBegun extends Error {
+  constructor(readonly view: TalkView | null) {
+    super("no conversation began");
+  }
+}
+
+/** Told once the native side took it that the person ended what they talk in. */
+let tookEnd = (): void => undefined;
+
+/** Ends the spoken conversation. Resolves once the native side took that. */
+export const endTalking = async (): Promise<void> => {
+  await endTalk();
+  tookEnd();
+};
+
 /** Resolves once `start` is answered, or the conversation with `key` is heard
- *  of: an answer may be lost. Rejects as `start` does, or when nothing comes. */
-const isBegun = (key: string, start: Promise<void>): Promise<void> =>
+ *  of. The answer may be lost: then the native side is asked what there is,
+ *  until it says so or took that the person ended it, and only a refusal, or
+ *  that there is nothing new since the `last`, rejects. Until then the
+ *  messages may be the conversation's. */
+const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Promise<void> =>
   new Promise((resolve, reject) => {
+    let isSettled = false;
+    let isEnded = false;
+    let isAsking = false;
     const settles = (): void => {
+      isSettled = true;
       clearTimeout(late);
       stop();
     };
-    const late = setTimeout(() => {
+    const told = (heard: TalkView | null): void => {
+      const view = heard && JSON.stringify(understood(heard)) !== JSON.stringify(last) ? heard : null;
+      if (view && (isSettled || keyOf(view.place, view.agent) === key)) return hearTalk(view);
+      if (isSettled) return;
       settles();
-      endTalk().catch((e: unknown) => console.warn("one that never answered couldn’t be ended:", e));
-      reject(new Error("nothing was heard of the conversation"));
-    }, BEGINS_MS);
+      reject(new NotBegun(view));
+    };
+    const finds = async (): Promise<void> => {
+      if (isAsking) return;
+      isAsking = true;
+      clearTimeout(late);
+      while (!isSettled && !(await follows(told))) {
+        if (isEnded) return told(null);
+        await sleep(FOLLOWS_AGAIN_MS);
+      }
+    };
+    const late = setTimeout(() => void finds(), BEGINS_MS);
     const stop = useSpoken.subscribe((now) => {
       if (isTaken(key) && !(now.view && runningIn(now) === key)) return;
       settles();
       resolve();
     });
-    start.finally(settles).then(resolve, reject);
+    tookEnd = () => {
+      isEnded = true;
+      void finds();
+    };
+    start.then(
+      () => {
+        settles();
+        resolve();
+      },
+      (e: unknown) => {
+        if (!isRefusal(e)) return void finds();
+        settles();
+        reject(e);
+      },
+    );
   });
 
 /** Why a conversation can't begin, in words to show. */
@@ -781,21 +842,33 @@ export class CantTalk extends Error {
 
 const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
 
+/** Isn't waited for: the answer may take its time. */
+const listensNow = (how: TalkListening): void =>
+  void listenAs(how).catch((e: unknown) => console.warn("the spoken conversation listens as before:", e));
+
 /** Begins to talk with an agent, whose messages are the conversation's until
- *  it is over, and who `listens` from the first as is said. The speech models
- *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
- *  it can't for anything else. Nothing is begun that the person called off
- *  before. */
-export const startTalking = async (key: string, listens: TalkListening = "open", isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
+ *  it is over, and who `listens` from the first as is said: all the while,
+ *  unless it is. One that goes on already does, and listens so from now on.
+ *  Gives the speech models that are missing, if it can't begin for that; throws
+ *  a {@link CantTalk}, if it can't for anything else. Nothing is begun that the
+ *  person called off before. */
+export const startTalking = async (key: string, listens?: TalkListening, isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
   if (!(await followingTalk())) throw new Error("it isn’t known what goes on");
-  if (handing === key) return [];
+  if (handing === key) {
+    listensAs = listens ?? listensAs;
+    return [];
+  }
   const last = useSpoken.getState();
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
-  if (taken === key) return [];
+  if (taken === key) {
+    if (listens) listensNow(listens);
+    return [];
+  }
   if (taken ?? handing) throw new CantTalk("another", TALKS_ELSEWHERE);
   handing = key;
+  listensAs = listens;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
     if (isCalledOff()) return [];
@@ -803,13 +876,19 @@ export const startTalking = async (key: string, listens: TalkListening = "open",
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = isBegun(key, startTalk(place, id, waitingFor(key), listens));
+    const first = listensAs;
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), first), last.view);
     begins = start.catch(() => undefined);
     await start;
+    if (listensAs && listensAs !== first) listensNow(listensAs);
     return [];
   } catch (e) {
     handing = null;
-    if (isTaken(key)) await goesOnWith(key, waitingFor(key));
+    const isBack = isTaken(key) && goesOnWith(key, waitingFor(key));
+    const other = e instanceof NotBegun ? e.view : null;
+    if (other) hearTalk(other);
+    await isBack;
+    if (other && other.phase !== "ended") throw new CantTalk("another", TALKS_ELSEWHERE);
     if (!isRefusal(e)) throw e;
     if (e.missing.length > 0) return e.missing;
     throw new CantTalk(e.code, e.words);
@@ -818,14 +897,25 @@ export const startTalking = async (key: string, listens: TalkListening = "open",
   }
 };
 
-/** Has the spoken conversation send `message`. One that is just over leaves it
- *  to the page, which goes on with it. */
+/** Has the spoken conversation send `message`, which is kept here while it
+ *  isn't known whether there is one. One that hasn't begun gets it once it
+ *  has; one that is just over leaves it to the page, which goes on with it. */
 const typeIn = async (key: string, message: Outgoing): Promise<void> => {
   typed = [...typed, message];
-  showTaken(key);
+  const isKnown = useSpoken.getState().view !== null;
+  if (isKnown) showTaken(key);
+  else if (isOpen(partsOf(key).place)) void keepBox(key, [...waitingFor(key), message]);
+  const gives = (): Promise<boolean> =>
+    typeInTalk(message).then(
+      () => true,
+      (e: unknown) => {
+        console.warn("the spoken conversation didn’t take a message:", e);
+        return false;
+      },
+    );
+  if (await gives()) return;
   await begins;
-  if (!isTaken(key)) return;
-  await typeInTalk(message).catch((e: unknown) => console.warn("the spoken conversation didn’t take a message:", e));
+  if (isTaken(key)) await gives();
 };
 
 export const draft = (key: string, text: string): void => {
@@ -1104,7 +1194,7 @@ const stopRetrying = (isOne: (key: string) => boolean): void =>
 export const forgetAgent = async (key: string): Promise<void> => {
   const { place } = partsOf(key);
   if (isTaken(key)) {
-    await endTalk();
+    await endTalking();
     await givenBack(key);
   }
   stopRetrying((k) => k === key);

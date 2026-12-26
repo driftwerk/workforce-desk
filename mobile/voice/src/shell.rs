@@ -18,6 +18,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
+use crate::asked::{Asked, Page};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
@@ -41,6 +42,7 @@ const KEPT_SHOWN: usize = 10;
 
 const ANOTHER: &str = "Another conversation is going on.";
 const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
+const NO_PAGE: &str = "This page isn't there any more.";
 const NONE: &str = "No conversation is going on.";
 
 /// Whether the app has run all along.
@@ -97,7 +99,9 @@ impl Drop for Sounding {
 pub struct Start {
     pub place: Uuid,
     pub agent: String,
-    pub listens: Listening,
+    /// All the while, unless it is said; one that goes on already stays as it
+    /// is.
+    pub listens: Option<Listening>,
     pub held: Vec<Outgoing>,
     pub knows: Arc<dyn Knows>,
 }
@@ -118,6 +122,10 @@ pub struct Talks {
     times: Arc<TimesKept>,
     open: Mutex<Option<Open>>,
     heat: Mutex<Heat>,
+    /// The page there is, once it follows the conversation.
+    page: Mutex<Option<Page>>,
+    /// The app was put away, or the phone locked.
+    is_away: Mutex<bool>,
     shown: watch::Sender<Option<View>>,
     runtime: Handle,
 }
@@ -135,6 +143,8 @@ impl Talks {
             times: Arc::new(TimesKept::at(times)),
             open: Mutex::default(),
             heat: Mutex::default(),
+            page: Mutex::default(),
+            is_away: Mutex::default(),
             shown: watch::Sender::new(None),
             runtime,
         })
@@ -148,7 +158,7 @@ impl Talks {
     /// Begins to talk, `way` being how the agent is reached. The microphone is
     /// opened first, by `opens` and before this is back, as iOS lets only an app
     /// in front do that; then `loads` loads the voice, on a thread of its own.
-    /// One with the same agent that goes on already just does.
+    /// One with the same agent that goes on already does, and listens as is said.
     pub fn start(
         self: &Arc<Self>,
         start: Start,
@@ -165,10 +175,16 @@ impl Talks {
         } = start;
         let mut open = locked(&self.open);
         if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
-            return match open.place == place && open.agent == agent {
-                _ if open.inputs.is_closed() => Err(Refusal::new(Refused::NotOver, NOT_OVER_YET)),
-                true => Ok(()),
-                false => Err(Refusal::new(Refused::Another, ANOTHER)),
+            let not_over = || Refusal::new(Refused::NotOver, NOT_OVER_YET);
+            if open.inputs.is_closed() {
+                return Err(not_over());
+            }
+            if open.place != place || open.agent != agent {
+                return Err(Refusal::new(Refused::Another, ANOTHER));
+            }
+            return match listens.map(|how| Input::Person(Person::Listen(how))) {
+                Some(listens) => open.inputs.send(listens).map_err(|_| not_over()),
+                None => Ok(()),
             };
         }
         let _in = self.runtime.enter();
@@ -198,7 +214,7 @@ impl Talks {
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
-        let mut rules = Loop::new(place, &agent, listens, now);
+        let mut rules = Loop::new(place, &agent, listens.unwrap_or_default(), now);
         rules.takes(Input::Messages(held, true), locked(&beats).last);
         self.shown.send_replace(Some(rules.view()));
         let shell = Shell {
@@ -239,6 +255,41 @@ impl Talks {
         self.tells(Input::Person(person))
     }
 
+    /// `page` is there, and from now on it alone is listened to.
+    pub fn follows(&self, page: Uuid) {
+        let mut now = locked(&self.page);
+        if now.as_ref().is_none_or(|now| now.id != page) {
+            *now = Some(Page::new(page));
+        }
+    }
+
+    /// The page is gone, and what it asked for that still comes is nobody's.
+    pub fn page_goes(&self) {
+        *locked(&self.page) = None;
+        self.lets_go();
+    }
+
+    /// Does what `page` asks for that wasn't done yet. While the app is away
+    /// nobody can be pressing.
+    pub fn page_asks(&self, page: Uuid, asks: Vec<Asked>) -> Result<(), String> {
+        let is_away = locked(&self.is_away);
+        let mut now = locked(&self.page);
+        let now = now.as_mut().filter(|now| now.id == page);
+        now.ok_or(NO_PAGE)?.asks(asks, |person| match person {
+            Person::Hold(true) if *is_away => Ok(()),
+            person => self.asks(person),
+        })
+    }
+
+    /// The app is put away or the phone locked, or it is back.
+    pub fn goes_away(&self, is_away: bool) {
+        let mut was_away = locked(&self.is_away);
+        *was_away = is_away;
+        if is_away {
+            self.lets_go();
+        }
+    }
+
     /// Ends the conversation, if there is one. The microphone is off once this
     /// is back, whatever still runs.
     pub fn end(&self) {
@@ -249,9 +300,9 @@ impl Talks {
         }
     }
 
-    /// The person can't be holding to talk any more: the page is gone, or the
-    /// app was put away. What they said until then is dropped.
-    pub fn lets_go(&self) {
+    /// The person can't be holding to talk any more. What they said until then
+    /// is dropped.
+    fn lets_go(&self) {
         let _ = self.asks(Person::LetGo);
     }
 
@@ -436,14 +487,16 @@ impl Shell {
                 }
             };
             let input = tokio::select! {
-                Some(input) = given.recv() => input,
-                Some(voice) = heard.recv() => Input::Voice(voice),
-                Some(event) = told.recv() => Input::Talk(event),
+                biased;
+                // First, as what the person asks for next goes by it.
                 Ok(()) = state.changed() => {
                     let now = *state.borrow_and_update();
                     goes_on = self.sounds(now).await;
                     continue;
                 }
+                Some(input) = given.recv() => input,
+                Some(voice) = heard.recv() => Input::Voice(voice),
+                Some(event) = told.recv() => Input::Talk(event),
                 Ok(()) = changed.changed() => self.knows_at(self.route),
                 loaded = loaded => {
                     loading = None;

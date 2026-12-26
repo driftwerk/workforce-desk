@@ -1,9 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { item, need, request } from "../dev/data";
 import type { DecideRef, FloorView, Need } from "../../src/hub/types";
-import { answerTo, fieldsOf, nowAt, offersOf, phoneMayAllow, sameAsk, waitingOn } from "./waiting";
+import { answerTo, fieldsOf, nowAt, offersOf, phoneMayAllow, sameAsk, waitingOn, wordsOf } from "./waiting";
 
 const floor = (...needs: FloorView["needs"]): FloorView => ({ needs }) as unknown as FloorView;
+
+describe("its own words", () => {
+  const said = (ask: string, values: string[]) => wordsOf(waitingOn("mac", { floor: floor(need("n", { ask, answer: { kind: "decide", at: { kind: "session", sessionId: "s", approvalId: "p" } } })) })[0]!, values);
+
+  it("are left out only where a value on the screen has them", () => {
+    expect(said("Run git push origin main?", ["git push origin main"])).toBeNull();
+    expect(said("Run `git push origin main`?", ["git  push\norigin main"])).toBeNull();
+    expect(said("Run gh pr merge 12 --match-head-commit 4fbe…?", ["gh pr merge 12 --match-head-commit 4fbea12c"])).toBeNull();
+    expect(said("Run git push origin main?", [])).toBe("Run git push origin main?");
+    expect(said("Run git push origin main?", ["https://example.com"])).toBe("Run git push origin main?");
+    expect(said("Read [the plan](https://example.com/plan)", ["ls"])).toBe("Read [the plan](https://example.com/plan)");
+  });
+});
 
 describe("what waits on the person", () => {
   it("is shown once, where it can be answered", () => {

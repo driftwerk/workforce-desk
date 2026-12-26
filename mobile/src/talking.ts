@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import { agentOn } from "./agents";
-import { CantTalk, choose, followingTalk, startTalking, useChats } from "./chat";
+import { CantTalk, choose, endTalking, FOLLOWS_AGAIN_MS, followingTalk, startTalking, useChats } from "./chat";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
-import { endTalk, holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
+import { holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
 import { back, show, showTalk, useNav } from "./nav";
 import { isWorkspace, placeOf, type Place } from "./places";
 import { setOf, useSpeech } from "./speech";
@@ -39,19 +39,23 @@ const PHASES: ReadonlySet<string> = new Set<TalkView["phase"]>(["starting", "lis
  *  are given. */
 export const waitsForThem = (view: TalkView | null, isAnswered: boolean): boolean => !!view?.asks.some((a) => a.what !== "approval" || !isAnswered);
 
-/** How `view` stands, whose approvals `isAnswered` says are given; none is of one that has only been asked for. */
+/** How `view` stands, whose approvals `isAnswered` says are given; none is of
+ *  one that has only been asked for. While the person holds to talk, they are
+ *  heard whatever the agent does. */
 export const standOf = (view: TalkView | null, isAnswered = false): Stand => {
   if (!view) return "starting";
   if (!PHASES.has(view.phase)) return "unknown";
   const { phase, why, microphone, listens, isHeld, hears } = view;
   if (phase === "ended") return "ended";
   if (isEnd(why)) return "ending";
+  const heard = hears ? "hearing" : "listening";
+  if (phase === "thinking" && isHeld) return heard;
   if (phase === "thinking" && waitsForThem(view, isAnswered)) return "asking";
   if (phase !== "listening") return phase;
   if (microphone === "muted") return "muted";
   if (microphone === "off") return "starting";
   if (listens === "held" && !isHeld) return "resting";
-  return hears ? "hearing" : "listening";
+  return heard;
 };
 
 /** Why nothing began. */
@@ -82,8 +86,6 @@ const CLOSES_MS = 8_000;
 const AGAIN_MS = 400;
 /** How long ending may take to be answered. */
 const ENDS_MS = 5_000;
-/** How long to wait before following the conversation is tried again. */
-const FOLLOWS_AGAIN_MS = 2_000;
 
 export const useTalking = create<Talking>(() => ({ attempt: null, isUntold: localStorage.getItem(UNTOLD) !== null, didntEnd: false, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
 
@@ -188,7 +190,7 @@ const ends = async (): Promise<void> => {
   useTalking.setState({ didntEnd: false });
   const late = sleep(ENDS_MS).then(() => Promise.reject(new Error("nothing was heard of it")));
   try {
-    await Promise.race([endTalk(), late]);
+    await Promise.race([endTalking(), late]);
   } catch (e) {
     console.warn("the spoken conversation didn’t end:", e);
     useTalking.setState({ didntEnd: running() !== null });
@@ -241,7 +243,8 @@ export const toChat = (key: string): void => {
 
 export const mute = (on: boolean): void => asks(muteTalk(on));
 
-export const hold = (on: boolean): void => asks(holdToTalk(on));
+/** `drops`, what was said since they pressed isn't sent. */
+export const hold = (on: boolean, drops = false): void => asks(holdToTalk(on, drops));
 
 /** Whether the person is listened to all the while or as they press, now and
  *  the next time. One who presses to talk needn't unmute first. */

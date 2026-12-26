@@ -12,9 +12,10 @@ import { useDesk } from "../hub/store";
 import { Menu } from "../ui/Menu";
 import type { Need, NeedAct } from "./api";
 import { setAsideAll, snoozeAll, undoBulk, useBulk } from "./bulk";
+import { heldKeyOf, type Shown } from "./list";
 import { canSetAside, canSnooze, entriesOf, groupsOf, rawTitleOf, titleOf, type Entry, type GroupId } from "./page";
-import { useNeedsRead, useShown, type Shown } from "./shown";
-import { heldKeyOf, needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou, usePageLeft } from "./store";
+import { useNeedsRead, useShown } from "./shown";
+import { needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou, usePageLeft } from "./store";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import "../styles/needs.css";
 
