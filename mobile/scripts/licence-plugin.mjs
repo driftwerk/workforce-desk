@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowed, byText, filled, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, filled, licencesIn, wordsOf, TEXTMATE, tidy, withWhose } from "./licence-texts.mjs";
 
 const desk = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../.."));
 const read = (path) => readFileSync(path, "utf8");
@@ -51,7 +51,24 @@ const LEFT_OUT = { nginx: "source.nginx", glsl: "source.glsl" };
 
 /** Grammars under a licence that isn't on the allowed list, but was read: this
  *  one lets anybody copy, change, sell and pass on the work, on no condition. */
-const READ = { toml: "TextMate bundle licence", yaml: "TextMate bundle licence" };
+const READ = { toml: TEXTMATE, yaml: TEXTMATE };
+
+/** Why the grammar `name` may not be shipped, if so, by the licences kept of
+ *  it: its own first, then those of what it was made from, by their words. */
+export const refused = (name, [own, ...madeFrom]) => {
+  const may = allowed();
+  const unlike = ({ licence }) => `not known, though called ${licence}`;
+  if (!own) return "not known";
+  if (own.licence === TEXTMATE && !wordsOf(own.text).includes(TEXTMATE)) return unlike(own);
+  if (!own.licence.split(" AND ").every((licence) => may.includes(licence) || READ[name] === licence)) return own.licence;
+  return madeFrom
+    .map((from) => {
+      const words = wordsOf(from.text);
+      if (words.length === 0) return from.licence === "Notice" ? undefined : unlike(from);
+      return words.find((licence) => licence !== TEXTMATE && !may.includes(licence));
+    })
+    .find(Boolean);
+};
 
 /** The syntax colours' grammar that `id` is the module of, if it is. */
 const grammarOf = (id) => /@shikijs\/langs\/dist\/([^/]+)\.mjs$/.exec(id)?.[1];
@@ -60,14 +77,11 @@ const grammarOf = (id) => /@shikijs\/langs\/dist\/([^/]+)\.mjs$/.exec(id)?.[1];
  *  they are in; or `refuse`s those that Desk may not ship. */
 const grammarsOf = (names, refuse) => {
   const all = JSON.parse(read(join(desk, "mobile/licences/grammars.json")));
-  // Its own first, then those of what it was made from, which licences.mjs checks.
   const kept = new Map(names.map((name) => [name, all.filter(({ of }) => of.includes(name))]));
-  const may = allowed();
-  const licenceOf = (name) => kept.get(name)[0]?.licence ?? "not known";
-  const not = names.filter((name) => !may.includes(licenceOf(name)) && READ[name] !== licenceOf(name));
+  const not = names.map((name) => [name, refused(name, kept.get(name))]).filter(([, why]) => why);
   if (not.length > 0)
     refuse(
-      `The page would ship grammars whose licence isn't on deny.toml's list: ${not.map((name) => `${name} (${licenceOf(name)})`).join(", ")}. Leave them out, in LEFT_OUT of mobile/scripts/licence-plugin.mjs; or if one isn't known, have licences.mjs fetch the tm-grammars it is in, and run mobile/scripts/licences.mjs fetched.`,
+      `The page would ship grammars whose licence isn't on deny.toml's list: ${not.map(([name, why]) => `${name} (${why})`).join(", ")}. Leave them out, in LEFT_OUT of mobile/scripts/licence-plugin.mjs; or if one isn't known, have licences.mjs fetch the tm-grammars it is in, and run mobile/scripts/licences.mjs fetched.`,
     );
   return names.flatMap((name) => kept.get(name).map((licence) => ({ ...licence, of: `The grammar of ${name}` })));
 };

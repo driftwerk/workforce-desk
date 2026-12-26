@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { packageLicences } from "../scripts/licence-plugin.mjs";
-import { filled, saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
+import { packageLicences, refused } from "../scripts/licence-plugin.mjs";
+import { filled, licenceOf, licencesAmong, wordsOf, saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
 import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
 const realFetch = fetch;
@@ -112,6 +112,58 @@ describe("the licences in the app", () => {
     }
     // The hub's renderers may have C++'s and Ruby's built in, with their notices.
     for (const whose of ["Copyright (c) 2019 Jeff Hykin", "Copyright (c) 2022-present, Shopify Inc.", "Copyright (c) 2016 Peng Lv"]) expect(words("packages", "")).toContain(whose);
+  });
+
+  it("are told by their words, not by what others call them", () => {
+    const mit = "Permission is hereby granted, free of charge, to any person obtaining a copy of this";
+    const textMate = "Permission to copy, use, modify, sell and distribute this\nsoftware is granted.";
+    const eclipse = "Eclipse Public License - v 2.0";
+    expect(wordsOf(mit)).toEqual(["MIT"]);
+    expect(wordsOf(`${mit}\n${textMate}`)).toEqual(["MIT", "TextMate bundle licence"]);
+    expect(wordsOf("Redistribution and use in source and binary forms\nNeither the name of X nor")).toEqual(["BSD-3-Clause"]);
+    expect(wordsOf(`> ${mit.replace(" any person", "\n> any person")}`)).toEqual(["MIT"]);
+    expect(wordsOf("All rights reserved.")).toEqual([]);
+
+    const own = { licence: "MIT", text: mit };
+    expect(refused("html", [own, { licence: "TextMate bundle licence", text: textMate }])).toBeUndefined();
+    expect(refused("html", [own, { licence: "TextMate bundle licence", text: "All rights reserved." }])).toBe("not known, though called TextMate bundle licence");
+    expect(refused("java", [own, { licence: "MIT", text: eclipse }])).toBe("EPL-2.0");
+    expect(refused("java", [own, { licence: "MIT AND EPL-2.0", text: `${mit}\n${eclipse}` }])).toBe("EPL-2.0");
+    expect(refused("docker", [own, { licence: "Notice", text: "Made at Docker, Inc." }])).toBeUndefined();
+    expect(refused("yaml", [{ licence: "TextMate bundle licence", text: textMate }])).toBeUndefined();
+    expect(refused("yaml", [{ licence: "TextMate bundle licence", text: "All rights reserved." }])).toBe("not known, though called TextMate bundle licence");
+    expect(refused("llvm", [{ licence: "MIT AND Apache-2.0", text: mit }])).toBeUndefined();
+    expect(refused("erb", [{ licence: "TextMate bundle licence", text: textMate }])).toBe("TextMate bundle licence");
+    expect(refused("brand-new", [])).toBe("not known");
+  });
+
+  it("aren't taken for one they only speak of", () => {
+    const mpl = 'Mozilla Public License Version 2.0\n1.12. "Secondary License"\n    means either the GNU General Public License, Version 2.0, the GNU Lesser\n    General Public License, Version 2.1, the GNU Affero General Public\n    License, Version 3.0, or any later versions of those\n    licenses.\n1.13. "Source Code Form"';
+    expect(wordsOf(mpl)).toEqual(["MPL-2.0"]);
+    expect(wordsOf(mpl.replace("either the GNU", "the GNU"))).toEqual(["MPL-2.0", "GPL"]);
+    expect(wordsOf(`${mpl}\nGNU General Public License`)).toEqual(["MPL-2.0", "GPL"]);
+    expect(wordsOf('Apache License, Version 2.0\nif you combine or link compiled forms of this Software with software that\nis licensed under the GPLv2 ("Combined Software") and if a Section\nconflicts with the conditions of the GPLv2, you may')).toEqual(["Apache-2.0"]);
+    for (const text of ["Parts are under GPL-3.0.", "AGPLv3", "LGPL 2.1", "GPL version 3", "GPL, version 2", "GNU GPL", "released\nunder the GPL", "GNU LGPL"]) expect(wordsOf(text)).toEqual(["GPL"]);
+  });
+
+  it("are named by the file they are in, or stop the script", () => {
+    expect(licenceOf("LICENSE", "Permission is hereby granted, free of charge, to any person obtaining a copy")).toBe("MIT");
+    expect(licenceOf("NOTICE", "Made at Docker, Inc.")).toBe("Notice");
+    expect(licenceOf("docs/NOTICE.txt", "Parts are under GPL-3.0.")).toBe("GPL");
+    expect(() => licenceOf("LICENSE", "Ask us first.")).toThrow("LICENSE has the words of no licence known here");
+  });
+
+  it("are found under any name in a repository", () => {
+    const files = ["README.md", "MIT-LICENSE", "Third Party Notices.txt", "UNLICENSE", "COPYING", "LICENSES/MIT.txt", "src/LICENSE", "cpp-license.txt", "license.js"];
+    expect(licencesAmong(files, ["cpp-license.txt"])).toEqual(["MIT-LICENSE", "Third Party Notices.txt", "UNLICENSE", "COPYING", "LICENSES/MIT.txt"]);
+    expect(() => licencesAmong(files, ["gone.txt"])).toThrow("gone.txt isn't there any more");
+    expect(licencesAmong(["README.md"], [])).toEqual([]);
+  });
+
+  it("have those Visual Studio Code gives without a commit at the one they were read at", () => {
+    for (const name of ["xml", "ini"]) expect(words("packages", `The grammar of ${name}`)).toMatch(/Visual Studio Code has it from https:\/\/github\.com\/\S+, read at [0-9a-f]{40}/);
+    expect(words("packages", "The grammar of typescript")).toContain("Copyright (c) 2015 Andres Suarez");
+    expect(words("packages", "The grammar of docker")).toContain("Copyright 2012-2017 Docker, Inc.");
   });
 
   it("lose only the copyright line of a template nobody filled in", () => {
