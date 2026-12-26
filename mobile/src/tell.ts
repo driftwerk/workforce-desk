@@ -308,8 +308,10 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  const named = useLive.getState().fresh[computer.id]?.lineIds ?? null;
-  if (named === null) return RETRY_MS;
+  const { lineIds = null, silent = false } = useLive.getState().fresh[computer.id] ?? {};
+  if (lineIds === null && !silent) return RETRY_MS;
+  // One that left with its id goes under it until its computer says otherwise.
+  const named = lineIds ?? !!m.named;
   if (m.tried && !(m.named && named)) {
     // One alike that looks too early may be it after all, by a clock put right.
     const isKnown = (from === null || Date.parse(from) < earliest(m)) && (m.named || alikeIn(own, m).length === 0);
@@ -383,6 +385,28 @@ const setDraft = (at: string, draft: Draft): void => {
 export const draftTell = (at: string, text: string, answers?: string): void => {
   const was = draftAt(useTells.getState().drafts, at);
   setDraft(at, was.text ? { ...was, text } : { text, answers });
+};
+
+const WORDS = "words:";
+
+const wordsOf = (session: string, approval: string): string => `${WORDS}${session}:${approval}:`;
+
+/** Where the person's own words for question `n` of the dialog `approval` of
+ *  a session are kept while they're written. */
+export const wordsAt = (place: string, session: string, approval: string, n: number): string => keyOf(place, `${wordsOf(session, approval)}${n}`);
+
+/** Drops the words for dialogs that none of a computer's `sessions` shows any
+ *  more. */
+export const dropWords = (place: string, sessions: readonly Session[]): void => {
+  const open = sessions.flatMap(({ id, pending }) => (pending ? [wordsOf(id, pending.id)] : []));
+  const { drafts } = useTells.getState();
+  const isOver = (key: string): boolean => {
+    const { place: at, id } = partsOf(key);
+    return at === place && id.startsWith(WORDS) && !open.some((words) => id.startsWith(words));
+  };
+  if (!Object.keys(drafts).some(isOver)) return;
+  useTells.setState({ drafts: butFor(drafts, isOver) });
+  keepDrafts(place);
 };
 
 /** Has what was begun at `at` be in answer to `answers` after all. */

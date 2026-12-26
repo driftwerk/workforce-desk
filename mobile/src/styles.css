@@ -313,6 +313,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .choice[aria-pressed="true"] { border-color: var(--signal); background: var(--signal-soft); color: var(--signal-soft-text); }
 .choice[aria-pressed="true"] .muted { color: inherit; }
 .field textarea { width: 100%; padding: 13px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--raised); font-size: max(16px, 1rem); resize: none; field-sizing: content; }
+.field textarea.left-out { color: var(--muted); }
 .field input { min-height: 50px; padding: 0 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--raised); color: var(--text); font-size: max(16px, 1rem); }
 
 .news { position: fixed; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 76px); padding: 12px 16px; border-radius: 16px; background: var(--raised); border: 1px solid var(--border); text-align: center; opacity: 0; pointer-events: none; transition: opacity .2s; }

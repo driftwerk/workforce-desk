@@ -23,7 +23,7 @@ import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
-import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
+import { dropWords, forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
@@ -67,9 +67,11 @@ export interface Fresh {
   /** Whether what a session's terminal asks is answered there; null until it
    *  has said. */
   questions: boolean | null;
+  /** Whether it hasn't said what it can do in the time that takes. */
+  silent: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null, silent: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -92,8 +94,7 @@ export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {},
 
 const NEEDS_EVERY_MS = 60_000;
 
-/** How long a computer has to say what it can do before it's taken for one
- *  that doesn't. */
+/** How long what waits for a computer to say what it can do waits for that. */
 const SAYS_MS = 5_000;
 
 const HAS_LINE_IDS = "desk.line.ids";
@@ -272,6 +273,8 @@ const hearComputer = (computer: Computer): (() => void) => {
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
     resumeTells(computer.id);
+    const { fresh, desks } = useLive.getState();
+    if (fresh[computer.id]?.sessions) dropWords(computer.id, Object.values(desks[computer.id]?.sessions ?? {}));
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };
@@ -298,8 +301,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     async () => null,
   );
   const silent = setTimeout(() => {
-    const { lineIds, questions } = useLive.getState().fresh[computer.id] ?? STALE;
-    freshen(computer.id, { lineIds: lineIds ?? false, questions: questions ?? false });
+    freshen(computer.id, { silent: true });
     resumeTells(computer.id);
   }, SAYS_MS);
   const timer = setInterval(moved, NEEDS_EVERY_MS);

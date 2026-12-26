@@ -316,6 +316,55 @@ describe("writing to a session", () => {
       expect(rows(hub)).toEqual(["Go on"]);
     });
 
+    /** Reaches its computer again, which says nothing of what it can do. */
+    const unsaid = async (hub: SharedHub): Promise<void> => {
+      act(() => native.set("mac", { link: "asleep" }));
+      await pass(50);
+      hub.silent = true;
+      act(() => native.set("mac", { link: "online" }));
+    };
+
+    it("goes under its id again, and once, to a computer that says nothing any more", async () => {
+      const hub = await inNamed();
+      hub.tells.push("lost", "lost");
+      await send("Go on");
+      await unsaid(hub);
+      await pass(20_000);
+      expect(new Set(ids()).size).toBe(1);
+      expect(ids().length).toBeGreaterThan(1);
+      const [id] = ids() as string[];
+      await act(async () => void hub.tellLine("sam", "one", tells(id!, "one", "Go on")));
+      await pass(6_000);
+      expect(rows(hub)).toEqual(["Go on"]);
+      expect(told()).toEqual(["Go on|Waiting to go in"]);
+    });
+
+    it("isn’t given back, nor what is behind it, where its computer says so late", async () => {
+      const hub = await inNamed();
+      hub.tells.push("lost");
+      await send("Go on");
+      hub.fails.set(`POST ${LINE}`, { status: 503, body: { error: "Restarting." } });
+      await unsaid(hub);
+      await pass(8_000);
+      await send("Next");
+      hub.fails.clear();
+      act(() => hub.speak());
+      await pass(6_000);
+      expect(rows(hub)).toEqual(["Go on", "Next"]);
+    });
+
+    it("is looked for, by a computer that came to say that it keeps none", async () => {
+      const hub = await inNamed();
+      hub.tells.push("lost");
+      await send("Go on");
+      await unsaid(hub);
+      hub.features.delete("desk.line.ids");
+      act(() => hub.speak());
+      await pass(6_000);
+      expect(posts(LINE)).toHaveLength(1);
+      expect(told()).toEqual([expect.stringContaining("Not sent")]);
+    });
+
     it("goes under the same id by Try again, once it may have arrived", async () => {
       const hub = await inNamed();
       hub.tells.push("lost", { status: 409, body: { error: "Not now." } });
@@ -932,6 +981,12 @@ describe("answering what a session asks", () => {
       await answer("B");
       await answer("Here");
       expect(own().value).toBe("Neither");
+      const isLeftOut = () => page().queryByText("Not sent while an option is picked") !== null;
+      expect(isLeftOut()).toBe(true);
+      fireEvent.focus(own());
+      expect(isLeftOut()).toBe(false);
+      expect(page().getByRole("button", { name: "B" }).getAttribute("aria-pressed")).toBe("false");
+      await answer("B");
       fireEvent.change(own(), { target: { value: "Neither one" } });
       expect(page().getByRole("button", { name: "B" }).getAttribute("aria-pressed")).toBe("false");
       await answer("B");
@@ -944,6 +999,8 @@ describe("answering what a session asks", () => {
       const own = () => page().getAllByRole("textbox") as HTMLTextAreaElement[];
       fireEvent.change(own()[1]!, { target: { value: "and elsewhere" } });
       await answer("B");
+      await answer("Here");
+      expect(page().queryByText("Not sent while an option is picked")).toBeNull();
       act(() => native.set("mac", { link: "asleep" }));
       await pass(100);
       expect(page().getByRole("button", { name: "B" })).toHaveProperty("disabled", true);
@@ -957,6 +1014,32 @@ describe("answering what a session asks", () => {
       await again();
       await toNeed();
       expect(own()[1]!.value).toBe("and elsewhere");
+    });
+
+    it("stays up, locked, while its computer hasn’t said whether it can be answered here", async () => {
+      const hub = await opened([ONE, TOO]);
+      await answer("B");
+      act(() => native.set("mac", { link: "asleep" }));
+      await pass(50);
+      hub.silent = true;
+      act(() => native.set("mac", { link: "online" }));
+      await pass(8_000);
+      const picked = () => page().getByRole("button", { name: "B" });
+      expect(picked()).toHaveProperty("disabled", true);
+      act(() => hub.speak());
+      await pass(100);
+      expect(picked()).toHaveProperty("disabled", false);
+      expect(picked().getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("lets go of the words for one that was answered elsewhere", async () => {
+      const hub = await opened([ONE]);
+      fireEvent.change(field(), { target: { value: "Neither" } });
+      await pass(1_500);
+      expect(native.saved.get("mac/drafts")).toContain("Neither");
+      act(() => hub.change("sam", () => ({ sessions: [session("one", { state: "working" })], needs: [] })));
+      await pass(61_500);
+      expect(native.saved.get("mac/drafts")).not.toContain("Neither");
     });
 
     it("can be left unanswered", async () => {

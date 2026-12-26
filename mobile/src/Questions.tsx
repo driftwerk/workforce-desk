@@ -4,11 +4,10 @@ import { Composer } from "./Composer";
 import { mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { TakesComputer, type Giving } from "./ItemAnswers";
-import { keyOf } from "./keys";
 import { answerDialog, readDialog } from "./live";
 import type { Computer } from "./native";
 import { Still } from "./Still";
-import { draftAt, draftTell, mayNotRun, useTells } from "./tell";
+import { draftAt, draftTell, mayNotRun, useTells, wordsAt } from "./tell";
 import { Button, Foot } from "./ui";
 
 /** What a session's dialog asks: `null` until it's read, or why it isn't, and
@@ -23,10 +22,6 @@ const picking = (q: DialogQuestion, was: readonly number[], at: number): number[
   if (!q.many) return [at];
   return was.includes(at) ? was.filter((o) => o !== at) : [...was, at].sort((a, b) => a - b);
 };
-
-/** Under what the person's own words for question `n` of a dialog are kept
- *  while they're written. */
-const wordsAt = (computer: string, session: string, approval: string, n: number): string => keyOf(computer, `${session}:${approval}:${n}`);
 
 /** All that a session's terminal asks as `approval`, `title` its heading, and
  *  the person's answers: a single question's option in one tap, several with
@@ -86,14 +81,15 @@ export function Questions({
   const mayWrite = mayRunOn(computer);
   const refs = asked.map((_, i) => wordsAt(computer.id, session, approval, i));
   const words = refs.map((ref) => (mayWrite ? draftAt(drafts, ref).text : ""));
-  const given = asked.map((q, i): DialogAnswer => {
-    const options = [...(picks[i] ?? [])];
-    return { options, text: !q.many && options.length ? "" : words[i]! };
-  });
+  const isLeftOut = asked.map((q, i) => !q.many && !!picks[i]?.length && words[i]!.trim() !== "");
+  const given = asked.map((_, i): DialogAnswer => ({ options: [...(picks[i] ?? [])], text: isLeftOut[i] ? "" : words[i]! }));
   const pick = (i: number, n: number): void => setPicks((was) => ({ ...was, [i]: picking(asked[i]!, was[i] ?? [], n) }));
+  const goByWords = (i: number, text: string): void => {
+    if (!asked[i]!.many && text.trim()) setPicks((was) => ({ ...was, [i]: [] }));
+  };
   const write = (i: number, text: string): void => {
     draftTell(refs[i]!, text);
-    if (!asked[i]!.many && text.trim()) setPicks((was) => ({ ...was, [i]: [] }));
+    goByWords(i, text);
   };
   const give = (all: readonly DialogAnswer[]): void =>
     giving.settle(
@@ -131,15 +127,18 @@ export function Questions({
             )}
             {!only && q.other && mayWrite && (
               <textarea
+                className={isLeftOut[i] ? "left-out" : undefined}
                 aria-label={q.options.length ? "Or say something else" : "Your answer"}
                 placeholder={q.options.length ? "Or say something else" : "Your answer"}
                 rows={1}
                 maxLength={20_000}
                 disabled={away || busy}
                 value={words[i]}
+                onFocus={() => goByWords(i, words[i]!)}
                 onChange={(e) => write(i, e.target.value)}
               />
             )}
+            {isLeftOut[i] && <p className="muted">Not sent while an option is picked</p>}
           </section>
         ))}
         {takesWords ? (

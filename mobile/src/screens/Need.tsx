@@ -49,7 +49,8 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
-  const dialog = useSteady(useDialogOf(id, shown?.from === "floor" ? shown.need : undefined), how?.state === "sending");
+  const asking = useDialogOf(id, shown?.from === "floor" ? shown.need : undefined);
+  const dialog = useSteady(asking, how?.state === "sending");
   const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
   useEffect(() => {
     if (at && asks) useSawAsking.setState({ [at]: asks });
@@ -121,7 +122,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           approval={dialog}
           title={titleOf(shown)}
           at={needKey}
-          giving={giving}
+          giving={{ ...giving, away: giving.away || asking === undefined }}
           otherwise={<InWords computer={place} need={shown.need} />}
         >
           <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} beside />
