@@ -835,12 +835,13 @@ describe("what the agent asks for", () => {
     ["Allow once", "allow"],
     ["Don’t allow", "deny"],
   ])("is answered with the button %s", async (name, choice) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const at: DecideRef = { kind: "batch", batch: "b1", requestIds: ["r"] };
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at } })];
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
     const button = await over().findByRole("button", { name });
-    await act(() => new Promise((still) => setTimeout(still, 650)));
+    await act(() => vi.advanceTimersByTimeAsync(700));
     fireEvent.click(button);
     await waitFor(() => expect(label()).toBe("Desk is thinking"));
     const given = native.asked.filter((r) => r.method === "POST" && r.path === "/api/desk/needs/decide");
@@ -877,6 +878,7 @@ describe("what the agent asks for", () => {
   });
 
   it("is still waited for when they put it off, and can be brought back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r"] } } })];
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
@@ -891,7 +893,7 @@ describe("what the agent asks for", () => {
     expect(await over().findByText(/^Snoozed · back \S/)).toBeDefined();
     expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
     expect(label()).toBe("Desk is waiting for you");
-    await act(() => new Promise((still) => setTimeout(still, 650)));
+    await act(() => vi.advanceTimersByTimeAsync(700));
     fireEvent.click(wake);
     expect(await over().findByRole("button", { name: "Allow once" })).toBeDefined();
   });

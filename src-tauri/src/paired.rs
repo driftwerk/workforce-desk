@@ -216,6 +216,13 @@ impl Paired {
             return self.reach_machine(id, machine);
         }
         let hub = self.hub(id).ok_or(Failure::Unknown)?;
+        if let Some(address) = &hub.moved_from {
+            return Err(Failure::Refused(format!(
+                "Desk signed in to {} at {address}, but its list on this computer now says {}. \
+                 Desk sends nothing there. Disconnect it in Settings, Workspaces, then connect it again.",
+                hub.label, hub.url
+            )));
+        }
         // The local hub only ever on this computer; any other over https,
         // or on this computer too (a hub run for development).
         let base = if hub.local {
@@ -400,6 +407,7 @@ pub(crate) mod tests {
             url: url.into(),
             local,
             machine: None,
+            moved_from: None,
             revision: hubs::revision(token),
             token: token.into(),
         }
@@ -419,6 +427,10 @@ pub(crate) mod tests {
             account("plain", "http://a.example.com", false, "p"),
             account("named", "http://localhost:3", false, "n"),
             account("local-elsewhere", "https://a.example.com", true, "x"),
+            HubAccount {
+                moved_from: Some("https://was.example.com".into()),
+                ..account("moved", "https://now.example.com", false, "")
+            },
         ]);
         let loopback = |id: &str| desk_core::net::is_loopback(&p.reach(id).unwrap().base);
         assert!(loopback("local"));
@@ -428,7 +440,7 @@ pub(crate) mod tests {
             "https://a.example.com/"
         );
         assert!(loopback("dev"));
-        for refused in ["plain", "named", "local-elsewhere"] {
+        for refused in ["plain", "named", "local-elsewhere", "moved"] {
             assert!(
                 matches!(p.reach(refused), Err(Failure::Refused(_))),
                 "{refused}"

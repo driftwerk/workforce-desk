@@ -4,12 +4,14 @@ use percent_encoding::percent_decode_str;
 
 /// Whether the page may ask a computer to do `method` to `target`: only what Desk's own
 /// screens on the phone use, so that a fault in the page reaches no further.
-/// What this phone may do there is still the computer's to say.
+/// What this phone may do there is still the computer's to say. A voice
+/// session is the native side's.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let of_desk = |path: &str| {
         path.strip_prefix("/api/desk/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(climbs))
+            && !is_voice_session(path)
     };
     match method {
         "GET" => matches!(path, "/ws/desk" | "/api/agents") || of_desk(path),
@@ -41,6 +43,13 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
         _ => false,
     };
     is_asked && !names_a_token
+}
+
+fn is_voice_session(path: &str) -> bool {
+    let path = percent_decode_str(path).decode_utf8_lossy().to_lowercase();
+    path.split('/')
+        .filter(|part| !part.is_empty())
+        .eq(["api", "desk", "voice", "session"])
 }
 
 /// Whether `part` of a path could lead out of where it is.
@@ -103,6 +112,11 @@ mod tests {
             "/api/desk/%2e%2E/vault",
             "/api/desk/x%2F..%2F..%2Fvault",
             "/api/desk/x\\..\\vault",
+            "/api/pair/device/rotate",
+            "/api/desk/voice/session",
+            "/api/desk/voice/%73ession?x=1",
+            "/api/desk/Voice/session/",
+            "/api/desk/voice%2Fsession",
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");
