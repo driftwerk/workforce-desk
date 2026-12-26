@@ -1,0 +1,12 @@
+[package]
+name = "desk-mobile-sound"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "What is done about the phone's microphone and speaker during a conversation: all of it but iOS's own calls"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }

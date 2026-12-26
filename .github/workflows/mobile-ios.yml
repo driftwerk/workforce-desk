@@ -13,6 +13,7 @@ on:
     paths:
       - mobile/**
       - crates/desk-net/**
+      - crates/desk-voice/**
       - crates/desk-words/**
       - src/**
       - hub.ref
@@ -60,6 +61,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: desk/mobile
+      # Before anything is compiled: the speech crate would fetch it unchecked.
+      - name: The speech library
+        run: scripts/ios-speech.sh
       - name: Build the rich renderers
         working-directory: workforce-public-desk/packages/rich
         run: npm ci && npm run build
@@ -72,6 +76,10 @@ jobs:
       # Denied, the first kind of warning can hide the rest: all are shown first.
       - name: Clippy
         if: ${{ !cancelled() && steps.page.outcome == 'success' }}
+        env:
+          # The oldest iOS the app runs on, as tauri.conf.json has it: its Swift
+          # is compiled for an older one otherwise.
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         run: |
           lint() { cargo clippy --locked --workspace --keep-going --target aarch64-apple-ios-sim "$@"; }
           { lint && lint -- -D warnings; } 2>&1 | tee "$RUNNER_TEMP/logs/clippy.log"
@@ -102,6 +110,33 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
           kill -0 "$pid" || { echo "::error::Desk is gone after starting"; exit 1; }
           ! grep -E "panicked at|Fatal error" "$log"
+      # The only run of the microphone and speaker's own code (audio/src/check.rs).
+      # A simulator's microphone gives only silence, and simctl passes on nothing
+      # the app writes, so it keeps a file of what came of it.
+      - name: Its sound runs
+        if: ${{ !cancelled() && (steps.debug.outcome == 'success' || steps.released.outcome == 'success') }}
+        timeout-minutes: 10
+        run: |
+          app=xyz.driftwerk.desk.mobile
+          phone=$(xcrun simctl list devices booted --json | jq -r '[.devices[][]] | last | .udid')
+          xcrun simctl terminate "$phone" "$app" || true
+          xcrun simctl privacy "$phone" grant microphone "$app"
+          came="$(xcrun simctl get_app_container "$phone" "$app" data)/tmp/sound-check.txt"
+          # More than once, since what goes wrong with sound is mostly timing.
+          for run in 1 2 3; do
+            rm -f "$came"
+            pid=$(SIMCTL_CHILD_DESK_SOUND_CHECK=1 xcrun simctl launch --terminate-running-process "$phone" "$app" | awk '{ print $NF }')
+            until=$((SECONDS + 120))
+            until grep -qsE '^(passed|FAILED)' "$came" || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
+            echo "run $run"; cat "$came" || true
+            grep -qs '^passed' "$came" && continue
+            sudo sample "$pid" 2 -file "$RUNNER_TEMP/logs/sound-sample.txt" || echo "Desk is gone"
+            cp ~/Library/Logs/DiagnosticReports/Desk* "$RUNNER_TEMP/logs/" 2>/dev/null || true
+            xcrun simctl spawn "$phone" log show --last 3m --style compact \
+              --predicate 'process == "Desk"' > "$RUNNER_TEMP/logs/sound.log" || true
+            grep "desk.mobile" "$RUNNER_TEMP/logs/sound.log" || true
+            echo "::error::Desk's sound didn't run as it should"; exit 1
+          done
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: ${{ !cancelled() }}
         with:
