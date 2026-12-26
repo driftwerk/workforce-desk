@@ -16,7 +16,7 @@ use eyre::Result;
 
 use crate::conversation::{ListenMode, Timing};
 use crate::decode::Audio;
-use crate::hub::CloudSpeech;
+use crate::hub::{CloudSpeech, SpeechError};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Heard, Listener, LocalSpeech};
 use crate::voices::{Hearing, Member, Provider, VoiceSpec};
@@ -656,22 +656,26 @@ impl Mouth {
             Part::Audio(audio) => return Some((audio, None)),
             Part::Text(text, by) => (text, by),
         };
-        let made = |by: Provider, since: Instant| {
+        let made = |by: Provider, since: Instant, tried| {
             Some(Made {
                 by,
                 took: since.elapsed(),
+                tried,
             })
         };
+        let mut tried = None;
         let cloud = cloud.as_ref().or(self.voices.cloud.as_ref());
         if let (Some(spec), Some(cloud), false) = (&voice, cloud, *cloud_failed)
             && spec.provider.is_cloud_speech()
         {
             let since = Instant::now();
             match cloud.speak_while(spec, &text, is_wanted) {
-                Ok(audio) => return Some((audio, made(spec.provider, since))),
+                Ok(audio) => return Some((audio, made(spec.provider, since, None))),
                 Err(_) if !is_wanted() => return None,
+                Err(SpeechError::NotAsked) => *cloud_failed = true,
                 Err(e) => {
                     *cloud_failed = true;
+                    tried = Some((spec.provider, since.elapsed()));
                     tracing::warn!(error = %e, "voice: the cloud voice failed; Kokoro says the rest");
                     self.events
                         .cloud_voice_failed(&crate::CloudVoiceFailed::new(spec, &e));
@@ -693,7 +697,7 @@ impl Mouth {
             tracing::warn!("voice: Kokoro couldn't say a sentence; going on to the next");
             self.events.error("Kokoro couldn't say part of that.");
         }
-        audio.map(|audio| (audio, made(Provider::Kokoro, since)))
+        audio.map(|audio| (audio, made(Provider::Kokoro, since, tried)))
     }
 }
 

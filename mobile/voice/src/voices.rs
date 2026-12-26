@@ -1,5 +1,6 @@
 use desk_voice::VoiceSpec;
 use desk_voice::voices::Provider;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -18,7 +19,7 @@ pub struct Voices {
     moved_over: bool,
     #[serde(default, deserialize_with = "default_voice")]
     default: Option<VoiceSpec>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "all_readable")]
     agents: Vec<Agents>,
 }
 
@@ -35,18 +36,25 @@ struct Agents {
 struct Own {
     #[serde(default, deserialize_with = "readable")]
     voice: Option<VoiceSpec>,
-    #[serde(default = "own_pace")]
-    speed: f64,
-}
-
-fn own_pace() -> f64 {
-    OWN_PACE
+    #[serde(default, deserialize_with = "readable")]
+    speed: Option<f64>,
 }
 
 /// One that can't be read counts as unset.
-fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<VoiceSpec>, D::Error> {
-    let voice = Value::deserialize(from)?;
-    Ok(serde_json::from_value(voice).ok())
+fn readable<'de, D, T>(from: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let one = Value::deserialize(from)?;
+    Ok(serde_json::from_value(one).ok())
+}
+
+/// Those that can be read.
+fn all_readable<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Agents>, D::Error> {
+    let all = readable::<_, Vec<Value>>(from)?.unwrap_or_default();
+    let agents = all.into_iter().map(serde_json::from_value);
+    Ok(agents.filter_map(Result::ok).collect())
 }
 
 /// None where none is kept. One that only live calls or a later Desk can speak
@@ -81,8 +89,8 @@ impl Voices {
 /// its own speed.
 fn voice_for(own: Option<&Own>, default: Option<&VoiceSpec>) -> Option<VoiceSpec> {
     let voice = own.and_then(|own| own.voice.as_ref());
-    let speed = own.map_or(OWN_PACE, |own| {
-        ((own.speed * STEPS_TO_ONE).round() / STEPS_TO_ONE).clamp(SLOWEST, FASTEST)
+    let speed = own.and_then(|own| own.speed).map_or(OWN_PACE, |speed| {
+        ((speed * STEPS_TO_ONE).round() / STEPS_TO_ONE).clamp(SLOWEST, FASTEST)
     });
     Some(VoiceSpec {
         speed: (speed != OWN_PACE).then_some(speed as f32),
@@ -141,6 +149,31 @@ mod tests {
         assert_eq!(speaks(hub, "nova"), (Provider::Kokoro, Some(0.9)));
         assert_eq!(speaks(hub, "echo"), (Provider::Kokoro, None));
         assert_eq!(speaks("computer", "echo"), (Provider::Kokoro, None));
+    }
+
+    #[test]
+    fn one_agent_that_cant_be_read_costs_the_others_nothing() {
+        let voices = |agents| {
+            let voices = json!({
+                "movedOver": true,
+                "default": { "provider": "kokoro" },
+                "agents": agents,
+            });
+            serde_json::from_value::<Voices>(voices).unwrap()
+        };
+        let fish = json!({ "provider": "fish_audio", "voice": "0123" });
+        let some = voices(json!([
+            { "agent": "nova" },
+            7,
+            { "place": "computer", "agent": "echo", "voice": fish, "speed": null },
+            { "place": "computer", "agent": "juno", "voice": fish, "speed": "fast" },
+        ]));
+        for agent in ["echo", "juno"] {
+            let voice = some.speaks("computer", agent).unwrap();
+            assert_eq!((voice.provider, voice.speed), (Provider::FishAudio, None));
+        }
+        let voice = voices(Value::Null).speaks("computer", "nova").unwrap();
+        assert_eq!(voice.provider, Provider::Kokoro);
     }
 
     #[test]

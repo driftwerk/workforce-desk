@@ -28,6 +28,10 @@ pub struct Speaker {
 }
 
 impl Speaker {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
     /// Until the phone isn't connected to it: at once where it isn't now.
     pub fn left(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         match self.computers.link_to(self.id) {

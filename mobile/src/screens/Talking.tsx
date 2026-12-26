@@ -257,9 +257,9 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
         <div className="talk-said">
           {stand === "speaking" && !asksThem && <Cut name={name} view={view} />}
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
+          {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
           <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
-          {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
         </div>
         {place && <Left at={at} place={place} />}
       </div>

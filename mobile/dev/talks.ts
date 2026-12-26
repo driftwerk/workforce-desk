@@ -34,6 +34,10 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   silent: { phase: "paused", microphone: "off", why: "microphoneSilent" },
   lost: { phase: "listening", connection: "lost", heard: ASKED, saying: null },
   builtIn: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "noCredit", provider: "Fish Audio" } },
+  notConnected: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "notConnected", provider: "Fish Audio" } },
+  slow: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "slow", provider: "Fish Audio" } },
+  computerSilent: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "computerSilent", provider: "Fish Audio" } },
+  phoneNotAllowed: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "phoneNotAllowed", provider: "Fish Audio" } },
   notMoved: { phase: "listening", heard: ASKED, lacks: { why: "notMoved", provider: null } },
   hot: { phase: "listening", notice: "The phone is getting hot." },
   speakingApproval: { phase: "speaking", microphone: "on", saying: "I’d like to archive 12 emails. Is that all right?", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
@@ -65,6 +69,8 @@ const timesOf = (decided: number, agent: number, voice: VoiceMaker, made: number
   firstSound: decided + agent + 280 + made,
   voice,
   made,
+  tried: null,
+  triedFor: null,
   isInterrupted: false,
 });
 
@@ -75,4 +81,5 @@ export const TIMES: TalkTimes[] = [
   timesOf(620, 3100, "fish_audio", 940),
   timesOf(640, 760, "fish_audio", 780),
   timesOf(600, 820, "kokoro", 280),
+  { ...timesOf(650, 800, "kokoro", 290), tried: "fish_audio", triedFor: 5_000 },
 ];

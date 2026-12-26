@@ -97,10 +97,11 @@ impl Kept {
         }
     }
 
-    fn wake_all(&self) {
+    fn wake_all(&self, but: Option<Uuid>) {
         self.entries
             .iter()
             .flatten()
+            .filter(|entry| Some(entry.record.id) != but)
             .filter_map(|entry| entry.link.as_ref())
             .for_each(|link| link.wake());
     }
@@ -329,12 +330,13 @@ impl Computers {
         kept.tell();
     }
 
-    /// The app came to the front.
-    pub fn came_forward(self: &Arc<Self>) {
+    /// The app came to the front. All are connected to anew but the one `dialed`
+    /// since.
+    pub fn came_forward(self: &Arc<Self>, dialed: Option<Uuid>) {
         self.open();
         let mut kept = self.kept();
         self.count(&mut kept);
-        kept.wake_all();
+        kept.wake_all(dialed);
     }
 
     /// The phone is online `over` something, or over nothing. A connection
@@ -347,7 +349,7 @@ impl Computers {
         }
         let before = std::mem::replace(&mut kept.network, network);
         if before != Network::Unheard && kept.network != Network::None {
-            kept.wake_all();
+            kept.wake_all(None);
         }
         kept.tell();
     }

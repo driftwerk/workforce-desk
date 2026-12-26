@@ -317,13 +317,13 @@ export type TalkEnd =
   /** Something went wrong in the app itself. */
   | "failed";
 
-/** Whether the person is listened to all the while, or only as they hold. */
 /** Who makes a voice, as `desk_voice::voices::Provider` names it. */
 export type VoiceMaker = "kokoro" | "fish_audio" | "elevenlabs" | "openai";
 
 /** Why the phone's built-in voice reads, and not the agent's own. */
-export type TalkLack = "notConnected" | "slow" | "unavailable" | "busy" | "noKey" | "voiceGone" | "noAccess" | "noCredit" | "dailyLimit" | "notMoved";
+export type TalkLack = "notConnected" | "computerSilent" | "phoneRemoved" | "phoneNotAllowed" | "slow" | "unavailable" | "busy" | "noKey" | "voiceGone" | "noAccess" | "noCredit" | "dailyLimit" | "notMoved";
 
+/** Whether the person is listened to all the while, or only as they hold. */
 export type TalkListening = "open" | "held";
 
 /** A spoken conversation as it is now. */
@@ -492,6 +492,9 @@ export interface TalkTimes {
   /** Who made the first sentence, and how long that alone took. */
   voice: VoiceMaker | null;
   made: number | null;
+  /** Who was asked first and couldn't, and how long that took on top. */
+  tried: VoiceMaker | null;
+  triedFor: number | null;
   isInterrupted: boolean;
 }
 

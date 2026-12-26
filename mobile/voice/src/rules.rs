@@ -472,6 +472,9 @@ impl Loop {
             times.first_sound = Some(millis(heard_at.duration_since(*ended)));
             times.voice = made.map(|made| made.by);
             times.made = made.map(|made| millis(made.took));
+            let tried = made.and_then(|made| made.tried);
+            times.tried = tried.map(|(by, _)| by);
+            times.tried_for = tried.map(|(_, took)| millis(took));
         }
     }
 

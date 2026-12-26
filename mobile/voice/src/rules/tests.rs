@@ -191,8 +191,9 @@ fn a_message_is_sent_and_its_answer_said_and_timed() {
     test.hears(Voice::Speaks {
         lag: Duration::from_millis(100),
         made: Some(Made {
-            by: Provider::FishAudio,
-            took: Duration::from_millis(700),
+            by: Provider::Kokoro,
+            took: Duration::from_millis(200),
+            tried: Some((Provider::FishAudio, Duration::from_millis(500))),
         }),
     });
     assert_eq!(test.rules.view().saying.as_deref(), Some("All green."));
@@ -207,8 +208,10 @@ fn a_message_is_sent_and_its_answer_said_and_timed() {
         decided: 600,
         kept: Some(900),
         first_sound: Some(1_700),
-        voice: Some(Provider::FishAudio),
-        made: Some(700),
+        voice: Some(Provider::Kokoro),
+        made: Some(200),
+        tried: Some(Provider::FishAudio),
+        tried_for: Some(500),
         ..Times::default()
     };
     assert_eq!(test.hears(Voice::Spoke), [Act::Time(times)]);

@@ -128,6 +128,8 @@ impl Utterance {
 pub struct Made {
     pub by: voices::Provider,
     pub took: std::time::Duration,
+    /// Who was asked first and couldn't, and how long that took on top.
+    pub tried: Option<(voices::Provider, std::time::Duration)>,
 }
 
 /// Why speech stopped before its end.

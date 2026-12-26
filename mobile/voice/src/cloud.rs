@@ -3,6 +3,7 @@
 //! because the voice can't be had. The phone's built-in voice reads what this
 //! doesn't.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::future::pending;
 use std::pin::Pin;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use desk_mobile_core::{Speaker, Wire};
 use desk_mobile_talk::Way;
 use desk_voice::decode::decode;
+use desk_voice::directions::without_directions;
 use desk_voice::hub::{CloudSpeech, SpeechError};
 use desk_voice::{Audio, VoiceSpec};
 use serde::{Deserialize, Serialize};
@@ -24,18 +26,36 @@ use uuid::Uuid;
 
 use crate::voices::Voices;
 
-/// How long a sentence may take to be made: the first of a reply, for which the
-/// person waits in silence, and the later ones, which the one before covers.
-const FIRST_WITHIN: Duration = Duration::from_secs(5);
-const NEXT_WITHIN: Duration = Duration::from_secs(8);
-/// How long one that was slow, or not to be had for a while, is let be.
+/// How long the person may wait in silence for a sentence to be made, and how
+/// long one may take while they still hear those before it.
+const SILENT_FOR: Duration = Duration::from_secs(5);
+const MADE_WITHIN: Duration = Duration::from_secs(8);
+/// How long they waited in silence before they broke in, for the voice to count
+/// as slow.
+const SLOW_AFTER: Duration = Duration::from_millis(2_500);
+/// How long one that was slow, or not to be had for a while, is let be: twice
+/// as long each time it is so again, up to eight times.
 const RESTS_FOR: Duration = Duration::from_secs(60);
+const MOST_DOUBLED: u32 = 3;
+/// How long after an answer failed to come the connection may be known to be
+/// gone.
+const GONE_WITHIN: Duration = Duration::from_millis(200);
 /// The most letters the computer says at once.
 const MOST_AT_ONCE: usize = 1_000;
+/// Nobody says this many words a second: a sound that would was cut short. A few
+/// words tell nothing.
+const WORDS_A_SECOND: f64 = 20.0;
+const FEW_WORDS: usize = 5;
+/// How many sounds are kept to be heard again, and of how many samples at most:
+/// half a minute at the rates there are.
+const KEPT: usize = 2;
+const MOST_KEPT: usize = 1_500_000;
 /// How soon it is known that a sentence isn't wanted any more.
 const LOOKS_EVERY: Duration = Duration::from_millis(20);
-/// How soon the computer is asked again that couldn't be.
+/// How soon the computer is asked again that couldn't be, and how often that is
+/// doubled where what it says can't be read.
 const AGAIN_AFTER: Duration = Duration::from_secs(5);
+const MOST_AGAIN: u32 = 6;
 
 const SOCKET: &str = "/ws/desk";
 const VOICES: &str = "/api/desk/voices";
@@ -46,6 +66,7 @@ type Coming<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// The computer that makes the voices, and keeps them.
 pub trait Computer: Way {
+    fn id(&self) -> Uuid;
     /// Until the phone isn't connected to it: at once where it isn't now.
     fn left(&self) -> Coming<()>;
     /// Tries at once to connect to it where that has failed, or `anew` whatever
@@ -57,6 +78,10 @@ pub trait Computer: Way {
 }
 
 impl Computer for Speaker {
+    fn id(&self) -> Uuid {
+        Self::id(self)
+    }
+
     fn left(&self) -> Coming<()> {
         Self::left(self)
     }
@@ -79,6 +104,10 @@ impl Computer for Speaker {
 #[serde(rename_all = "camelCase")]
 pub enum Why {
     NotConnected,
+    /// The computer is connected, and doesn't answer as it should.
+    ComputerSilent,
+    PhoneRemoved,
+    PhoneNotAllowed,
     Slow,
     Unavailable,
     Busy,
@@ -132,19 +161,6 @@ enum Rests {
 }
 
 impl Rests {
-    fn after(why: Why) -> Option<Self> {
-        match why {
-            Why::NotConnected => None,
-            Why::Slow | Why::Unavailable | Why::Busy => {
-                Some(Self::Until(Instant::now() + RESTS_FOR))
-            }
-            Why::NoKey | Why::VoiceGone | Why::NoAccess | Why::NoCredit | Why::NotMoved => {
-                Some(Self::Unchanged)
-            }
-            Why::DailyLimit => Some(Self::Over),
-        }
-    }
-
     fn is_over(self) -> bool {
         matches!(self, Self::Until(until) if Instant::now() >= until)
     }
@@ -154,11 +170,56 @@ impl Rests {
 struct Inside {
     /// None while they aren't known, or Desk there makes none for phones.
     voices: Option<Voices>,
+    /// They as the computer said them last.
+    said: Option<String>,
+    /// It told that they changed, and they weren't read since.
+    are_changed: bool,
     rests: Option<Rests>,
-    /// The reply that is being made, and the one the built-in voice reads to
-    /// its end.
-    made: Option<Uuid>,
+    /// How often in a row the voice wasn't to be had for a while.
+    fails: u32,
+    /// The reply the built-in voice reads to its end.
     built_in: Option<Uuid>,
+    /// Until when what was made is heard.
+    heard_until: Option<Instant>,
+    /// The last that were made, with what they say.
+    sounds: VecDeque<(VoiceSpec, String, Audio)>,
+}
+
+impl Inside {
+    fn rests_after(&mut self, why: Why) {
+        self.rests = match why {
+            Why::NotConnected => None,
+            Why::ComputerSilent | Why::Slow | Why::Unavailable | Why::Busy => {
+                let doubled = 1 << self.fails.min(MOST_DOUBLED);
+                self.fails += 1;
+                Some(Rests::Until(Instant::now() + RESTS_FOR * doubled))
+            }
+            Why::NoKey | Why::VoiceGone | Why::NoAccess | Why::NoCredit | Why::NotMoved => {
+                Some(Rests::Unchanged)
+            }
+            Why::PhoneRemoved | Why::PhoneNotAllowed | Why::DailyLimit => Some(Rests::Over),
+        };
+    }
+
+    fn sound_of(&self, voice: &VoiceSpec, text: &str) -> Option<Audio> {
+        let is_it = |of: &&(VoiceSpec, String, Audio)| of.0 == *voice && of.1 == text;
+        self.sounds.iter().find(is_it).map(|of| of.2.clone())
+    }
+
+    fn keeps(&mut self, voice: &VoiceSpec, text: &str, sound: &Audio) {
+        if sound.samples.len() <= MOST_KEPT {
+            self.sounds.truncate(KEPT - 1);
+            let sound = (voice.clone(), text.to_owned(), sound.clone());
+            self.sounds.push_front(sound);
+        }
+    }
+
+    /// `sound` follows what is heard already.
+    fn hears(&mut self, sound: &Audio) {
+        let now = Instant::now();
+        let from = self.heard_until.map_or(now, |until| until.max(now));
+        self.heard_until = Some(from + lasts(sound));
+    }
 }
 
 pub struct Cloud {
@@ -216,9 +277,19 @@ impl Speaking {
         self.cloud.lacks.subscribe()
     }
 
+    /// The computer that makes the voice.
+    pub fn computer(&self) -> Uuid {
+        self.cloud.computer.id()
+    }
+
     /// The phone was held: what it was connected to may be long gone.
     pub fn wakes(&self) {
         self.cloud.computer.reconnects(true);
+    }
+
+    /// What was made isn't heard any more.
+    pub fn falls_silent(&self) {
+        self.cloud.inside().heard_until = None;
     }
 
     /// The voice the agent speaks in now, if any but the standard one.
@@ -253,7 +324,10 @@ impl CloudSpeech for Reply {
     ) -> Result<Audio, SpeechError> {
         let made = self.cloud.makes(self.id, voice, text, is_wanted);
         let made = self.cloud.runtime.block_on(made);
-        made.map_err(|why| SpeechError::Hub(why.to_string()))
+        made.map_err(|why| match why {
+            Unmade::BuiltIn => SpeechError::NotAsked,
+            why => SpeechError::Hub(why.to_string()),
+        })
     }
 }
 
@@ -294,24 +368,17 @@ impl Cloud {
         voice
     }
 
-    /// How long a sentence of `reply` may take to be made; none where the
-    /// built-in voice reads it.
-    fn may_take(&self, reply: Option<Uuid>) -> Option<Duration> {
+    /// Whether a sentence of `reply` is the built-in voice's to read.
+    fn is_built_in(&self, reply: Option<Uuid>) -> bool {
         let mut inside = self.inside();
         if reply.is_some() && inside.built_in == reply {
-            return None;
+            return true;
         }
         inside.rests = inside.rests.filter(|rests| !rests.is_over());
         if inside.rests.is_some() {
             inside.built_in = reply;
-            return None;
         }
-        let is_first = reply.is_none() || inside.made != reply;
-        inside.made = reply;
-        Some(match is_first {
-            true => FIRST_WITHIN,
-            false => NEXT_WITHIN,
-        })
+        inside.rests.is_some()
     }
 
     async fn makes(
@@ -321,7 +388,22 @@ impl Cloud {
         text: &str,
         is_wanted: &(dyn Fn() -> bool + Sync),
     ) -> Result<Audio, Unmade> {
-        let within = self.may_take(reply).ok_or(Unmade::BuiltIn)?;
+        if self.is_built_in(reply) {
+            return Err(Unmade::BuiltIn);
+        }
+        if !is_wanted() {
+            return Err(Unmade::Unwanted);
+        }
+        let now = Instant::now();
+        let silent_from = {
+            let mut inside = self.inside();
+            if let Some(sound) = inside.sound_of(voice, text) {
+                inside.hears(&sound);
+                return Ok(sound);
+            }
+            inside.heard_until.map_or(now, |until| until.max(now))
+        };
+        let within = (silent_from + SILENT_FOR - now).min(MADE_WITHIN);
         let unwanted = async {
             while is_wanted() {
                 sleep(LOOKS_EVERY).await;
@@ -329,29 +411,41 @@ impl Cloud {
         };
         let made = tokio::select! {
             biased;
-            () = unwanted => return Err(Unmade::Unwanted),
+            () = unwanted => {
+                if silent_from.elapsed() < SLOW_AFTER {
+                    return Err(Unmade::Unwanted);
+                }
+                tracing::warn!("a voice was waited for until the person broke in");
+                Err(Unmade::Lacks(Why::Slow))
+            }
             () = self.computer.left() => Err(Unmade::Lacks(Why::NotConnected)),
             made = timeout(within, self.whole(text)) => {
                 made.unwrap_or(Err(Unmade::Lacks(Why::Slow)))
             }
         };
-        match made {
-            Ok(_) => {
-                self.inside().rests = None;
+        match &made {
+            Ok(sound) => {
+                {
+                    let mut inside = self.inside();
+                    (inside.rests, inside.fails) = (None, 0);
+                    inside.keeps(voice, text, sound);
+                    if is_wanted() {
+                        inside.hears(sound);
+                    }
+                }
                 self.says(None);
             }
-            Err(_) if !is_wanted() => return Err(Unmade::Unwanted),
             Err(Unmade::Unwanted | Unmade::BuiltIn | Unmade::Refused) => {}
             Err(Unmade::OnPhone) => {
                 self.inside().built_in = reply;
                 self.is_stale.notify_one();
             }
             Err(Unmade::TooOld) => self.knows(None),
-            Err(Unmade::Lacks(why)) => {
+            &Err(Unmade::Lacks(why)) => {
                 {
                     let mut inside = self.inside();
                     inside.built_in = reply;
-                    inside.rests = Rests::after(why);
+                    inside.rests_after(why);
                 }
                 self.says(Some(Lacks {
                     why,
@@ -388,10 +482,20 @@ impl Cloud {
         let asked = self
             .computer
             .ask("POST", SAY.to_owned(), Some(body.to_string()));
-        let answer = asked.await.map_err(|_| Unmade::Lacks(Why::NotConnected))?;
+        let Ok(answer) = asked.await else {
+            let gone = timeout(GONE_WITHIN, self.computer.left()).await;
+            return Err(Unmade::Lacks(match gone {
+                Ok(()) => Why::NotConnected,
+                Err(_) => Why::ComputerSilent,
+            }));
+        };
         if answer.status == 200 {
             let sound = decode(answer.body.to_vec(), answer.content_type.as_deref());
             return match sound {
+                Ok(sound) if is_cut_short(text, &sound) => {
+                    tracing::warn!("a voice's sound is much too short for its words");
+                    Err(Unmade::Lacks(Why::Unavailable))
+                }
                 Ok(sound) => Ok(Some(sound)),
                 Err(error) => {
                     tracing::warn!(%error, "a voice's sound can't be played");
@@ -411,8 +515,11 @@ impl Cloud {
             "no_credit" => Unmade::Lacks(Why::NoCredit),
             "daily_limit" => Unmade::Lacks(Why::DailyLimit),
             "busy" => Unmade::Lacks(Why::Busy),
+            "unavailable" => Unmade::Lacks(Why::Unavailable),
+            "phone_removed" => Unmade::Lacks(Why::PhoneRemoved),
+            "phone_not_allowed" => Unmade::Lacks(Why::PhoneNotAllowed),
             "" if answer.status == 404 => Unmade::TooOld,
-            _ => Unmade::Lacks(Why::Unavailable),
+            _ => Unmade::Lacks(Why::ComputerSilent),
         })
     }
 
@@ -421,7 +528,10 @@ impl Cloud {
         let of = Arc::clone(&self.computer);
         let kept = spawn_blocking(move || of.voices()).await;
         match kept.map_err(|why| why.to_string()).flatten() {
-            Ok(kept) => self.knows(kept.as_deref().and_then(read)),
+            Ok(kept) => {
+                self.knows(kept.as_deref().and_then(read));
+                self.inside().said = kept;
+            }
             Err(why) => tracing::warn!(error = %why, "the voices last known can't be read"),
         }
         loop {
@@ -435,6 +545,7 @@ impl Cloud {
 
     async fn hears(&self, mut wire: Wire) {
         let mut reads: Option<Coming<Option<(String, Voices)>>> = None;
+        let mut unread = 0;
         loop {
             let read = async {
                 match &mut reads {
@@ -456,19 +567,24 @@ impl Cloud {
                             reads = None;
                             self.knows(None);
                         }
-                        "voices_changed" => reads = Some(self.reads(Duration::ZERO)),
+                        "voices_changed" => {
+                            self.inside().are_changed = true;
+                            reads = Some(self.reads(Duration::ZERO));
+                        }
                         _ => {}
                     }
                 }
                 () = self.is_stale.notified() => reads = Some(self.reads(Duration::ZERO)),
                 read = read => match read {
                     Some((said, voices)) => {
-                        reads = None;
-                        self.has_changed();
-                        self.knows(Some(voices));
-                        self.keeps(said);
+                        (reads, unread) = (None, 0);
+                        self.are(said, voices);
                     }
-                    None => reads = Some(self.reads(AGAIN_AFTER)),
+                    None => {
+                        let doubled = 1 << unread.min(MOST_AGAIN);
+                        unread += 1;
+                        reads = Some(self.reads(AGAIN_AFTER * doubled));
+                    }
                 }
             }
         }
@@ -494,14 +610,24 @@ impl Cloud {
         }
     }
 
-    /// The computer is there, and what kept the voice from being had may be
-    /// mended.
-    fn has_changed(&self) {
-        let is_mended = |rests: &mut Rests| *rests == Rests::Unchanged;
-        let mended = self.inside().rests.take_if(is_mended);
+    /// The computer is there, and says what its voices are. Where something of
+    /// them changed, what kept the agent's from being had may be mended.
+    fn are(&self, said: String, voices: Voices) {
+        let (is_new, is_mended) = {
+            let mut inside = self.inside();
+            let is_new = inside.said.as_ref() != Some(&said);
+            let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
+            let is_mended = |rests: &mut Rests| is_changed && *rests == Rests::Unchanged;
+            (is_new, inside.rests.take_if(is_mended).is_some())
+        };
         let was_away = |lacks: Lacks| lacks.why == Why::NotConnected;
-        if mended.is_some() || self.lacks.borrow().is_some_and(was_away) {
+        if is_mended || self.lacks.borrow().is_some_and(was_away) {
             self.says(None);
+        }
+        self.knows(Some(voices));
+        if is_new {
+            self.inside().said = Some(said.clone());
+            self.keeps(said);
         }
     }
 
@@ -519,6 +645,15 @@ fn read(voices: &str) -> Option<Voices> {
     serde_json::from_str(voices)
         .inspect_err(|why| tracing::warn!(error = %why, "the voices can't be read"))
         .ok()
+}
+
+fn lasts(sound: &Audio) -> Duration {
+    Duration::from_secs_f64(sound.samples.len() as f64 / f64::from(sound.rate.max(1)))
+}
+
+fn is_cut_short(text: &str, sound: &Audio) -> bool {
+    let words = without_directions(text).split_whitespace().count();
+    words >= FEW_WORDS && lasts(sound).as_secs_f64() < words as f64 / WORDS_A_SECOND
 }
 
 /// What is heard of a sentence with nothing in it to be said.

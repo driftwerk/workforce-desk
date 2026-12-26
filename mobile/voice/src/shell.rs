@@ -51,8 +51,28 @@ struct Beats {
     last: Instant,
     /// It was held, and its connection isn't made anew yet.
     must_wake: bool,
-    /// It was held since it was last in front.
-    was_held: bool,
+    dial: Dial,
+}
+
+/// Whether the computer that speaks is to be connected to anew.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Dial {
+    #[default]
+    Good,
+    /// The app was held since it was last in front.
+    Due,
+    /// It was, and this computer was connected to anew after it.
+    Done(Uuid),
+}
+
+/// How it was with a conversation while the app was away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// It has gone on all the while: its connection is as good as it was.
+    WentOn,
+    /// It was held, or there is none. What the phone is connected to may be
+    /// long gone, but for the computer that was `dialed` anew already.
+    Held { dialed: Option<Uuid> },
 }
 
 impl Beats {
@@ -62,7 +82,7 @@ impl Beats {
             last: clock.now(),
             clock,
             must_wake: false,
-            was_held: false,
+            dial: Dial::Good,
         }
     }
 
@@ -70,8 +90,18 @@ impl Beats {
         let now = self.clock.now();
         let is_held = now.duration_since(self.last) > HELD_AFTER;
         self.last = now;
-        self.must_wake |= is_held;
-        self.was_held |= is_held;
+        if is_held {
+            (self.must_wake, self.dial) = (true, Dial::Due);
+        }
+    }
+
+    /// Whether `speaker` is to be connected to anew now, which is done once.
+    fn dials(&mut self, speaker: Uuid) -> bool {
+        let is_due = self.dial == Dial::Due;
+        if is_due {
+            self.dial = Dial::Done(speaker);
+        }
+        is_due
     }
 }
 
@@ -354,16 +384,22 @@ impl Talks {
         }
     }
 
-    /// Whether a conversation has gone on all the while the app was away, so
-    /// that its connection is as good as it was.
-    pub fn went_on(&self) -> bool {
+    /// The app is in front again. Whoever asks connects anew to all that was
+    /// held.
+    pub fn returns(&self) -> Since {
         let open = locked(&self.open);
         let Some(open) = open.as_ref().filter(|open| !open.inputs.is_closed()) else {
-            return false;
+            return Since::Held { dialed: None };
         };
         let mut beats = locked(&open.beats);
         beats.beat();
-        !std::mem::take(&mut beats.was_held)
+        match std::mem::take(&mut beats.dial) {
+            Dial::Good => Since::WentOn,
+            Dial::Due => Since::Held { dialed: None },
+            Dial::Done(speaker) => Since::Held {
+                dialed: Some(speaker),
+            },
+        }
     }
 
     pub fn read(&self, place: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -536,15 +572,17 @@ impl Shell {
                     self.has(loaded.map_err(eyre::Report::from).flatten())
                 }
                 _ = beats.tick() => {
-                    let must_wake = {
+                    let (must_wake, dials) = {
                         let mut beats = locked(&self.beats);
                         beats.beat();
-                        std::mem::take(&mut beats.must_wake)
+                        let speaking = self.speaking.as_ref();
+                        let dials = speaking.filter(|to| beats.dials(to.computer()));
+                        (std::mem::take(&mut beats.must_wake), dials)
                     };
+                    if let Some(speaking) = dials {
+                        speaking.wakes();
+                    }
                     if must_wake {
-                        if let Some(speaking) = &self.speaking {
-                            speaking.wakes();
-                        }
                         self.conversation.wake();
                     }
                     match &self.voice {
@@ -575,6 +613,14 @@ impl Shell {
     /// Does what follows of `input`; whether the conversation goes on.
     async fn takes(&mut self, input: Input) -> bool {
         let is_told = matches!(input, Input::Talk(_));
+        let is_cut = matches!(
+            input,
+            Input::Sound(State::Paused { .. })
+                | Input::Voice(Voice::Stopped(_) | Voice::Dropped(_) | Voice::Cut)
+        );
+        if let Some(speaking) = self.speaking.as_ref().filter(|_| is_cut) {
+            speaking.falls_silent();
+        }
         let now = locked(&self.beats).clock.now();
         for act in self.rules.takes(input, now) {
             if act == Act::End {
