@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -33,14 +33,11 @@ pub struct Ear {
     heard: Mutex<Heard>,
     /// Whether what is heard is for anyone: not while the sound is paused.
     open: AtomicBool,
-    to: Mutex<To>,
-}
-
-/// Who listens, in whose conversation.
-#[derive(Default)]
-struct To {
-    conversation: u64,
-    hears: Option<Hears>,
+    /// Whose it is. It only changes while `to` is locked.
+    conversation: AtomicU64,
+    /// The last conversation the person muted, unless they had it otherwise.
+    muted: AtomicU64,
+    to: Mutex<Option<Hears>>,
 }
 
 impl Ear {
@@ -50,6 +47,8 @@ impl Ear {
             thread: OnceLock::new(),
             heard: Mutex::default(),
             open: AtomicBool::new(false),
+            conversation: AtomicU64::new(0),
+            muted: AtomicU64::new(0),
             to: Mutex::default(),
         });
         let its = Arc::clone(&ear);
@@ -61,22 +60,24 @@ impl Ear {
     }
 
     /// Called on iOS's own thread: it neither waits nor allocates. What there
-    /// is no room for is lost, after two seconds of nobody taking any.
+    /// is no room for is lost, after two seconds of nobody taking any. Muted,
+    /// it keeps none of it, only that something came.
     pub fn take(&self, samples: &[f32], rate: u32) {
-        self.ring.push(rate, samples);
+        self.ring
+            .push(rate, if self.is_muted() { &[] } else { samples });
         if let Some(thread) = self.thread.get() {
             thread.unpark();
         }
     }
 
-    /// From now on what is heard is for `conversation`, and for nobody of the
-    /// one before.
+    /// From now on what is heard is for `conversation`, which has a higher
+    /// number than any before, and for nobody of the one before.
     pub fn begin(&self, conversation: u64) {
-        let to = To {
-            conversation,
-            hears: None,
+        let before = {
+            let mut to = locked(&self.to);
+            self.conversation.store(conversation, Ordering::Release);
+            to.take()
         };
-        let before = std::mem::replace(&mut *locked(&self.to), to);
         drop(before);
     }
 
@@ -85,11 +86,28 @@ impl Ear {
     /// back.
     pub fn give(&self, conversation: u64, hears: Option<Hears>) {
         let mut to = locked(&self.to);
-        if to.conversation == conversation {
-            let before = std::mem::replace(&mut to.hears, hears);
+        if self.conversation.load(Ordering::Acquire) == conversation {
+            let before = std::mem::replace(&mut *to, hears);
             drop(to);
             drop(before);
         }
+    }
+
+    /// Gives nobody in `conversation` anything more, once this is back.
+    pub fn mute(&self, conversation: u64) {
+        self.muted.fetch_max(conversation, Ordering::AcqRel);
+        drop(locked(&self.to));
+    }
+
+    pub fn unmute(&self, conversation: u64) {
+        let is = Ordering::AcqRel;
+        let _ = self
+            .muted
+            .compare_exchange(conversation, 0, is, Ordering::Relaxed);
+    }
+
+    fn is_muted(&self) -> bool {
+        self.muted.load(Ordering::Acquire) == self.conversation.load(Ordering::Acquire)
     }
 
     pub fn open(&self, open: bool) {
@@ -111,8 +129,13 @@ impl Ear {
             while let Some(rate) = self.ring.pop(&mut samples) {
                 self.note(&samples, rate);
                 let to = locked(&self.to);
+                if samples.is_empty() {
+                    pieces = Pieces::default();
+                    continue;
+                }
                 pieces.cut(&samples, rate, |piece| {
-                    if let Some(hears) = to.hears.as_ref().filter(|_| self.is_open()) {
+                    let hears = to.as_ref().filter(|_| self.is_open() && !self.is_muted());
+                    if let Some(hears) = hears {
                         hears(piece, rate);
                     }
                 });
@@ -129,6 +152,9 @@ impl Ear {
         let now = Some(Instant::now());
         let mut heard = locked(&self.heard);
         heard.any = now;
+        if samples.is_empty() {
+            return;
+        }
         if samples.iter().any(|s| *s != 0.0) {
             heard.sound = now;
         }
@@ -152,6 +178,7 @@ mod tests {
     #[test]
     fn nothing_at_all_is_told_from_sound() {
         let ear = Ear::new().unwrap();
+        ear.begin(1);
         let silent = hears(&ear, 0.0, |heard| heard.any.is_some());
         assert!(silent.any.is_some() && silent.sound.is_none());
         assert_eq!(silent.block, Duration::from_millis(10));

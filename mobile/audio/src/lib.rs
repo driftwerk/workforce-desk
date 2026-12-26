@@ -126,8 +126,9 @@ impl Audio {
 
 /// The sound of one conversation.
 ///
-/// Where the [`Route`] its [`State`] gives doesn't cancel echo, whoever holds
-/// this must not listen while Desk speaks, nor for [`AudioOut::lag`] after.
+/// While [`State::Running`] says that the microphone `hears_desk`, whoever
+/// holds this must not listen while Desk speaks, nor for [`AudioOut::lag`]
+/// after.
 pub struct Voice(Conversation<IPhone>);
 
 impl Voice {
@@ -138,6 +139,14 @@ impl Voice {
     /// Gives `input` what the microphone hears from now on, 20 ms at a time.
     pub fn hear(&self, input: AudioIn) {
         self.0.hear(input);
+    }
+
+    /// Gives nobody what the microphone hears, or does again, at once and
+    /// without a break in what is played; it works while the phone is locked.
+    /// The microphone itself stays on, and so does iOS's orange light: iOS
+    /// wouldn't turn it on again for an app that isn't in front.
+    pub fn mute(&self, muted: bool) {
+        self.0.mute(muted);
     }
 
     /// How long a stretch of sound iOS really gives at once.

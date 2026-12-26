@@ -35,7 +35,7 @@ fn both_number_events_and_routes_alike() {
     for (code, case) in (0..).zip(&routes) {
         assert_eq!(name(Route::read(code)), *case);
     }
-    assert_eq!(routes.last(), Some(&"handsFree"));
+    assert_eq!(routes.last(), Some(&"plugged"));
     assert_eq!(Route::read(routes.len() as u32), Route::Other);
 }
 

@@ -39,8 +39,8 @@ const ROUTES: [(&str, Route); 10] = [
     (SPEAKER, Route::Phone),
     ("Receiver", Route::Phone),
     (HEADPHONES, Route::Wired),
-    ("USBAudio", Route::Wired),
-    ("LineOut", Route::Wired),
+    ("USBAudio", Route::Plugged),
+    ("LineOut", Route::Plugged),
     ("BluetoothA2DPOutput", Route::Bluetooth),
     ("BluetoothLE", Route::Bluetooth),
     (HANDS_FREE, Route::HandsFree),
@@ -49,6 +49,9 @@ const ROUTES: [(&str, Route); 10] = [
 ];
 /// `AVAudioSession.CategoryOptions.allowBluetoothHFP`.
 const ALLOWS_HANDS_FREE: u32 = 4;
+
+/// How many pieces the microphone has given.
+static PIECES: AtomicUsize = AtomicUsize::new(0);
 
 const LIMIT: Duration = Duration::from_secs(20);
 const RATE: u32 = 24_000;
@@ -113,6 +116,7 @@ fn check() -> Checked<String> {
         )?;
     }
 
+    is_muted(&voice)?;
     is_interrupted(&voice)?;
     is_reset(&voice)?;
     let without = changes_route(&voice)?;
@@ -137,7 +141,6 @@ fn check() -> Checked<String> {
 }
 
 fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
-    static PIECES: AtomicUsize = AtomicUsize::new(0);
     static ODD: AtomicU32 = AtomicU32::new(0);
     PIECES.store(0, Ordering::Relaxed);
     voice.hear(Box::new(|samples, rate| {
@@ -182,6 +185,39 @@ fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
     ))
 }
 
+/// Muted, it gives nothing while speech goes on, whatever comes between, and
+/// nothing is made anew for it.
+fn is_muted(voice: &Arc<Voice>) -> Checked {
+    let state = voice.state();
+    let is_so = |wanted: bool| move |state| matches!(state, State::Running { muted, .. } if muted == wanted);
+    let before = engines()?;
+    mutes(voice, true)?;
+    is(&state, "it was muted", is_so(true))?;
+    let pieces = PIECES.load(Ordering::Relaxed);
+    ended(&tone(voice, 2)?)?;
+    pretend(Pretence::Interrupted, None)?;
+    is(&state, "it was interrupted muted", |state| {
+        state == paused(Why::Interrupted, false)
+    })?;
+    pretend(Pretence::MayResume, None)?;
+    is(&state, "it went on muted", is_so(true))?;
+    std::thread::sleep(Duration::from_secs(1));
+    let given = PIECES.load(Ordering::Relaxed) - pieces;
+    ensure(given == 0, || format!("muted, it gave {given} pieces"))?;
+    mutes(voice, false)?;
+    is(&state, "it was unmuted", is_so(false))?;
+    std::thread::sleep(Duration::from_secs(1));
+    let given = PIECES.load(Ordering::Relaxed) - pieces;
+    ensure(given >= 25, || format!("unmuted, it gave {given} pieces"))?;
+    let made = engines()? - before;
+    ensure(made == 0, || format!("muting made {made} engines"))
+}
+
+fn mutes(voice: &Arc<Voice>, muted: bool) -> Checked {
+    let its = Arc::clone(voice);
+    within("muting", move || its.mute(muted))
+}
+
 fn is_interrupted(voice: &Arc<Voice>) -> Checked {
     let cut_off = tone_begun(voice, 60);
     pretend(Pretence::Interrupted, None)?;
@@ -209,7 +245,14 @@ fn is_reset(voice: &Arc<Voice>) -> Checked {
 /// Goes from the speaker to headphones and back, and through phone-call mode.
 fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     let state = voice.state();
-    let by = |wanted: Route| move |state| matches!(state, State::Running { route, .. } if route == wanted);
+    let by = |wanted: Route| {
+        let heard = !matches!(wanted, Route::Phone | Route::Wired);
+        move |state| {
+            matches!(state, State::Running { route, hears_desk, .. }
+                if route == wanted && hears_desk == heard)
+        }
+    };
+    is(&state, "the speaker isn't heard", by(Route::Phone))?;
     // Letting music be after speech sets the mode again, and would hide another.
     std::thread::sleep(Duration::from_millis(2_500));
     pretend(Pretence::Routed, Some(HEADPHONES))?;

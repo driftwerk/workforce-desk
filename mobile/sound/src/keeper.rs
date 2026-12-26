@@ -184,6 +184,9 @@ pub struct Keeper {
     hands_free: u32,
     /// How often iOS has refused to have it back, while it is held.
     refused: u32,
+    muted: bool,
+    /// When it was last muted: now, if it is.
+    was_muted: Option<Instant>,
 }
 
 impl Keeper {
@@ -197,11 +200,21 @@ impl Keeper {
             by: Route::Nowhere,
             hands_free: 0,
             refused: 0,
+            muted: false,
+            was_muted: None,
         }
     }
 
     pub fn state(&self) -> State {
-        self.state
+        let mut state = self.state;
+        if let State::Running { muted, .. } = &mut state {
+            *muted = self.muted;
+        }
+        state
+    }
+
+    pub fn mute(&mut self, muted: bool, now: Instant) {
+        (self.muted, self.was_muted) = (muted, Some(now));
     }
 
     /// Whether the phone is to go on looking how the sound does.
@@ -233,6 +246,7 @@ impl Keeper {
         self.renewed = false;
         self.by = Route::Nowhere;
         self.hands_free = 0;
+        (self.muted, self.was_muted) = (false, None);
     }
 
     pub fn close(&mut self) {
@@ -241,6 +255,17 @@ impl Keeper {
     }
 
     pub fn step(&mut self, event: Event, seen: &Seen) -> Act {
+        if self.muted {
+            self.was_muted = Some(seen.now);
+        }
+        let act = self.act(event, seen);
+        if self.is_going() && matches!(self.state, State::Running { .. }) {
+            self.runs(seen);
+        }
+        act
+    }
+
+    fn act(&mut self, event: Event, seen: &Seen) -> Act {
         match self.phase {
             Phase::Off | Phase::Refused => Act::Nothing,
             Phase::Releasing(refused) => self.release(event, refused),
@@ -450,15 +475,17 @@ impl Keeper {
         } else {
             SILENT
         };
-        // Cancelling can leave nothing of the room while Desk speaks.
-        let quiet = now - sound.max(seen.spoke).max(Some(since)).unwrap_or(now);
+        // Cancelling can leave nothing of the room while Desk speaks, and
+        // muting leaves nothing at all.
+        let expected = seen.spoke.max(self.was_muted).max(Some(since));
+        let quiet = now - sound.max(expected).unwrap_or(now);
         if quiet > silent {
             if !self.renewed && event == Event::Look {
                 self.renewed = true;
                 return self.anew(seen);
             }
             self.pause(Why::MicrophoneSilent, false);
-        } else if any.is_some() && (sound.is_some() || !self.is_silent()) {
+        } else if any.is_some() && (sound.is_some() || self.muted || !self.is_silent()) {
             self.runs(seen);
         }
         Act::Nothing
@@ -565,6 +592,8 @@ impl Keeper {
     fn runs(&mut self, seen: &Seen) {
         self.state = State::Running {
             route: seen.facts.route,
+            hears_desk: seen.facts.route.is_heard(seen.facts.cancels_echo),
+            muted: self.muted,
             music_stays_low: seen.facts.music_stays_low,
         };
     }

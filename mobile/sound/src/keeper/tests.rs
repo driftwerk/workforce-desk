@@ -130,19 +130,22 @@ fn paused(why: Why, needs_tap: bool) -> State {
     State::Paused { why, needs_tap }
 }
 
+fn running(route: Route, hears_desk: bool) -> State {
+    State::Running {
+        route,
+        hears_desk,
+        muted: false,
+        music_stays_low: false,
+    }
+}
+
 #[test]
 fn it_starts_once_the_microphone_is_allowed_and_ends_when_closed() {
     let mut phone = Phone::new();
     phone.passes(30);
     assert_eq!(phone.keeper.state(), State::Starting);
     phone.says(Event::Allowed);
-    assert_eq!(
-        phone.keeper.state(),
-        State::Running {
-            route: Route::Phone,
-            music_stays_low: false
-        }
-    );
+    assert_eq!(phone.keeper.state(), running(Route::Phone, false));
     phone.passes(600);
     assert_eq!(phone.acted(), [Act::Start], "one that goes is left alone");
     phone.keeper.close();
@@ -290,13 +293,7 @@ fn echo_cancelling_is_decided_again_as_the_route_changes() {
     phone.says(REROUTED);
     phone.passes(5);
     assert!(phone.acted().is_empty());
-    assert_eq!(
-        phone.keeper.state(),
-        State::Running {
-            route: Route::Wired,
-            music_stays_low: false
-        }
-    );
+    assert_eq!(phone.keeper.state(), running(Route::Wired, false));
     phone.reroutes(Route::Other);
     phone.facts.route = Route::Phone;
     phone.passes(1);
@@ -361,7 +358,13 @@ fn a_headset_that_goes_away_pauses_until_the_person_asks() {
         Event::Speaks,
         Event::Look,
     ];
-    for route in [Route::Wired, Route::Bluetooth, Route::Car, Route::HandsFree] {
+    for route in [
+        Route::Wired,
+        Route::Bluetooth,
+        Route::Car,
+        Route::HandsFree,
+        Route::Plugged,
+    ] {
         for event in away {
             let mut phone = Phone::going();
             phone.reroutes(route);
@@ -443,10 +446,7 @@ fn phone_call_mode_is_left_or_lived_with() {
         phone.passes(1);
     }
     assert_eq!(phone.acted(), [Act::Start; 2]);
-    let hands_free = State::Running {
-        route: Route::HandsFree,
-        music_stays_low: false,
-    };
+    let hands_free = running(Route::HandsFree, true);
     assert_eq!(phone.keeper.state(), hands_free);
     phone.reroutes(Route::Bluetooth);
     phone.reroutes(Route::HandsFree);
@@ -590,6 +590,56 @@ fn silence_is_said_after_one_new_start_and_until_there_is_sound() {
 }
 
 #[test]
+fn a_muted_microphone_is_not_taken_for_a_silent_one() {
+    for route in [Route::Phone, Route::Wired] {
+        let mut phone = Phone::going();
+        phone.reroutes(route);
+        phone.passes(1);
+        phone.acted();
+        phone.keeper.mute(true, phone.now);
+        phone.gives = Some(false);
+        phone.passes(1_000);
+        assert!(phone.runs() && phone.acted().is_empty());
+        phone.keeper.mute(false, phone.now);
+        phone.passes(3);
+        assert!(phone.runs() && phone.acted().is_empty(), "nor just after");
+        phone.passes(60);
+        let silent = paused(Why::MicrophoneSilent, false);
+        assert_eq!(phone.keeper.state(), silent, "but it still may be");
+        phone.keeper.mute(true, phone.now);
+        phone.passes(1);
+        assert!(phone.runs(), "which nobody can tell now");
+    }
+    let mut phone = Phone::going();
+    phone.keeper.mute(true, phone.now);
+    phone.gives = None;
+    phone.passes(3);
+    assert_eq!(phone.keeper.state(), paused(Why::MicrophoneDead, false));
+}
+
+/// Whoever listens by it would take Desk's own words for the person's.
+#[test]
+fn whether_the_microphone_hears_desk_is_never_out_of_date() {
+    let mut phone = Phone::going();
+    phone.reroutes(Route::Wired);
+    phone.passes(1);
+    assert_eq!(phone.keeper.state(), running(Route::Wired, false));
+    phone.facts.route = Route::Bluetooth;
+    phone.says(Event::Speaks);
+    assert_eq!(phone.keeper.state(), running(Route::Bluetooth, true));
+
+    let mut phone = Phone::going();
+    phone.heard = Heard::default();
+    phone.says(INTERRUPTED);
+    phone.says(MAY_RESUME);
+    assert_eq!(phone.keeper.state(), running(Route::Phone, false));
+    phone.facts.running = false;
+    phone.says(Event::Changed);
+    phone.reroutes(Route::Other);
+    assert_eq!(phone.keeper.state(), running(Route::Other, true));
+}
+
+#[test]
 fn silence_while_desk_speaks_is_no_trouble() {
     let mut phone = Phone::going();
     phone.gives = Some(false);
@@ -658,7 +708,7 @@ fn it_always_comes_back() {
             phone.facts.on_call = any(4) == 0;
             phone.facts.behind = any(2) == 0;
             phone.facts.running &= any(3) != 0;
-            phone.facts.route = Route::read(any(7) as u32);
+            phone.facts.route = Route::read(any(8) as u32);
             phone.gives = [None, Some(false), Some(true)][any(3)];
             phone.fails = vec![[FAILS, FORBIDDEN][any(2)]; any(3)];
             let event = events[any(events.len())];

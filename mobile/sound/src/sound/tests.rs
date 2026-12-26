@@ -294,6 +294,13 @@ fn listened(conversation: &Conversation<Fake>) -> Receiver<usize> {
     rx
 }
 
+fn muted(state: State) -> Option<bool> {
+    match state {
+        State::Running { muted, .. } => Some(muted),
+        _ => None,
+    }
+}
+
 const SOON: Duration = Duration::from_millis(200);
 
 #[test]
@@ -473,6 +480,121 @@ fn one_opened_at_once_hears_nothing_before_it_is_started() {
     conversation.end();
     let next = sound.open().unwrap();
     let heard = listened(&next);
+    sound.heard(&[0.5; 960], 48_000);
+    assert!(heard.recv_timeout(SOON).is_err());
+}
+
+#[test]
+fn a_muted_microphone_gives_nothing_to_anyone_and_speech_goes_on() {
+    let (sound, conversation) = started();
+    let state = conversation.state();
+    let (tx, heard) = channel();
+    conversation.hear(Box::new(move |samples, _| {
+        let _ = tx.send(samples[0]);
+    }));
+    let within = Duration::from_secs(5);
+    let hears = |sample: f32| sound.heard(&[sample; 960], 48_000);
+    hears(0.1);
+    assert_eq!(heard.recv_timeout(within), Ok(0.1));
+    // Half a piece, which mustn't be joined to what is heard afterwards.
+    sound.heard(&[0.2; 480], 48_000);
+    let done = say(&conversation, &[5, 6]);
+
+    conversation.mute(true);
+    assert_eq!(muted(*state.borrow()), Some(true));
+    hears(0.3);
+    plays(&sound);
+    assert_eq!(told(&done), [5, 6]);
+    assert!(heard.recv_timeout(SOON).is_err());
+    assert_eq!(conversation.block(), Duration::from_millis(10));
+    hears(0.3);
+    conversation.mute(false);
+    assert_eq!(muted(*state.borrow()), Some(false));
+    hears(0.4);
+    assert_eq!(heard.recv_timeout(within), Ok(0.4));
+    assert!(heard.recv_timeout(SOON).is_err(), "nor is it given later");
+    assert_eq!(asked(&sound), ["play 5", "play 6"], "nothing was stopped");
+}
+
+/// What it was giving as it was muted is over by the time that is said.
+#[test]
+fn muted_is_said_only_once_it_is() {
+    let (sound, conversation) = started();
+    let conversation = Arc::new(conversation);
+    let (tx, hearing) = channel();
+    let (go, waits) = channel::<()>();
+    let waits = Mutex::new(waits);
+    conversation.hear(Box::new(move |_, _| {
+        tx.send(()).unwrap();
+        let _ = locked(&waits).recv();
+    }));
+    sound.heard(&[0.5; 1_920], 48_000);
+    let within = Duration::from_secs(5);
+    hearing.recv_timeout(within).unwrap();
+    sound.heard(&[0.5; 960], 48_000);
+    let mutes = Arc::clone(&conversation);
+    let (tx, is_muted) = channel();
+    std::thread::spawn(move || {
+        mutes.mute(true);
+        tx.send(()).unwrap();
+    });
+    assert!(is_muted.recv_timeout(SOON).is_err());
+    assert_eq!(muted(*conversation.state().borrow()), Some(false));
+    go.send(()).unwrap();
+    is_muted.recv_timeout(within).unwrap();
+    assert_eq!(muted(*conversation.state().borrow()), Some(true));
+    std::thread::sleep(SOON);
+    let more = hearing.try_iter().count();
+    assert_eq!(more, 0, "what still waited isn't given");
+}
+
+#[test]
+fn it_stays_muted_through_pauses_and_new_starts_until_the_person_has_it_otherwise() {
+    let (sound, conversation) = open();
+    let state = conversation.state();
+    let heard = listened(&conversation);
+    let silent = |facts| {
+        assert_eq!(muted(*state.borrow()), Some(true), "{facts:?}");
+        sound.heard(&[0.5; 960], 48_000);
+        assert!(heard.recv_timeout(SOON).is_err());
+    };
+    conversation.mute(true);
+    sound.said(Event::Allowed, WIRED);
+    sound.said(Event::Started, WIRED);
+    silent(WIRED);
+    assert_eq!(sound.said(Event::ServicesReset, WIRED).act, Act::Release);
+    assert_eq!(muted(*state.borrow()), None, "it is off");
+    assert_eq!(sound.said(Event::CarryOn, GOING).act, Act::Start);
+    sound.said(Event::Started, GOING);
+    silent(GOING);
+    let interrupted = Event::Interrupted { unplugged: false };
+    assert_eq!(sound.said(interrupted, GOING).act, Act::Stop);
+    conversation.mute(false);
+    let over = Event::InterruptionOver { may_resume: true };
+    sound.said(over, STOPPED);
+    sound.said(Event::Started, GOING);
+    assert_eq!(muted(*state.borrow()), Some(false));
+    sound.heard(&[0.5; 960], 48_000);
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(960));
+}
+
+#[test]
+fn one_conversation_mutes_no_other() {
+    let (sound, conversation) = started();
+    conversation.mute(true);
+    conversation.end();
+    let next = sound.open().unwrap();
+    sound.said(Event::Allowed, GOING);
+    sound.said(Event::Started, GOING);
+    let heard = listened(&next);
+    conversation.mute(true);
+    assert_eq!(muted(*next.state().borrow()), Some(false));
+    sound.heard(&[0.5; 960], 48_000);
+    assert_eq!(heard.recv_timeout(Duration::from_secs(5)), Ok(960));
+    next.mute(true);
+    conversation.mute(true);
+    conversation.mute(false);
+    assert_eq!(muted(*next.state().borrow()), Some(true));
     sound.heard(&[0.5; 960], 48_000);
     assert!(heard.recv_timeout(SOON).is_err());
 }

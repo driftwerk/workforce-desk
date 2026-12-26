@@ -210,6 +210,7 @@ impl<P: Phone> Sound<P> {
             id,
             state,
             converts: Mutex::default(),
+            muting: Mutex::new(()),
         })
     }
 
@@ -329,6 +330,8 @@ pub struct Conversation<P: Phone> {
     state: Shown,
     /// Held as long as a sentence is being turned, so that they stay in order.
     converts: Mutex<Option<Converter>>,
+    /// Held while it is muted or no more, so that one is done before the next.
+    muting: Mutex<()>,
 }
 
 impl<P: Phone> Conversation<P> {
@@ -337,8 +340,8 @@ impl<P: Phone> Conversation<P> {
     }
 
     /// Gives `hears` what the microphone hears from now on, in place of whoever
-    /// had it. It is called on a thread of its own, which must neither end nor
-    /// drop this.
+    /// had it. It is called on a thread of its own, which must not end, mute
+    /// or drop this.
     pub fn hear(&self, hears: Hears) {
         self.ear.give(self.id, Some(hears));
     }
@@ -347,6 +350,32 @@ impl<P: Phone> Conversation<P> {
     pub fn carry_on(&self) {
         if self.has_the_sound(&locked(&self.sound.inner)) {
             self.sound.phone.carry_on();
+        }
+    }
+
+    /// Whether nobody is to be given what the microphone hears, until this is
+    /// asked for otherwise. Once it is back none is, and [`State::Running`]
+    /// says so; none of what was heard meanwhile is given after. Speech goes
+    /// on, and nothing is started or stopped.
+    ///
+    /// So the microphone stays on and iOS goes on showing its orange light:
+    /// iOS refuses to turn on a microphone for an app that isn't in front, and
+    /// one turned off to mute couldn't be had back while the phone is locked.
+    pub fn mute(&self, muted: bool) {
+        let _one = locked(&self.muting);
+        if muted {
+            self.ear.mute(self.id);
+        }
+        {
+            let mut inner = locked(&self.sound.inner);
+            if !self.has_the_sound(&inner) {
+                return;
+            }
+            inner.keeper.mute(muted, Instant::now());
+        }
+        self.sound.show();
+        if !muted {
+            self.ear.unmute(self.id);
         }
     }
 

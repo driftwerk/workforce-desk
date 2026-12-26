@@ -12,7 +12,7 @@ private enum Event: UInt32 {
 
 /// In the order of Rust's own (`Route::read`).
 private enum Route: UInt32 {
-  case nowhere, phone, wired, bluetooth, car, other, handsFree
+  case nowhere, phone, wired, bluetooth, car, other, handsFree, plugged
 }
 
 typealias Heard = @convention(c) (UInt32, UnsafePointer<Float>, Int) -> Void
@@ -137,6 +137,10 @@ final class Microphone {
 
   private func rerouted(_ unplugged: Bool) {
     let now = route
+    if now != was {
+      let by = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ", ")
+      log.notice("the sound goes out by \(by, privacy: .public)")
+    }
     if now == .handsFree, was != now {
       log.error("a headset or a car is in phone-call mode; mode \(self.session.mode.rawValue)")
     }
@@ -258,7 +262,8 @@ final class Microphone {
     if out.contains(.builtInSpeaker) || out.contains(.builtInReceiver) { return .phone }
     if out.contains(.bluetoothHFP) { return .handsFree }
     switch first {
-    case .headphones, .headsetMic, .usbAudio, .lineOut: return .wired
+    case .headphones, .headsetMic: return .wired
+    case .usbAudio, .lineOut: return .plugged
     case .bluetoothA2DP, .bluetoothLE: return .bluetooth
     case .carAudio: return .car
     default: return .other
