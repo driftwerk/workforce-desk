@@ -1,19 +1,20 @@
 import { Component, type ReactNode } from "react";
 import { runningIn, useSpoken } from "./spoken";
-import { end, useTalking } from "./talking";
-import { DIDNT_END, microphoneWords } from "./talkWords";
+import { end, useStand } from "./talking";
+import { DIDNT_END, microphoneWords, standWords } from "./talkWords";
 import { Button } from "./ui";
 
 /** A conversation goes on whatever became of the page. */
 function StillTalking() {
   const isRunning = useSpoken((s) => runningIn(s) !== null);
   const view = useSpoken((s) => s.view);
-  const ending = useTalking((s) => s.ending);
+  const { stand, didntEnd } = useStand(view);
+  const isEnding = stand === "ending";
   if (!isRunning) return null;
   return (
     <>
-      <p role="status">{ending === "late" ? DIDNT_END : `${ending ? "Ending…" : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
-      <Button busy={ending === "asked"} onPress={end}>End the conversation</Button>
+      <p role="status">{didntEnd ? DIDNT_END : `${isEnding ? standWords(stand, view, "") : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
+      <Button busy={isEnding} onPress={end}>End the conversation</Button>
     </>
   );
 }

@@ -311,6 +311,12 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-bars i { width: 6px; min-height: 6px; max-height: 6px; border-radius: 3px; background: currentColor; }
 .talk-stand { color: var(--muted); font-size: 1.12rem; font-weight: 600; overflow-wrap: anywhere; }
 .talk-microphone { font-size: .85rem; }
+/* The words that take the most room keep it for those that stand there. */
+.talk-stage [data-room] { display: grid; justify-items: center; }
+.talk-stage [data-room] > span, .talk-stage [data-room]::before, .talk-stage [data-or]::after { grid-area: 1 / 1; }
+.talk-stage [data-room]::before { content: attr(data-room); visibility: hidden; }
+.talk-stage [data-or]::after { content: attr(data-or); visibility: hidden; }
+.talk-stand[data-room] { align-items: end; }
 .talk-stage[data-stand="listening"] .talk-bars i, .talk-stage[data-stand="thinking"] .talk-bars i { max-height: 26%; }
 .talk-stage[data-stand="hearing"] .talk-bars i, .talk-stage[data-stand="speaking"] .talk-bars i { max-height: none; }
 .talk-stage[data-stand="listening"] :is(.talk-bars, .talk-stand), .talk-stage[data-stand="hearing"] :is(.talk-bars, .talk-stand) { color: var(--signal-text); }

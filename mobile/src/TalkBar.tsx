@@ -6,7 +6,7 @@ import type { TalkEnd, TalkView } from "./native";
 import { showTalk, useNav } from "./nav";
 import { isWorkspace, nameOf, placeOf } from "./places";
 import { runningIn, useSpoken } from "./spoken";
-import { dropAttempt, end, seen, standOf, useAgentName, useTalking, waitsForThem, type Step } from "./talking";
+import { dropAttempt, end, seen, useAgentName, useStand, useTalking, waitsForThem, type Step } from "./talking";
 import { DIDNT_END, endWords, microphoneWords, refusalWords, standWords } from "./talkWords";
 import { IconButton } from "./ui";
 
@@ -39,15 +39,13 @@ const Strip = ({ at, isOn = false, title, line, isNews = false, children }: { at
 
 function Going({ at, view }: { at: string; view: TalkView | null }) {
   const name = useAgentName(at);
-  const ending = useTalking((s) => s.ending);
   const { isAnswered } = useApprovals(view);
-  const stand = ending === "asked" ? "ending" : standOf(view, isAnswered);
+  const { stand, didntEnd } = useStand(view, isAnswered);
   const isTold = stand === "paused" || stand === "starting" || stand === "ending";
   const line = stand !== "ending" && waitsForThem(view, isAnswered) ? "Needs you" : isTold ? standWords(stand, view, name) : null;
   const isOn = !view || view.microphone === "on";
-  const isStuck = ending === "late" && stand !== "ending";
   return (
-    <Strip at={at} isOn={isOn} title={`Talking with ${name}`} line={[isStuck && DIDNT_END, microphoneWords(view, true), line].filter(Boolean).join(" · ")} isNews={isStuck}>
+    <Strip at={at} isOn={isOn} title={`Talking with ${name}`} line={[didntEnd && DIDNT_END, microphoneWords(view, true), line].filter(Boolean).join(" · ")} isNews={didntEnd}>
       <button type="button" className="talk-end" disabled={stand === "ending"} onClick={end}>
         End
       </button>

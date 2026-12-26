@@ -58,6 +58,14 @@ export const standOf = (view: TalkView | null, isAnswered = false): Stand => {
   return heard;
 };
 
+/** How `view` stands since the person may have asked to end it, and whether
+ *  they are told that it didn't. */
+export const useStand = (view: TalkView | null, isAnswered = false): { stand: Stand; didntEnd: boolean } => {
+  const ending = useTalking((s) => s.ending);
+  const stand = ending === "asked" ? "ending" : standOf(view, isAnswered);
+  return { stand, didntEnd: ending === "late" && stand !== "ending" };
+};
+
 /** Why nothing began. */
 export type Refusal = "unreached" | "notConnected" | "another" | "readOnly" | "gone" | "notOver" | "noSound" | "failed";
 
@@ -85,7 +93,7 @@ const UNTOLD = "talk-untold";
 /** How long the last conversation is given to close. */
 const CLOSES_MS = 8_000;
 const AGAIN_MS = 400;
-/** How long ending may take to be heard of. */
+/** How long ending may take. */
 const ENDS_MS = 5_000;
 
 export const useTalking = create<Talking>(() => ({ attempt: null, isUntold: localStorage.getItem(UNTOLD) !== null, ending: null, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
@@ -194,8 +202,8 @@ const ends = async (): Promise<void> => {
   const own = (lastEnd = {});
   useTalking.setState({ ending: "asked" });
   asks(endTalking());
-  const isHeard = await comesTo(() => running() === null || isEnd(useSpoken.getState().view?.why ?? null), ENDS_MS);
-  if (lastEnd === own) useTalking.setState({ ending: isHeard ? null : "late" });
+  const isOver = await comesTo(() => running() === null, ENDS_MS);
+  if (lastEnd === own) useTalking.setState({ ending: isOver ? null : "late" });
 };
 
 export const end = (): void => {
