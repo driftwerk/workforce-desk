@@ -123,8 +123,9 @@ export const asksInTerminal = (need: Need, pending: PendingApproval | null | und
   pending?.tool === "Question" && need.who.kind === "session" && need.answer.kind !== "reply" && need.id.endsWith(`:${pending.id}`);
 
 const LINE = "line:";
+const QUESTION = "question:";
 /** What a session that ended its turn, or came to a stop, leaves open. */
-const ENDED = ["question:", "stalled:"];
+const ENDED = [QUESTION, "stalled:"];
 
 /** Where words answer `need`: a question on a session's line, by its id, or
  *  the session itself, as it ended its turn on one. What its terminal still
@@ -134,6 +135,10 @@ export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { sessio
   if (id.startsWith(LINE)) return { ask: id.slice(LINE.length) };
   return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
 };
+
+/** Whether `need` is a session's question, to be answered or dismissed as one:
+ *  a session that came to a stop may ask something else meanwhile. */
+export const isAsked = ({ id }: Need): boolean => id.startsWith(LINE) || id.startsWith(QUESTION);
 
 const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
 
