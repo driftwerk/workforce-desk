@@ -743,12 +743,10 @@ fn knows_trace(
 /// A Sees read slower than this is logged.
 const KNOWS_SLOW: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What only the native side asks of a paired hub, never the page: whatever
-/// has a token or a key in its answer (pairing, signing in, board sync, Desk
-/// work, a boss link, a voice session), and keeping one for this computer's
-/// hub to send by (an address the page chose would be sent the person's
-/// work). Of pairing, the page may only unpair Desk. Matched on decoded path
-/// segments, any case, whatever the query.
+/// What the native side alone asks of a paired hub: pairing but for the
+/// page unpairing Desk, signing in, board sync, Desk work, a boss link, a
+/// voice session. Matched on decoded path segments, any case, whatever the
+/// query.
 fn page_refused(method: &str, target: &str) -> bool {
     let (path, _) = split(target);
     let parts: Option<Vec<String>> = path
@@ -1487,10 +1485,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// However spelled, on any hub: what pairs, signs in or holds a key is
-    /// the native side's, and of all of it the page may only unpair Desk.
     #[test]
-    fn a_workspaces_sign_in_is_never_the_pages_to_renew_or_read() {
+    fn workspace_sign_in_routes() {
         for (method, target) in [
             ("POST", "/api/pair/device/rotate"),
             ("post", "/api/pair/device/rotate?x=1"),

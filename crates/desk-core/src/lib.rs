@@ -594,8 +594,7 @@ pub fn device_token_account(hub_id: &str) -> String {
     format!("hub-{hub_id}-device-token")
 }
 
-/// The account holding the address a hub's token was given for. It is kept
-/// where the token is, so a changed list of hubs can't send it elsewhere.
+/// The account holding the address of the hub `hub_id`'s token.
 pub fn device_token_address_account(hub_id: &str) -> String {
     format!("hub-{hub_id}-device-token-address")
 }

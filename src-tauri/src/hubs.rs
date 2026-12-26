@@ -32,8 +32,8 @@ pub struct HubAccount {
     /// Changes whenever the token does, so the page can tell a hub paired
     /// again (or a renewed token) from the one it had; see [`revision`].
     pub revision: String,
-    /// The address its sign-in was given for, when the list of hubs has
-    /// another: then `token` is empty, and nothing is sent to it.
+    /// The address Desk signed in at, when it isn't `url`: then `token` is
+    /// empty.
     #[serde(rename = "movedFrom", skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
     #[serde(skip)]
@@ -54,7 +54,7 @@ impl HubAccount {
         }
     }
 
-    /// As its record says, but signed in at `address` alone.
+    /// As its record says, signed in at `address`.
     fn moved(record: HubRecord, address: String) -> Self {
         Self {
             moved_from: Some(address),
@@ -178,7 +178,7 @@ fn accounts_with(
     secrets: &Secrets,
 ) -> Result<Vec<HubAccount>> {
     let mut out: Vec<HubAccount> = local.and_then(local_account).into_iter().collect();
-    // The local hub's token is Desk Helper's: no record speaks for it.
+    // The local hub is `local`'s to say.
     for r in read_records(paths)?
         .into_iter()
         .filter(|r| r.id != LOCAL_HUB_ID)
@@ -194,20 +194,20 @@ fn accounts_with(
     Ok(out)
 }
 
-/// The address `record`'s token was given for. An earlier Desk kept none:
-/// the record's is taken, once, and held to from then on.
+/// The address `record`'s token is for: the record's, kept, on an install
+/// from before it was.
 fn signed_in_at(secrets: &Secrets, record: &HubRecord) -> Result<String> {
     let account = device_token_address_account(&record.id);
     if let Some(address) = secrets.get_account(&account)? {
         return Ok(address);
     }
     if let Err(e) = secrets.set_account(&account, &record.url) {
-        tracing::warn!(hub = %record.id, error = %e, "where a workspace's sign-in belongs wasn't kept yet");
+        tracing::warn!(hub = %record.id, error = %e, "a workspace's address wasn't kept yet");
     }
     Ok(record.url.clone())
 }
 
-/// Whether Desk is signed in at `url`, and not only listed there.
+/// Whether Desk is signed in at `url`.
 pub fn is_signed_in_at(paths: &Paths, secrets: &Secrets, url: &str) -> Result<bool> {
     let hubs = accounts_with(paths, None, secrets)?;
     Ok(hubs
@@ -283,7 +283,6 @@ pub(crate) fn save_with(
         device_token_account(&record.id),
         device_token_address_account(&record.id),
     );
-    // A token left from elsewhere is never held to the new address.
     if secrets
         .get_account(&address)?
         .is_some_and(|at| !same_place(&at, &record.url))
@@ -549,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_is_used_only_at_the_address_it_was_given_for() {
+    fn a_workspaces_address() {
         let (_dir, paths, secrets) = file_secrets();
         save_with(&secrets, &paths, "Acme", "https://a.b-c.example", "tok").unwrap();
         let tokens = || -> Vec<String> {
@@ -570,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn an_earlier_install_keeps_its_workspaces_and_is_then_held_to_where_they_were() {
+    fn an_earlier_installs_workspaces() {
         let (_dir, paths, secrets) = file_secrets();
         let id = "a-example-com";
         secrets
@@ -588,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_in_again_moves_a_sign_in_to_where_it_was_given() {
+    fn signing_in_again_at_a_new_address() {
         let (_dir, paths, secrets) = file_secrets();
         let at = "https://a.b-c.example";
         save_with(&secrets, &paths, "Acme", at, "tok").unwrap();
@@ -603,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn this_computers_sign_in_is_never_a_workspaces() {
+    fn the_local_hub_is_not_a_record() {
         let (_dir, paths, secrets) = file_secrets();
         secrets
             .set_account(&device_token_account(LOCAL_HUB_ID), "local-device")

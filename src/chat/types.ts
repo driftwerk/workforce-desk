@@ -17,8 +17,8 @@ export interface HubAccount {
    *  renewed): an opaque value, never the token, which only Desk's native
    *  side holds. */
   revision: string;
-  /** The address Desk's sign-in was given for, when its list on this
-   *  computer now has another: then nothing is sent to it. */
+  /** The address Desk signed in at, when it isn't `url`: Settings then
+   *  offers only to disconnect it. */
   movedFrom?: string;
 }
 

@@ -138,7 +138,7 @@ describe("Workspaces", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
-  it("says when its list names another address than Desk signed in at, and offers only Disconnect", async () => {
+  it("shows a workspace whose address changed", async () => {
     hubsAnswer({});
     useChat.setState({
       hubs: [thisComputer, { ...acme, url: "https://elsewhere.example", movedFrom: "https://hub.example.com" }],
@@ -383,7 +383,7 @@ describe("Connect a workspace", () => {
     expect(deskState.get("hubs.untold")).toEqual([]);
   });
 
-  it("says nothing more of a workspace that had already ended this computer's sign-in", async () => {
+  it("disconnects from a workspace this computer was signed out of", async () => {
     hubsAnswer({ "/api/pair/device/revoke-self": () => new Response(null, { status: 401 }) });
     vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
     render(<Hubs />);

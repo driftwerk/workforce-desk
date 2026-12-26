@@ -4,8 +4,8 @@ use percent_encoding::percent_decode_str;
 
 /// Whether the page may ask a computer to do `method` to `target`: only what Desk's own
 /// screens on the phone use, so that a fault in the page reaches no further.
-/// What this phone may do there is still the computer's to say. Never a voice
-/// session, whose answer holds a key.
+/// What this phone may do there is still the computer's to say. A voice
+/// session is the native side's.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let of_desk = |path: &str| {

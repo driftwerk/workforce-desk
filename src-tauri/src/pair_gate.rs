@@ -370,7 +370,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn an_address_only_the_list_names_is_asked_about() {
+    async fn a_changed_address_is_asked_about() {
         let (gate, mock, dir) = gate(false);
         pair(&dir, "https://a.example.com");
         let list = Paths::at(dir.path()).hubs();
