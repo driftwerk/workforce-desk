@@ -6,9 +6,9 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { ChatMessage } from "../chat/types";
 import type { Choice, TalkMessage } from "./api";
-import { decideTalk, openTalk, resumeTalk, stopTalk, type NotTaken, type TalkRef } from "./store";
+import { decideTalk, openTalk, resumeTalk, stopTalk, type TalkRef } from "./store";
 import { useTalk } from "./useTalk";
-import { activity, againLabel, answered, notOffered, resumable, settled, speakerName, STATE_CHIP, WONT_SHARE, type Names } from "./words";
+import { activity, answered, notOffered, resumable, settled, speakerName, STATE_CHIP, WONT_SHARE, type Names, type NotTaken } from "./words";
 import "../styles/talks.css";
 
 /** How many of a talk's latest messages its card shows. */
@@ -58,7 +58,7 @@ export const pairTitle = (n: Names): string => `${n.agent} ↔ ${n.peer} @ ${n.h
 /** A request to talk: what for, what is shared and what isn't, and your
  *  answer. Allowing for the pair can be for a while only. A hub Desk can't
  *  reach offers only No, and says why; one that takes no talk with that
- *  agent says why too, and offers your answer once more. */
+ *  agent says why too, above your choices. */
 function AskCard({
   talkRef,
   names,
@@ -80,18 +80,14 @@ function AskCard({
   const [problem, setProblem] = useState<string | null>(null);
   const [pairAt, setPairAt] = useState<{ x: number; y: number } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
-  const why = useRef<HTMLParagraphElement>(null);
-  const [refusedHere, setRefusedHere] = useState(0);
-  useEffect(() => {
-    if (refusedHere) why.current?.focus();
-  }, [refusedHere]);
+  const [refusedHere, setRefusedHere] = useState(false);
   const decide = async (choice: Choice, until?: string) => {
     if (busy) return;
     setBusy(true);
     setProblem(null);
     try {
       if (await decideTalk(talkRef, choice, until)) onAnswered();
-      else setRefusedHere((n) => n + 1);
+      else setRefusedHere(true);
     } catch (e) {
       setProblem(plainError(e));
     }
@@ -141,27 +137,22 @@ function AskCard({
         </div>
       </div>
       <p className="small muted talk-ask-note">
-        On {names.hub}, {names.peer} can use your connections, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards. Its replies may draw on your profile
+        On {names.hub}, {names.peer} can use its built-in connections as you, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards. Its replies may draw on your profile
         there and what it remembers about you.
       </p>
-      <p className="small muted talk-ask-note">It can’t see or do anything on this computer. You can read along, step in or stop it at any time.</p>
+      <p className="small muted talk-ask-note">It can’t see or do anything on this computer. You can read along, step in or stop it at any time: once stopped, nothing more is sent.</p>
       {!reachable && (
         <p className="small state-blocked">
           Desk isn’t paired with {names.hub}, so {names.agent} can’t reach {names.peer} there. Pair it in Settings › Workspaces to allow this.
         </p>
       )}
       {reachable && notTaken && (
-        <p ref={why} tabIndex={-1} role="alert" className="small state-blocked talk-ask-why">
-          {notOffered(notTaken.reason, names)}
+        <p role={refusedHere ? "alert" : undefined} className="small state-blocked talk-ask-why">
+          {notOffered(notTaken, names)}
         </p>
       )}
       <span className="dm-action-buttons talk-ask-buttons">
-        {reachable && notTaken && (
-          <button type="button" className="btn" aria-disabled={busy} onClick={() => void decide(notTaken.choice, notTaken.until)}>
-            {busy ? "Asking again…" : againLabel(notTaken.choice, notTaken.until)}
-          </button>
-        )}
-        {reachable && !notTaken && (
+        {reachable && (
           <>
             <button type="button" className="btn btn-approve" aria-disabled={busy} onClick={() => void decide("once")}>
               Allow once

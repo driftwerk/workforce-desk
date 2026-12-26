@@ -2,8 +2,8 @@ import { useEffect, useMemo } from "react";
 import { useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { Talk, TalkMessage } from "./api";
-import { talkKey, useTalks, watchTalk, type NotTaken, type TalkRef } from "./store";
-import { namesOf, pairedFor, type Names } from "./words";
+import { talkKey, useTalks, watchTalk, type TalkRef } from "./store";
+import { namesOf, pairedFor, type Names, type NotTaken } from "./words";
 
 /** Talk `ref` as Desk knows it, followed while shown: the talk, its
  *  messages once read, how many it holds, and its names. */
@@ -18,7 +18,6 @@ export interface Shown {
   /** Allowing it can reach the other agent: its hub is linked here, or
    *  Desk can link it through a hub it is paired to. */
   reachable: boolean;
-  /** Your latest answer allowing it, when the other hub didn't take it. */
   notTaken: NotTaken | null;
 }
 

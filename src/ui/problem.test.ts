@@ -264,9 +264,9 @@ describe("a worktree another session holds", () => {
 
   it("keeps which of a refusal's reasons the hub names", async () => {
     const { refusal } = await import("../hub/client");
-    const body = { error: "talks_not_offered", reason: "takes_no_talks", message: "That agent takes no talks from other hubs." };
+    const body = { error: "talks_not_offered", reason: "needs_updating", said: "That hub needs updating." };
     const refused = await refusal(new Response(JSON.stringify(body), { status: 409 }));
-    expect([refused.message, refused.reason]).toEqual(["talks_not_offered", "takes_no_talks"]);
+    expect([refused.message, refused.reason]).toEqual(["That hub needs updating.", "needs_updating"]);
     expect((await refusal(new Response(JSON.stringify({ error: "x", reason: 3 }), { status: 409 }))).reason).toBeUndefined();
   });
 

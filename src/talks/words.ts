@@ -2,7 +2,7 @@ import { agoText, dayText } from "../board/ticketRich";
 import { syncHubId } from "../hub/boardSync";
 import type { SyncHub } from "../hub/types";
 import type { Agent, HubAccount } from "../chat/types";
-import type { Choice, GrantView, Speaker, Talk, TalkMessage, TalkState } from "./api";
+import type { GrantView, Speaker, Talk, TalkMessage, TalkState } from "./api";
 
 /** Who a talk is between, and where the other agent is, as you read them. */
 export interface Names {
@@ -94,28 +94,41 @@ export const answered = (talk: Pick<Talk, "state" | "scope" | "until">, n: Names
   }
 };
 
-/** Why the other hub takes no talk with this agent, by its hub's reason. */
-export const notOffered = (reason: string | null, n: Names): string => {
+/** Why the other hub wouldn't take a talk you allowed: this hub's name for
+ *  the reason, and its words. */
+export interface NotTaken {
+  reason: string;
+  said: string;
+}
+
+/** Why the other hub takes no talk with this agent, by its hub's reason:
+ *  one Desk doesn't know, in the hub's own words. */
+export const notOffered = ({ reason, said }: NotTaken, n: Names): string => {
   switch (reason) {
-    case "takes_no_talks":
-      return `${n.peer} doesn’t take conversations from other workspaces yet: ${n.hub} needs updating, or an administrator there has them switched off.`;
     case "no_agent":
       return `${n.hub} has no agent called ${n.peer} that you can reach.`;
+    case "needs_updating":
+      return `${n.hub} needs updating before its agents can take conversations from other workspaces.`;
+    case "switched_off":
+      return `${n.hub} has conversations from other workspaces switched off. An administrator there can switch them on.`;
+    case "not_for_person":
+      return `${n.hub} doesn’t let your agents talk to ${n.peer}, or asks first each time. An administrator there can change that.`;
+    case "takes_no_talks":
+      return `${n.peer} on ${n.hub} doesn’t take conversations from other workspaces.`;
     case "key_refused":
-      return `${n.hub} doesn’t take the key Desk has for it. Pair it again in Settings › Workspaces, then try again.`;
+      return `${n.hub} doesn’t take the key Desk has for it. Whoever runs it can say why, or disconnect it in Settings › Workspaces and add it again.`;
     case "hub_refused":
       return `${n.hub} turned you away. Whoever runs it can say why.`;
+    case "busy":
+      return `${n.hub} is being asked too often. Try again in a few minutes.`;
+    case "unusable":
+      return `${n.hub} answered in a way Desk can’t use. Whoever runs it can look into it.`;
     case "unreachable":
       return `${n.hub} can’t be reached right now. Try again in a few minutes.`;
     default:
-      return `${n.hub} can’t take this conversation right now.`;
+      return said;
   }
 };
-
-/** The button that gives an answer the other hub didn't take once more,
- *  naming what it allows. */
-export const againLabel = (choice: Choice, until: string | undefined): string =>
-  `Try again: allow ${choice === "once" ? "once" : until ? `this pair until ${dayText(until)}` : "this pair from now on"}`;
 
 /** Who said a message, as the talk shows it. */
 export const speakerName = (speaker: Speaker, n: Names): string =>

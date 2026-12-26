@@ -90,10 +90,7 @@
   content: "×";
   color: var(--faint);
 }
-.talk-ask-note {
-  margin: 0;
-  line-height: 1.45;
-}
+.talk-ask-note,
 .talk-ask-why {
   margin: 0;
   line-height: 1.45;

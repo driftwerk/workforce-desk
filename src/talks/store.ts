@@ -6,7 +6,7 @@ import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
-import { namesOf, pairedFor, settled } from "./words";
+import { namesOf, pairedFor, settled, type NotTaken } from "./words";
 
 // Your talks between agents, as this computer follows them: each hub's
 // list, read again whenever its link says your talks changed (and when it
@@ -25,13 +25,6 @@ export interface Thread {
   messages: TalkMessage[];
 }
 
-/** An allowing answer the other hub wouldn't take: what it was, and why. */
-export interface NotTaken {
-  choice: Choice;
-  until: string | undefined;
-  reason: string | null;
-}
-
 interface TalksState {
   /** Each hub's talks, newest first. */
   lists: Record<string, TalkView[]>;
@@ -39,7 +32,7 @@ interface TalksState {
   threads: Record<string, Thread>;
   /** Each hub's talk settings, once read. */
   settings: Record<string, TalkSettings>;
-  /** The requests whose latest allowing answer wasn't taken, by `talkKey`. */
+  /** Why the latest answer allowing a request wasn't taken, by `talkKey`. */
   notTaken: Record<string, NotTaken>;
   /** The talk open in full beside the chat. */
   open: TalkRef | null;
@@ -123,14 +116,15 @@ const needHub = (hubId: string): HubAccount => {
 const known = (ref: TalkRef): Talk | undefined => useTalks.getState().threads[talkKey(ref)]?.talk ?? useTalks.getState().lists[ref.hubId]?.find((t) => t.id === ref.id);
 
 const NOT_LINKED = "hub_not_linked";
-const NOT_OFFERED = "talks_not_offered";
 
-/** Whether `e` says the other hub takes no talk with that agent. */
-const isNotOffered = (e: unknown): e is HubError => e instanceof HubError && e.status === 409 && e.message === NOT_OFFERED;
+/** Why the other hub takes no talk with that agent, when `e` says so: the
+ *  one refusal of an answer that comes with a reason. */
+const notTakenOf = (e: unknown): NotTaken | null => (e instanceof HubError && e.status === 409 && e.reason ? { reason: e.reason, said: e.message } : null);
 
-/** Whether linking the other hub anew may let the answer `e` refused be
- *  taken: it was never linked, or no longer takes the key kept for it. */
-const wantsLink = (e: unknown): boolean => (e instanceof HubError && e.status === 409 && e.message === NOT_LINKED) || (isNotOffered(e) && e.reason === "key_refused");
+/** Whether linking the other hub to `hub` anew may let the answer `e`
+ *  refused be taken: it was never linked, or no longer takes the key kept
+ *  for it, which Desk makes for this computer's hub alone. */
+const wantsLink = (hub: HubAccount, e: unknown): boolean => (e instanceof HubError && e.status === 409 && e.message === NOT_LINKED) || (hub.local && notTakenOf(e)?.reason === "key_refused");
 
 /** The hub's codes for a talk or grant, in words. */
 const REFUSED: Record<string, string> = {
@@ -189,23 +183,31 @@ export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): 
   const hub = needHub(ref.hubId);
   const key = talkKey(ref);
   const decide = async () => kept(hub.id, await talksOf(hub).decide(ref.id, choice, until));
+  const keepWhy = (why: NotTaken) => useTalks.setState((s) => ({ notTaken: { ...s.notTaken, [key]: why } }));
+  useTalks.setState(({ notTaken: { [key]: _, ...rest } }) => ({ notTaken: rest }));
   try {
     await changing(hub, async () => {
       try {
         await decide();
       } catch (e) {
         const talk = known(ref);
-        if (!talk || !wantsLink(e)) throw e;
-        await linkFor(hub, talk);
+        if (!talk || !wantsLink(hub, e)) throw e;
+        try {
+          await linkFor(hub, talk);
+        } catch (unlinked) {
+          const why = notTakenOf(e);
+          if (why) keepWhy(why);
+          throw unlinked;
+        }
         await decide();
       }
     });
   } catch (e) {
-    if (!isNotOffered(e)) throw e;
-    useTalks.setState((s) => ({ notTaken: { ...s.notTaken, [key]: { choice, until, reason: e.reason ?? null } } }));
+    const why = notTakenOf(e);
+    if (!why) throw e;
+    keepWhy(why);
     return false;
   }
-  useTalks.setState(({ notTaken: { [key]: _, ...rest } }) => ({ notTaken: rest }));
   return true;
 }
 

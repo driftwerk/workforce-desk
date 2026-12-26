@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { talkRepeats } from "../chat/cards";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import type { GrantView, Talk, TalkMessage } from "./api";
-import { activity, againLabel, answered, lastTalked, namesOf, notOffered, passingNote, resumable, scopeWords, settled } from "./words";
+import { activity, answered, lastTalked, namesOf, notOffered, passingNote, resumable, scopeWords, settled } from "./words";
 
 const home = { id: "home", label: "This computer", url: "http://home", local: true } as HubAccount;
 const far = { id: "far", label: "Harbor", url: "https://far.example", local: false } as HubAccount;
@@ -132,16 +132,11 @@ describe("a talk's rows in a conversation", () => {
 });
 
 describe("a talk the other hub won't take", () => {
-  it("has words of its own for each reason, and for one Desk doesn't know", () => {
-    const said = ["takes_no_talks", "no_agent", "key_refused", "hub_refused", "unreachable", "from_a_newer_hub"].map((r) => notOffered(r, n));
+  it("has words of its own for each reason, and its hub's for one Desk doesn't know", () => {
+    const reasons = ["no_agent", "needs_updating", "switched_off", "not_for_person", "takes_no_talks", "key_refused", "hub_refused", "busy", "unusable", "unreachable"];
+    const said = reasons.map((reason) => notOffered({ reason, said: "" }, n));
     expect(new Set(said).size).toBe(said.length);
     for (const s of said) expect(s).toMatch(/Harbor/);
-    expect(notOffered(null, n)).toBe("Harbor can’t take this conversation right now.");
-  });
-
-  it("offers your own answer again, by name", () => {
-    expect(againLabel("once", undefined)).toBe("Try again: allow once");
-    expect(againLabel("pair", undefined)).toBe("Try again: allow this pair from now on");
-    expect(againLabel("pair", "2027-01-02T10:00:00Z")).toMatch(/^Try again: allow this pair until .+/);
+    expect(notOffered({ reason: "from_a_newer_hub", said: "In the hub’s own words." }, n)).toBe("In the hub’s own words.");
   });
 });
