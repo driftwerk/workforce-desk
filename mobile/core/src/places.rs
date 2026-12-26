@@ -85,6 +85,11 @@ impl Places {
         })
     }
 
+    /// Whether there is a place `id` that can be asked for anything.
+    pub fn has(&self, id: Uuid) -> bool {
+        self.hubs.has(id) || self.computers.link_to(id).is_ok()
+    }
+
     /// Whether the place `id` is a hub, rather than a computer.
     pub fn is_hub(&self, id: Uuid) -> bool {
         self.hubs.has(id)

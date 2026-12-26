@@ -1,29 +1,27 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { thinkingLine } from "../../../src/chat/thinking";
-import { choose, NO_MESSAGES, useChats } from "../chat";
+import { NO_MESSAGES, useChats } from "../chat";
 import { FetchVoice } from "../FetchVoice";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { readNeeds, useLive } from "../live";
-import { carryOnTalk, interruptTalk, openSettings, type Listens, type TalkEnd, type TalkPause, type TalkView } from "../native";
+import { carryOnTalk, interruptTalk, openSettings, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "../native";
 import { push, show } from "../nav";
 import { isTheirs, type Outgoing } from "../outbox";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
-import { callOff, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, useAgentName, useTalking, type Refusal, type Stand } from "../talking";
-import { endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
+import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useTalking, type Refusal, type Stand } from "../talking";
+import { DIDNT_END, endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
 import { waitingOn } from "../waiting";
 import { Card as NeedCard } from "./Needs";
 
-const loud = (what: Promise<void>): void => void what.catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
-
 const EVERYONE = "Desk hears everyone nearby for now, not only you.";
 
-const toSettings = (): void => loud(openSettings());
+const toSettings = (): void => void openSettings().catch((e: unknown) => console.warn("the iPhone’s Settings didn’t open:", e));
 
 /** What the person says aloud with one agent, or why they can't yet. */
 export function Talking({ at }: { at: string }) {
@@ -42,7 +40,7 @@ export function Talking({ at }: { at: string }) {
     switch (shows) {
       case "talk": {
         const view = running === at ? last : null;
-        return <Conversation at={at} name={name} place={place} view={view} />;
+        return <Conversation at={at} name={name} place={place} view={view} isAsked={running === at} />;
       }
       case "elsewhere":
         return <Elsewhere at={at} name={name} other={running!} />;
@@ -85,16 +83,7 @@ function Notice({ title, text, children, foot }: { title: string; text: string; 
   );
 }
 
-const ToChat = ({ at }: { at: string }) => (
-  <Button
-    onPress={() => {
-      choose(at);
-      show("chat");
-    }}
-  >
-    Open the chat
-  </Button>
-);
+const ToChat = ({ at }: { at: string }) => <Button onPress={() => toChat(at)}>Open the chat</Button>;
 
 function Fetch({ at }: { at: string }) {
   const speech = useSpeech((s) => s.speech);
@@ -151,22 +140,26 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
       text={text}
       foot={
         <>
-          {why === "notAllowed" && (
-            <Button kind="main" onPress={toSettings}>
-              Open Settings
-            </Button>
-          )}
           {why === "another" && (
             <Button kind="main" onPress={() => talkInstead(at)}>
               End that, and talk with {name}
             </Button>
           )}
           {mayGo && (!isUnreached || isBack) && (
-            <Button kind={why === "notAllowed" ? "plain" : "main"} onPress={() => start(at, true)}>
+            <Button kind="main" onPress={() => start(at, true)}>
               {isBack ? "Start talking" : "Try again"}
             </Button>
           )}
-          {why === "gone" ? <Button onPress={() => push({ page: "agents" })}>Choose an agent</Button> : <ToChat at={at} />}
+          {why === "gone" ? (
+            <Button
+              onPress={() => {
+                dropAttempt();
+                push({ page: "agents" });
+              }}
+            >
+              Choose an agent
+            </Button>
+          ) : <ToChat at={at} />}
         </>
       }
     >
@@ -227,27 +220,37 @@ interface Going {
   name: string;
   /** None until the native side tells of it. */
   view: TalkView | null;
+  /** The native side was asked to begin. */
+  isAsked: boolean;
 }
 
-function Conversation({ at, name, place, view }: Going & { place: Place | undefined }) {
+function Conversation({ at, name, place, view, isAsked }: Going & { place: Place | undefined }) {
   const stand = standOf(view);
   const placeName = place ? nameOf(place) : "its computer";
   const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
+  const didntEnd = useTalking((s) => s.didntEnd);
   const isLeft = useLeft(at).length > 0;
   const hasMore = isLeft || !!view?.asks.length;
   return (
     <>
       <div className="talk-body" data-full={hasMore || undefined}>
-        <Stage name={name} view={view} stand={stand} />
+        <Stage name={name} view={view} stand={stand} isAsked={isAsked} />
         {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
         {stand === "paused" && <Paused at={at} view={view!} />}
         <Words name={name} view={view} />
         {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         {view && place && <Asks view={view} place={place} name={name} />}
         {place && <Left at={at} place={place} />}
-        {goes && <How view={view!} />}
       </div>
-      <Controls at={at} view={view} stand={stand} />
+      <footer className="talk-foot">
+        {didntEnd && stand !== "ending" && (
+          <p className="problem" role="status">
+            {DIDNT_END}
+          </p>
+        )}
+        {goes && <How view={view!} />}
+        <Controls at={at} view={view} goes={goes} isEnding={stand === "ending"} />
+      </footer>
       <p className="heard" role="status">
         {spokenUp(stand, view, name, placeName)}
       </p>
@@ -257,13 +260,12 @@ function Conversation({ at, name, place, view }: Going & { place: Place | undefi
 
 const BARS = [16, 39, 59, 66, 51, 19, 52, 81, 86, 64, 22, 54, 82, 84, 61, 24, 43, 62, 61, 44, 22];
 
-/** Who the person talks with and what goes on, at a glance. While Desk
- *  speaks, a tap on it cuts that short. */
-function Stage({ name, view, stand }: { name: string; view: TalkView | null; stand: Stand }) {
+/** Who the person talks with and what goes on, at a glance. */
+function Stage({ name, view, stand, isAsked }: { name: string; view: TalkView | null; stand: Stand; isAsked: boolean }) {
   const isByTap = view?.interrupts === "byTap" || view?.microphone !== "on";
   const doing = stand === "thinking" && view?.doing ? thinkingLine(view.doing) : null;
-  const inside = (
-    <>
+  return (
+    <div className="talk-stage" data-stand={stand}>
       <Mark name={name} large />
       <span className="talk-bars" aria-hidden="true">
         {BARS.map((height, i) => (
@@ -271,22 +273,13 @@ function Stage({ name, view, stand }: { name: string; view: TalkView | null; sta
         ))}
       </span>
       <span className="talk-stand">{doing ? `${name} is ${doing}` : standWords(stand, view, name)}</span>
-      <span className="talk-microphone muted">{microphoneMeans(view, stand)}</span>
-    </>
-  );
-  if (stand !== "speaking")
-    return (
-      <div className="talk-stage" data-stand={stand}>
-        {inside}
-      </div>
-    );
-  return (
-    <button type="button" className="talk-stage" data-stand={stand} aria-label={`${standWords(stand, view, name)}. Interrupt it`} onClick={() => loud(interruptTalk())}>
-      {inside}
-      <span className="talk-cut" data-tap={isByTap || undefined}>
-        {isByTap ? "Tap to interrupt" : "Talk or tap to interrupt"}
-      </span>
-    </button>
+      <span className="talk-microphone muted">{microphoneMeans(view, stand, isAsked)}</span>
+      {stand === "speaking" && (
+        <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={`${standWords(stand, view, name)}. Stop it, and what it’s doing.`} onClick={() => asks(interruptTalk())}>
+          {isByTap ? "Tap to stop" : "Talk over it, or tap to stop it"}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -297,7 +290,7 @@ function Paused({ at, view }: { at: string; view: TalkView }) {
     <div className="talk-told">
       <p className="muted">{PAUSES[why]?.text}</p>
       {view.needsTap && (
-        <Button kind="main" onPress={() => loud(carryOnTalk())}>
+        <Button kind="main" onPress={() => asks(carryOnTalk())}>
           Tap to carry on talking
         </Button>
       )}
@@ -324,7 +317,8 @@ function Words({ name, view }: { name: string; view: TalkView | null }) {
   const said = view?.saying ?? (heard === was.heard ? was.said : null);
   useEffect(() => setWas((was) => (was.heard === heard && was.said === said ? was : { heard, said })), [heard, said]);
   const early = !!view?.heard && !view.heard.isFinal;
-  const you = heard && (
+  const isAsking = !!view?.asks.some((a) => a.what === "approval");
+  const you = heard && !isAsking && (
     <>
       <span className="muted">You: </span>
       {heard}
@@ -343,7 +337,7 @@ function Words({ name, view }: { name: string; view: TalkView | null }) {
           {you && <p className="talk-before">{you}</p>}
         </>
       ) : (
-        <p className="talk-now" data-over={early || undefined} data-long={heard!.length > 140 || undefined}>
+        <p className="talk-now" data-over={early || undefined} data-long={(heard?.length ?? 0) > 140 || undefined}>
           {you}
         </p>
       )}
@@ -404,7 +398,7 @@ function Approvals({ asks, place, name }: { asks: TalkView["asks"]; place: Place
 
 /** Whom Desk hears, and the other way of being heard. */
 function How({ view: { listens, microphone } }: { view: TalkView }) {
-  const other: Listens = listens === "held" ? "open" : "held";
+  const other: TalkListening = listens === "held" ? "open" : "held";
   return (
     <div className="talk-how">
       {microphone === "on" && <p className="muted">{listens === "held" ? "While you press, Desk hears everyone nearby." : EVERYONE}</p>}
@@ -415,23 +409,14 @@ function How({ view: { listens, microphone } }: { view: TalkView }) {
   );
 }
 
-function Controls({ at, view, stand }: { at: string; view: TalkView | null; stand: Stand }) {
+function Controls({ at, view, goes, isEnding }: { at: string; view: TalkView | null; goes: boolean; isEnding: boolean }) {
   const isMuted = view?.microphone === "muted";
-  const goes = !!view && stand !== "starting" && stand !== "ending" && stand !== "paused";
-  const isHeld = view?.listens === "held" && !isMuted;
   return (
-    <footer className="talk-controls">
-      <Control
-        icon="chat"
-        label="Chat"
-        onPress={() => {
-          choose(at);
-          show("chat");
-        }}
-      />
-      {isHeld ? <Hold isHeld={view.isHeld} disabled={!goes} /> : <Mute isMuted={isMuted} disabled={!goes} />}
-      <Control icon="close" label="End" kind="end" disabled={stand === "ending"} onPress={view ? end : callOff} />
-    </footer>
+    <div className="talk-controls">
+      <Control icon="chat" label="Chat" onPress={() => toChat(at)} />
+      {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes} /> : <Mute isMuted={isMuted} disabled={!goes} />}
+      <Control icon="close" label="End" kind="end" disabled={isEnding} onPress={view ? end : callOff} />
+    </div>
   );
 }
 
@@ -453,16 +438,50 @@ const Mute = ({ isMuted, disabled }: { isMuted: boolean; disabled: boolean }) =>
   </button>
 );
 
-/** The button the person holds to talk. It shows what the native side has, and
- *  lets go whatever takes the finger, or the page, away. */
+/** A press shorter than this leaves it on, until the next: VoiceOver, and who
+ *  can't hold, only tap. */
+const TAPS_MS = 300;
+
+/** The button the person holds to talk, or taps to begin and taps again to
+ *  send. It shows what the native side has, and lets go whatever takes the
+ *  finger, or the page, away. */
 function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
-  const isDown = useRef(false);
-  const press = (on: boolean): void => {
-    if (isDown.current === on) return;
-    isDown.current = on;
-    hold(on);
+  const isOn = useRef(false);
+  const finger = useRef<{ id: number; since: number } | null>(null);
+  const touched = useRef(-Infinity);
+  const [isTapped, setIsTapped] = useState(false);
+  const [letGo] = useState(() => (): void => {
+    finger.current = null;
+    setIsTapped(false);
+    if (!isOn.current) return;
+    isOn.current = false;
+    hold(false);
+  });
+  const press = (): void => {
+    if (isOn.current && isHeld) return letGo();
+    isOn.current = true;
+    hold(true);
   };
-  const letGo = useRef(() => press(false)).current;
+  const lifts = (e: PointerEvent): void => {
+    if (e.pointerId !== finger.current?.id) return;
+    const isTap = performance.now() - finger.current.since < TAPS_MS;
+    touched.current = performance.now();
+    if (!isTap) return letGo();
+    finger.current = null;
+    setIsTapped(true);
+  };
+  const loses = (e: PointerEvent): void => {
+    if (e.pointerId === finger.current?.id) letGo();
+  };
+  const was = useRef(isHeld);
+  useEffect(() => {
+    // The native side let go by itself.
+    if (was.current && !isHeld) {
+      isOn.current = false;
+      setIsTapped(false);
+    }
+    was.current = isHeld;
+  }, [isHeld]);
   useEffect(() => {
     if (disabled) letGo();
   }, [disabled, letGo]);
@@ -478,34 +497,36 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
       letGo();
     };
   }, [letGo]);
+  const label = !isHeld ? "Hold to talk" : isTapped ? "Tap to send" : "Let go to send";
   return (
     <button
       type="button"
       className="talk-control big hold"
       data-held={isHeld || undefined}
       disabled={disabled}
-      aria-label={isHeld ? "Send what you said" : "Hold to talk"}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || finger.current) return;
+        touched.current = performance.now();
+        press();
+        if (!isOn.current) return;
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        press(true);
+        finger.current = { id: e.pointerId, since: performance.now() };
       }}
-      onPointerUp={letGo}
-      onPointerCancel={letGo}
-      onLostPointerCapture={letGo}
-      // VoiceOver and a keyboard can't hold: they press once to begin, and
-      // once more to send.
+      onPointerUp={lifts}
+      onPointerCancel={loses}
+      onLostPointerCapture={loses}
+      // A press that comes with no touch: a keyboard's, or VoiceOver's.
       onClick={(e) => {
-        if (e.detail !== 0) return;
-        isDown.current = !isHeld;
-        hold(!isHeld);
+        if (e.detail !== 0 || performance.now() - touched.current < TAPS_MS) return;
+        press();
+        setIsTapped(isOn.current);
       }}
     >
       <span>
         <Icon name="voice" size={36} />
       </span>
-      {isHeld ? "Let go to send" : "Hold to talk"}
+      {label}
     </button>
   );
 }

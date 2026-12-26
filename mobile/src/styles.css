@@ -271,8 +271,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-body { container: talk / size; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 4px; }
 .talk-body > * { flex: none; }
 .talk-body > :first-child { margin-top: auto; }
-.talk-body > .talk-how { margin-top: auto; }
-.talk-body > :last-child:not(.talk-how) { margin-bottom: auto; }
+.talk-body > :last-child { margin-bottom: auto; }
 .talk-stage { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; text-align: center; }
 .talk-bars { display: flex; align-items: center; justify-content: center; gap: 5px; height: 96px; margin: 8px 0; color: var(--border); }
 .talk-bars i { width: 6px; min-height: 6px; max-height: 6px; border-radius: 3px; background: currentColor; }
@@ -292,8 +291,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 @keyframes talk-calm { 0%, 100% { transform: scaleY(.55); } 50% { transform: none; } }
 @keyframes talk-fade { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .talk-stage[data-stand] .talk-bars i { animation: none; } }
-.talk-cut { margin-top: 8px; color: var(--muted); font-size: .88rem; }
-.talk-cut[data-tap] { display: flex; align-items: center; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--signal); color: var(--on-signal); font-size: 1rem; font-weight: 600; }
+.talk-cut { margin-top: 8px; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--raised); color: var(--text); font-weight: 600; text-align: center; }
+.talk-cut[data-tap] { background: var(--signal); color: var(--on-signal); }
 .talk-words { display: flex; flex-direction: column; gap: 12px; padding: 0 8px; text-align: center; overflow-wrap: anywhere; }
 .talk-now { margin: 0; font-size: 1.3rem; line-height: 1.38; }
 .talk-now[data-long] { font-size: 1.08rem; }
@@ -307,10 +306,11 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-told h2 { font-family: var(--font-display); font-size: 1.6rem; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 .talk-body .talk-told { padding: 0 8px; text-align: center; }
 .talk-does { flex: none; display: flex; flex-direction: column; gap: 10px; padding-bottom: calc(env(safe-area-inset-bottom) + 20px); }
-.talk-how { text-align: center; font-size: .88rem; }
+.talk-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 6px 0 calc(env(safe-area-inset-bottom) + 14px); text-align: center; }
+.talk-how { font-size: min(.88rem, 20px); }
 .talk-how p, .talk-told p { text-wrap: balance; }
-.talk-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 8px calc(env(safe-area-inset-bottom) + 14px); }
-.talk-control { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); font-size: .85rem; text-align: center; }
+.talk-controls { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding: 0 8px; }
+.talk-control { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--muted); font-size: min(.85rem, 18px); text-align: center; }
 .talk-control > span { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; border-radius: 50%; background: var(--raised); color: var(--text); }
 .talk-control[data-kind="end"] > span { color: var(--blocked); }
 .talk-control.big > span { width: 84px; height: 84px; background: var(--signal); color: var(--on-signal); }
@@ -332,7 +332,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 @container talk (max-height: 17rem) { .mark.large { display: none; } }
 @media (max-height: 740px) { .talk-control.big > span { width: 72px; height: 72px; } }
 @media (orientation: landscape) and (max-height: 500px) {
-  .screen.talking:has(.talk-body) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
-  .screen.talking:has(.talk-body) > .bar { grid-column: 1 / -1; }
-  .talk-controls { align-self: center; width: 260px; }
+  .screen.talking:has(.talk-body) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 260px; }
+  .talking:has(.talk-body) > .bar { grid-column: 1 / -1; }
+  .talk-foot { align-self: center; }
 }

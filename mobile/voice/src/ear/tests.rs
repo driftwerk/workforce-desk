@@ -112,19 +112,11 @@ fn where_the_phone_takes_desk_out_it_is_always_heard_as_the_route_is_now() {
 }
 
 #[test]
-fn silence_ends_what_was_being_said_as_it_stops_listening() {
+fn nothing_is_given_while_it_doesnt_listen() {
     let test = Test::listening();
-    test.phone.hears(LOUD, ONE);
-    test.heard.lock().unwrap().clear();
     test.ear.listens(false);
-    test.ear.listens(false);
-    {
-        let heard = test.heard.lock().unwrap();
-        assert_eq!(heard.len(), 65, "1.3 s, as the microphone gives it");
-        assert!(heard.iter().all(|block| block == &[0.0; BLOCK]));
-    }
     test.phone.hears(LOUD, ONE);
-    assert_eq!(test.heard.lock().unwrap().len(), 65);
+    assert!(test.heard.lock().unwrap().is_empty());
     test.ear.listens(true);
     assert!(test.hears());
 }

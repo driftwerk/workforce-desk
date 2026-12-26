@@ -25,10 +25,16 @@ struct ByLoudness {
     loud: usize,
     quiet: usize,
     in_speech: bool,
+    /// Its input was ended while someone talked, and it hears them still.
+    goes_on: bool,
 }
 
 impl Ears for ByLoudness {
     fn feed(&mut self, samples: &[f32], out: &mut dyn FnMut(Sound)) {
+        if std::mem::take(&mut self.goes_on) {
+            self.in_speech = true;
+            out(Sound::SpeechStarted);
+        }
         self.speech.extend_from_slice(samples);
         if rms(samples) > LOUD / 2.0 {
             (self.loud, self.quiet) = (self.loud + 1, 0);
@@ -48,6 +54,7 @@ impl Ears for ByLoudness {
     }
     fn flush(&mut self, out: &mut dyn FnMut(Sound)) {
         if std::mem::take(&mut self.in_speech) {
+            self.goes_on = true;
             out(Sound::Segment(std::mem::take(&mut self.speech)));
         }
     }
@@ -64,7 +71,7 @@ impl Ears for ByLoudness {
         self.in_speech
     }
     fn reset(&mut self) {
-        self.in_speech = false;
+        (self.in_speech, self.goes_on) = (false, false);
     }
     fn reset_spotter(&self) {}
     fn transcribe(&mut self, samples: &[f32], _hearing: Hearing) -> String {
@@ -100,6 +107,7 @@ impl Talk {
             loud: 0,
             quiet: 0,
             in_speech: false,
+            goes_on: false,
         };
         let now = Instant::now();
         let listener = Listener::with_ears(Box::new(ears), Timing::default(), now);
@@ -490,6 +498,38 @@ fn the_end_of_the_sound_is_the_end_of_the_turn() {
     let heard = &mut talk.heard;
     talk.listener.flush(Instant::now(), &mut |h| heard.push(h));
     assert_eq!(talk.told(), [early("Fix the"), sent("Fix the")]);
+}
+
+#[test]
+fn a_turn_cut_off_ends_whatever_it_breaks_off_on_and_the_next_begins_afresh() {
+    let mut talk = Talk::hearing(&["Fix the tests because"]);
+    talk.talks(1_000);
+    let heard = &mut talk.heard;
+    talk.listener
+        .cut_off(Instant::now(), &mut |h| heard.push(h));
+    let text = "Fix the tests because";
+    assert_eq!(talk.told(), [early(text), sent(text)]);
+    assert_eq!(talk.pauses(2_000), []);
+    let heard = &mut talk.heard;
+    talk.listener
+        .cut_off(Instant::now(), &mut |h| heard.push(h));
+    assert_eq!(talk.told(), []);
+}
+
+#[test]
+fn what_was_held_and_isnt_wanted_is_dropped() {
+    let mut talk = Talk::hearing(&["Fix the build."]);
+    talk.listener.start_push_to_talk(Instant::now());
+    assert_eq!(talk.talks(1_000), []);
+    for told in [vec![Heard::Nothing], vec![]] {
+        let heard = &mut talk.heard;
+        talk.listener
+            .drop_push_to_talk(Instant::now(), &mut |h| heard.push(h));
+        assert_eq!(talk.told(), told);
+    }
+    assert!(talk.script.lock().unwrap().transcribed.is_empty());
+    talk.talks(1_000);
+    assert_eq!(talk.pauses(400), [early("Fix the build.")]);
 }
 
 #[test]

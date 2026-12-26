@@ -11,13 +11,13 @@ import { keyOf, partsOf, withoutPlace } from "./keys";
 import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
-import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkView, type Workspace } from "./native";
+import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
-import { restore, save, saveSoon } from "./saved";
-import { isTaken, letsGo, takes, useSpoken } from "./spoken";
-import { takingTurns } from "./turns";
+import { readKept, restore, save, saveSoon } from "./saved";
+import { isTaken, letsGo, runningIn, takes, understood, useSpoken } from "./spoken";
+import { sleep, takingTurns } from "./turns";
 
 /** What is kept of the person's conversation with an agent. */
 interface Talked {
@@ -93,6 +93,12 @@ const KEEPS_MS = 5_000;
 const AFTER_STOP_MS = [1_000, 3_000];
 /** How long talking waits for a message on its way to be settled. */
 const HANDS_OVER_MS = 5_000;
+/** How long a spoken conversation may take to give its messages back. */
+const GIVEN_BACK_MS = 10_000;
+/** How long the native side may take to say which spoken conversation there
+ *  is, and that one has begun. */
+const FOLLOWS_MS = 5_000;
+const BEGINS_MS = 10_000;
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
@@ -107,6 +113,7 @@ const NOT_CONNECTED = "This phone isn’t connected to it just now. Try again in
 const BUSY = "It’s busy with something else. Try again in a moment.";
 const TOO_OLD = "This workspace is too old to show its chats here.";
 const GONE_ON = "It wasn’t sent again, as the conversation has gone on since.";
+const NOT_READ_BACK = "It couldn’t be read back after you talked, so it isn’t sent by itself.";
 const TALKS_ELSEWHERE = "You’re talking with someone else. End that first.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
 
@@ -115,7 +122,6 @@ const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_R
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const sending = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -680,11 +686,18 @@ const takeOver = takingTurns(async (key): Promise<void> => {
     return tookBack();
   }
   if (!isOpen(place)) return;
-  const all = await restore<Outbox>(place, "outbox");
-  const left = all?.filter((m) => m.agent === id) ?? useSpoken.getState().view?.messages ?? [];
+  const all = await readKept<Outbox>(place, "outbox").catch((e: unknown) => {
+    console.warn("what a spoken conversation left couldn’t be read:", e);
+    return null;
+  });
+  const shown = useSpoken.getState().view?.messages ?? [];
   await tookBack();
-  await goesOnWith(key, left);
+  if (!all) typed = typed.map(notByItself);
+  await goesOnWith(key, all ? all.filter((m) => m.agent === id) : shown.map(notByItself));
 });
+
+/** `m`, of which it isn't known how it stands now, as the person's to send. */
+const notByItself = (m: Outgoing): Outgoing => (isOver(m) || isTheirs(m) ? m : { ...m, state: m.tried ? "unsure" : "refused", why: NOT_READ_BACK });
 
 /** Resolves once the messages of `key` are the page's. */
 const givenBack = (key: string): Promise<void> =>
@@ -698,7 +711,8 @@ const givenBack = (key: string): Promise<void> =>
     check();
   });
 
-const hearTalk = (view: TalkView | null): void => {
+const hearTalk = (heard: TalkView | null): void => {
+  const view = heard && understood(heard);
   // The first that is heard may have ended while no page was there.
   const isFirst = useSpoken.getState().view === null;
   useSpoken.setState({ view });
@@ -711,57 +725,94 @@ const hearTalk = (view: TalkView | null): void => {
   } else if (isTaken(key)) void takeOver(key);
 };
 
-let talkKnown: Promise<void> | null = null;
+let talkKnown: Promise<boolean> | null = null;
 
 /** Follows the spoken conversation. Resolves once it's known whether there is
- *  one: its messages aren't the page's to send. */
-export const followingTalk = (): Promise<void> =>
+ *  one, as its messages aren't the page's to send; or to false when that can't
+ *  be told, and the next who asks tries again. */
+export const followingTalk = (): Promise<boolean> =>
   (talkKnown ??= new Promise((resolve) => {
+    const settles = (isKnown: boolean): void => {
+      clearTimeout(late);
+      if (!isKnown) talkKnown = null;
+      resolve(isKnown);
+    };
+    const late = setTimeout(() => settles(false), FOLLOWS_MS);
     const heard = (view: TalkView | null): void => {
       hearTalk(view);
-      resolve();
+      settles(true);
     };
     followTalk(heard).catch((e: unknown) => {
       console.error("following the spoken conversation failed:", e);
-      resolve();
+      settles(false);
     });
   }));
 
-/** Why the page itself can't begin to talk, with a code as the native side
- *  gives. */
-const refused = (code: string, why: string): Error => Object.assign(new Error(why), { code });
+/** Resolves once `start` is answered, or the conversation with `key` is heard
+ *  of: an answer may be lost. Rejects as `start` does, or when nothing comes. */
+const isBegun = (key: string, start: Promise<void>): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const settles = (): void => {
+      clearTimeout(late);
+      stop();
+    };
+    const late = setTimeout(() => {
+      settles();
+      endTalk().catch((e: unknown) => console.warn("one that never answered couldn’t be ended:", e));
+      reject(new Error("nothing was heard of the conversation"));
+    }, BEGINS_MS);
+    const stop = useSpoken.subscribe((now) => {
+      if (isTaken(key) && !(now.view && runningIn(now) === key)) return;
+      settles();
+      resolve();
+    });
+    start.finally(settles).then(resolve, reject);
+  });
+
+/** Why a conversation can't begin, in words to show. */
+export class CantTalk extends Error {
+  constructor(
+    readonly code: TalkRefusal["code"] | "notConnected",
+    words: string,
+  ) {
+    super(words);
+  }
+}
+
+const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
 
 /** Begins to talk with an agent, whose messages are the conversation's until
- *  it is over. The speech models that are missing, if it can't begin for
- *  that; throws why, if it can't for anything else. */
-export const startTalking = async (key: string): Promise<MissingModel[]> => {
+ *  it is over, and who `listens` from the first as is said. The speech models
+ *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
+ *  it can't for anything else. Nothing is begun that the person called off
+ *  before. */
+export const startTalking = async (key: string, listens: TalkListening = "open", isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
-  await followingTalk();
+  if (!(await followingTalk())) throw new Error("it isn’t known what goes on");
   if (handing === key) return [];
   const last = useSpoken.getState();
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
   if (taken === key) return [];
-  if (taken ?? handing) throw refused("another", TALKS_ELSEWHERE);
+  if (taken ?? handing) throw new CantTalk("another", TALKS_ELSEWHERE);
   handing = key;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
-    if (!isOpen(place)) throw refused("notConnected", NOT_CONNECTED);
+    if (isCalledOff()) return [];
+    if (!isOpen(place)) throw new CantTalk("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = startTalk(place, id, waitingFor(key));
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), listens));
     begins = start.catch(() => undefined);
-    const { missing } = await start;
-    if (missing.length > 0) {
-      handing = null;
-      await goesOnWith(key, waitingFor(key));
-    }
-    return missing;
+    await start;
+    return [];
   } catch (e) {
     handing = null;
     if (isTaken(key)) await goesOnWith(key, waitingFor(key));
-    throw e;
+    if (!isRefusal(e)) throw e;
+    if (e.code === "missing") return e.missing;
+    throw new CantTalk(e.code, e.words);
   } finally {
     handing = null;
   }
@@ -925,12 +976,21 @@ const askToStop = async (key: string): Promise<"asked" | null> => {
  *  that's all that is known; null when it couldn't be asked, or its computer
  *  didn't say. */
 export const stopAgent = async (key: string): Promise<boolean | "asked" | null> => {
-  const place = reached(key);
   if (isTaken(key)) {
-    await interruptTalk();
-    return "asked";
+    try {
+      await interruptTalk();
+      return "asked";
+    } catch (e) {
+      // It is just ending, and the agent may work on.
+      console.warn("the spoken conversation couldn’t stop its agent:", e);
+      await Promise.race([givenBack(key), sleep(GIVEN_BACK_MS)]);
+    }
   }
-  if (!place) return null;
+  const place = reached(key);
+  if (!place || isTaken(key)) {
+    patch(key, { problem: NOT_CONNECTED });
+    return null;
+  }
   if (isWorkspace(place)) return askToStop(key);
   patch(key, { stopping: true, problem: null, taken: null });
   try {

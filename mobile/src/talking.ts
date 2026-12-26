@@ -1,13 +1,14 @@
 import { create } from "zustand";
 import { agentOn } from "./agents";
-import { choose, followingTalk, startTalking, useChats } from "./chat";
+import { CantTalk, choose, followingTalk, startTalking, useChats } from "./chat";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
-import { endTalk, holdToTalk, listenAs, muteTalk, type Listens, type TalkEnd, type TalkPause, type TalkView } from "./native";
-import { back, showTalk, useNav } from "./nav";
+import { endTalk, holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
+import { back, show, showTalk, useNav } from "./nav";
 import { isWorkspace, placeOf, type Place } from "./places";
 import { setOf, useSpeech } from "./speech";
 import { runningIn, useSpoken } from "./spoken";
+import { sleep } from "./turns";
 import { troubleWith, workspaceTrouble } from "./words";
 
 const ENDS: Record<TalkEnd, true> = {
@@ -29,12 +30,15 @@ export const isEnd = (why: TalkEnd | TalkPause | null): why is TalkEnd => why !=
 /** How a spoken conversation stands, for the person: one thing at a time, the
  *  microphone apart. `ending`, it takes in nothing more, though Desk may still
  *  say why it ends; `resting`, it waits for them to press, and `asking`, for
- *  their answer. */
-export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking" | "asking" | "speaking" | "muted" | "paused" | "ending" | "ended";
+ *  their answer. A phase this page doesn't know is `unknown`. */
+export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking" | "asking" | "speaking" | "muted" | "paused" | "ending" | "ended" | "unknown";
+
+const PHASES: ReadonlySet<string> = new Set<TalkView["phase"]>(["starting", "listening", "thinking", "speaking", "paused", "ended"]);
 
 /** How `view` stands; none is of one that has only been asked for. */
 export const standOf = (view: TalkView | null): Stand => {
   if (!view) return "starting";
+  if (!PHASES.has(view.phase)) return "unknown";
   const { phase, why, microphone, listens, isHeld, hears, asks } = view;
   if (phase === "ended") return "ended";
   if (isEnd(why)) return "ending";
@@ -47,7 +51,7 @@ export const standOf = (view: TalkView | null): Stand => {
 };
 
 /** Why nothing began. */
-export type Refusal = "unreached" | "notConnected" | "another" | "readOnly" | "gone" | "notOver" | "notAllowed" | "failed";
+export type Refusal = "unreached" | "notConnected" | "another" | "readOnly" | "gone" | "notOver" | "noSound" | "failed";
 
 /** Where beginning to talk stands: it is under way, waits for the person to
  *  have the voice fetched or to know what the microphone is for, or can't. */
@@ -56,20 +60,28 @@ export type Step = { type: "begins" } | { type: "fetch" } | { type: "explain" } 
 interface Talking {
   /** What the person asked for that hasn't come to a conversation. */
   attempt: { key: string; step: Step } | null;
-  /** The end the person has seen, or that needs no telling. */
-  told: TalkView | null;
+  /** The person is still to be told how the last conversation ended. */
+  isUntold: boolean;
+  /** One goes on that they asked to end. */
+  didntEnd: boolean;
   /** How the person wants to be listened to. */
-  listens: Listens;
+  listens: TalkListening;
 }
 
 const LISTENS = "talk-listens";
 /** Kept once the microphone has been on: the person knows what it's for. */
 const KNOWN = "talk-known";
+/** Kept while the person is still to be told of an end, over a reload. */
+const UNTOLD = "talk-untold";
 /** How long the last conversation is given to close. */
 const CLOSES_MS = 8_000;
 const AGAIN_MS = 400;
+/** How long ending may take to be answered. */
+const ENDS_MS = 5_000;
+/** How long to wait before following the conversation is tried again. */
+const FOLLOWS_AGAIN_MS = 2_000;
 
-export const useTalking = create<Talking>(() => ({ attempt: null, told: null, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
+export const useTalking = create<Talking>(() => ({ attempt: null, isUntold: localStorage.getItem(UNTOLD) !== null, didntEnd: false, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
 
 const steps = (key: string, step: Step): void => useTalking.setState({ attempt: { key, step } });
 
@@ -88,8 +100,6 @@ const comesTo = (is: () => boolean, within: number): Promise<boolean> =>
     if (is()) settles(true);
   });
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** Whether something the person can see to keeps the phone from `place`. */
 const isKeptFrom = (place: Place): boolean => (isWorkspace(place) ? workspaceTrouble(place.state) : troubleWith(place)) !== null;
 
@@ -105,18 +115,13 @@ const hindrance = (key: string): Refusal | null => {
 };
 
 /** The refusals by their codes. */
-const REFUSED: Readonly<Record<string, Refusal | "missing">> = { another: "another", notConnected: "notConnected", notOver: "notOver", notAllowed: "notAllowed", noSuch: "gone", missing: "missing" };
+const REFUSED: Readonly<Record<Exclude<CantTalk["code"], "missing">, Refusal>> = { another: "another", notConnected: "notConnected", notOver: "notOver", noSound: "noSound", noSuch: "gone" };
 
-const refusalOf = (e: unknown): Refusal | "missing" => {
-  const code = typeof e === "object" && e !== null && "code" in e ? String(e.code) : "";
-  return Object.hasOwn(REFUSED, code) ? REFUSED[code]! : "failed";
-};
+const refusalOf = (e: unknown): Refusal => (e instanceof CantTalk && e.code !== "missing" && REFUSED[e.code]) || "failed";
 
-/** Asked for one after the other: the next is given only once the last was. */
-let asked: Promise<unknown> = Promise.resolve();
-const asks = (what: () => Promise<void>): void => {
-  asked = asked.then(what).catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
-};
+/** Has the native side do `what`, in the order it is asked for: nothing waits
+ *  for an answer, which may never come. */
+export const asks = (what: Promise<void>): void => void what.catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
 
 /** One go at beginning to talk, which the person may call off. */
 interface Go {
@@ -127,12 +132,11 @@ const opens = async (key: string, go: Go): Promise<Step | null> => {
   const until = Date.now() + CLOSES_MS;
   for (;;) {
     try {
-      const missing = await startTalking(key);
+      const missing = await startTalking(key, useTalking.getState().listens, () => go.isCalledOff);
       return missing.length > 0 ? { type: "fetch" } : null;
     } catch (e) {
       console.warn("talking didn’t begin:", e);
       const why = refusalOf(e);
-      if (why === "missing") return { type: "fetch" };
       if (why !== "notOver" || Date.now() > until || go.isCalledOff) return { type: "refused", why };
       await sleep(AGAIN_MS);
     }
@@ -140,6 +144,7 @@ const opens = async (key: string, go: Go): Promise<Step | null> => {
 };
 
 const begin = async (key: string, knows: boolean, go: Go): Promise<void> => {
+  if (go.isCalledOff) return;
   const why = hindrance(key);
   if (why) return steps(key, { type: "refused", why });
   const set = setOf(useSpeech.getState().speech, "talk");
@@ -150,9 +155,7 @@ const begin = async (key: string, knows: boolean, go: Go): Promise<void> => {
   const isClosed = await comesTo(() => running() === null || go.isCalledOff, CLOSES_MS);
   const step: Step | null = go.isCalledOff ? null : isClosed ? await opens(key, go) : { type: "refused", why: "notOver" };
   useTalking.setState({ attempt: step && !go.isCalledOff ? { key, step } : null });
-  if (step || running() !== key) return;
-  if (go.isCalledOff) return ends();
-  if (useTalking.getState().listens === "held") asks(() => listenAs("held"));
+  if (go.isCalledOff && running() === key) await ends();
 };
 
 /** The go under way, if any, and when the last is over. */
@@ -164,6 +167,7 @@ let over: Promise<void> = Promise.resolve();
 export const start = (key: string, knows = false): void => {
   if (now && !now.isCalledOff) return;
   const go: Go = { isCalledOff: false };
+  useTalking.setState({ didntEnd: false });
   now = go;
   over = over
     .then(() => begin(key, knows, go))
@@ -176,11 +180,20 @@ export const start = (key: string, knows = false): void => {
     });
 };
 
-const ends = (): void => void endTalk().catch((e: unknown) => console.warn("the spoken conversation didn’t end:", e));
+const ends = async (): Promise<void> => {
+  useTalking.setState({ didntEnd: false });
+  const late = sleep(ENDS_MS).then(() => Promise.reject(new Error("nothing was heard of it")));
+  try {
+    await Promise.race([endTalk(), late]);
+  } catch (e) {
+    console.warn("the spoken conversation didn’t end:", e);
+    useTalking.setState({ didntEnd: running() !== null });
+  }
+};
 
 export const end = (): void => {
   if (now) now.isCalledOff = true;
-  ends();
+  void ends();
 };
 
 /** Takes the person to talking with the agent at `key`, and begins it unless
@@ -205,41 +218,66 @@ export const callOff = (): void => {
   back();
 };
 
-/** Leaves the screen; what couldn't begin is over with. */
-export const leave = (): void => {
+/** The person has seen why talking couldn't begin. */
+export const dropAttempt = (): void => {
   if (useTalking.getState().attempt?.step.type !== "begins") useTalking.setState({ attempt: null });
+};
+
+export const leave = (): void => {
+  dropAttempt();
   back();
 };
 
-export const mute = (on: boolean): void => asks(() => muteTalk(on));
+/** Takes the person to what they write with the agent at `key`. */
+export const toChat = (key: string): void => {
+  dropAttempt();
+  choose(key);
+  show("chat");
+};
 
-export const hold = (on: boolean): void => asks(() => holdToTalk(on));
+export const mute = (on: boolean): void => asks(muteTalk(on));
+
+export const hold = (on: boolean): void => asks(holdToTalk(on));
 
 /** Whether the person is listened to all the while or as they press, now and
  *  the next time. One who presses to talk needn't unmute first. */
-export const listen = (how: Listens): void => {
+export const listen = (how: TalkListening): void => {
   localStorage.setItem(LISTENS, how);
   useTalking.setState({ listens: how });
-  asks(() => listenAs(how));
+  asks(listenAs(how));
   if (how === "held" && useSpoken.getState().view?.microphone === "muted") mute(false);
 };
 
+const isToTell = (isUntold: boolean): void => {
+  if (useTalking.getState().isUntold === isUntold) return;
+  if (isUntold) localStorage.setItem(UNTOLD, "1");
+  else localStorage.removeItem(UNTOLD);
+  useTalking.setState({ isUntold });
+};
+
 /** The person has seen how the last conversation ended. */
-export const seen = (): void => useTalking.setState({ told: useSpoken.getState().view });
+export const seen = (): void => isToTell(false);
 
-/** Whether the person is still to be told how the last conversation ended. */
-export const isUntold = (view: TalkView | null, told: TalkView | null): boolean =>
-  view?.phase === "ended" && view !== told && view.why !== "asked" && view.why !== "removed";
+/** Remembers what the person is still to be told of `view`, and that the
+ *  microphone has been on. */
+const notes = (view: TalkView | null): void => {
+  if (!view) return;
+  if (view.microphone === "on") localStorage.setItem(KNOWN, "1");
+  if (view.phase !== "ended") return isToTell(true);
+  if (view.why === "asked" || view.why === "removed") seen();
+  useTalking.setState({ didntEnd: false });
+};
 
-/** Takes the person back to a conversation that goes on as the app opens, and
- *  remembers that the microphone has been on. */
+/** Takes the person back to a conversation that goes on as the app opens, once
+ *  the native side says that there is one. */
 export const listenToTalk = async (): Promise<void> => {
-  useSpoken.subscribe(({ view }) => view?.microphone === "on" && localStorage.setItem(KNOWN, "1"));
-  await followingTalk();
-  const { view } = useSpoken.getState();
+  useSpoken.subscribe(({ view }) => notes(view));
+  notes(useSpoken.getState().view);
+  while (!(await followingTalk())) await sleep(FOLLOWS_AGAIN_MS);
   const key = running();
-  if (view?.phase === "ended") seen();
-  else if (key && useNav.getState().over.length === 0) showTalk(key);
+  if (key && useNav.getState().over.length === 0) showTalk(key);
+  // The app itself was closed since, and nothing is known of an end.
+  if (!key && !useSpoken.getState().view) seen();
 };
 
 /** What the agent at `key` is called. */

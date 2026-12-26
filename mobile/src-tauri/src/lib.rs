@@ -14,7 +14,9 @@ mod workspaces;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Screen, Sockets};
+use desk_mobile_core::{
+    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets,
+};
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
 use desk_mobile_voice::{Talks, log_filter};
@@ -195,10 +197,22 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     let places = Arc::new(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
     let talks = Talks::new(places.clone(), voice_folder.join("times.json"), runtime);
+    let front = Arc::new(Front::default());
+    let hears = (Arc::clone(&front), Arc::clone(&talks));
+    let fronts = move |in_front: bool| {
+        hears.0.is(in_front);
+        if !in_front {
+            hears.1.lets_go();
+        }
+    };
+    if let Err(why) = device.follow_front(fronts) {
+        tracing::warn!(error = %why, "the app can't tell when it is put away");
+    }
     let hears = Arc::clone(&talks);
     if let Err(why) = device.follow_heat(move |heat| hears.is_heated(talk::heat_of(heat))) {
         tracing::warn!(error = %why, "how hot the phone is can't be followed");
     }
+    app.manage(front);
     app.manage(places);
     app.manage(talks);
     app.manage(computers);
@@ -216,6 +230,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                 if load.event() == PageLoadEvent::Started {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
+                    window.state::<Arc<Talks>>().lets_go();
                     if let Err(why) = window
                         .state::<Pairing>()
                         .stop(&window.state::<Device<Wry>>())

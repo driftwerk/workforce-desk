@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{ThreadId, current};
 
 use desk_mobile_sound::State;
 use desk_mobile_talk::place::{self, Peer, Place, typed};
@@ -8,7 +9,7 @@ use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::rules::Listening;
-use crate::scripted::{LOUD, Phone, Reader, loads, running};
+use crate::scripted::{BREAKS, LOUD, Phone, Reader, loads, running};
 use crate::view::{End, Microphone, Reason};
 
 const LONG: Duration = Duration::from_secs(10);
@@ -20,6 +21,9 @@ struct Files {
     at: Mutex<Option<Arc<Place>>>,
     /// Each thing saved, with how many messages the place had by then.
     saves: Mutex<Vec<(String, usize)>>,
+    /// The threads they were saved on.
+    threads: Mutex<HashSet<ThreadId>>,
+    is_full: AtomicBool,
 }
 
 impl Keeps for Files {
@@ -28,6 +32,10 @@ impl Keeps for Files {
     }
 
     fn save(&self, place: Uuid, _name: Name, value: &str) -> Result<(), String> {
+        if self.is_full.load(Ordering::SeqCst) {
+            return Err("full".to_owned());
+        }
+        self.threads.lock().unwrap().insert(current().id());
         let had = self.at.lock().unwrap().as_ref().map(|at| at.said().len());
         let save = (value.to_owned(), had.unwrap_or_default());
         self.saves.lock().unwrap().push(save);
@@ -108,10 +116,11 @@ impl Test {
         }
     }
 
-    fn starts(&mut self, agent: &str, held: Vec<Outgoing>, says: &[&str]) -> Result<(), String> {
+    fn starts(&mut self, agent: &str, held: Vec<Outgoing>, says: &[&str]) -> Result<(), Refusal> {
         let start = Start {
             place: self.id,
             agent: agent.to_owned(),
+            listens: Listening::Open,
             held,
         };
         self.phone.is(running());
@@ -268,7 +277,7 @@ async fn what_a_call_cuts_is_read_out_again_after_it_and_nothing_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn muted_mid_word_what_was_said_is_sent() {
-    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    let (test, _peer) = Test::talking(&["Fix the tests because"]).await;
     test.phone.hears(LOUD, WORD);
     until("being heard", || test.view().hears.then_some(())).await;
     test.talks.asks(Person::Mute(true)).unwrap();
@@ -282,14 +291,14 @@ async fn muted_mid_word_what_was_said_is_sent() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn cut_by_a_call_mid_word_it_is_left_to_the_person() {
-    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    let (test, _peer) = Test::talking(&["Fix the tests because"]).await;
     test.phone.hears(LOUD, WORD);
     until("being heard", || test.view().hears.then_some(())).await;
     test.phone.pauses();
     let left = until("being left", || test.view().messages.pop()).await;
     assert_eq!(
         (left.text.as_str(), left.state),
-        ("How is the build?", Standing::Refused)
+        ("Fix the tests because", Standing::Refused)
     );
     assert_eq!(test.saved(), [(left.text.clone(), Standing::Refused)]);
     assert!(test.place.said().is_empty());
@@ -300,7 +309,7 @@ async fn cut_by_a_call_mid_word_it_is_left_to_the_person() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_left_to_the_person_is_there_once_when_they_send_it_again() {
-    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    let (test, _peer) = Test::talking(&["Fix the tests because"]).await;
     test.phone.hears(LOUD, WORD);
     until("being heard", || test.view().hears.then_some(())).await;
     test.phone.pauses();
@@ -366,6 +375,8 @@ async fn what_was_said_is_saved_as_unsure_before_it_leaves() {
     );
     let shown = until("being shown", || test.view().messages.pop()).await;
     assert!(!shown.state.is_theirs(), "it is on its way");
+    let threads = test.files.threads.lock().unwrap();
+    assert!(!threads.contains(&current().id()), "it was waited for");
     let saves = test.files.saves.lock().unwrap();
     let first = saves.iter().find(|(saved, _)| saved.contains("build"));
     assert_eq!(first.unwrap().1, 0, "it was saved first");
@@ -380,7 +391,7 @@ async fn held_to_talk_only_what_is_held_is_heard() {
     sleep(Duration::from_millis(200)).await;
     assert!(test.place.said().is_empty());
     test.talks.asks(Person::Hold(true)).unwrap();
-    sleep(Duration::from_millis(50)).await;
+    until("holding", || test.view().is_held.then_some(())).await;
     test.phone.hears(LOUD, WORD);
     test.talks.asks(Person::Hold(false)).unwrap();
     test.sent(1).await;
@@ -430,7 +441,8 @@ async fn one_sent_again_as_it_ends_is_given_back_once() {
 async fn a_second_start_follows_the_first_or_is_refused() {
     let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
     assert_eq!(test.starts("scout", Vec::new(), &[]), Ok(()));
-    assert_eq!(test.starts("ada", Vec::new(), &[]), Err(ANOTHER.to_owned()));
+    let refused = test.starts("ada", Vec::new(), &[]).unwrap_err();
+    assert_eq!(refused.code, Refused::Another);
     assert!(test.lines.try_recv().is_err());
     assert!(test.talks.went_on());
 }
@@ -441,6 +453,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
     let start = |agent: &str| Start {
         place: test.id,
         agent: agent.to_owned(),
+        listens: Listening::Open,
         held: vec![typed("Held.")],
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
@@ -454,7 +467,8 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
             Err(eyre::eyre!("no voice"))
         },
     );
-    assert_eq!(refused, Err("no microphone".to_owned()));
+    let why = Refusal::new(Refused::NoSound, "no microphone");
+    assert_eq!(refused, Err(why));
     assert!(test.talks.shown().borrow().is_none());
     assert!(!is_loaded.load(Ordering::SeqCst));
 
@@ -518,4 +532,275 @@ async fn its_models_are_kept_until_its_voice_is_gone() {
         (Arc::strong_count(&test.models) == 1).then_some(())
     })
     .await;
+}
+
+/// Someone is heard to talk, and hasn't finished.
+async fn begins_to_talk(test: &Test) {
+    test.phone.hears(LOUD, WORD);
+    until("being heard", || test.view().hears.then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ended_mid_word_what_was_said_is_left_to_the_person_whole() {
+    let text = "Fix the tests because";
+    let (test, _peer) = Test::talking(&[text]).await;
+    begins_to_talk(&test).await;
+    test.talks.end();
+    assert_eq!(test.phone.is_now(), State::Off);
+    let ended = test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), [(text.to_owned(), Standing::Refused)]);
+    assert_eq!(ended.messages.len(), 1);
+    assert!(test.place.said().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn let_go_and_ended_at_once_what_was_held_is_left_to_the_person() {
+    let text = "Fix the tests because";
+    let (test, _peer) = Test::talking(&[text]).await;
+    test.talks.asks(Person::Listen(Listening::Held)).unwrap();
+    test.talks.asks(Person::Hold(true)).unwrap();
+    until("holding", || test.view().is_held.then_some(())).await;
+    test.phone.hears(LOUD, WORD);
+    test.talks.asks(Person::Hold(false)).unwrap();
+    test.talks.end();
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), [(text.to_owned(), Standing::Refused)]);
+    assert!(test.place.said().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_held_as_the_page_went_is_never_heard_of() {
+    let (test, _peer) = Test::talking(&["What the room said."]).await;
+    test.talks.asks(Person::Listen(Listening::Held)).unwrap();
+    test.talks.asks(Person::Hold(true)).unwrap();
+    until("holding", || test.view().is_held.then_some(())).await;
+    test.phone.hears(LOUD, WORD);
+    test.talks.lets_go();
+    until("letting go", || (!test.view().is_held).then_some(())).await;
+    test.talks.end();
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), []);
+    assert!(test.place.said().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_said_aloud_goes_out_by_itself_once_it_is_over() {
+    // One the computer holds; one that may have arrived; and one behind a typed
+    // one that hasn't.
+    let holds = || place::Meets::Answer(200, json!({ "kept": false }));
+    for (meets, is_typed_first, stands) in [
+        (holds(), false, Standing::Unsure),
+        (place::Meets::Never, false, Standing::Unsure),
+        (place::Meets::Never, true, Standing::Refused),
+    ] {
+        let (test, _peer) = Test::talking(&["How is the build?"]).await;
+        test.place.next_say(meets);
+        if is_typed_first {
+            test.talks.asks(Person::Typed(typed("Typed."))).unwrap();
+            test.sent(1).await;
+        }
+        test.says().await;
+        until("being on its way", || {
+            let last = test.view().messages.pop()?;
+            let is_it = last.text == "How is the build?" && last.tried != is_typed_first;
+            is_it.then_some(())
+        })
+        .await;
+        test.talks.end();
+        let ended = test.comes_to(Phase::Ended).await;
+        let mut saved = test.saved();
+        assert_eq!(saved.pop(), Some(("How is the build?".to_owned(), stands)));
+        assert!(saved.iter().all(|(_, state)| !state.is_theirs()));
+        assert_eq!(ended.messages.last().unwrap().state, stands);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_typed_as_it_says_goodbye_is_kept() {
+    let (test, _peer) = Test::talking(&["How is the build?"]).await;
+    test.place.next_say(place::Meets::NeverLeaves);
+    test.talks.is_heated(Heat::Critical);
+    until("its goodbye", || {
+        (test.view().why == Some(Reason::Ended(End::TooHot))).then_some(())
+    })
+    .await;
+    assert_ne!(test.view().phase, Phase::Ended);
+    test.talks.asks(Person::Typed(typed("Typed."))).unwrap();
+    test.comes_to(Phase::Ended).await;
+    assert_eq!(test.saved(), [("Typed.".to_owned(), Standing::Waiting)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn begun_on_a_phone_too_hot_it_says_so_and_ends() {
+    let mut test = Test::new();
+    test.talks.is_heated(Heat::Critical);
+    test.starts("scout", Vec::new(), &[]).unwrap();
+    let ended = test.comes_to(Phase::Ended).await;
+    assert_eq!(ended.why, Some(Reason::Ended(End::TooHot)));
+}
+
+/// A sound that has the loop panic once it is told to mute.
+struct Breaks(Arc<Phone>);
+
+impl crate::Sound for Breaks {
+    fn state(&self) -> watch::Receiver<State> {
+        self.0.state()
+    }
+    fn hear(&self, hears: desk_mobile_sound::Hears) {
+        self.0.hear(hears);
+    }
+    fn say(&self, samples: &[f32], rate: u32, done: desk_mobile_sound::Done) {
+        self.0.say(samples, rate, done);
+    }
+    fn stop(&self) {
+        self.0.stop();
+    }
+    fn lag(&self) -> Duration {
+        self.0.lag()
+    }
+    fn mute(&self, _on: bool) {
+        panic!("as a test asked");
+    }
+    fn carry_on(&self) {
+        self.0.carry_on();
+    }
+    fn end(&self) {
+        self.0.end();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
+    let mut test = Test::new();
+    test.place.connects(Err(desk_mobile_core::Why::NeverLeft));
+    let start = Start {
+        place: test.id,
+        agent: "scout".to_owned(),
+        listens: Listening::Open,
+        held: vec![typed("Held.")],
+    };
+    let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone)));
+    let reader = Arc::clone(&test.reader);
+    let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
+    let way = place::way(&test.place);
+    test.talks.start(start, way, || Ok(sound), loads).unwrap();
+    test.comes_to(Phase::Listening).await;
+    test.talks.asks(Person::Mute(true)).unwrap();
+    let _ = test.talks.asks(Person::Typed(typed("Typed.")));
+    let ended = test.comes_to(Phase::Ended).await;
+    assert_eq!(test.phone.is_now(), State::Off);
+    assert_eq!(ended.why, Some(Reason::Ended(End::Failed)));
+    assert_eq!(ended.microphone, Microphone::Off);
+    let waits = |text: &str| (text.to_owned(), Standing::Waiting);
+    assert_eq!(test.saved(), [waits("Held."), waits("Typed.")]);
+    assert_eq!(ended.messages.len(), 2);
+
+    // The page has them back, and may begin anew.
+    test.talks.taken_back();
+    test.talks.save(test.id, Name::Outbox, "[]").unwrap();
+    assert_eq!(test.saved(), []);
+    until("starting anew", || {
+        test.starts("ada", Vec::new(), &["Hi"]).ok()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_that_breaks_down_ends_it() {
+    let (test, _peer) = Test::talking(&[BREAKS]).await;
+    test.says().await;
+    let ended = test.comes_to(Phase::Ended).await;
+    assert_eq!(ended.why, Some(Reason::Ended(End::Failed)));
+    assert_eq!(test.phone.is_now(), State::Off);
+}
+
+/// Something of the models that takes until it is told to let go of.
+struct Slow(std::sync::mpsc::Receiver<()>);
+
+impl Drop for Slow {
+    fn drop(&mut self) {
+        let _ = self.0.recv();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn none_begins_until_the_last_is_let_go_of() {
+    let mut test = Test::new();
+    let (lets_go, slow) = std::sync::mpsc::channel();
+    let start = Start {
+        place: test.id,
+        agent: "scout".to_owned(),
+        listens: Listening::Open,
+        held: Vec::new(),
+    };
+    let (sound, reader): (SharedSound, _) = (test.phone.clone(), Arc::clone(&test.reader));
+    let loads = move |events, opens| {
+        let voice = loads(&["Hi"], &reader, events, opens)?;
+        Ok(Loaded::new(voice, Mutex::new(Slow(slow))))
+    };
+    let way = place::way(&test.place);
+    test.talks.start(start, way, || Ok(sound), loads).unwrap();
+    test.connects().await;
+    test.comes_to(Phase::Listening).await;
+    test.talks.end();
+    test.comes_to(Phase::Ended).await;
+    for agent in ["scout", "ada"] {
+        let refused = test.starts(agent, Vec::new(), &[]).unwrap_err();
+        assert_eq!(refused.code, Refused::NotOver);
+    }
+    lets_go.send(()).unwrap();
+    until("starting anew", || test.starts("ada", Vec::new(), &[]).ok()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_couldnt_be_saved_is_saved_once_it_can_be() {
+    let (test, peer) = Test::talking(&["How is the build?"]).await;
+    test.files.is_full.store(true, Ordering::SeqCst);
+    test.says().await;
+    let id = test.sent(1).await;
+    until("saying so", || test.view().notice).await;
+    let is_kept = |m: &Outgoing| m.state == Standing::Kept;
+    until("being kept", || test.view().messages.pop().filter(is_kept)).await;
+    assert_eq!(test.saved(), []);
+    test.files.is_full.store(false, Ordering::SeqCst);
+    peer.say(delta(id, "It is ")).await;
+    until("being saved", || (!test.saved().is_empty()).then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn neither_the_page_nor_the_file_is_given_all_that_was_ever_kept() {
+    let mut test = Test::new();
+    let kept = |n: usize| Outgoing {
+        state: Standing::Kept,
+        tried: true,
+        ..typed(&n.to_string())
+    };
+    test.starts("scout", (0..30).map(kept).collect(), &[])
+        .unwrap();
+    until("the last few", || {
+        (test.view().messages.len() == KEPT_SHOWN).then_some(())
+    })
+    .await;
+    assert_eq!(test.saved().len(), KEPT_SHOWN);
+}
+
+#[test]
+fn of_what_was_kept_only_the_last_are_told_of() {
+    let with = |text: &str, state| Outgoing {
+        state,
+        ..typed(text)
+    };
+    let mut all: Vec<_> = (0..30)
+        .map(|n| with(&n.to_string(), Standing::Kept))
+        .collect();
+    all.insert(0, with("theirs", Standing::Refused));
+    all.push(with("waits", Standing::Waiting));
+    let left: Vec<_> = that_matter(all).into_iter().map(|m| m.text).collect();
+    let kept = (20..30).map(|n| n.to_string());
+    let expected: Vec<_> = ["theirs".to_owned()]
+        .into_iter()
+        .chain(kept)
+        .chain(["waits".to_owned()])
+        .collect();
+    assert_eq!(left, expected);
 }

@@ -5,18 +5,18 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::ear::Ear;
-use crate::rules::{Input, Spoken, Voice};
+use crate::rules::{Spoken, Voice};
 
 /// Tells the loop of one conversation what its voice hears and says.
 pub struct Hears {
-    tells: mpsc::UnboundedSender<Input>,
+    tells: mpsc::UnboundedSender<Voice>,
     ear: Arc<Ear>,
     /// How long the turn that is told of next took to be known.
     turn: Mutex<Option<TurnTimes>>,
 }
 
 impl Hears {
-    pub fn new(tells: mpsc::UnboundedSender<Input>, ear: Arc<Ear>) -> Self {
+    pub fn new(tells: mpsc::UnboundedSender<Voice>, ear: Arc<Ear>) -> Self {
         Self {
             tells,
             ear,
@@ -25,7 +25,7 @@ impl Hears {
     }
 
     fn tells(&self, voice: Voice) {
-        let _ = self.tells.send(Input::Voice(voice));
+        let _ = self.tells.send(voice);
     }
 }
 
@@ -103,7 +103,6 @@ mod tests {
         hears.heard(Who::You);
         assert!(told.try_recv().is_err());
         hears.heard(Who::Someone);
-        let told = told.try_recv();
-        assert!(matches!(told, Ok(Input::Voice(Voice::Nothing))));
+        assert_eq!(told.try_recv(), Ok(Voice::Nothing));
     }
 }

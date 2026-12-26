@@ -1,17 +1,19 @@
 use std::sync::Arc;
 
-use desk_mobile_core::{Hubs, Places};
-use desk_mobile_models::{Fetches, Missing, Name};
+use desk_mobile_core::{Front, Hubs, Places};
+use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
-use desk_mobile_voice::{Heat, Listening, Person, SharedSound, Start, Talks, Times, View, load};
-use serde::Serialize;
+use desk_mobile_voice::{
+    Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
+};
+use tauri::async_runtime::spawn;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_desk_audio::Audio;
 use tauri_plugin_desk_device::Heat as OfPhone;
 use uuid::Uuid;
 
-use super::{Command, Following, follow, said};
+use super::{Command, Following, said};
 
 pub type Shared<'a> = State<'a, Arc<Talks>>;
 
@@ -23,11 +25,7 @@ pub fn heat_of(phone: OfPhone) -> Heat {
     }
 }
 
-/// Whether a conversation begins, or which speech models it lacks.
-#[derive(Serialize)]
-pub struct Started {
-    missing: Vec<Missing>,
-}
+const NO_PLACE: &str = "That isn’t connected to this phone any more.";
 
 // It isn't async: iOS lets the microphone be turned on only while the app is
 // in front, and by the time another thread gets to it that may be over.
@@ -37,25 +35,29 @@ pub fn talk_start(
     place: Uuid,
     agent: String,
     held: Vec<Outgoing>,
-) -> Command<Started> {
-    let models = match app.state::<Arc<Fetches>>().hold(Name::Talk) {
-        Ok(models) => models,
-        Err(missing) => return Ok(Started { missing }),
-    };
+    listens: Option<Listening>,
+) -> Result<(), Refusal> {
+    let places = Arc::clone(app.state::<Arc<Places>>().inner());
+    if !places.has(place) {
+        return Err(Refusal::new(Refused::NoSuch, NO_PLACE));
+    }
+    let models = app.state::<Arc<Fetches>>().hold(Name::Talk);
+    let models = models.map_err(Refusal::missing)?;
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
-    let places = Arc::clone(app.state::<Arc<Places>>().inner());
     let audio = app.state::<Audio>();
-    let start = Start { place, agent, held };
+    let start = Start {
+        place,
+        agent,
+        listens: listens.unwrap_or_default(),
+        held,
+    };
     app.state::<Arc<Talks>>().start(
         start,
         Arc::new(Reached { places, id: place }),
         || audio.open().map(|sound| sound as SharedSound).map_err(said),
         move |events, opens| load(models, events, opens),
-    )?;
-    Ok(Started {
-        missing: Vec::new(),
-    })
+    )
 }
 
 #[tauri::command]
@@ -106,8 +108,13 @@ pub fn talk_times(talks: Shared<'_>) -> Vec<Times> {
 #[tauri::command]
 pub fn talk_follow(
     talks: Shared<'_>,
+    front: State<'_, Arc<Front>>,
     following: State<'_, Following>,
     events: Channel<Option<View>>,
 ) {
-    following.talk.replace(follow(talks.shown(), events));
+    let tells = move |view| {
+        let _ = events.send(view);
+    };
+    let follows = front.follows(talks.shown(), tells);
+    following.talk.replace(spawn(follows));
 }

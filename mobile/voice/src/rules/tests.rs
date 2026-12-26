@@ -51,7 +51,7 @@ impl Test {
     fn new(knows_you: bool) -> Self {
         let now = Instant::now();
         Self {
-            rules: Loop::new(Uuid::new_v4(), "scout", knows_you, now),
+            rules: Loop::new(Uuid::new_v4(), "scout", Listening::Open, knows_you, now),
             now,
         }
     }
@@ -565,7 +565,7 @@ fn it_ends_after_15_minutes_with_nobody_speaking() {
     test.hears(Voice::Spoke);
     assert_eq!(test.after(SECOND * 60 * 14), []);
     let acts = test.after(SECOND * 60);
-    assert_eq!(acts[0], Act::Mute(true));
+    assert_eq!(acts[..2], [Act::Hear(false), Act::Mute(true)]);
     assert_eq!(
         said(acts),
         ["Nobody has spoken for a while, so I'll stop listening."]
@@ -580,20 +580,15 @@ fn what_is_said_at_the_end_has_five_seconds_and_nothing_else_is_said() {
     let (mut test, id) = Test::answering(false);
     test.hears(Voice::Early("And what of the".into()));
     let acts = test.takes(Input::Heat(Heat::Critical));
-    assert_eq!(
-        acts,
-        [
-            Act::Leave("And what of the".into()),
-            Act::Hush,
-            Act::Mute(true)
-        ]
-    );
+    assert_eq!(acts, [Act::Hear(false), Act::Hush, Act::Mute(true)]);
     let acts = test.hears(Voice::Dropped(2));
     assert_eq!(said(acts), ["The phone is too hot.", "I'll stop here."]);
     assert_eq!(test.sentence(id, "More of it here."), []);
-    let late = Voice::Said(Uuid::new_v4(), "Hello?".into(), Some(SPOKEN));
-    assert_eq!(test.hears(late), []);
+    let late = "And what of the tests?".to_owned();
+    let said = Voice::Said(Uuid::new_v4(), late.clone(), Some(SPOKEN));
+    assert_eq!(test.hears(said), [Act::Leave(late)]);
     assert_eq!(test.after(SECOND * 5), [Act::End]);
+    assert_eq!(test.takes(Input::Gone), []);
 }
 
 #[test]
@@ -614,15 +609,17 @@ fn what_cant_go_on_ends_with_why() {
     for (input, why) in [
         (Input::Removed, End::Removed),
         (Input::NoVoice, End::NoVoice),
+        (Input::Gone, End::Failed),
         (Input::Person(Person::End), End::Asked),
         (Input::Sound(State::Off), End::Asked),
     ] {
         let mut test = Test::that(false);
         test.hears(Voice::Early("And what of the".into()));
-        let left = Act::Leave("And what of the".into());
-        assert_eq!(test.takes(input), [left, Act::End]);
+        assert_eq!(test.takes(input), [Act::Hear(false), Act::End]);
         assert_eq!(test.rules.view().why, Some(Reason::Ended(why)));
         assert_eq!(test.tells(Event::Connected), []);
+        let left = Act::Leave("And what of the".into());
+        assert_eq!(test.takes(Input::Gone), [left], "the rest never came");
     }
 }
 
@@ -657,7 +654,8 @@ fn holding_to_talk_hears_only_what_is_held() {
         test.asks(Person::Hold(true)),
         [Act::Hold(true), Act::Hear(true)]
     );
-    assert_eq!(test.after(SECOND * 60), [], "they may think");
+    assert!(test.rules.view().is_held);
+    assert_eq!(test.after(SECOND * 59), [], "they may think");
     assert_eq!(
         test.asks(Person::Hold(false)),
         [Act::Hold(false), Act::Hear(false)]
@@ -811,4 +809,349 @@ fn what_is_typed_goes_and_messages_are_shown_as_they_stand() {
     assert_eq!(view.messages, messages);
     assert_eq!(view.messages[0].state, Standing::Unsure);
     assert_eq!(view.notice.as_deref(), Some(words::NOT_KEPT));
+}
+
+#[test]
+fn it_listens_as_was_asked_for_before_the_voice_was_there() {
+    for is_asked_later in [false, true] {
+        let mut test = Test::new(false);
+        match is_asked_later {
+            true => {
+                test.asks(Person::Listen(Listening::Held));
+            }
+            false => {
+                let (place, now) = (Uuid::new_v4(), test.now);
+                test.rules = Loop::new(place, "scout", Listening::Held, false, now);
+            }
+        }
+        test.takes(Input::Sound(running()));
+        let acts = test.takes(Input::Ready);
+        assert_eq!(acts, [Act::Mode(ListenMode::Held), TONE]);
+        assert_eq!(test.rules.view().listens, Listening::Held);
+        assert_eq!(
+            test.asks(Person::Hold(true)),
+            [Act::Hold(true), Act::Hear(true)]
+        );
+    }
+}
+
+#[test]
+fn after_a_minute_a_hold_is_over_and_its_words_are_left() {
+    let mut test = Test::that(false);
+    test.asks(Person::Listen(Listening::Held));
+    test.asks(Person::Hold(true));
+    let acts = test.after(SECOND * 60);
+    assert_eq!(acts, [Act::Hold(false), Act::Hear(false)]);
+    assert!(!test.rules.view().is_held);
+    let id = Uuid::new_v4();
+    let acts = test.hears(Voice::Said(id, "All that they said.".into(), None));
+    assert_eq!(acts[0], Act::Leave("All that they said.".into()));
+    let mut words = said(acts);
+    words.extend(said(test.hears(Voice::Spoke)));
+    words.extend(said(test.hears(Voice::Spoke)));
+    assert_eq!(
+        words,
+        [
+            "That was a minute, so I stopped listening.",
+            "What you said is in the chat.",
+            "It isn't sent."
+        ]
+    );
+    test.asks(Person::Hold(true));
+    test.asks(Person::Hold(false));
+    let acts = test.hears(Voice::Said(id, "And the tests?".into(), None));
+    assert_eq!(acts, [Act::Say(id, "And the tests?".into())]);
+}
+
+#[test]
+fn what_was_held_as_the_page_went_is_dropped() {
+    let (mut test, _) = Test::answering(false);
+    assert_eq!(test.asks(Person::LetGo), [], "nothing was held");
+    test.asks(Person::Listen(Listening::Held));
+    test.asks(Person::Hold(true));
+    test.hears(Voice::Stopped(StopReason::PushToTalk));
+    test.hears(Voice::Dropped(2));
+    assert_eq!(
+        test.asks(Person::LetGo),
+        [Act::LetGo, Act::Hear(false)],
+        "and nothing is said yet"
+    );
+    assert!(!test.rules.view().is_held);
+    assert_eq!(test.hears(Voice::Nothing), []);
+    assert_eq!(said(test.after(SECOND)).len(), 2, "Desk goes on");
+}
+
+#[test]
+fn desk_waits_while_they_hold_whatever_comes_of_what_they_said_before() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.asks(Person::Hold(true));
+    test.hears(Voice::Nothing);
+    assert_eq!(test.sentence(id, "All green."), []);
+    test.asks(Person::Hold(false));
+    assert_eq!(said(test.hears(Voice::Nothing)), ["All green."]);
+}
+
+#[test]
+fn what_never_came_whole_is_left_as_far_as_it_was_known_and_once() {
+    let mut test = Test::that(false);
+    test.hears(Voice::Hears(true));
+    test.hears(Voice::Early("Fix the tests".into()));
+    test.hears(Voice::Hears(false));
+    assert_eq!(test.after(SECOND * 9), []);
+    assert_eq!(test.after(SECOND), [Act::Leave("Fix the tests".into())]);
+    test.hears(Voice::Early("Fix the tests because".into()));
+    let late = "Fix the tests because they fail.".to_owned();
+    let late = Voice::Said(Uuid::new_v4(), late, Some(SPOKEN));
+    assert_eq!(test.hears(late), []);
+    let (id, acts) = test.says("How is the build?");
+    assert_eq!(acts, [Act::Say(id, "How is the build?".into())]);
+}
+
+#[test]
+fn what_a_call_cut_is_left_though_it_is_known_only_after_the_call() {
+    let mut test = Test::that(false);
+    test.hears(Voice::Hears(true));
+    test.takes(Input::Sound(paused()));
+    test.takes(Input::Sound(running()));
+    let text = "Fix the tests because".to_owned();
+    let acts = test.hears(Voice::Said(Uuid::new_v4(), text.clone(), Some(SPOKEN)));
+    assert_eq!(acts[0], Act::Leave(text));
+    assert!(!acts.iter().any(|act| matches!(act, Act::Say(..))));
+}
+
+#[test]
+fn muted_mid_word_with_nothing_heard_of_it_they_arent_waited_for_for_ever() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.hears(Voice::Hears(true));
+    test.takes(Input::Sound(muted()));
+    assert_eq!(test.sentence(id, "All green."), []);
+    assert_eq!(said(test.after(SECOND * 10)), ["All green."]);
+}
+
+#[test]
+fn an_interruption_that_a_call_left_is_over() {
+    let (mut test, _) = Test::answering(false);
+    test.interrupts();
+    test.takes(Input::Sound(paused()));
+    let (_, acts) = test.says("And the");
+    assert_eq!(acts, [Act::Leave("And the".into())]);
+    let goes_on = said(test.takes(Input::Sound(running())));
+    assert_eq!(goes_on, ["Where were we.", "One of it here."]);
+    let (_, acts) = test.says("And the tests?");
+    assert!(!acts.contains(&Act::Hush), "it cut nothing short");
+}
+
+#[test]
+fn quiet_is_kept_between_two_sentences_too_and_through_the_wait() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.sentence(id, "One of it here.");
+    test.hears(Voice::Spoke);
+    let (second, _) = test.says("And the tests?");
+    test.says("Be quiet.");
+    assert_eq!(test.sentence(id, "Two of it here."), []);
+    assert_eq!(test.after(SECOND * 100), []);
+    assert_eq!(test.sentence(second, "They pass."), []);
+    let (third, _) = test.says("And the docs?");
+    assert_eq!(said(test.sentence(third, "Done too.")), ["Done too."]);
+}
+
+#[test]
+fn messages_in_a_row_are_waited_for_as_one() {
+    for is_resumed in [false, true] {
+        let mut test = Test::that(false);
+        let (first, _) = test.says("One thing.");
+        test.after(SECOND);
+        match is_resumed {
+            true => {
+                test.asks(Person::Typed(Outgoing::said(first, "scout", "Another.")));
+                test.tells(Event::Resumed { id: Uuid::new_v4() });
+            }
+            false => {
+                test.says("Another.");
+            }
+        }
+        let mut acts = Vec::new();
+        for _ in 0..12 {
+            acts.extend(test.after(SECOND));
+            acts.extend(test.hears(Voice::Spoke));
+        }
+        assert_eq!(acts, [TONE, speak("Still on it.")]);
+    }
+}
+
+#[test]
+fn nothing_typed_or_asked_for_at_the_end_is_lost() {
+    let typed = Outgoing::said(Uuid::new_v4(), "scout", "Typed.");
+    let as_it_ends: [fn(&mut Test); 2] = [
+        |test| {
+            test.takes(Input::Heat(Heat::Critical));
+        },
+        |test| {
+            test.asks(Person::End);
+        },
+    ];
+    for ends in as_it_ends {
+        let mut test = Test::that(false);
+        ends(&mut test);
+        let acts = test.asks(Person::Typed(typed.clone()));
+        assert_eq!(acts, [Act::Type(typed.clone())]);
+        assert_eq!(test.asks(Person::Interrupt), [Act::Stop]);
+        let text = "Fix the tests because".to_owned();
+        let last = Voice::Said(Uuid::new_v4(), text.clone(), Some(SPOKEN));
+        assert_eq!(test.hears(last), [Act::Leave(text)]);
+        let command = Voice::Said(Uuid::new_v4(), "Stop.".into(), Some(SPOKEN));
+        assert_eq!(test.hears(command), []);
+    }
+}
+
+#[test]
+fn held_as_it_ends_what_was_said_is_made_out() {
+    let mut test = Test::that(false);
+    test.asks(Person::Hold(true));
+    let acts = test.asks(Person::End);
+    assert_eq!(acts, [Act::Hold(false), Act::Hear(false), Act::End]);
+}
+
+#[test]
+fn a_connection_is_lost_once_there_was_one_or_it_was_said_not_to_be() {
+    let mut test = Test::that(false);
+    assert_eq!(test.rules.view().connection, Connection::There);
+    test.tells(Event::Lost);
+    assert_eq!(test.rules.view().connection, Connection::Lost);
+    test.tells(Event::Connected);
+    assert_eq!(test.rules.view().connection, Connection::There);
+
+    let mut test = Test::new(false);
+    test.takes(Input::Sound(running()));
+    test.takes(Input::Ready);
+    assert_eq!(test.rules.view().connection, Connection::There);
+    test.after(SECOND * 5);
+    assert_eq!(test.rules.view().connection, Connection::Lost);
+}
+
+#[test]
+fn one_held_is_thought_about_once_it_is_kept() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    test.tells(Event::Kept { id });
+    assert_eq!(test.rules.view().phase, Phase::Thinking);
+    test.tells(Event::Busy { id });
+    test.hears(Voice::Spoke);
+    test.hears(Voice::Spoke);
+    test.tells(Event::Kept { id });
+    assert_eq!(test.rules.view().phase, Phase::Thinking, "it is taken up");
+}
+
+#[test]
+fn a_message_that_was_interrupted_is_timed_as_one() {
+    let (mut test, id) = Test::answering(false);
+    test.interrupts();
+    test.says("Be quiet.");
+    let acts = test.tells(Event::Ended {
+        id,
+        how: Ends::Whole,
+    });
+    let times = acts.into_iter().find_map(|act| match act {
+        Act::Time(times) => Some(times),
+        _ => None,
+    });
+    assert!(times.unwrap().is_interrupted);
+}
+
+#[test]
+fn that_it_answers_later_is_said_once() {
+    let mut test = Test::that(false);
+    let mut words = Vec::new();
+    for text in ["One thing.", "Another."] {
+        let (id, _) = test.says(text);
+        let how = Ends::Later;
+        words.extend(said(test.tells(Event::Ended { id, how })));
+        test.hears(Voice::Spoke);
+        assert_eq!(test.rules.view().notice.as_deref(), Some(words::LATER));
+    }
+    assert_eq!(words, [words::LATER]);
+}
+
+#[test]
+fn of_one_that_couldnt_be_stopped_nothing_more_is_said() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    assert_eq!(
+        said(test.tells(Event::NotStopped { id })),
+        [words::NOT_STOPPED]
+    );
+    test.hears(Voice::Spoke);
+    assert_eq!(test.sentence(id, "All green."), []);
+}
+
+#[test]
+fn a_wait_isnt_filled_on_a_call() {
+    let mut test = Test::that(false);
+    test.says("How is the build?");
+    test.takes(Input::Sound(paused()));
+    assert_eq!(test.after(SECOND * 60), []);
+    assert_eq!(
+        test.takes(Input::Sound(running())),
+        [Act::Hear(true), speak("Still on it.")]
+    );
+}
+
+#[test]
+fn what_an_agent_asked_for_is_over_once_it_works_on() {
+    let mut test = Test::that(false);
+    test.says("Clean up.");
+    test.tells(asks(Asked::Approval, None));
+    assert_eq!(test.rules.view().asks.len(), 1);
+    let doing = "Read".into();
+    test.tells(Event::Working { doing });
+    assert_eq!(test.rules.view().asks, []);
+}
+
+#[test]
+fn only_so_many_messages_are_remembered() {
+    let mut test = Test::that(false);
+    for _ in 0..REMEMBERED * 2 {
+        let (id, _) = test.says("How is the build?");
+        let how = Ends::Command;
+        test.tells(Event::Ended { id, how });
+        test.hears(Voice::Spoke);
+    }
+    assert_eq!(test.rules.turns.len(), REMEMBERED);
+}
+
+#[test]
+fn words_that_come_too_late_are_left_though_nothing_was_known_of_them() {
+    let as_they_came: [fn(&mut Test); 3] = [
+        |test| {
+            test.hears(Voice::Hears(true));
+            test.takes(Input::Sound(paused()));
+            test.after(SECOND * 11);
+            test.takes(Input::Sound(running()));
+        },
+        // The pause is known before the voice's first word of it.
+        |test| {
+            test.takes(Input::Sound(paused()));
+            test.hears(Voice::Hears(true));
+            test.hears(Voice::Hears(false));
+            test.takes(Input::Sound(running()));
+        },
+        |test| {
+            test.asks(Person::Hold(true));
+            test.after(SECOND * 71);
+        },
+    ];
+    for comes in as_they_came {
+        let mut test = Test::that(false);
+        comes(&mut test);
+        let text = "Fix the tests because".to_owned();
+        test.hears(Voice::Early(text.clone()));
+        let acts = test.hears(Voice::Said(Uuid::new_v4(), text.clone(), Some(SPOKEN)));
+        assert!(acts.contains(&Act::Leave(text)), "{acts:?}");
+        assert!(!acts.iter().any(|act| matches!(act, Act::Say(..))));
+        let (id, acts) = test.says("How is the build?");
+        assert_eq!(acts[0], Act::Say(id, "How is the build?".into()));
+    }
 }

@@ -261,10 +261,11 @@ export type TalkEnd =
   | "tooOld"
   | "removed"
   | "noVoice"
+  /** Something went wrong in the app itself. */
   | "failed";
 
-/** Whether the person is listened to all the while, or only as they press. */
-export type Listens = "open" | "held";
+/** Whether the person is listened to all the while, or only as they hold. */
+export type TalkListening = "open" | "held";
 
 /** A spoken conversation as it is now. */
 export interface TalkView {
@@ -272,6 +273,13 @@ export interface TalkView {
   agent: string;
   phase: "starting" | "listening" | "thinking" | "speaking" | "paused" | "ended";
   microphone: "on" | "muted" | "off";
+  listens: TalkListening;
+  /** They hold to talk now, for all the native side knows: it lets go by
+   *  itself after a minute, and when the app is put away. */
+  isHeld: boolean;
+  /** One that is only being made isn’t lost, until Desk says that the place
+   *  can’t be reached. */
+  connection: "there" | "lost";
   /** Someone is talking. */
   hears: boolean;
   /** How the person cuts Desk short. */
@@ -284,13 +292,8 @@ export interface TalkView {
   notice: string | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
-  listens: Listens;
-  /** Whether they press to talk now. It ends by itself after a minute, and as
-   *  the app goes behind another. */
-  isHeld: boolean;
-  /** Whether its place can be reached. */
-  connection: "there" | "lost";
-  /** Its agent's part of the outbox, with only the last of what is kept. */
+  /** Its agent's part of the outbox, but for all but the last that were
+   *  kept. */
   messages: Outbox;
 }
 
@@ -304,10 +307,19 @@ export interface MissingModel {
 export const followTalk = (heard: (view: TalkView | null) => void): Promise<void> =>
   invoke("talk_follow", { events: listening(heard) }, { headers: once() });
 
-/** Begins to talk with `agent`, handing over the messages `held` for them;
- *  not while a speech model is missing. */
-export const startTalk = (place: string, agent: string, held: Outbox): Promise<{ missing: MissingModel[] }> =>
-  invoke("talk_start", { place, agent, held });
+/** Why a conversation can't begin. */
+export interface TalkRefusal {
+  code: "another" | "notOver" | "missing" | "noSuch" | "noSound";
+  /** A sentence to show. */
+  words: string;
+  /** The speech models it lacks, if it is for those. */
+  missing: MissingModel[];
+}
+
+/** Begins to talk with `agent`, handing over the messages `held` for them.
+ *  Rejects with a {@link TalkRefusal}. */
+export const startTalk = (place: string, agent: string, held: Outbox, listens: TalkListening): Promise<void> =>
+  invoke("talk_start", { place, agent, held, listens });
 
 export const endTalk = (): Promise<void> => invoke("talk_end");
 
@@ -322,7 +334,8 @@ export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 /** The person presses to talk, or lets go. */
 export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { on }, { headers: once() });
 
-export const listenAs = (how: Listens): Promise<void> => invoke("talk_listen", { how });
+/** Whether they are listened to all the while, or only as they press. */
+export const listenAs = (how: TalkListening): Promise<void> => invoke("talk_listen", { how });
 
 /** Sends what the person typed, in turn with what they say. */
 export const typeInTalk = (message: Outgoing): Promise<void> => invoke("talk_typed", { message }, { headers: once() });

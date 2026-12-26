@@ -1,5 +1,5 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
+import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
 import { computer, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
@@ -105,7 +105,7 @@ const talks = async (state: string): Promise<void> => {
   await new Promise((resolve) => setTimeout(resolve, 900));
   if (state !== "explain") localStorage.setItem("talk-known", "1");
   if (state === "elsewhere") talkWith("mac/juno");
-  if (state === "refused") native.refuses = asked.get("why") ?? "failed";
+  if (state === "refused") native.refuses = (asked.get("why") ?? "another") as TalkRefusal["code"];
   if (state === "elsewhere") await new Promise((resolve) => setTimeout(resolve, 300));
   talkWith(at);
   await new Promise((resolve) => setTimeout(resolve, 200));

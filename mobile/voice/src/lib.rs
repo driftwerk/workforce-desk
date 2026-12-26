@@ -10,6 +10,7 @@ mod hears;
 mod log;
 mod outbox;
 mod queue;
+mod refusal;
 mod rules;
 #[cfg(test)]
 mod scripted;
@@ -24,6 +25,7 @@ pub use desk_mobile_sound::{Done, Ended, Hears, State};
 pub use engine::{Loaded, load};
 pub use log::log_filter;
 pub use outbox::Keeps;
+pub use refusal::{Refusal, Refused};
 pub use rules::{Heat, Listening, Person};
 pub use shell::{Start, Talks};
 pub use sound::{SharedSound, Sound};

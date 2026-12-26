@@ -1217,6 +1217,16 @@ impl Listener {
         self.end_turn(now, out);
     }
 
+    /// No more audio comes for now: what is being said ends, whatever it breaks
+    /// off on, and what comes later begins afresh.
+    pub fn cut_off(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
+        // Cut dead after a word, the recogniser makes up one to go after it.
+        self.feed(&[0.0; SPEECH_RATE as usize / 10], now, out);
+        self.flush(now, out);
+        // The voice activity model would go on hearing someone talk.
+        self.ears.reset();
+    }
+
     fn hear(&mut self, sounds: Vec<Sound>, now: Instant, out: &mut dyn FnMut(Heard)) {
         for sound in sounds {
             match sound {
@@ -1545,13 +1555,9 @@ impl Listener {
 
     /// Released: transcribe what was held and send it.
     pub fn finish_push_to_talk(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
-        let Some(held) = self.push_to_talk.take() else {
+        let Some(held) = self.released(now, out) else {
             return;
         };
-        self.conversation.speech_ended(now);
-        self.ears.reset();
-        self.stopped_speaking(out);
-        self.end_turn(now, out);
         if held.len() < SPEECH_RATE as usize / 4 {
             out(Heard::Nothing);
             return;
@@ -1562,6 +1568,22 @@ impl Listener {
             Some(u) => out(Heard::Utterance(u)),
             None => out(Heard::Nothing),
         }
+    }
+
+    /// Released, and what was held isn't wanted.
+    pub fn drop_push_to_talk(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
+        if self.released(now, out).is_some() {
+            out(Heard::Nothing);
+        }
+    }
+
+    fn released(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) -> Option<Vec<f32>> {
+        let held = self.push_to_talk.take()?;
+        self.conversation.speech_ended(now);
+        self.ears.reset();
+        self.stopped_speaking(out);
+        self.end_turn(now, out);
+        Some(held)
     }
 
     /// Starts recording for the app, heard as `hearing`: what's said until
