@@ -18,9 +18,10 @@ pub enum Input {
     Stop,
     Opened,
     /// The connection is gone, or was never made: this phone may have been
-    /// refused.
+    /// refused, or the place said by a `code` why it closed it.
     Shut {
         is_refused: bool,
+        code: Option<u16>,
     },
     Heard(String),
     Answered(Ask, Result<Answer, Unanswered>),
@@ -36,8 +37,8 @@ pub enum Ask {
     Rows,
     /// To take a message, by its id.
     Say(Uuid),
-    Stop,
-    Floor,
+    /// To stop one, by its id.
+    Stop(Uuid),
 }
 
 /// What a conversation does about it, in order.
@@ -85,13 +86,8 @@ pub trait Talk: Send {
 
     /// What is still to be asked of a turn that was stopped, before all else
     /// ends.
-    fn still_stops(&mut self, _now: Instant) -> Option<Act> {
-        None
-    }
-
-    /// Whether a turn is being asked to stop.
-    fn is_stopping(&self) -> bool {
-        false
+    fn still_stops(&mut self) -> Vec<Act> {
+        Vec::new()
     }
 }
 

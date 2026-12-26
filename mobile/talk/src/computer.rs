@@ -1,55 +1,80 @@
-//! A conversation at a computer, over the relay. A phone hears no turn there
-//! as it is written: only that something changed, by which the conversation
-//! and the floor are read again. An answer comes whole.
+//! A conversation at a computer, over the relay. One socket there tells the
+//! turns as they are written and where each message stands; what the person
+//! says and stops is asked for by the message's id.
 
 use std::time::{Duration, SystemTime};
 
 use desk_mobile_core::{Unanswered, Why};
 use desk_mobile_link::Answer;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 use url::form_urlencoded::byte_serialize;
 use uuid::Uuid;
 
 use crate::base::Base;
-use crate::event::{Asked, End, Event, Step};
+use crate::event::{Asked, By, End, Event, Step};
 use crate::keep::{Needs, PING};
 use crate::messages::{Clock, Message, Outgoing, Standing};
 use crate::recent::Recent;
-use crate::rows::{Came, Row, names};
+use crate::rows::{Came, Row};
+use crate::stood::{Stand, Stood, Told};
 use crate::talk::{Act, Ask, Input, Reply, Talk, own_words, read_of, unread};
+use crate::written::Written;
 
 const SIGNALS: &str = "/ws/desk";
-/// How often what is awaited is read without a word that it changed.
-const READS_EVERY: Duration = Duration::from_secs(3);
-const FLOOR_EVERY: Duration = Duration::from_secs(10);
+const LISTENS: &str = "desk.phone_listen";
+/// How a computer closes a socket this phone may not hear any more.
+const NOT_ALLOWED: u16 = 1008;
+/// The most messages it says the stand of on being asked.
+const NAMED: usize = 50;
 /// How soon a message is sent again under its own id: one the computer holds
 /// until its agent is free, one that may not have arrived, and one of too
 /// many.
 const HELD_FOR: Duration = Duration::from_secs(3);
 const FAILED_FOR: Duration = Duration::from_secs(5);
 const BUSY_FOR: Duration = Duration::from_secs(15);
-/// How long an agent may take to be seen at work on what it has.
-const BEGINS_WITHIN: Duration = Duration::from_secs(15);
-/// How long it is worth asking for a turn to be stopped.
-const STOPS_WITHIN: Duration = Duration::from_secs(20);
+/// How long new words wait for a turn to stop.
+const STOPS_WITHIN: Duration = Duration::from_secs(3);
+/// How soon a stop that came to nothing is asked for again.
+const STOPS_AGAIN: Duration = Duration::from_secs(1);
+/// How long after a hold what lifts it may have been told before it.
+const LATE_BY: Duration = Duration::from_secs(3);
+/// How long a kept message may go without a word of where it stands.
+const TOLD_WITHIN: Duration = Duration::from_secs(10);
+/// How long an answer that was missed is looked for.
+const FOUND_WITHIN: Duration = Duration::from_secs(20);
 const NOT_TAKEN: &str = "It couldn’t be taken.";
+const NOT_FINISHED: &str = "The agent couldn’t finish its answer.";
+
+/// What the computer is connected to for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Door {
+    /// To know whether its Desk tells a phone of the turns.
+    Asks,
+    /// To know when what this phone may hear changes, as it may not hear this
+    /// agent.
+    Waits,
+    Listens,
+}
 
 /// The message on its way, which may go again under its id.
 struct Sending {
     message: Message,
-    /// Since when it is being asked, while it is.
-    asked_at: Option<Instant>,
+    is_asked: bool,
     again: Option<Instant>,
-    is_stopped: bool,
 }
 
 impl Sending {
+    /// Whether it may have arrived.
+    fn has_left(&self) -> bool {
+        self.is_asked || self.message.out.tried
+    }
+
     /// It as it is left when nothing more is heard of it.
     fn left(&self) -> Message {
         let message = self.message.clone();
-        let tried = message.out.tried || self.asked_at.is_some();
+        let tried = self.has_left();
         Message {
             out: Outgoing {
                 tried,
@@ -60,90 +85,72 @@ impl Sending {
     }
 }
 
-/// A turn that is asked to stop.
+/// How this conversation has a message it sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Its answer is awaited, and what is said next waits for it.
+    Open,
+    /// It is answered once something lifts.
+    Held { since: Instant },
+    /// Its answer was given. What more its agent says of it is said.
+    Over,
+    /// The person interrupted it: nothing of its turn is said. One that is
+    /// held since may have another.
+    Hushed { held_since: Option<Instant> },
+}
+
+struct Sent {
+    clock: Clock,
+    phase: Phase,
+    is_said_busy: bool,
+    is_said_failed: bool,
+    /// By when the computer is to say where it stands.
+    told_by: Option<Instant>,
+}
+
+/// A message that is asked to stop.
 struct Stopping {
     id: Uuid,
-    /// How long that is worth asking.
-    until: Instant,
+    /// It, while it isn't known to be kept.
+    message: Option<Message>,
     /// When it is asked next: none while it is being asked.
     at: Option<Instant>,
-    /// Whether the agent was seen at work on it.
-    has_begun: bool,
-    /// Whether the computer said that nothing ran.
-    is_idle: bool,
+    /// Until when what is said next waits for it.
+    holds_until: Option<Instant>,
+    /// When the person is told that it may run on.
+    told_at: Option<Instant>,
 }
 
-/// The message its agent has, until it is done with it.
+/// A turn as it is heard, whomever it answers: a message that joins it is
+/// answered by what comes after.
 struct Turn {
-    reply: Reply,
-    kept_at: Instant,
-    /// Whether the agent was seen at work since.
-    has_begun: bool,
-    /// When it was seen to be done.
-    over_at: Option<Instant>,
+    written: Written,
+    names: Vec<Uuid>,
+    /// Whether it is said.
+    is_said: bool,
 }
 
-#[derive(Default)]
-struct Floor {
-    is_reading: bool,
-    is_stale: bool,
-    asked_at: Option<Instant>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Signal {
-    #[serde(rename = "type")]
-    kind: String,
-    agent_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct FloorView {
-    #[serde(default)]
-    needs: Vec<Value>,
-    #[serde(default)]
-    working: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-struct Who {
-    kind: String,
-    id: String,
-}
-
-impl Who {
-    fn is(&self, agent: &str) -> bool {
-        self.kind == "agent" && self.id == agent
-    }
-}
-
-#[derive(Deserialize)]
-struct Need {
-    id: String,
-    kind: String,
-    who: Who,
-    #[serde(default)]
-    ask: String,
-}
-
-#[derive(Deserialize)]
-struct Place {
-    kind: String,
-    thread: Option<String>,
+/// Rows that answer the message `id` and weren't heard.
+struct Missed {
+    id: Uuid,
+    rows: Vec<String>,
+    since: Instant,
+    /// Whether the computer said that they answer it.
+    is_sure: bool,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Kept {
     kept: bool,
+    stopped: bool,
     paused: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Halted {
-    stopped: bool,
+    message: Option<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -155,41 +162,44 @@ struct Refusal {
 
 pub struct Computer {
     base: Base,
+    door: Door,
     is_connected: bool,
-    floor: Floor,
+    /// Whether all there was before this conversation is known.
+    has_begun: bool,
+    is_too_old: bool,
+    is_unheard: bool,
     sending: Option<Sending>,
-    turn: Option<Turn>,
-    /// The messages of this conversation, by whether their answers are still
-    /// wanted.
-    asked: Recent<Uuid, bool>,
-    /// What its agent said that was told already.
+    sent: Recent<Uuid, Sent>,
+    /// Where the messages stand, as last told.
+    stood: Recent<Uuid, Stood>,
+    stopping: Vec<Stopping>,
+    turns: Recent<String, Turn>,
+    missed: Vec<Missed>,
+    /// The rows that were said, or aren't to be.
     given: Recent<String>,
-    /// The latest message whose turn is over: what its agent says after may
-    /// still be about it.
-    latest: Option<Clock>,
     needs: Recent<String>,
-    doing: Option<String>,
-    stopping: Option<Stopping>,
-    hushed_at: Option<Instant>,
-    date: SystemTime,
+    /// What went wrong, until it is told for which message.
+    failure: Option<String>,
 }
 
 impl Computer {
     pub fn new(agent: String, held: Vec<Outgoing>, now: Instant) -> Self {
         Self {
             base: Base::new(agent, held, now),
+            door: Door::Asks,
             is_connected: false,
-            floor: Floor::default(),
+            has_begun: false,
+            is_too_old: false,
+            is_unheard: false,
             sending: None,
-            turn: None,
-            asked: Recent::default(),
+            sent: Recent::default(),
+            stood: Recent::default(),
+            stopping: Vec::new(),
+            turns: Recent::default(),
+            missed: Vec::new(),
             given: Recent::default(),
-            latest: None,
             needs: Recent::default(),
-            doing: None,
-            stopping: None,
-            hushed_at: None,
-            date: SystemTime::UNIX_EPOCH,
+            failure: None,
         }
     }
 
@@ -198,596 +208,970 @@ impl Computer {
         format!("/api/desk/dm/{}/{act}", agent.replace('+', "%20"))
     }
 
-    fn read_floor(&mut self, now: Instant) -> Option<Act> {
-        if self.floor.is_reading {
-            self.floor.is_stale = true;
-            return None;
+    fn target(&self) -> String {
+        if self.door != Door::Listens {
+            return SIGNALS.to_owned();
         }
-        self.floor.is_reading = true;
-        self.floor.asked_at = Some(now);
-        let day = humantime::format_rfc3339_seconds(self.date).to_string();
-        let day = day.split('T').next().unwrap_or_default();
-        let target = format!("/api/desk/floor?day={day}T00%3A00%3A00Z");
-        Some(Act::read(Ask::Floor, target))
+        let named: Vec<String> = self
+            .open()
+            .chain(self.base.messages.doubted())
+            .take(NAMED)
+            .map(|id| id.to_string())
+            .collect();
+        let listens = self.dm("listen");
+        match named.is_empty() {
+            true => listens,
+            false => format!("{listens}?messages={}", named.join(",")),
+        }
+    }
+
+    /// The messages whose answers are awaited.
+    fn open(&self) -> impl Iterator<Item = Uuid> {
+        let open = self.sent.iter();
+        open.filter(|(_, sent)| sent.phase == Phase::Open)
+            .map(|(id, _)| *id)
+    }
+
+    fn phase(&self, id: Uuid) -> Option<Phase> {
+        self.sent.get(&id).map(|sent| sent.phase)
+    }
+
+    fn comes_to(&mut self, id: Uuid, phase: Phase) {
+        if let Some(sent) = self.sent.get_mut(&id) {
+            sent.phase = phase;
+            sent.told_by = None;
+        }
+    }
+
+    fn is_sending(&self, id: Uuid) -> bool {
+        self.sending
+            .as_ref()
+            .is_some_and(|sending| sending.message.id() == id)
+    }
+
+    fn is_stopping(&self, id: Uuid) -> bool {
+        self.stopping.iter().any(|stopping| stopping.id == id)
+    }
+
+    /// Of the messages something `names`, the one to say it for: one that
+    /// awaits its answer before one that had it, and the latest of them.
+    fn wanted(&self, names: &[Uuid]) -> Option<Uuid> {
+        let latest = |is_it: fn(Phase) -> bool| {
+            let mut names = names.iter().rev().copied();
+            names.find(|id| self.phase(*id).is_some_and(is_it))
+        };
+        latest(|phase| phase == Phase::Open)
+            .or_else(|| latest(|phase| matches!(phase, Phase::Held { .. } | Phase::Over)))
+    }
+
+    /// Whether something that `names` messages is of an interrupted turn, and
+    /// of none that is still wanted.
+    fn is_hushed(&self, names: &[Uuid]) -> bool {
+        self.wanted(names).is_none()
+            && names
+                .iter()
+                .any(|id| matches!(self.phase(*id), Some(Phase::Hushed { .. })))
     }
 
     fn loses(&mut self) -> Option<Act> {
         std::mem::take(&mut self.is_connected).then_some(Act::Tell(Event::Lost))
     }
 
+    fn leaves(&mut self, now: Instant) -> Vec<Act> {
+        if self.door == Door::Waits {
+            self.door = Door::Asks;
+        }
+        let left = self.base.leaves(now);
+        left.into_iter().chain(self.loses()).collect()
+    }
+
+    /// The connection is gone, or wasn't made. An agent that may not be heard
+    /// is asked for again only once something changed there.
+    fn is_shut(&mut self, is_refused: bool, code: Option<u16>, now: Instant) -> Vec<Act> {
+        let lost = self.loses();
+        let is_unheard = self.door == Door::Listens && (is_refused || code == Some(NOT_ALLOWED));
+        self.door = match self.door {
+            Door::Listens if is_unheard => Door::Waits,
+            Door::Listens => Door::Listens,
+            Door::Asks | Door::Waits => Door::Asks,
+        };
+        let refused = self.base.is_shut(is_refused && !is_unheard, now);
+        lost.into_iter().chain(refused).collect()
+    }
+
     fn hears(&mut self, text: &str, now: Instant) -> Vec<Act> {
         self.base.keep.heard(now);
-        let signal = match serde_json::from_str::<Signal>(text) {
-            Ok(signal) => signal,
+        let told = match serde_json::from_str::<Told>(text) {
+            Ok(told) => told,
             Err(e) => {
-                unread("a signal", &e);
+                unread("a frame", &e);
                 return Vec::new();
             }
         };
-        let is_theirs = signal.agent_id.as_ref() == Some(&self.base.agent);
-        match signal.kind.as_str() {
-            "hello" => {
-                self.base.keep.is_in();
-                self.is_connected = true;
-                [
-                    Some(Act::Tell(Event::Connected)),
-                    self.base.read(now),
-                    self.read_floor(now),
-                ]
-                .into_iter()
-                .flatten()
-                .collect()
+        match (self.door, told.frame.kind.as_str()) {
+            (Door::Asks | Door::Waits, "hello") => self.is_let_in(&told, now),
+            (Door::Waits, "floor_changed") => self.listens(now),
+            (Door::Asks | Door::Waits, _) => Vec::new(),
+            (Door::Listens, "message_state") => serde_json::from_str(text)
+                .inspect_err(|e| unread("where a message stands", e))
+                .map(|stood| self.stands(stood, now))
+                .unwrap_or_default(),
+            (Door::Listens, _) => self.is_told(told, now),
+        }
+    }
+
+    /// The computer lets this phone in, and says what it can.
+    fn is_let_in(&mut self, told: &Told, now: Instant) -> Vec<Act> {
+        self.base.keep.is_in();
+        let features = told.frame.features.as_ref();
+        let is_too_old = features.is_none_or(|features| !features.contains(LISTENS));
+        let was_too_old = std::mem::replace(&mut self.is_too_old, is_too_old);
+        let says = |event, is_said| match is_said {
+            true => Vec::new(),
+            false => vec![Act::Tell(event)],
+        };
+        match self.door {
+            _ if is_too_old => {
+                self.door = Door::Asks;
+                says(Event::UpdateDesk, was_too_old)
             }
-            "desk_delivered" if is_theirs => self.base.read(now).into_iter().collect(),
-            "floor_changed" => self.read_floor(now).into_iter().collect(),
+            Door::Waits => {
+                let was_unheard = std::mem::replace(&mut self.is_unheard, true);
+                says(Event::MayNotHear, was_unheard)
+            }
+            Door::Asks | Door::Listens => self.listens(now),
+        }
+    }
+
+    fn listens(&mut self, now: Instant) -> Vec<Act> {
+        self.door = Door::Listens;
+        self.base.leaves(now).into()
+    }
+
+    fn is_told(&mut self, mut told: Told, now: Instant) -> Vec<Act> {
+        match told.frame.kind.as_str() {
+            "connected" => {
+                let messages = told.stood();
+                self.is_connected = true;
+                self.is_unheard = false;
+                for stopping in &mut self.stopping {
+                    let held = stopping.holds_until.as_mut();
+                    held.into_iter()
+                        .for_each(|until| *until = now + STOPS_WITHIN);
+                }
+                let mut acts = vec![Act::Tell(Event::Connected)];
+                acts.extend(self.stands_anew(messages, now));
+                acts
+            }
+            "resync" => {
+                let messages = told.stood();
+                self.stands_anew(messages, now)
+            }
+            "permission_prompt" | "connect_prompt" => self.asks(&told).into_iter().collect(),
+            "error" => {
+                let names = told.names();
+                if names.is_empty() || self.wanted(&names).is_some() {
+                    self.failure = told.frame.content;
+                }
+                Vec::new()
+            }
+            "message" if !self.is_of_a_turn(&told) => self.tells(&told, now),
+            "typing" | "stream_start" | "stream_delta" | "stream_end" | "stream_discard"
+            | "tool_start" | "message" | "turn_snapshot" | "turn_alive" | "turn_end" => {
+                self.goes_on(&told, now)
+            }
             _ => Vec::new(),
         }
+    }
+
+    fn asks(&mut self, told: &Told) -> Option<Act> {
+        let (what, words) = match &told.connect_prompt {
+            Some(asked) => (Asked::SignIn, asked.reason.clone()),
+            None => (Asked::Approval, told.tool_name.clone().unwrap_or_default()),
+        };
+        let which = told.frame.request_id.as_ref().unwrap_or(&words);
+        self.needs
+            .insert(format!("{what:?} {which}"))
+            .then_some(Act::Tell(Event::Asks { what, words }))
+    }
+
+    /// The computer says anew where the messages stand, as something may have
+    /// been missed; none while it can't tell. What was there before this
+    /// conversation began isn't said.
+    fn stands_anew(&mut self, messages: Option<Vec<Stood>>, now: Instant) -> Vec<Act> {
+        self.turns
+            .values_mut()
+            .for_each(|turn| turn.written.is_behind = true);
+        let Some(messages) = messages else {
+            for (_, sent) in self.sent.iter_mut() {
+                sent.told_by = (sent.phase == Phase::Open).then_some(now + TOLD_WITHIN);
+            }
+            return Vec::new();
+        };
+        if !std::mem::replace(&mut self.has_begun, true) {
+            let before = messages
+                .iter()
+                .filter(|stood| !self.sent.contains(&stood.id));
+            for row in before.flat_map(|stood| &stood.replies) {
+                self.given.insert(row.clone());
+            }
+        }
+        let untold: Vec<Uuid> = self
+            .open()
+            .filter(|id| !self.is_sending(*id) && !messages.iter().any(|stood| stood.id == *id))
+            .collect();
+        let mut acts: Vec<Act> = messages
+            .into_iter()
+            .flat_map(|stood| self.stands(stood, now))
+            .collect();
+        acts.extend(untold.into_iter().map(|id| self.ends(id, End::Partial)));
+        let sent = &self.sent;
+        let is_awaited = |id: &Uuid| sent.get(id).is_some_and(|sent| sent.phase != Phase::Over);
+        self.turns.retain(|turn| turn.names.iter().any(is_awaited));
+        acts
+    }
+
+    /// The computer says where a message stands, which may be up to seconds
+    /// after what is heard of its turn.
+    fn stands(&mut self, stood: Stood, now: Instant) -> Vec<Act> {
+        let id = stood.id;
+        if self.is_stopping(id) {
+            return match stood.is_settled() {
+                true => self.has_stopped(stood, now),
+                false => Vec::new(),
+            };
+        }
+        let mut acts = Vec::new();
+        if self.is_sending(id) {
+            if !stood.kept {
+                return match stood.stand {
+                    Stand::Stopped => self.is_taken_back(),
+                    Stand::Waiting => self.is_busy(id).into_iter().collect(),
+                    _ => Vec::new(),
+                };
+            }
+            acts.extend(self.is_kept(None, now));
+        } else if stood.kept {
+            let found = self.base.messages.found(|found| found == id);
+            let kept = found.iter().map(|_| Act::Tell(Event::Kept { id }));
+            acts.extend(kept);
+        }
+        let Some(sent) = self.sent.get_mut(&id) else {
+            self.stood.put(id, stood);
+            return acts;
+        };
+        let held_since = match sent.phase {
+            Phase::Held { since } => Some(since),
+            Phase::Hushed { held_since } => held_since,
+            Phase::Open | Phase::Over => None,
+        };
+        if let Some(since) = held_since
+            && stood.stand != Stand::Held
+        {
+            if now < since + LATE_BY && matches!(stood.stand, Stand::Waiting | Stand::Answering) {
+                return acts;
+            }
+            sent.phase = Phase::Open;
+        }
+        sent.told_by = None;
+        let phase = sent.phase;
+        let is_news = self.stood.get(&id).map(|stood| stood.stand) != Some(stood.stand);
+        self.stood.put(id, stood.clone());
+        if let Phase::Hushed { .. } = phase {
+            let stops = matches!(stood.stand, Stand::Held | Stand::Stopped);
+            if stops && is_news {
+                acts.push(self.is_hushed_for(stood, now));
+            }
+            return acts;
+        }
+        let is_answered = !stood.replies.is_empty();
+        let rows: Vec<String> = stood
+            .replies
+            .into_iter()
+            .filter(|row| !self.given.contains(row))
+            .collect();
+        if !rows.is_empty() {
+            acts.extend(self.misses(id, rows, true, now));
+            return acts;
+        }
+        // How a turn failed may be told only here, after its end.
+        if phase != Phase::Open && stood.stand != Stand::Failed {
+            return acts;
+        }
+        match stood.stand {
+            Stand::Held => {
+                let why = stood.why.unwrap_or_default();
+                acts.push(self.is_held(id, stood.by, why, now));
+            }
+            Stand::Failed => {
+                let why = stood
+                    .why
+                    .or_else(|| self.failure.take())
+                    .unwrap_or_else(|| NOT_FINISHED.to_owned());
+                acts.extend(self.fails(id, why));
+            }
+            Stand::Stopped => {
+                self.comes_to(id, Phase::Over);
+                acts.push(Act::Tell(Event::Stopped { id }));
+            }
+            Stand::Unknown => acts.push(self.ends(id, End::Partial)),
+            Stand::Unanswered => acts.push(self.ends(id, End::Later)),
+            _ if is_answered => acts.push(self.ends(id, End::Whole)),
+            Stand::Answered => acts.push(self.ends(id, End::Later)),
+            Stand::Waiting => acts.extend(self.is_busy(id)),
+            Stand::Answering | Stand::Other => {}
+        }
+        acts
+    }
+
+    fn is_busy(&mut self, id: Uuid) -> Option<Act> {
+        let sent = self.sent.get_mut(&id)?;
+        let is_first = !std::mem::replace(&mut sent.is_said_busy, true);
+        is_first.then_some(Act::Tell(Event::Busy { id }))
+    }
+
+    fn is_held(&mut self, id: Uuid, by: Option<By>, why: String, now: Instant) -> Act {
+        self.comes_to(id, Phase::Held { since: now });
+        Act::Tell(Event::Paused { id, by, why })
+    }
+
+    fn ends(&mut self, id: Uuid, how: End) -> Act {
+        self.comes_to(id, Phase::Over);
+        self.failure = None;
+        Act::Tell(Event::Ended { id, how })
+    }
+
+    fn fails(&mut self, id: Uuid, why: String) -> Option<Act> {
+        self.comes_to(id, Phase::Over);
+        self.failure = None;
+        let sent = self.sent.get_mut(&id)?;
+        let is_first = !std::mem::replace(&mut sent.is_said_failed, true);
+        is_first.then_some(Act::Tell(Event::Failed { id, why }))
+    }
+
+    /// Reads `rows`, which answer the message `id` and weren't heard.
+    fn misses(&mut self, id: Uuid, rows: Vec<String>, is_sure: bool, now: Instant) -> Option<Act> {
+        match self.missed.iter_mut().find(|missed| missed.id == id) {
+            Some(missed) => {
+                missed.is_sure |= is_sure;
+                let new = rows.into_iter().filter(|row| !missed.rows.contains(row));
+                let new: Vec<String> = new.collect();
+                if new.is_empty() {
+                    return None;
+                }
+                missed.rows.extend(new);
+                missed.since = now;
+            }
+            None => self.missed.push(Missed {
+                id,
+                rows,
+                since: now,
+                is_sure,
+            }),
+        }
+        self.base.read(now)
+    }
+
+    /// Says what was missed and is there, and goes on without what isn't once
+    /// it would be.
+    fn catches_up(&mut self, can_read: bool, now: Instant) -> Vec<Act> {
+        let read_at = self.base.rows.read_at();
+        let (ready, left): (Vec<_>, Vec<_>) = std::mem::take(&mut self.missed)
+            .into_iter()
+            .partition(|missed| {
+                !can_read || now >= missed.since + FOUND_WITHIN || read_at >= Some(missed.since)
+            });
+        self.missed = left;
+        ready
+            .into_iter()
+            .flat_map(|missed| self.finds(missed, now))
+            .collect()
+    }
+
+    fn finds(&mut self, missed: Missed, now: Instant) -> Vec<Act> {
+        let Missed {
+            id, rows, is_sure, ..
+        } = missed;
+        let mut acts = Vec::new();
+        let mut how = End::Later;
+        let mut failure = None;
+        for name in rows {
+            if !self.given.insert(name.clone()) {
+                how = End::Whole;
+                continue;
+            }
+            match self.base.rows.row(&name).cloned() {
+                Some(row) if row.has_failed() => failure = Some(row.text().to_owned()),
+                Some(row) if row.is_said() => {
+                    how = End::Whole;
+                    acts.extend(self.says(id, &row, now));
+                }
+                Some(_) => {}
+                None => {
+                    let (said, has_words) = self.breaks_off(&name, now);
+                    acts.extend(said);
+                    if is_sure || has_words {
+                        how = End::Partial;
+                    }
+                }
+            }
+        }
+        if self.phase(id) == Some(Phase::Open) {
+            acts.extend(match failure {
+                Some(why) => self.fails(id, why),
+                None => Some(self.ends(id, how)),
+            });
+        }
+        acts
+    }
+
+    /// Says `row`, which answers the message `id`, from where it was heard to.
+    fn says(&mut self, id: Uuid, row: &Row, now: Instant) -> Vec<Act> {
+        let Some(sent) = self.sent.get_mut(&id) else {
+            return Vec::new();
+        };
+        let mut turns = self.turns.values_mut();
+        let Some(turn) = turns.find(|turn| turn.written.id.as_ref() == Some(&row.id)) else {
+            return own_words(Some(&mut sent.clock), row.text(), now);
+        };
+        turn.written.is_behind = false;
+        turn.written.reply.clock = sent.clock.clone();
+        let acts = turn
+            .written
+            .reply
+            .goes_on(now, |speech| speech.kept_as(row.text()));
+        sent.clock = turn.written.reply.clock.clone();
+        acts
+    }
+
+    /// Says what was heard of the row `name` to its end, as no more comes, and
+    /// whether that was anything.
+    fn breaks_off(&mut self, name: &str, now: Instant) -> (Vec<Act>, bool) {
+        let mut turns = self.turns.values_mut();
+        let turn = turns.find(|turn| turn.written.id.as_deref() == Some(name));
+        turn.map_or((Vec::new(), false), |turn| {
+            let reply = &mut turn.written.reply;
+            let said = reply.goes_on(now, |speech| speech.pauses());
+            (said, reply.speech.has_words())
+        })
+    }
+
+    /// Which turn it is of, by what that is known by here.
+    fn reference(&self, told: &Told) -> String {
+        let of_row = || {
+            let id = told.frame.id.as_ref()?;
+            let mut turns = self.turns.iter();
+            let turn = turns.find(|(_, turn)| turn.written.id.as_ref() == Some(id));
+            turn.map(|(reference, _)| reference.clone())
+        };
+        let reference = told.frame.turn_ref.clone();
+        reference.or_else(of_row).unwrap_or_default()
+    }
+
+    /// Whether a message is part of a turn's answer as it is written, rather
+    /// than one whole and kept by itself.
+    fn is_of_a_turn(&self, told: &Told) -> bool {
+        told.frame.turn_ref.is_some() || told.frame.id.is_none() || !self.reference(told).is_empty()
+    }
+
+    /// Something whole is said to the person: an answer, which ends what it
+    /// answers, or something beside it, which ends nothing.
+    fn tells(&mut self, told: &Told, now: Instant) -> Vec<Act> {
+        let Some(row) = told.frame.id.clone().filter(|_| told.is_speech()) else {
+            return Vec::new();
+        };
+        let names = told.names();
+        if self.is_hushed(&names) {
+            // Said again, should the hold that comes of the stop lift, unless
+            // it was said before that.
+            if names.iter().any(|id| self.is_stopping(*id)) {
+                self.given.insert(row);
+            }
+            return Vec::new();
+        }
+        if !self.given.insert(row) {
+            return Vec::new();
+        }
+        let text = told.frame.content.as_deref().unwrap_or_default();
+        if !told.answer || names.is_empty() {
+            return own_words(None, text, now);
+        }
+        let wanted = self.wanted(&names);
+        let Some(sent) = wanted.and_then(|id| self.sent.get_mut(&id)) else {
+            return Vec::new();
+        };
+        let mut acts = own_words(Some(&mut sent.clock), text, now);
+        acts.extend(self.are_over(&names, End::Whole, now));
+        acts
+    }
+
+    /// The turn that answers `names` is over for them.
+    fn are_over(&mut self, names: &[Uuid], how: End, now: Instant) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for id in self.still_open(names) {
+            acts.extend(self.is_there(id, now));
+            acts.push(self.ends(id, how));
+        }
+        acts
+    }
+
+    fn still_open(&self, names: &[Uuid]) -> Vec<Uuid> {
+        self.open().filter(|id| names.contains(id)).collect()
+    }
+
+    /// The message `id` had a turn, and so was kept.
+    fn is_there(&mut self, id: Uuid, now: Instant) -> Vec<Act> {
+        match self.is_sending(id) {
+            true => self.is_kept(None, now),
+            false => Vec::new(),
+        }
+    }
+
+    /// A turn is written on.
+    fn goes_on(&mut self, told: &Told, now: Instant) -> Vec<Act> {
+        let reference = self.reference(told);
+        let mut turn = self.turns.take(&reference).unwrap_or_else(|| Turn {
+            written: Written::new(Reply::new(Clock::new(Uuid::nil(), now))),
+            names: Vec::new(),
+            is_said: false,
+        });
+        if told.says_whom() || turn.names.is_empty() {
+            turn.names = told.names();
+        }
+        for id in &turn.names {
+            if let Some(sent) = self.sent.get_mut(id) {
+                sent.told_by = None;
+            }
+        }
+        let wanted = self.wanted(&turn.names);
+        let sent = wanted.and_then(|id| self.sent.get_mut(&id));
+        if !std::mem::replace(&mut turn.is_said, sent.is_some()) {
+            turn.written.reply.speech.passes_over();
+        }
+        if let Some(sent) = &sent {
+            turn.written.reply.clock = sent.clock.clone();
+        }
+        let is_note =
+            matches!(told.frame.kind.as_str(), "stream_delta" | "message") && !told.is_speech();
+        let said = match is_note {
+            true => Vec::new(),
+            false => turn.written.hears(&told.frame, now),
+        };
+        // What isn't to be said counts as said, for one that joins the turn.
+        let mut acts = match sent {
+            Some(sent) => {
+                sent.clock = turn.written.reply.clock.clone();
+                said
+            }
+            None => Vec::new(),
+        };
+        match told.frame.kind == "turn_end" {
+            true => acts.extend(self.turn_ends(reference, turn, told, now)),
+            false => {
+                self.turns.put(reference, turn);
+            }
+        }
+        acts
+    }
+
+    fn turn_ends(&mut self, reference: String, turn: Turn, told: &Told, now: Instant) -> Vec<Act> {
+        let row = told.frame.id.clone().or_else(|| turn.written.id.clone());
+        let names = turn.names.clone();
+        let open = self.still_open(&names);
+        let is_command = told.frame.command == Some(true);
+        let has_words = turn.written.reply.speech.has_words();
+        let is_missed = turn.written.is_behind || (!has_words && !is_command);
+        if !open.is_empty()
+            && let Some(why) = self.failure.take()
+        {
+            let kept = open.into_iter().filter(|id| !self.is_sending(*id));
+            let kept: Vec<Uuid> = kept.collect();
+            let failed = kept
+                .into_iter()
+                .filter_map(|id| self.fails(id, why.clone()));
+            return failed.collect();
+        }
+        if let Some(row) = row.clone().filter(|_| !open.is_empty() && is_missed) {
+            self.turns.put(reference, turn);
+            let mut acts = Vec::new();
+            for id in open {
+                acts.extend(self.is_there(id, now));
+                acts.extend(self.misses(id, vec![row.clone()], false, now));
+            }
+            return acts;
+        }
+        if let Some(row) = row.filter(|_| has_words && !turn.written.is_behind) {
+            self.given.insert(row);
+        }
+        let how = match (is_command, has_words) {
+            (true, _) => End::Command,
+            (false, true) => End::Whole,
+            (false, false) => End::Later,
+        };
+        self.are_over(&names, how, now)
     }
 
     /// Sends what is next, once nothing is in its way.
     fn sends(&mut self, now: Instant) -> Vec<Act> {
         let mut acts = Vec::new();
-        while self.stopping.is_none()
-            && self.sending.is_none()
-            && self.turn.is_none()
-            && self.can_send()
+        if !self.is_connected || self.is_stop_awaited() {
+            return acts;
+        }
+        while self.sending.is_none()
+            && self.open().next().is_none()
             && let Some(message) = self.base.messages.take_next()
         {
-            self.asked.forget(&message.id());
-            let was_there = message.out.tried && self.base.rows.has(message.id());
-            let sending = Sending {
+            let id = message.id();
+            self.sent.forget(&id);
+            self.sent.put(
+                id,
+                Sent {
+                    clock: message.clock.clone(),
+                    phase: Phase::Open,
+                    is_said_busy: false,
+                    is_said_failed: false,
+                    told_by: None,
+                },
+            );
+            self.failure = None;
+            self.sending = Some(Sending {
                 message,
-                asked_at: None,
+                is_asked: false,
                 again: None,
-                is_stopped: false,
-            };
-            match was_there {
-                true => acts.extend(self.is_kept(sending, None, now)),
-                false => self.sending = Some(sending),
+            });
+            let stood = self.stood.get(&id).cloned();
+            if let Some(stood) = stood.filter(|stood| stood.kept) {
+                acts.extend(self.stands(stood, now));
             }
         }
         acts.extend(self.asks_to_take(now));
         acts
     }
 
-    fn asks_to_take(&mut self, now: Instant) -> Option<Act> {
-        if !self.is_connected || self.stopping.is_some() {
-            return None;
-        }
+    fn asks_to_take(&mut self, now: Instant) -> Vec<Act> {
         let target = self.dm("say");
-        let sending = self.sending.as_mut().filter(|sending| {
-            sending.asked_at.is_none() && sending.again.is_none_or(|again| now >= again)
-        })?;
-        sending.asked_at = Some(now);
+        let Some(sending) = self
+            .sending
+            .as_mut()
+            .filter(|sending| !sending.is_asked && sending.again.is_none_or(|again| now >= again))
+        else {
+            return Vec::new();
+        };
+        sending.is_asked = true;
         sending.again = None;
         sending.message.fails_since.get_or_insert(now);
-        let message = &sending.message.out;
-        self.base.rows.sends(message.id);
-        let body = serde_json::json!({ "id": message.id, "text": message.text });
-        Some(Act::Ask {
-            ask: Ask::Say(message.id),
+        let message = &sending.message;
+        let mut body = json!({ "id": message.id(), "text": message.out.text });
+        if message.is_spoken {
+            body["spoken"] = true.into();
+        }
+        let takes = Act::Ask {
+            ask: Ask::Say(message.id()),
             method: "POST",
             target,
             body: Some(body.to_string()),
-        })
+        };
+        // A stop still on its way could stop the turn this one joins.
+        let mut acts = self.gives_up_stops();
+        acts.push(takes);
+        acts
     }
 
-    fn can_send(&self) -> bool {
-        self.is_connected && self.base.rows.is_known
+    fn gives_up_stops(&mut self) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for stopping in std::mem::take(&mut self.stopping) {
+            let id = stopping.id;
+            acts.push(Act::GiveUp(Ask::Stop(id)));
+            acts.extend(
+                stopping
+                    .told_at
+                    .map(|_| Act::Tell(Event::NotStopped { id })),
+            );
+            if let Some(message) = stopping.message {
+                self.base.messages.is_unsure(message);
+            }
+        }
+        acts
     }
 
     /// What the computer made of the message `id`, unless that was given up.
     fn was_sent(&mut self, id: Uuid, answer: Result<Answer, Unanswered>, now: Instant) -> Vec<Act> {
-        let Some(mut sending) = self.sending.take_if(|sending| sending.message.id() == id) else {
+        let Some(sending) = self
+            .sending
+            .as_mut()
+            .filter(|sending| sending.message.id() == id)
+        else {
             return Vec::new();
         };
-        sending.asked_at = None;
+        sending.is_asked = false;
         let message = &mut sending.message;
         let answer = match answer {
             Ok(answer) => answer,
             Err(unanswered) => {
                 message.out.tried |= unanswered.why == Why::Unknown;
+                sending.again = Some(now + FAILED_FOR);
                 return match unanswered.why {
-                    Why::Unsendable => {
-                        vec![Act::Tell(
-                            self.base
-                                .messages
-                                .is_refused(sending.message, unanswered.said),
-                        )]
-                    }
-                    Why::NeverLeft | Why::Unknown | Why::Refused => self.tries_again(sending, now),
+                    Why::Unsendable => self.is_refused(unanswered.said),
+                    Why::NeverLeft | Why::Unknown | Why::Refused => Vec::new(),
                 };
             }
         };
         match answer.status {
             200..=299 => {
-                let Kept { kept, paused } =
-                    serde_json::from_slice(&answer.body).unwrap_or_default();
+                let said: Kept = serde_json::from_slice(&answer.body).unwrap_or_default();
                 message.out.tried = true;
                 message.fails_since = None;
-                let mut acts: Vec<Act> = message
-                    .clock
-                    .comes_to(Step::Sent, now)
-                    .map(Act::Tell)
-                    .into_iter()
-                    .collect();
-                match kept {
-                    true => acts.extend(self.is_kept(sending, paused, now)),
-                    false => {
-                        message.out.state = Standing::Held;
-                        acts.extend(message.is_busy().map(Act::Tell));
-                        sending.again = Some(now + HELD_FOR);
-                        self.sending = Some(sending);
-                    }
+                sending.again = Some(now + HELD_FOR);
+                let sent = self.sent.get_mut(&id);
+                let timed = sent.and_then(|sent| sent.clock.comes_to(Step::Sent, now));
+                let mut acts: Vec<Act> = timed.map(Act::Tell).into_iter().collect();
+                if said.kept {
+                    acts.extend(self.is_kept(said.paused, now));
+                } else if said.stopped {
+                    acts.extend(self.is_taken_back());
+                } else {
+                    message.out.state = Standing::Held;
+                    acts.extend(self.is_busy(id));
                 }
                 acts
             }
             429 => {
                 message.fails_since = None;
-                let busy = message.is_busy();
                 sending.again = Some(now + BUSY_FOR);
-                self.sending = Some(sending);
-                busy.map(Act::Tell).into_iter().collect()
+                self.is_busy(id).into_iter().collect()
             }
             401 | 408 | 500.. => {
                 message.out.tried = true;
-                self.tries_again(sending, now)
+                sending.again = Some(now + FAILED_FOR);
+                Vec::new()
             }
             _ => {
                 let refusal: Refusal = serde_json::from_slice(&answer.body).unwrap_or_default();
                 let why = [refusal.said, refusal.error]
                     .into_iter()
                     .flatten()
-                    .find(|why| !why.trim().is_empty())
-                    .unwrap_or_else(|| NOT_TAKEN.to_owned());
-                vec![Act::Tell(
-                    self.base.messages.is_refused(sending.message, why),
-                )]
+                    .find(|why| !why.trim().is_empty());
+                self.is_refused(why.unwrap_or_else(|| NOT_TAKEN.to_owned()))
             }
         }
     }
 
-    fn tries_again(&mut self, mut sending: Sending, now: Instant) -> Vec<Act> {
-        sending.again = Some(now + FAILED_FOR);
-        self.sending = Some(sending);
-        Vec::new()
+    /// The message on its way is no more on it: it, and what gives up asking.
+    fn arrives(&mut self) -> Option<(Message, Option<Act>)> {
+        let Sending {
+            message, is_asked, ..
+        } = self.sending.take()?;
+        let asked = is_asked.then_some(Act::GiveUp(Ask::Say(message.id())));
+        Some((message, asked))
     }
 
-    fn is_kept(&mut self, sending: Sending, paused: Option<String>, now: Instant) -> Vec<Act> {
-        let id = sending.message.id();
-        let clock = sending.message.clock.clone();
-        self.base.messages.is_kept(sending.message);
-        self.asked.put(id, !sending.is_stopped);
-        let mut acts = vec![Act::Tell(Event::Kept { id })];
-        if sending.is_stopped {
-            self.is_to_stop(id, false, now);
-        } else {
-            acts.extend(self.begins(clock, paused, now));
+    fn is_refused(&mut self, why: String) -> Vec<Act> {
+        let Some((message, asked)) = self.arrives() else {
+            return Vec::new();
+        };
+        self.sent.forget(&message.id());
+        let refused = Act::Tell(self.base.messages.is_refused(message, why));
+        asked.into_iter().chain([refused]).collect()
+    }
+
+    /// The person stopped the message on its way before, and it is never said.
+    fn is_taken_back(&mut self) -> Vec<Act> {
+        let Some((message, asked)) = self.arrives() else {
+            return Vec::new();
+        };
+        let id = message.id();
+        self.sent.forget(&id);
+        let stopped = Act::Tell(Event::Stopped { id });
+        asked.into_iter().chain([stopped]).collect()
+    }
+
+    /// The agent has the message on its way, and may not answer it yet as it
+    /// is `paused`.
+    fn is_kept(&mut self, paused: Option<String>, now: Instant) -> Vec<Act> {
+        let Some((message, asked)) = self.arrives() else {
+            return Vec::new();
+        };
+        let id = message.id();
+        self.base.messages.is_kept(message);
+        let mut acts: Vec<Act> = asked.into_iter().collect();
+        acts.push(Act::Tell(Event::Kept { id }));
+        if let Some(sent) = self.sent.get_mut(&id) {
+            sent.told_by = Some(now + TOLD_WITHIN);
+            acts.extend(sent.clock.comes_to(Step::Kept, now).map(Act::Tell));
         }
-        acts.extend(self.base.read(now));
-        acts.extend(self.read_floor(now));
+        acts.extend(paused.map(|why| self.is_held(id, None, why, now)));
         acts
     }
 
-    /// The agent has the message of `clock`, and may have answered it by now.
-    fn begins(&mut self, mut clock: Clock, paused: Option<String>, now: Instant) -> Vec<Act> {
-        let id = clock.id;
-        let kept = clock.comes_to(Step::Kept, now).map(Act::Tell);
-        let mut acts: Vec<Act> = kept.into_iter().collect();
-        if let Some(why) = paused {
-            acts.push(Act::Tell(Event::Paused { id, why }));
-            self.latest = Some(clock);
-        } else {
-            self.turn = Some(Turn {
-                reply: Reply::new(clock),
-                kept_at: now,
-                has_begun: false,
-                over_at: None,
+    /// The person interrupts: what may be answered is asked to stop, each by
+    /// its id, and what they missed of it isn't said any more.
+    fn stops(&mut self, now: Instant) -> Vec<Act> {
+        for row in std::mem::take(&mut self.missed)
+            .into_iter()
+            .flat_map(|missed| missed.rows)
+        {
+            self.given.insert(row);
+        }
+        let hushed = Phase::Hushed { held_since: None };
+        let theirs: Vec<Uuid> = self.base.messages.theirs().collect();
+        theirs.into_iter().for_each(|id| self.comes_to(id, hushed));
+        let waits = self.sending.take_if(|sending| !sending.has_left());
+        let waiting = waits.as_ref().map(|sending| sending.message.id());
+        let (mut message, asked) = self.arrives().unzip();
+        self.sending = waits;
+        let open: Vec<Uuid> = self.open().filter(|id| Some(*id) != waiting).collect();
+        for id in open {
+            self.comes_to(id, hushed);
+            self.stopping.push(Stopping {
+                id,
+                message: message.take_if(|message| message.id() == id),
+                at: Some(now),
+                holds_until: Some(now + STOPS_WITHIN),
+                told_at: Some(now + STOPS_WITHIN),
             });
         }
-        let since = self.base.rows.after(id);
-        acts.extend(self.tells(since, false, now));
-        // An answer that is there and wasn't told was there before this
-        // conversation.
-        if self.base.rows.is_answered(id)
-            && let Some(turn) = self.turn.take()
-        {
-            acts.push(self.ends(turn, End::Whole));
-        }
-        acts
+        asked.flatten().into_iter().collect()
     }
 
-    fn stops(&mut self, now: Instant) {
-        self.asked
-            .values_mut()
-            .for_each(|is_wanted| *is_wanted = false);
-        for id in self.base.messages.theirs() {
-            self.asked.put(id, false);
-        }
-        self.latest = None;
-        self.hushed_at = Some(now);
-        if let Some(sending) = &mut self.sending
-            && (sending.asked_at.is_some() || sending.message.out.tried)
-        {
-            sending.is_stopped = true;
-            self.asked.put(sending.message.id(), false);
-        }
-        if let Some(turn) = self.turn.take() {
-            self.is_to_stop(turn.reply.clock.id, turn.has_begun, now);
-        }
-    }
-
-    fn is_to_stop(&mut self, id: Uuid, has_begun: bool, now: Instant) {
-        self.stopping = Some(Stopping {
-            id,
-            until: now + STOPS_WITHIN,
-            at: Some(now),
-            has_begun,
-            is_idle: false,
-        });
-    }
-
-    /// Asks for what runs to be stopped, until that is so.
+    /// Asks for each that is due to be stopped, and tells the person which
+    /// isn't in time. It is asked for still, until something else is said.
     fn asks_to_stop(&mut self, now: Instant) -> Vec<Act> {
-        let Some(stopping) = &mut self.stopping else {
-            return Vec::new();
-        };
-        if now >= stopping.until {
-            let is_idle = stopping.is_idle;
-            return self.has_stopped(is_idle, now);
+        let target = self.dm("stop");
+        let is_connected = self.is_connected;
+        let mut acts = Vec::new();
+        for stopping in &mut self.stopping {
+            let id = stopping.id;
+            if stopping.at.take_if(|at| now >= *at).is_some() {
+                acts.push(asks_to_stop(id, target.clone()));
+            }
+            if stopping.told_at.take_if(|at| now >= *at).is_some() {
+                acts.push(Act::Tell(Event::NotStopped { id }));
+            }
+            stopping
+                .holds_until
+                .take_if(|until| is_connected && now >= *until);
         }
-        let is_due = stopping.at.take_if(|at| now >= *at).is_some();
-        is_due.then(|| self.halt()).into_iter().collect()
+        acts
     }
 
-    fn halt(&self) -> Act {
-        Act::Ask {
-            ask: Ask::Stop,
-            method: "POST",
-            target: self.dm("stop"),
-            body: None,
-        }
+    fn is_stop_awaited(&self) -> bool {
+        self.stopping
+            .iter()
+            .any(|stopping| stopping.holds_until.is_some())
     }
 
-    /// No more is asked of the turn that was to stop, which it did or not.
-    fn has_stopped(&mut self, is_stopped: bool, now: Instant) -> Vec<Act> {
-        let Some(Stopping { id, .. }) = self.stopping.take() else {
-            return Vec::new();
+    fn was_stopped(
+        &mut self,
+        id: Uuid,
+        answer: Result<Answer, Unanswered>,
+        now: Instant,
+    ) -> Vec<Act> {
+        let again = |stopping: &mut Self| {
+            let asked = stopping.stopping.iter_mut().find(|asked| asked.id == id);
+            asked
+                .into_iter()
+                .for_each(|asked| asked.at = Some(now + STOPS_AGAIN));
+            Vec::new()
         };
-        self.hushed_at = Some(now);
-        let told = Act::Tell(match is_stopped {
-            true => Event::Stopped { id },
-            false => Event::NotStopped { id },
-        });
-        [told].into_iter().chain(self.base.read(now)).collect()
-    }
-
-    /// The computer says that nothing runs both of what has ended and of what
-    /// hasn't begun: only the first is stopped.
-    fn was_stopped(&mut self, answer: Result<Answer, Unanswered>, now: Instant) -> Vec<Act> {
-        let Some(stopping) = &mut self.stopping else {
-            return Vec::new();
-        };
-        stopping.at = Some(now + HELD_FOR);
-        let Ok(answer) = answer else {
-            return Vec::new();
-        };
-        match answer.status {
-            200..=299 => {
+        match answer {
+            Ok(answer) if answer.status == 200 => {
                 let halted: Halted = serde_json::from_slice(&answer.body).unwrap_or_default();
-                stopping.is_idle = !halted.stopped;
-                match halted.stopped || stopping.has_begun {
-                    true => self.has_stopped(true, now),
-                    false => self.base.read(now).into_iter().collect(),
+                let stood = halted
+                    .message
+                    .and_then(|stood| read_of::<Stood>("where a message stands", stood))
+                    .filter(|stood| stood.id == id && stood.is_settled());
+                match stood {
+                    Some(stood) if self.is_stopping(id) => self.has_stopped(stood, now),
+                    _ => again(self),
                 }
             }
-            401 | 408 | 429 | 500.. => Vec::new(),
-            _ => self.has_stopped(false, now),
-        }
-    }
-
-    /// The conversation was read, and has `new` rows.
-    fn was_read(&mut self, new: Vec<Row>, now: Instant) -> Vec<Act> {
-        let read_at = self.base.rows.read_at();
-        let is_hushed = self.hushed_at.is_some() || self.stopping.is_some();
-        self.hushed_at.take_if(|at| read_at >= Some(*at));
-        let mut acts = self.finds(now);
-        acts.extend(self.tells(new, is_hushed, now));
-        let rows = &self.base.rows;
-        let is_over = |stopping: &Stopping| stopping.is_idle && rows.is_answered(stopping.id);
-        if self.stopping.as_ref().is_some_and(is_over) {
-            acts.extend(self.has_stopped(true, now));
-        }
-        let is_read = |turn: &Turn| {
-            turn.over_at
-                .is_some_and(|over| read_at.is_some_and(|read| read >= over))
-        };
-        if let Some(turn) = self.turn.take_if(|turn| is_read(turn)) {
-            acts.push(self.ends(turn, End::Later));
-        }
-        acts
-    }
-
-    /// Settles what was given up, or may be on its way still, and is in the
-    /// conversation. The answer to the request comes first if it can: it says
-    /// more.
-    fn finds(&mut self, now: Instant) -> Vec<Act> {
-        let rows = &self.base.rows;
-        let mut acts = Vec::new();
-        if let Some(sending) = &mut self.sending
-            && rows.has(sending.message.id())
-        {
-            if sending.asked_at.is_none() {
-                sending.again = Some(now);
-            } else if sending.asked_at.is_some_and(|at| now >= at + HELD_FOR)
-                && let Some(sending) = self.sending.take()
-            {
-                acts.push(Act::GiveUp(Ask::Say(sending.message.id())));
-                acts.extend(self.is_kept(sending, None, now));
+            Ok(Answer {
+                status: 401 | 408 | 429 | 500..,
+                ..
+            })
+            | Err(_) => again(self),
+            Ok(_) => {
+                let refused = self.stopping.extract_if(.., |stopping| stopping.id == id);
+                let refused: Vec<Stopping> = refused.collect();
+                let mut acts = Vec::new();
+                for Stopping {
+                    message, told_at, ..
+                } in refused
+                {
+                    acts.extend(told_at.map(|_| Act::Tell(Event::NotStopped { id })));
+                    if let Some(message) = message {
+                        self.base.messages.is_unsure(message);
+                    }
+                }
+                acts
             }
         }
-        let rows = &self.base.rows;
-        for message in self.base.messages.found(|id| rows.has(id)) {
-            let id = message.id();
+    }
+
+    /// It is certain what became of a message that was asked to stop.
+    fn has_stopped(&mut self, stood: Stood, now: Instant) -> Vec<Act> {
+        let id = stood.id;
+        let mut settled = self.stopping.extract_if(.., |stopping| stopping.id == id);
+        let message = settled.next().and_then(|stopping| stopping.message);
+        drop(settled);
+        let mut acts = vec![Act::GiveUp(Ask::Stop(id))];
+        if let Some(message) = message.filter(|_| stood.kept) {
+            self.base.messages.is_kept(message);
             acts.push(Act::Tell(Event::Kept { id }));
-            let is_new = !self.asked.contains(&id);
-            if is_new {
-                self.asked.put(id, true);
-            }
-            let is_free = self.turn.is_none() && self.sending.is_none() && self.stopping.is_none();
-            match is_new && is_free {
-                true => acts.extend(self.begins(message.clock, None, now)),
-                false => {
-                    let since = self.base.rows.after(id);
-                    acts.extend(self.tells(since, true, now));
-                }
-            }
         }
+        self.stood.put(id, stood.clone());
+        acts.push(self.is_hushed_for(stood, now));
         acts
     }
 
-    /// Tells what is wanted of `rows`, which the agent is hushed for or not.
-    /// What follows a message that isn't known to be kept is left until it is.
-    fn tells(&mut self, rows: Vec<Row>, is_hushed: bool, now: Instant) -> Vec<Act> {
-        let mut acts = Vec::new();
-        for row in rows {
-            let is_early = self.sending.as_ref().is_some_and(|sending| {
-                self.base.rows.follows(&row, sending.message.id()) == Some(true)
-            });
-            if is_early || self.given.contains(&row.id) {
-                continue;
-            }
-            let is_of_turn = self.is_of_turn(&row, is_hushed);
-            if row.has_failed() {
-                if let Some(turn) = self.turn.take_if(|_| is_of_turn) {
-                    let id = turn.reply.clock.id;
-                    let why = row.text().to_owned();
-                    self.given.insert(row.id);
-                    acts.push(Act::Tell(Event::Failed { id, why }));
-                }
-                continue;
-            }
-            let is_wanted = is_of_turn
-                || match row.answers() {
-                    None => !is_hushed,
-                    Some(asked) => self
-                        .wants(asked)
-                        .unwrap_or_else(|| self.is_next_to_ours(&row)),
-                };
-            if !is_wanted || !row.is_said() {
-                continue;
-            }
-            if row.is_aside() {
-                acts.extend(own_words(None, row.text(), now));
-                self.given.insert(row.id);
-                continue;
-            }
-            match self.turn.take_if(|_| is_of_turn) {
-                Some(mut turn) => {
-                    acts.extend(own_words(Some(&mut turn.reply.clock), row.text(), now));
-                    acts.push(self.ends(turn, End::Whole));
-                }
-                None => acts.extend(own_words(self.latest.as_mut(), row.text(), now)),
-            }
-            self.given.insert(row.id);
-        }
-        acts
-    }
-
-    /// Whether `row` answers the turn under way. The computer names no message
-    /// in what it keeps of a phone's turn, or the one whose turn the message
-    /// joined: the answer is what comes after the message.
-    fn is_of_turn(&self, row: &Row, is_hushed: bool) -> bool {
-        self.turn.as_ref().is_some_and(|turn| {
-            if row.is_aside() {
-                return false;
-            }
-            let id = turn.reply.clock.id;
-            match (row.answers(), self.base.rows.follows(row, id)) {
-                (Some(asked), _) if names(asked, id) => true,
-                (Some(asked), follows) => follows == Some(true) && self.wants(asked).is_none(),
-                (None, follows) => follows.unwrap_or(!is_hushed),
-            }
+    /// A message the person interrupted doesn't run, for good or until what
+    /// holds it lifts.
+    fn is_hushed_for(&mut self, stood: Stood, now: Instant) -> Act {
+        let id = stood.id;
+        let is_held = stood.stand == Stand::Held;
+        let held_since = is_held.then_some(now);
+        self.comes_to(id, Phase::Hushed { held_since });
+        Act::Tell(match is_held {
+            true => Event::Paused {
+                id,
+                by: stood.by,
+                why: stood.why.unwrap_or_default(),
+            },
+            false => Event::Stopped { id },
         })
     }
 
-    /// Whether the answer to the message kept as `asked` is wanted, if it is
-    /// one of this conversation's.
-    fn wants(&self, asked: &str) -> Option<bool> {
-        self.asked
-            .iter()
-            .find(|(id, _)| names(asked, *id))
-            .map(|(_, is_wanted)| *is_wanted)
-    }
-
-    fn is_next_to_ours(&self, row: &Row) -> bool {
-        self.asked
-            .iter()
-            .any(|(id, is_wanted)| *is_wanted && self.base.rows.is_next_to(row, *id))
-    }
-
-    fn ends(&mut self, turn: Turn, how: End) -> Act {
-        let id = turn.reply.clock.id;
-        self.latest = Some(turn.reply.clock);
-        Act::Tell(Event::Ended { id, how })
-    }
-
-    fn floor_was_read(&mut self, answer: Result<Answer, Unanswered>, now: Instant) -> Vec<Act> {
-        self.floor.is_reading = false;
-        let is_stale = std::mem::take(&mut self.floor.is_stale);
-        let read_at = self.floor.asked_at;
-        let view = answer
-            .ok()
-            .filter(|answer| answer.status == 200)
-            .and_then(|answer| {
-                serde_json::from_slice::<FloorView>(&answer.body)
-                    .inspect_err(|e| unread("the floor", e))
-                    .ok()
-            });
-        let mut acts: Vec<Act> = match view {
-            Some(view) => self.sees(view, read_at, now),
-            None => Vec::new(),
-        };
-        if is_stale {
-            acts.extend(self.read_floor(now));
-        }
-        acts
-    }
-
-    /// Whether `entry` of the floor has the agent at work in this
-    /// conversation; none when it may, and can't be read.
-    fn is_at_work(&self, entry: &Value) -> Option<bool> {
-        let who: Who = read_of("who works", entry["who"].clone())?;
-        if !who.is(&self.base.agent) {
-            return Some(false);
-        }
-        let place: Place = read_of("where it works", entry["place"].clone())?;
-        Some(place.kind == "dm" && place.thread.is_none())
-    }
-
-    /// The floor stood as in `view` when it was asked for, at `read_at`.
-    fn sees(&mut self, view: FloorView, read_at: Option<Instant>, now: Instant) -> Vec<Act> {
-        let at_work: Vec<_> = view.working.iter().map(|at| self.is_at_work(at)).collect();
-        let is_whole = !at_work.contains(&None);
-        let work = at_work
-            .iter()
-            .position(|is_at_work| *is_at_work == Some(true))
-            .map(|at| &view.working[at]);
-        let mut acts = Vec::new();
-        if let Some(turn) = &mut self.turn
-            && read_at >= Some(turn.kept_at)
-        {
-            turn.has_begun |= work.is_some();
-            let is_over = is_whole
-                && work.is_none()
-                && (turn.has_begun || read_at >= Some(turn.kept_at + BEGINS_WITHIN));
-            match is_over {
-                true if turn.over_at.is_none() => {
-                    turn.over_at = Some(now);
-                    acts.extend(self.base.read(now));
-                }
-                true => {}
-                false => turn.over_at = None,
-            }
-        }
-        if let Some(stopping) = &mut self.stopping
-            && work.is_some()
-        {
-            stopping.has_begun = true;
-            if stopping.is_idle && stopping.at.is_some() {
-                stopping.at = Some(now);
-            }
-        } else if is_whole
-            && let Some(stopping) = &self.stopping
-            && stopping.has_begun
-            && stopping.is_idle
-        {
-            acts.extend(self.has_stopped(true, now));
-        }
-        let doing = work
-            .filter(|_| self.turn.is_some())
-            .and_then(|work| work["gist"]["now"].as_str().map(str::to_owned))
-            .filter(|doing| !doing.trim().is_empty());
-        if let Some(doing) = doing.filter(|doing| self.doing.as_ref() != Some(doing)) {
-            self.doing = Some(doing.clone());
-            acts.push(Act::Tell(Event::Working { doing }));
-        }
-        let asks = view
-            .needs
-            .into_iter()
-            .filter_map(|need| read_of::<Need>("what is needed", need))
-            .filter(|need| need.kind == "approval" && need.who.is(&self.base.agent));
-        for need in asks {
-            if self.needs.insert(need.id) {
-                acts.push(Act::Tell(Event::Asks {
-                    what: Asked::Approval,
-                    words: need.ask,
-                }));
-            }
-        }
-        acts
-    }
-
-    fn is_awaiting(&self) -> bool {
-        self.is_connected && (self.turn.is_some() || self.stopping.is_some())
-    }
-
-    fn rows_due(&self) -> Option<Instant> {
-        let hangs = self.is_connected
-            && self
-                .sending
-                .as_ref()
-                .is_some_and(|sending| sending.asked_at.is_some());
-        let awaited = ((self.is_awaiting() || hangs) && !self.base.rows.is_reading())
-            .then(|| self.base.rows.read_at().map(|at| at + READS_EVERY))
-            .flatten();
-        [awaited, self.base.rows.due()].into_iter().flatten().min()
-    }
-
-    fn floor_due(&self) -> Option<Instant> {
-        (self.is_awaiting() && !self.floor.is_reading)
-            .then(|| self.floor.asked_at.map(|at| at + FLOOR_EVERY))
-            .flatten()
-    }
-
-    fn leaves(&mut self, now: Instant) -> Vec<Act> {
-        let left = self.base.leaves(now);
-        left.into_iter().chain(self.loses()).collect()
+    /// When the computer is to have said where each message stands.
+    fn told_by(&self) -> Option<Instant> {
+        let sent = self.sent.iter().filter(|_| self.is_connected);
+        sent.filter_map(|(_, sent)| sent.told_by).min()
     }
 
     fn is_woken(&mut self, now: Instant) -> Vec<Act> {
         let mut acts = Vec::new();
+        if self.told_by().is_some_and(|by| now >= by) {
+            for (_, sent) in self.sent.iter_mut() {
+                sent.told_by = None;
+            }
+            acts.extend(self.leaves(now));
+        }
         match self.base.keep.needs(self.base.messages.has_next(), now) {
             Needs::Nothing => {}
-            Needs::Opening => acts.push(Act::Open(SIGNALS.to_owned())),
+            Needs::Opening => acts.push(Act::Open(self.target())),
             Needs::Ping => acts.push(Act::Send(PING.to_owned())),
             Needs::Leaving => acts.extend(self.leaves(now)),
         }
-        if self.rows_due().is_some_and(|due| now >= due) {
-            acts.extend(self.base.read(now));
+        let is_missed = |missed: &Missed| now >= missed.since + FOUND_WITHIN;
+        if self.missed.iter().any(is_missed) {
+            acts.extend(self.catches_up(true, now));
         }
-        if self.floor_due().is_some_and(|due| now >= due) {
-            acts.extend(self.read_floor(now));
+        let rows = &self.base.rows;
+        let is_due = match rows.due() {
+            Some(due) => now >= due,
+            None => !rows.is_reading(),
+        };
+        if is_due && !self.missed.is_empty() {
+            acts.extend(self.base.read(now));
         }
         acts.extend(self.asks_to_stop(now));
         acts
@@ -799,50 +1183,53 @@ impl Computer {
         let late = self
             .sending
             .take_if(|sending| self.base.messages.is_too_late(&sending.message, now));
-        let given_up = late
-            .iter()
-            .map(|late| Act::GiveUp(Ask::Say(late.message.id())));
-        let mut acts: Vec<Act> = given_up.collect();
-        acts.extend(late.map(|late| Act::Tell(self.base.messages.give_up(late.left()))));
-        acts
+        let Some(late) = late else {
+            return Vec::new();
+        };
+        let message = late.left();
+        let id = message.id();
+        self.comes_to(id, Phase::Over);
+        let given_up = Act::Tell(self.base.messages.give_up(message));
+        vec![Act::GiveUp(Ask::Say(id)), given_up]
+    }
+}
+
+fn asks_to_stop(id: Uuid, target: String) -> Act {
+    Act::Ask {
+        ask: Ask::Stop(id),
+        method: "POST",
+        target,
+        body: Some(json!({ "id": id }).to_string()),
     }
 }
 
 impl Talk for Computer {
-    fn takes(&mut self, input: Input, now: Instant, date: SystemTime) -> Vec<Act> {
-        self.date = date;
+    fn takes(&mut self, input: Input, now: Instant, _date: SystemTime) -> Vec<Act> {
         let mut acts = match self.base.takes(input, now) {
             Input::Say(message) => {
                 self.base.messages.say(message);
                 Vec::new()
             }
-            Input::Stop => {
-                self.stops(now);
-                Vec::new()
-            }
+            Input::Stop => self.stops(now),
             Input::Opened => {
                 self.base.keep.opened(now);
                 Vec::new()
             }
-            Input::Shut { is_refused } => {
-                let lost = self.loses();
-                let refused = self.base.is_shut(is_refused, now);
-                lost.into_iter().chain(refused).collect()
-            }
+            Input::Shut { is_refused, code } => self.is_shut(is_refused, code, now),
             Input::Awake => self.leaves(now),
             Input::Heard(text) => self.hears(&text, now),
             Input::Answered(Ask::Rows, answer) => match self.base.rows.came(answer, now) {
-                Came::Read(new) => self.was_read(new, now),
-                Came::None | Came::Failed => Vec::new(),
+                Came::Read(_) => self.catches_up(true, now),
+                Came::None => self.catches_up(false, now),
+                Came::Failed => Vec::new(),
             },
             Input::Answered(Ask::Say(id), answer) => self.was_sent(id, answer, now),
-            Input::Answered(Ask::Stop, answer) => self.was_stopped(answer, now),
-            Input::Answered(Ask::Floor, answer) => self.floor_was_read(answer, now),
+            Input::Answered(Ask::Stop(id), answer) => self.was_stopped(id, answer, now),
             Input::Woken => Vec::new(),
         };
         acts.extend(self.is_woken(now));
         acts.extend(self.expires(now));
-        acts.extend(self.base.expires(self.can_send(), now));
+        acts.extend(self.base.expires(self.is_connected, now));
         acts.extend(self.expires(now));
         acts.extend(self.sends(now));
         acts
@@ -851,40 +1238,39 @@ impl Talk for Computer {
     fn due(&self) -> Option<Instant> {
         let sending = self.sending.as_ref();
         let again = sending
-            .filter(|_| self.is_connected && self.stopping.is_none())
+            .filter(|_| self.is_connected && !self.is_stop_awaited())
             .and_then(|sending| sending.again);
-        let stops = self.stopping.as_ref().map(|stopping| {
-            stopping
-                .at
-                .map_or(stopping.until, |at| at.min(stopping.until))
+        let stops = self.stopping.iter().flat_map(|stopping| {
+            let holds_until = stopping.holds_until.filter(|_| self.is_connected);
+            [stopping.at, stopping.told_at, holds_until]
         });
+        let missed = self.missed.iter().map(|missed| missed.since + FOUND_WITHIN);
         [
             self.base.keep.due(self.base.messages.has_next()),
             again,
-            stops,
-            self.rows_due(),
-            self.floor_due(),
+            self.base.rows.due().filter(|_| !self.missed.is_empty()),
+            missed.min(),
+            self.told_by(),
             self.base
                 .messages
                 .due(sending.map(|sending| &sending.message)),
         ]
         .into_iter()
+        .chain(stops)
         .flatten()
         .min()
     }
 
     fn outbox(&self) -> Vec<Outgoing> {
-        let under_way = self.sending.as_ref().map(|sending| {
-            let Message { out, .. } = sending.left();
-            match sending.is_stopped {
-                true => Outgoing {
-                    state: Standing::Unsure,
-                    ..out
-                },
-                false => out,
-            }
+        let stopping = self.stopping.iter().filter_map(|stopping| {
+            stopping.message.as_ref().map(|message| Outgoing {
+                state: Standing::Unsure,
+                tried: true,
+                ..message.out.clone()
+            })
         });
-        self.base.messages.as_outbox(under_way)
+        let sending = self.sending.iter().map(|sending| sending.left().out);
+        self.base.messages.as_outbox(stopping.chain(sending))
     }
 
     fn closes(&mut self) -> Vec<Outgoing> {
@@ -899,20 +1285,14 @@ impl Talk for Computer {
         self.outbox()
     }
 
-    /// What was on its way as the person stopped it may be at work by now. One
-    /// the computer held isn't: what runs then is another's.
-    fn still_stops(&mut self, now: Instant) -> Option<Act> {
-        if let Some(sending) = &self.sending
-            && sending.is_stopped
-            && sending.message.out.state != Standing::Held
-        {
-            self.is_to_stop(sending.message.id(), false, now);
-        }
-        self.stopping.as_mut()?.at.take()?;
-        Some(self.halt())
-    }
-
-    fn is_stopping(&self) -> bool {
-        self.stopping.is_some()
+    fn still_stops(&mut self) -> Vec<Act> {
+        let target = self.dm("stop");
+        self.stopping
+            .iter_mut()
+            .filter_map(|stopping| {
+                stopping.at.take()?;
+                Some(asks_to_stop(stopping.id, target.clone()))
+            })
+            .collect()
     }
 }

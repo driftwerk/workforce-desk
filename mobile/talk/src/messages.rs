@@ -119,7 +119,7 @@ pub struct Clock {
 }
 
 impl Clock {
-    fn new(id: Uuid, said_at: Instant) -> Self {
+    pub fn new(id: Uuid, said_at: Instant) -> Self {
         Self {
             id,
             said_at,
@@ -217,6 +217,12 @@ impl Messages {
             .map(Message::id)
     }
 
+    /// Those that may have arrived, for all that is known.
+    pub fn doubted(&self) -> impl Iterator<Item = Uuid> {
+        let waiting = self.waiting.iter().filter(|message| message.out.tried);
+        waiting.map(Message::id).chain(self.theirs())
+    }
+
     /// Those that are the person's to settle and that a place `has` after
     /// all, which are kept.
     pub fn found(&mut self, has: impl Fn(Uuid) -> bool) -> Vec<Message> {
@@ -306,7 +312,7 @@ impl Messages {
 
     /// All of them as the page's outbox has them, with `under_way` before
     /// what waits.
-    pub fn as_outbox(&self, under_way: Option<Outgoing>) -> Vec<Outgoing> {
+    pub fn as_outbox(&self, under_way: impl IntoIterator<Item = Outgoing>) -> Vec<Outgoing> {
         let out = |message: &Message| message.out.clone();
         self.done
             .iter()

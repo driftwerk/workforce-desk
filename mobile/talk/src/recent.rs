@@ -26,6 +26,16 @@ impl<K: PartialEq, V> Recent<K, V> {
             .map(|(_, value)| value)
     }
 
+    pub fn get_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+        Q: PartialEq + ?Sized,
+    {
+        self.iter_mut()
+            .find(|(known, _)| known.borrow() == key)
+            .map(|(_, value)| value)
+    }
+
     pub fn contains<Q>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -47,20 +57,37 @@ impl<K: PartialEq, V> Recent<K, V> {
         true
     }
 
+    pub fn take<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: PartialEq + ?Sized,
+    {
+        let at = self.iter().position(|(known, _)| known.borrow() == key)?;
+        self.0.remove(at).map(|(_, value)| value)
+    }
+
     pub fn forget<Q>(&mut self, key: &Q)
     where
         K: Borrow<Q>,
         Q: PartialEq + ?Sized,
     {
-        self.0.retain(|(known, _)| known.borrow() != key);
+        self.take(key);
+    }
+
+    pub fn retain(&mut self, is_kept: impl Fn(&V) -> bool) {
+        self.0.retain(|(_, value)| is_kept(value));
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &(K, V)> {
         self.0.iter()
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut (K, V)> {
+        self.0.iter_mut()
+    }
+
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
-        self.0.iter_mut().map(|(_, value)| value)
+        self.iter_mut().map(|(_, value)| value)
     }
 }
 

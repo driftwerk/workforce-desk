@@ -276,40 +276,9 @@ impl Rows {
         self.latest.iter().any(|row| row.is_copy(id))
     }
 
-    /// Whether `row` comes after the message `id`; unknown when that isn't
-    /// among the latest.
-    pub fn follows(&self, row: &Row, id: Uuid) -> Option<bool> {
-        let asked = self.latest.iter().position(|kept| kept.is_copy(id))?;
-        let at = self.latest.iter().position(|kept| kept.id == row.id);
-        Some(at.is_some_and(|at| at > asked))
-    }
-
-    /// What came after the message `id` in this conversation.
-    pub fn after(&self, id: Uuid) -> Vec<Row> {
-        self.latest
-            .iter()
-            .filter(|row| !self.before.contains(&row.id) && self.follows(row, id) == Some(true))
-            .cloned()
-            .collect()
-    }
-
-    /// Whether `row` comes after the message `id` and before any other.
-    pub fn is_next_to(&self, row: &Row, id: Uuid) -> bool {
-        self.latest
-            .iter()
-            .take_while(|kept| kept.id != row.id)
-            .filter(|kept| kept.is_asked())
-            .last()
-            .is_some_and(|asked| asked.is_copy(id))
-    }
-
-    /// Whether the agent had its say on the message `id`.
-    pub fn is_answered(&self, id: Uuid) -> bool {
-        self.latest.iter().any(|row| {
-            (row.is_said() || row.has_failed())
-                && !row.is_aside()
-                && (row.is_answer_to(id) || self.is_next_to(row, id))
-        })
+    /// The one kept as `id`, if it is among the latest.
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.latest.iter().find(|row| row.id == id)
     }
 
     /// Whether what the workspace kept as `asked` is still what the person

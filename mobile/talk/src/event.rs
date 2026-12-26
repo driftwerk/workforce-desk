@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use uuid::Uuid;
 
 /// What happens in a conversation, in order. `id` is the message it is about.
@@ -10,6 +11,12 @@ pub enum Event {
     Lost,
     /// The place doesn't let this phone in. Said once, until it does.
     RefusesPhone,
+    /// The computer lets this phone in, and not hear this agent. Said once,
+    /// until it may.
+    MayNotHear,
+    /// The computer's Desk is too old to be talked with: nothing is sent
+    /// there. Said once, until it was updated.
+    UpdateDesk,
     /// The workspace can't say of a message whether it has it, so none is
     /// sent there.
     TooOld,
@@ -34,13 +41,16 @@ pub enum Event {
     Unsure {
         id: Uuid,
     },
-    /// The agent has the message, and answers it only once its Desk resumes it.
+    /// The agent has the message, and answers it only once something lifts:
+    /// it may, long after. What is said next goes all the same.
     Paused {
         id: Uuid,
+        /// Whose doing it is, where that is known: the person's own stop has
+        /// an agent that runs as one conversation wait.
+        by: Option<By>,
         why: String,
     },
-    /// What the agent is doing: a tool's name at a hub, and words at a
-    /// computer.
+    /// What the agent is doing, by its tool's name.
     Working {
         doing: String,
     },
@@ -65,12 +75,14 @@ pub enum Event {
         id: Uuid,
         how: End,
     },
-    /// Its turn failed after the message was kept.
+    /// Its turn failed after the message was kept, which a computer may say
+    /// only after it said that the turn ended.
     Failed {
         id: Uuid,
         why: String,
     },
-    /// The person stopped it, and it doesn't run.
+    /// The person stopped it, and it doesn't run. One that wasn't kept by
+    /// then never will be, and is no more.
     Stopped {
         id: Uuid,
     },
@@ -90,6 +102,13 @@ pub enum Event {
         step: Step,
         after: Duration,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    Person,
+    Hub,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -735,7 +735,7 @@ impl Talk for Hub {
                 self.base.keep.opened(now);
                 Vec::new()
             }
-            Input::Shut { is_refused } => {
+            Input::Shut { is_refused, .. } => {
                 let lost = self.loses(now);
                 let refused = self.base.is_shut(is_refused, now);
                 lost.into_iter().chain(refused).collect()

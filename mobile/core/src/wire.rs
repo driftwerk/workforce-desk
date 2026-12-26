@@ -1,7 +1,7 @@
 use desk_mobile_link::Failed;
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -74,6 +74,9 @@ impl From<door::Failed> for Unanswered {
 pub struct Wire {
     pub says: mpsc::Sender<String>,
     pub hears: mpsc::Receiver<String>,
+    /// The code the place closed it with, if it gave one, by the time `hears`
+    /// ends.
+    pub closed: oneshot::Receiver<u16>,
 }
 
 impl Wire {
@@ -88,14 +91,24 @@ impl Wire {
     {
         let (says, mut said) = mpsc::channel::<String>(WAITING);
         let (gives, hears) = mpsc::channel(WAITING);
+        let (closes, closed) = oneshot::channel();
         tokio::spawn(async move {
             let (mut goes, mut comes) = socket.split();
             let listens = async {
                 while let Some(Ok(message)) = comes.next().await {
-                    if let Message::Text(text) = message
-                        && gives.send(text.as_str().to_owned()).await.is_err()
-                    {
-                        return;
+                    match message {
+                        Message::Text(text) => {
+                            if gives.send(text.as_str().to_owned()).await.is_err() {
+                                return;
+                            }
+                        }
+                        Message::Close(frame) => {
+                            if let Some(frame) = frame {
+                                let _ = closes.send(frame.code.into());
+                            }
+                            return;
+                        }
+                        _ => {}
                     }
                 }
             };
@@ -108,11 +121,55 @@ impl Wire {
                 let _ = goes.close().await;
             };
             tokio::select! {
-                () = listens => {}
+                () = listens => {
+                    drop(gives);
+                    // The place may wait for its close to be answered.
+                    let _ = goes.flush().await;
+                }
                 () = speaks => {}
                 () = gone => {}
             }
         });
-        Self { says, hears }
+        Self {
+            says,
+            hears,
+            closed,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
+
+    use super::*;
+
+    async fn joined() -> (Wire, WebSocketStream<tokio::io::DuplexStream>) {
+        let (ours, theirs) = tokio::io::duplex(1024);
+        let ours = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
+        let theirs = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
+        (Wire::over(ours, pending()), theirs)
+    }
+
+    #[tokio::test]
+    async fn the_code_a_place_closes_with_is_known_once_all_it_said_was_heard() {
+        let (mut wire, mut place) = joined().await;
+        place.send(Message::text("last")).await.unwrap();
+        let close = CloseFrame {
+            code: 1008.into(),
+            reason: "no".into(),
+        };
+        place.send(Message::Close(Some(close))).await.unwrap();
+        assert_eq!(wire.hears.recv().await.as_deref(), Some("last"));
+        assert_eq!(wire.hears.recv().await, None);
+        assert_eq!(wire.closed.try_recv(), Ok(1008));
+        assert!(matches!(place.next().await, Some(Ok(Message::Close(_)))));
+
+        let (mut wire, place) = joined().await;
+        drop(place);
+        assert_eq!(wire.hears.recv().await, None);
+        assert!(wire.closed.try_recv().is_err());
     }
 }

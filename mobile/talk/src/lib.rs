@@ -3,8 +3,9 @@
 //! A [`Conversation`] takes what the person says and gives back what happens,
 //! as [`Event`]s. It knows nothing of sound or of a page, and goes on without
 //! either. Its rules hold no connection and no clock ([`talk::Talk`]): one set
-//! for a hub, which streams what its agents write, and one for a computer,
-//! which doesn't. This is the thin part around them that has both.
+//! for a hub, whose connection carries all of it, and one for a computer, which
+//! is asked to take and to stop each message, and tells of them by its id. This
+//! is the thin part around them that has both.
 //!
 //! While it is open it owns what is sent to its agent. The page hands it what
 //! its outbox holds and what is typed meanwhile, and has all of it back, with
@@ -22,6 +23,7 @@ mod messages;
 mod recent;
 mod rows;
 mod speech;
+mod stood;
 mod talk;
 #[cfg(test)]
 mod tests;
@@ -38,7 +40,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, timeout};
 use uuid::Uuid;
 
-pub use event::{Asked, End, Event, Step};
+pub use event::{Asked, By, End, Event, Step};
 pub use messages::{Outgoing, Standing};
 pub use way::{Coming, Reached, Way};
 
@@ -222,14 +224,19 @@ impl Line {
                     *self = Self::Shut;
                     Input::Shut {
                         is_refused: unanswered.why == Why::Refused,
+                        code: None,
                     }
                 }
             },
             Self::Open(wire) => match wire.hears.recv().await {
                 Some(text) => Input::Heard(text),
                 None => {
+                    let code = wire.closed.try_recv().ok();
                     *self = Self::Shut;
-                    Input::Shut { is_refused: false }
+                    Input::Shut {
+                        is_refused: false,
+                        code,
+                    }
                 }
             },
         }
@@ -313,16 +320,20 @@ impl Shell {
     /// Sends nothing more, and lets what stops a turn out: over the
     /// connection, which closes once all it was given has left, or asked.
     async fn ends(&mut self) {
-        self.asks.give_up_all(|ask| matches!(ask, Ask::Say(_)));
-        if let Some(stop) = self.talk.still_stops(self.clock.now()) {
+        self.asks.give_up_all(|ask| !matches!(ask, Ask::Stop(_)));
+        for stop in self.talk.still_stops() {
             self.does(stop);
         }
-        if let Line::Open(Wire { says, mut hears }) = std::mem::replace(&mut self.wire, Line::Shut)
+        if let Line::Open(Wire {
+            says, mut hears, ..
+        }) = std::mem::replace(&mut self.wire, Line::Shut)
         {
             drop(says);
             while hears.recv().await.is_some() {}
         }
-        while self.talk.is_stopping() && self.asks.next().await.0 != Ask::Stop {}
+        while !self.asks.is_empty() {
+            let _ = self.asks.next().await;
+        }
     }
 
     /// A connection that takes nothing more is as good as gone, and is known

@@ -8,7 +8,7 @@ use bytes::Bytes;
 use desk_mobile_core::{Unanswered, Why, Wire};
 use desk_mobile_link::Answer;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
@@ -43,7 +43,6 @@ struct Inside {
     asked: Vec<Asked>,
     rows: Vec<Value>,
     unread: Option<u16>,
-    floor: Value,
     says: VecDeque<Meets>,
     stops: VecDeque<Meets>,
     given_up: usize,
@@ -71,11 +70,22 @@ pub struct Place {
 pub struct Peer {
     says: mpsc::Sender<String>,
     hears: mpsc::Receiver<String>,
+    closes: oneshot::Sender<u16>,
+}
+
+/// Where a message stands, as a computer says it (`desk_phones::messages`).
+pub fn stood(id: &impl serde::Serialize, state: &str, kept: bool) -> Value {
+    json!({ "id": id, "state": state, "kept": kept, "by": null, "why": null, "replies": [] })
 }
 
 impl Peer {
     pub async fn say(&self, said: Value) {
         self.says.send(said.to_string()).await.unwrap();
+    }
+
+    /// Closes the connection, and says by a `code` why.
+    pub fn closes(self, code: u16) {
+        self.closes.send(code).unwrap();
     }
 
     /// The next the phone sends.
@@ -132,10 +142,6 @@ impl Place {
     /// What its conversations are answered with, unless they can be read.
     pub fn is_unread(&self, status: Option<u16>) {
         self.inside().unread = status;
-    }
-
-    pub fn has_floor(&self, floor: Value) {
-        self.inside().floor = floor;
     }
 
     pub fn next_say(&self, meets: Meets) {
@@ -196,6 +202,7 @@ impl Way for Reach {
         let (carries, hears) = mpsc::channel(256);
         let (says, mut said) = mpsc::channel::<String>(256);
         let (gives, from_phone) = mpsc::channel(256);
+        let (closes, closed) = oneshot::channel();
         let place = Arc::clone(&self.0);
         // As the real one: it is gone, with what is on its way, once the phone
         // hears no more, and closes once the phone says no more.
@@ -229,27 +236,34 @@ impl Way for Reach {
         let _ = self.0.lines.send(Peer {
             says: to_phone,
             hears: from_phone,
+            closes,
         });
-        Box::pin(async move { Ok(Wire { says, hears }) })
+        Box::pin(async move {
+            Ok(Wire {
+                says,
+                hears,
+                closed,
+            })
+        })
     }
 
     fn ask(&self, method: &'static str, target: String, body: Option<String>) -> Coming<Answer> {
         let mut inside = self.0.inside();
-        inside.asked.push(Asked {
+        let asked = Asked {
             what: format!("{method} {target}"),
             body: body.map_or(Value::Null, |body| serde_json::from_str(&body).unwrap()),
-        });
+        };
+        inside.asked.push(asked.clone());
         let path = target.split('?').next().unwrap();
         let meets = match path.rsplit('/').next().unwrap() {
             "say" => inside
                 .says
                 .pop_front()
                 .unwrap_or(Meets::Answer(200, json!({ "kept": true }))),
-            "stop" => inside
-                .stops
-                .pop_front()
-                .unwrap_or(Meets::Answer(200, json!({ "stopped": true }))),
-            "floor" => Meets::Answer(200, inside.floor.clone()),
+            "stop" => inside.stops.pop_front().unwrap_or_else(|| {
+                let stands = stood(&asked.body["id"], "stopped", true);
+                Meets::Answer(200, json!({ "stopped": true, "message": stands }))
+            }),
             _ if inside.do_reads_hang => Meets::Never,
             _ => match inside.unread {
                 Some(status) => Meets::Answer(status, Value::Null),
@@ -298,7 +312,6 @@ pub fn place(is_hub: bool) -> (Arc<Place>, mpsc::UnboundedReceiver<Peer>) {
         inside: Mutex::default(),
         lines,
     };
-    place.has_floor(json!({ "needs": [], "working": [] }));
     (Arc::new(place), lined)
 }
 

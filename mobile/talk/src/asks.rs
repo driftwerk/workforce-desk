@@ -32,6 +32,10 @@ impl Asks {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.under_way.is_empty()
+    }
+
     pub async fn next(&mut self) -> (Ask, Answered) {
         loop {
             match self.runs.join_next_with_id().await {
@@ -62,10 +66,10 @@ mod tests {
     #[tokio::test]
     async fn an_answer_that_came_before_it_was_given_up_is_nobodys() {
         let mut asks = Asks::default();
-        asks.ask(Ask::Stop, answers("old"));
+        asks.ask(Ask::Rows, answers("old"));
         tokio::task::yield_now().await;
-        asks.ask(Ask::Stop, answers("new"));
+        asks.ask(Ask::Rows, answers("new"));
         let (ask, answer) = asks.next().await;
-        assert_eq!((ask, answer.unwrap_err().said.as_str()), (Ask::Stop, "new"));
+        assert_eq!((ask, answer.unwrap_err().said.as_str()), (Ask::Rows, "new"));
     }
 }

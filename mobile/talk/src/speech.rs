@@ -64,6 +64,13 @@ impl Speech {
         self.says(true)
     }
 
+    /// What was written so far isn't said, but for a sentence that goes on.
+    pub fn passes_over(&mut self) {
+        if self.text.trim_end().ends_with(['.', '!', '?', '…']) {
+            self.pauses();
+        }
+    }
+
     /// The stream under way is taken back, to be written anew.
     pub fn takes_back(&mut self) {
         let start = self.streams.last().copied().unwrap_or(0);
