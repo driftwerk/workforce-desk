@@ -24,7 +24,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowed, byText, filled, licencesAmong, licencesIn, tidy, whose, withWhose, wordsOf } from "./licence-texts.mjs";
+import { allowed, byText, filled, licenceOf, licencesAmong, licencesIn, tidy, whose, withWhose, wordsOf } from "./licence-texts.mjs";
 
 const desk = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const kept = join(desk, "mobile/licences");
@@ -271,8 +271,9 @@ const unlicensed = (name, source) => {
 /** Files that say how to use other work than the grammars, in the repositories
  *  Visual Studio Code has them from. */
 const NOT_THE_GRAMMARS = {
-  // The extension's. Visual Studio Code gives the grammar's own words, of the
-  // Atom package it was made from.
+  // The rest of the extension's. Its grammar is Visual Studio Code's of then,
+  // made from an Atom package and changed since, and says in its own header
+  // that it is under the MIT licence.
   "https://github.com/redhat-developer/vscode-java": ["LICENSE"],
   // What the rest of the extension has of others.
   "https://github.com/microsoft/vscode-mssql": ["ThirdPartyNotices.txt"],
@@ -307,10 +308,10 @@ const upstream = ([folder, commit]) => {
     const given = licenseDetail && tidy(licenseDetail.flat().join("\n"));
     const own = licencesAmong(files, NOT_THE_GRAMMARS[url] ?? [])
       .map((file) => ({ file, text: tidy(filled(fetchText(onGitHub(url.replace("https://github.com/", ""), readAt, file.split("/").map(encodeURIComponent).join("/"))))) }))
-      .filter(({ text }) => !given || wordsOf(text).some((licence) => !wordsOf(given).includes(licence)) || whose(text).some((line) => !given.includes(line.trim())));
-    const texts = [...(given ? [{ file: "what Visual Studio Code gives", text: given }] : []), ...own];
+      .filter(({ text }) => !given || wordsOf(text).length === 0 || wordsOf(text).some((licence) => !wordsOf(given).includes(licence)) || whose(text).some((line) => !given.includes(line.trim())));
+    const texts = [...(given ? [{ file: "cgmanifest.json", text: given }] : []), ...own];
     if (texts.length === 0) fail(`${url} has no licence at ${readAt}, nor does Visual Studio Code give one. It has ${files.filter((file) => !file.includes("/")).join(", ")}`);
-    const parts = texts.map(({ file, text }) => ({ licence: wordsOf(text).join(" AND ") || (/^notice/i.test(file) ? "Notice" : fail(`${file} of ${url} has the words of no licence known here`)), text }));
+    const parts = texts.map(({ file, text }) => ({ licence: licenceOf(`${url}/${file}`, text), text }));
     return withWhose(parts, `see ${url}`).map((part) => ({ note: `Visual Studio Code has it from ${url}${at === readAt ? "" : `, read at ${readAt}`}`, ...part }));
   });
 };

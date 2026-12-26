@@ -33,14 +33,26 @@ const WORDS = [
   ["BSD-2-Clause", /Redistribution and use in source and binary forms(?!.*Neither the names? of)/i],
   ["MPL-2.0", /Mozilla Public License,? (Version|v\.?) ?2\.0/i],
   ["EPL-2.0", /Eclipse Public License/i],
-  ["GPL", /GNU ((Lesser|Library|Affero) )?General Public License/i],
+  ["GPL", /GNU ((Lesser|Library|Affero) )?General Public License|\b[AL]?GPL[- ]?v?\d/i],
   ["Creative Commons", /Creative Commons/i],
 ];
 
+/** Where the MPL, and LLVM's exception to Apache's, speak of the GPL, which the
+ *  work isn't under. */
+const SPOKEN_OF = /[“"]Secondary License[”"] means .*? any later versions of those licenses\.|software that is licensed under the GPLv2 \([“"]Combined Software[”"]\)|conflicts with the conditions of the GPLv2/gi;
+
 /** The licences `text` has the words of, also where it quotes them. */
 export const wordsOf = (text) => {
-  const line = text.replace(/^[ \t]*>+/gm, "").replace(/\s+/g, " ");
+  const line = text.replace(/^[ \t]*>+/gm, "").replace(/\s+/g, " ").replace(SPOKEN_OF, "");
   return WORDS.filter(([, words]) => words.test(line)).map(([licence]) => licence);
+};
+
+/** What `file` is by the words of its `text`: licences, or a notice of whose
+ *  the work is. */
+export const licenceOf = (file, text) => {
+  const licence = wordsOf(text).join(" AND ") || (/(^|\/)notice[^/]*$/i.test(file) && "Notice");
+  if (!licence) throw new Error(`${file} has the words of no licence known here`);
+  return licence;
 };
 
 /** Those of a repository's `files` that say how it may be used, whatever they

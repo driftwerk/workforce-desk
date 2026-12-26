@@ -2,7 +2,7 @@
 import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { packageLicences, refused } from "../scripts/licence-plugin.mjs";
-import { filled, licencesAmong, wordsOf, saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
+import { filled, licenceOf, licencesAmong, wordsOf, saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
 import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
 const realFetch = fetch;
@@ -135,6 +135,21 @@ describe("the licences in the app", () => {
     expect(refused("llvm", [{ licence: "MIT AND Apache-2.0", text: mit }])).toBeUndefined();
     expect(refused("erb", [{ licence: "TextMate bundle licence", text: textMate }])).toBe("TextMate bundle licence");
     expect(refused("brand-new", [])).toBe("not known");
+  });
+
+  it("aren't taken for one they only speak of", () => {
+    const mpl = 'Mozilla Public License Version 2.0\n1.12. "Secondary License"\n    means either the GNU General Public License, Version 2.0, the GNU Lesser\n    General Public License, Version 2.1, the GNU Affero General Public\n    License, Version 3.0, or any later versions of those\n    licenses.\n1.13. "Source Code Form"';
+    expect(wordsOf(mpl)).toEqual(["MPL-2.0"]);
+    expect(wordsOf(`${mpl}\nGNU General Public License`)).toEqual(["MPL-2.0", "GPL"]);
+    expect(wordsOf('Apache License, Version 2.0\nif you combine or link compiled forms of this Software with software that\nis licensed under the GPLv2 ("Combined Software") and if a Section\nconflicts with the conditions of the GPLv2, you may')).toEqual(["Apache-2.0"]);
+    for (const text of ["Parts are under GPL-3.0.", "AGPLv3", "LGPL 2.1"]) expect(wordsOf(text)).toEqual(["GPL"]);
+  });
+
+  it("are named by the file they are in, or stop the script", () => {
+    expect(licenceOf("LICENSE", "Permission is hereby granted, free of charge, to any person obtaining a copy")).toBe("MIT");
+    expect(licenceOf("NOTICE", "Made at Docker, Inc.")).toBe("Notice");
+    expect(licenceOf("docs/NOTICE.txt", "Parts are under GPL-3.0.")).toBe("GPL");
+    expect(() => licenceOf("LICENSE", "Ask us first.")).toThrow("LICENSE has the words of no licence known here");
   });
 
   it("are found under any name in a repository", () => {
