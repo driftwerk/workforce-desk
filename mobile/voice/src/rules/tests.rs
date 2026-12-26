@@ -447,7 +447,7 @@ fn nothing_is_given_until_what_was_cut_is_back() {
     test.sentence(id, "One of it here.");
     assert_eq!(test.hears(Voice::Cut), [Act::Hush]);
     assert_eq!(test.sentence(id, "Two of it here."), []);
-    let again = ["One of it here.", "Two of it here."].map(speak);
+    let again = ["One of it here.", "Two of it here."].map(|text| read(id, text));
     assert_eq!(test.hears(Voice::Dropped(1)), again);
 }
 
