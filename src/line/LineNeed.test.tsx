@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const tagged = { hubId: "local", local: true, stale: false };
+const tagged = { askedAt: "", hubId: "local", local: true, stale: false };
 
 describe("a session's question in Needs you", () => {
   it("offers Go to session and Dismiss, not an answer", async () => {

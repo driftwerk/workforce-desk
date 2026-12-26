@@ -207,7 +207,8 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .strip { flex: none; padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
 .strip:has(.button) { display: flex; flex-direction: column; gap: 10px; }
 .asked-here + .under { flex: none; padding: 0 4px; font-size: .82rem; }
-.asked-here { display: flex; flex-direction: column; flex: none; gap: 6px; max-height: 45%; overflow-y: auto; }
+.asked-here { display: flex; flex-direction: column; flex: 0 1 auto; gap: 6px; min-height: 0; max-height: 45%; overflow-y: auto; }
+.asked-here > * { flex: none; }
 @media (max-height: 620px) {
   .asked-here { max-height: 32%; }
   .asked-here ~ .about { display: none; }

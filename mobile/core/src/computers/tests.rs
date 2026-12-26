@@ -189,6 +189,7 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
         assert!(outbox.iter().all(|m| m.get("why").is_none()));
         assert!(!app.has(before, name));
     }
+    assert!(app.has(again, Name::Drafts) && !app.has(before, Name::Drafts));
     assert!(app.has(again, Name::Parcels));
     let moved = app.computers.read_file(again, photo).unwrap();
     assert_eq!(moved, Some(vec![1, 2]));
