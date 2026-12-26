@@ -160,7 +160,8 @@ impl Conversation {
     }
 
     /// The person interrupts: the turn under way is stopped, and nothing more
-    /// of it is said. What waits to be sent still goes.
+    /// of it is said. A message the agent holds is taken back. What waits to be
+    /// sent still goes.
     pub fn stop(&self) {
         let _ = self.commands.send(Command::Stop);
     }

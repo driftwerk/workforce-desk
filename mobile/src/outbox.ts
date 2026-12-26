@@ -8,8 +8,9 @@ export interface Outgoing {
   /** `waiting` to be sent; `held` by the computer until its agent is free;
    *  `kept`, until the conversation shows it; `refused`; or `unsure`, which
    *  nobody can tell the fate of: it was sent before its computer was paired
-   *  again (the native side marks it so), or its workspace never said. */
-  state: "waiting" | "sending" | "held" | "kept" | "refused" | "unsure";
+   *  again (the native side marks it so), or its workspace never said; or
+   *  `stopped` before it was kept: its computer never takes that id again. */
+  state: "waiting" | "sending" | "held" | "kept" | "refused" | "unsure" | "stopped";
   /** It has left the phone at least once, so it may have arrived. */
   tried: boolean;
   /** When it last did. */
@@ -27,10 +28,13 @@ export type Outbox = readonly Outgoing[];
 
 export const outgoing = (agent: string, text: string, id: string, at: string): Outgoing => ({ id, agent, text, at, state: "waiting", tried: false });
 
+/** Whether nothing more becomes of it by itself, and none waits for it. */
+export const isOver = (m: Outgoing): boolean => m.state === "kept" || m.state === "stopped";
+
 /** The message to send now, one at a time and in order: none while one is
  *  on its way, or while one is the person's to settle. */
 export const nextOf = (box: Outbox): Outgoing | null => {
-  const first = box.find((m) => m.state !== "kept");
+  const first = box.find((m) => !isOver(m));
   return first && (first.state === "waiting" || first.state === "held") ? first : null;
 };
 
@@ -46,8 +50,8 @@ export const isTheirs = (m: Outgoing): boolean => m.state === "refused" || m.sta
 export const isBehind = (box: Outbox, m: Outgoing): boolean =>
   (m.state === "waiting" || m.state === "held") && box.slice(0, box.indexOf(m)).some((o) => o.agent === m.agent && isTheirs(o));
 
-/** Whether it can be taken back: where it goes can't have it, or can't say. */
-export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || ((m.state === "waiting" || m.state === "held") && !m.tried);
+/** Whether it can be let go of: where it goes can't have it, or can't say. */
+export const canTakeBack = (m: Outgoing): boolean => isTheirs(m) || m.state === "stopped" || ((m.state === "waiting" || m.state === "held") && !m.tried);
 
 /** How long a message may wait to go to a workspace: the person may have said
  *  it elsewhere by then. */
@@ -81,7 +85,7 @@ export const isCopy = (clientId: string | undefined, id: string): boolean => !!c
 /** How many `box` holds that never left the phone, and how many were sent
  *  without an answer. */
 export const leftIn = (box: Outbox): { unsent: number; unsure: number } => {
-  const left = box.filter((m) => m.state !== "kept");
+  const left = box.filter((m) => !isOver(m));
   const unsure = left.filter((m) => m.tried).length;
   return { unsent: left.length - unsure, unsure };
 };

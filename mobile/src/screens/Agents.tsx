@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { refreshAgents, STALE, useLive, type Desk, type Fresh, type Reading } from "../live";
 import { show } from "../nav";
-import { isTheirs, type Outbox } from "../outbox";
+import { isOver, isTheirs, type Outbox } from "../outbox";
 import { PlaceLine, PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -30,7 +30,7 @@ const byOrder = (a: Row, b: Row): number => {
 /** The agents of one place, the last used first: those it has, and any
  *  other the phone still holds something of. */
 const rowsOf = (place: string, desk: Desk | undefined, chats: Record<string, Chat>, outbox: Outbox): Row[] => {
-  const left = outbox.filter((m) => m.state !== "kept");
+  const left = outbox.filter((m) => !isOver(m));
   const held = Object.keys(chats).filter((key) => partsOf(key).place === place && chats[key]!.read?.messages.length);
   return agentsOn(desk, [...outbox.map((m) => m.agent), ...held.map((key) => partsOf(key).id)])
     .map((id) => {

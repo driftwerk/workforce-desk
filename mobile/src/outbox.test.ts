@@ -11,6 +11,13 @@ describe("messages still to go", () => {
     expect(nextOf(changed(box, "a", { state: "kept" }))?.id).toBe("b");
   });
 
+  it("go past one that was stopped, which is let go of and counted no more", () => {
+    const stopped = changed(box, "a", { state: "stopped", tried: true });
+    expect(nextOf(stopped)?.id).toBe("b");
+    expect(canTakeBack(stopped[0]!)).toBe(true);
+    expect(leftIn(stopped)).toEqual({ unsent: 1, unsure: 0 });
+  });
+
   it("wait behind one that was refused", () => expect(nextOf(changed(box, "a", { state: "refused" }))).toBeNull());
 
   it("wait behind one that may have been sent, until the person or the conversation settles it", () => {

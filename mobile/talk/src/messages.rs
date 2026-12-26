@@ -53,6 +53,9 @@ pub enum Standing {
     Refused,
     /// Nobody can say whether it did.
     Unsure,
+    /// The person stopped it before it was kept, and its place takes it no
+    /// more under its id.
+    Stopped,
 }
 
 impl Standing {
@@ -153,7 +156,7 @@ impl Messages {
         let (done, waiting): (Vec<_>, Vec<_>) = held
             .into_iter()
             .map(|out| Message::new(out, false, now))
-            .partition(|message| message.out.state == Standing::Kept);
+            .partition(|message| matches!(message.out.state, Standing::Kept | Standing::Stopped));
         Self {
             waiting: waiting.into(),
             done,

@@ -120,14 +120,18 @@ impl Wire {
                 }
                 let _ = goes.close().await;
             };
+            tokio::pin!(gone);
             tokio::select! {
                 () = listens => {
                     drop(gives);
                     // The place may wait for its close to be answered.
-                    let _ = goes.flush().await;
+                    tokio::select! {
+                        _ = goes.flush() => {}
+                        () = gone => {}
+                    }
                 }
                 () = speaks => {}
-                () = gone => {}
+                () = &mut gone => {}
             }
         });
         Self {
@@ -141,16 +145,25 @@ impl Wire {
 #[cfg(test)]
 mod tests {
     use std::future::pending;
+    use std::time::Duration;
 
+    use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 
     use super::*;
 
     async fn joined() -> (Wire, WebSocketStream<tokio::io::DuplexStream>) {
-        let (ours, theirs) = tokio::io::duplex(1024);
+        joined_until(1024, pending()).await
+    }
+
+    async fn joined_until(
+        holds: usize,
+        gone: impl Future<Output = ()> + Send + 'static,
+    ) -> (Wire, WebSocketStream<tokio::io::DuplexStream>) {
+        let (ours, theirs) = tokio::io::duplex(holds);
         let ours = WebSocketStream::from_raw_socket(ours, Role::Client, None).await;
         let theirs = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
-        (Wire::over(ours, pending()), theirs)
+        (Wire::over(ours, gone), theirs)
     }
 
     #[tokio::test]
@@ -171,5 +184,17 @@ mod tests {
         drop(place);
         assert_eq!(wire.hears.recv().await, None);
         assert!(wire.closed.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_close_that_isnt_taken_is_waited_for_no_longer_than_its_place() {
+        let (goes, gone) = oneshot::channel::<()>();
+        let gone = async move { drop(gone.await) };
+        let (mut wire, mut place) = joined_until(4, gone).await;
+        place.send(Message::Close(None)).await.unwrap();
+        assert_eq!(wire.hears.recv().await, None);
+        goes.send(()).unwrap();
+        let ends = wire.says.closed();
+        assert!(timeout(Duration::from_secs(5), ends).await.is_ok());
     }
 }

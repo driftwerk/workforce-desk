@@ -42,13 +42,18 @@ pub enum Event {
         id: Uuid,
     },
     /// The agent has the message, and answers it only once something lifts:
-    /// it may, long after. What is said next goes all the same.
+    /// it may, long after. What is said next goes all the same, and leaves it
+    /// held or lifts that; only the person's stop takes it back.
     Paused {
         id: Uuid,
         /// Whose doing it is, where that is known: the person's own stop has
         /// an agent that runs as one conversation wait.
         by: Option<By>,
         why: String,
+    },
+    /// What held the message lifted, and it is answered after all.
+    Resumed {
+        id: Uuid,
     },
     /// What the agent is doing, by its tool's name.
     Working {
@@ -86,8 +91,9 @@ pub enum Event {
     Stopped {
         id: Uuid,
     },
-    /// The person stopped it, and it may run on: its place couldn't be asked,
-    /// or wouldn't stop it. Nothing more of it is said.
+    /// The person stopped it, and it may run on: its place couldn't be asked
+    /// yet, or didn't stop it, as it doesn't once newer words joined its turn.
+    /// Nothing more is said for it.
     NotStopped {
         id: Uuid,
     },

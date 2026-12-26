@@ -14,7 +14,9 @@ use crate::speech::Speech;
 /// What happens to a conversation.
 pub enum Input {
     Say(Message),
-    /// The person interrupts.
+    /// The person's own stop. It is for all that may still be answered: also a
+    /// message that is held, whoever's doing that is, which is taken back. New
+    /// words alone never take one back.
     Stop,
     Opened,
     /// The connection is gone, or was never made: this phone may have been

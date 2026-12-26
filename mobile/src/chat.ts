@@ -12,7 +12,7 @@ import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unan
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
-import { aged, changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { aged, changed, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
@@ -185,7 +185,7 @@ export const follow = (key: string): (() => void) => holdLine(key, (onlyReads) =
 const minded = new Map<string, () => void>();
 
 const mind = (key: string): void => {
-  const isWaiting = isOnWorkspace(key) && waitingFor(key).some((m) => m.state !== "kept" && !isTheirs(m));
+  const isWaiting = isOnWorkspace(key) && waitingFor(key).some((m) => !isOver(m) && !isTheirs(m));
   if (isWaiting && !minded.has(key)) minded.set(key, follow(key));
   if (isWaiting) return;
   minded.get(key)?.();
@@ -425,7 +425,11 @@ const sendToComputer = async (key: string, computer: Computer, message: Outgoing
   await now({ state: "sending", tried: true, why: undefined });
   try {
     const body = { id: message.id, text: message.text };
-    const { kept, paused } = await hubCall<{ kept: boolean; paused?: string }>(hubOf(computer), "POST", dm(key, "say"), body);
+    const { kept, stopped, paused } = await hubCall<{ kept: boolean; stopped?: boolean; paused?: string }>(hubOf(computer), "POST", dm(key, "say"), body);
+    if (stopped) {
+      await now({ state: "stopped" });
+      return "next";
+    }
     if (!kept) {
       await now({ state: "held" });
       return HELD_MS;
@@ -625,14 +629,14 @@ export const say = async (key: string): Promise<void> => {
 };
 
 /** Resolves once the message is the person's to change no more: true when
- *  the computer has it, false when they took it back. */
+ *  the computer has it, false when they took it back or stopped it. */
 const arrived = (key: string, id: string): Promise<boolean> =>
   new Promise((resolve) => {
     const check = (): void => {
       const left = waitingFor(key).find((m) => m.id === id);
-      if (left && left.state !== "kept") return;
+      if (left && !isOver(left)) return;
       stop();
-      resolve(!!left || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
+      resolve(left?.state === "kept" || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
     };
     const stop = useChats.subscribe(check);
     check();
@@ -655,6 +659,7 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
   clearProblem(key, true);
   await patchOutbox(key, (box) => {
     const m = box.find((o) => o.id === message);
+    if (m?.state === "stopped") return [...without(box, message), outgoing(m.agent, m.text, crypto.randomUUID(), new Date().toISOString())];
     if (!m || !isTheirs(m)) return box;
     if (!isOnWorkspace(key)) return changed(box, message, { state: "waiting", why: undefined });
     // How long it waits counts from now, and a command is sent blindly.

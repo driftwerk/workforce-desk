@@ -2,7 +2,7 @@
 //! (`desk.phone_listen`): the turns as they are written, and where each of the
 //! phone's messages stands.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -41,6 +41,7 @@ pub struct Stood {
     /// Whether the agent's conversation holds it.
     #[serde(default)]
     pub kept: bool,
+    #[serde(default, deserialize_with = "known")]
     pub by: Option<By>,
     pub why: Option<String>,
     /// The rows that answer it.
@@ -49,14 +50,21 @@ pub struct Stood {
 }
 
 impl Stood {
-    /// Whether it is certain what became of it: nothing more does by itself.
-    pub fn is_settled(&self) -> bool {
+    /// Whether its turn is over, or it will have none.
+    pub fn is_over(&self) -> bool {
         match self.stand {
             Stand::Stopped => true,
-            Stand::Held | Stand::Answered | Stand::Unanswered | Stand::Failed => self.kept,
-            Stand::Unknown | Stand::Waiting | Stand::Answering | Stand::Other => false,
+            Stand::Answered | Stand::Unanswered | Stand::Failed => self.kept,
+            Stand::Unknown | Stand::Waiting | Stand::Held | Stand::Answering | Stand::Other => {
+                false
+            }
         }
     }
+}
+
+/// Whose doing it is, unless a newer Desk says something else.
+fn known<'de, D: Deserializer<'de>>(by: D) -> Result<Option<By>, D::Error> {
+    Value::deserialize(by).map(|by| serde_json::from_value(by).ok())
 }
 
 #[derive(Debug, Default, Deserialize)]

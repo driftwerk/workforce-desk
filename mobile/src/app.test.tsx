@@ -1690,6 +1690,35 @@ describe("choosing an agent", () => {
     expect(shownHere("For Desk")).toBe(false);
   });
 
+  it("ends one its computer stopped, sends the next, and sends it again only as a new one", async () => {
+    const hub = crew();
+    hub.says.push({ status: 200, body: { kept: false, stopped: true } });
+    await openChat([computer("mac"), hub, "sam"]);
+    await screen.findByText("Say something to Desk");
+    write("Stopped one");
+    expect(await screen.findByText("Stopped")).toBeDefined();
+    write("The next");
+    await waitFor(() => expect(sentTo().map(([, , text]) => text)).toEqual(["Stopped one", "The next"]));
+    press(/^Choose an agent/);
+    await over().findByText("Juno");
+    expect(over().queryByText(/waiting to send|to look at/)).toBeNull();
+    fireEvent.click(over().getByRole("button", { name: /Desk/ }));
+    press("Send again");
+    await waitFor(() => expect(sentTo()).toHaveLength(3));
+    expect(sentTo()[2]).toEqual(["mac", "desk", "Stopped one"]);
+    expect(new Set(said().map((s) => s.id)).size).toBe(3);
+    await waitFor(() => expect(kept("outbox").some((m: { state: string }) => m.state === "stopped")).toBe(false));
+  });
+
+  it("leaves a form unsent when its computer stopped it", async () => {
+    const hub = crew();
+    hub.says.push({ status: 200, body: { kept: false, stopped: true } });
+    await openChat([computer("mac"), hub, "sam"]);
+    await screen.findByText("Say something to Desk");
+    const { answerForm } = await import("./chat");
+    expect(await act(() => answerForm("mac/desk", "My answers"))).toBe(false);
+  });
+
   it("keeps apart agents of one name on two computers", async () => {
     const [one, two] = [crew(), crew({ dms: { juno: said1("j2", "From the other Juno") } })];
     await openChat([computer("one", { name: "One" }), one, "sam"], [computer("two", { name: "Two", link: "offline" }), two, "sam"]);

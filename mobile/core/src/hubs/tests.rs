@@ -1182,8 +1182,10 @@ async fn a_place_is_reached_without_a_page_and_says_why_it_isnt() {
         let said = (status, String::new());
         hub.inside().instead.insert("/ws", said);
     };
-    answers(503);
-    assert_eq!(why(id, "/ws").await, Some(Why::Unknown));
+    for status in [429, 503] {
+        answers(status);
+        assert_eq!(why(id, "/ws").await, Some(Why::Unknown));
+    }
     let looked = hub.times(ME);
     answers(401);
     assert_eq!(why(id, "/ws").await, Some(Why::Refused));

@@ -451,6 +451,7 @@ const STANDS: Record<Outgoing["state"], string> = {
   kept: "Sent",
   refused: "Not sent",
   unsure: "May already have been sent",
+  stopped: "Stopped",
 };
 
 /** One that a workspace wouldn't take yet, so this phone has it still. */
@@ -484,14 +485,14 @@ function Waiting({ place, message: m, named, behind }: { place: Place; message: 
         {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
         {m.why && !behind && `: ${m.why}`}
       </p>
-      {isTheirs(m) && (
+      {(isTheirs(m) || m.state === "stopped") && (
         <button type="button" className="link" onClick={() => void sendAgain(key, m.id)}>
-          {m.state === "unsure" ? "Send again" : "Try again"}
+          {m.state === "refused" ? "Try again" : "Send again"}
         </button>
       )}
       {canTakeBack(m) && (
         <button type="button" className="link" onClick={() => void takeBack(key, m.id)}>
-          {m.state === "unsure" ? "Leave it" : "Don’t send"}
+          {m.state === "unsure" || m.state === "stopped" ? "Leave it" : "Don’t send"}
         </button>
       )}
     </div>
