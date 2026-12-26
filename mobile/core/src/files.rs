@@ -221,6 +221,7 @@ async fn given(link: &Link, target: &str, name: &str, bytes: &Bytes) -> Upload {
     let mut piece = Bytes::new();
     loop {
         let is_asked = piece.is_empty();
+        let is_last = !is_asked && at + piece.len() == bytes.len();
         let moved = begun_at.is_some_and(|begun| at > begun);
         let Ok(answer) = link.give(&format!("{target}?{query}&at={at}"), piece).await else {
             return UNANSWERED.once(moved);
@@ -241,7 +242,8 @@ async fn given(link: &Link, target: &str, name: &str, bytes: &Bytes) -> Upload {
                     words: None,
                 };
             }
-            None => return Upload::of(&answer).once(moved),
+            // Whole, it was judged as that: how far it came says nothing.
+            None => return Upload::of(&answer).once(moved && !is_last),
         }
         begun_at.get_or_insert(at);
         piece = bytes.slice(at..bytes.len().min(at + GIVEN_AT_ONCE));

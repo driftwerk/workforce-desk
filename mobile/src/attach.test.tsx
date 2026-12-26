@@ -304,6 +304,17 @@ describe("what goes with a message to the paired computer", () => {
     expect(said()).toHaveLength(1);
   });
 
+  it("isn’t said not to have gone when its computer may have it", async () => {
+    const files = [{ id: "a", artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1 }];
+    const agent = mac.people.sam!.bosses[0]!.agent;
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "3f0c1e2a-0000-4000-8000-000000000001", agent, text: "Look", at: new Date().toISOString(), state: "held", tried: true, files }]));
+    native.attached.set("mac/a", photo("a"));
+    mac.takes.push({ status: 413, body: { error: "too big" } });
+    await begins();
+    expect(await within(talk()).findByText("May already have been sent: too big")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Leave it" })).toBeDefined();
+  });
+
   it("goes once more though it goes on being talked with", async () => {
     await begins();
     const { startTalking } = await import("./chat");
@@ -466,8 +477,8 @@ describe("a message whose files are on their way", () => {
     const at = new Date(Date.now() - 25 * 3_600_000).toISOString();
     native.saved.set("w/parcels", JSON.stringify([{ id: "p", agent: "scout", text: "Look", at, files: [photo("a")], isHandedOver: true }]));
     await open();
-    await screen.findByText("Not sent: It waited for more than a day.");
-    await press("Don’t send");
+    await screen.findByText("May already have been sent: It waited for more than a day.");
+    await press("Leave it");
     expect(parcels()).toEqual([]);
   });
 
