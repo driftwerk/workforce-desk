@@ -10,6 +10,14 @@ const unmutes = (at: number) => ({ at, what: "mute", on: false });
 const holds = (at: number, on: boolean, drops = false) => ({ at, what: "hold", on, drops });
 const heard = () => native.talkHears.map((asks) => asks.map((a) => a.at));
 const passes = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+/** What it is asked for from now on is only answered, or refused, by hand. */
+const answersByHand = () => {
+  const calls: { at: number[]; answers: () => void; fails: (e: unknown) => void }[] = [];
+  const invoke = (_cmd: string, { asks }: { asks: { at: number }[] }) =>
+    new Promise<void>((answers, fails) => calls.push({ at: asks.map((a) => a.at), answers, fails }));
+  Object.assign(native, { invoke });
+  return calls;
+};
 const starts = () => page.startTalk("mac", "desk", [], "held");
 
 beforeEach(async () => {
@@ -55,21 +63,46 @@ it.each([
 });
 
 it("asks again when it can’t tell whether it was heard, and not once it was refused", async () => {
-  const { invoke } = native as unknown as { invoke: () => Promise<unknown> };
-  let calls = 0;
-  const fails = (e: unknown) => () => {
-    calls++;
-    return Promise.reject(e);
-  };
-  Object.assign(native, { invoke: fails(new TypeError("Load failed")) });
-  await expect(page.holdToTalk(false, false)).rejects.toThrow("Load failed");
+  const calls = answersByHand();
+  const letsGo = expect(page.holdToTalk(false, false)).rejects.toBe("No conversation is going on.");
+  calls[0]!.fails(new TypeError("Load failed"));
   await passes(500);
-  expect(calls).toBe(2);
-  Object.assign(native, { invoke: fails("No conversation is going on.") });
-  await passes(1_000);
-  expect(calls).toBe(3);
+  expect(calls).toHaveLength(2);
+  calls[1]!.fails("No conversation is going on.");
+  await letsGo;
   expect(vi.getTimerCount()).toBe(0);
-  Object.assign(native, { invoke });
+});
+
+it.each(["answered", "refused"])("asks again for what came after what was %s", async (how) => {
+  const calls = answersByHand();
+  const presses = page.holdToTalk(true, false).catch((e: unknown) => e);
+  let isLetGo = false;
+  void page.holdToTalk(false, false).then(() => (isLetGo = true));
+  if (how === "answered") calls[0]!.answers();
+  else calls[0]!.fails("No.");
+  expect(await presses).toBe(how === "answered" ? undefined : "No.");
+  await passes(500);
+  expect(calls.map((c) => c.at)).toEqual([[1], [1, 2], [2]]);
+  expect(isLetGo).toBe(false);
+  calls[2]!.answers();
+  await passes(0);
+  expect(isLetGo).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("settles what was asked once a repeat is answered, it is over, or the next begins", async () => {
+  native.losesAsks = 1;
+  const letsGo = page.holdToTalk(false, false);
+  await passes(500);
+  await letsGo;
+  native.losesAsks = 2;
+  const mutes = page.muteTalk(true);
+  native.talks({ phase: "ended", why: "asked" });
+  await passes(0);
+  await mutes;
+  const unmutes = page.muteTalk(false);
+  await starts();
+  await unmutes;
 });
 
 it("asks no more once the conversation is over, nor of the next one", async () => {

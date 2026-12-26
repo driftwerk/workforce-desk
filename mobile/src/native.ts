@@ -314,26 +314,27 @@ const UNANSWERED_MS = 500;
 const AGAIN_MS = 1_000;
 
 let count = 0;
-let asked: (TalkAsk & { at: number })[] = [];
+let asked: { ask: TalkAsk & { at: number }; done: () => void; isRefused: (why: string) => void }[] = [];
 
 /** Asks for `ask`, and again for all that wasn't answered yet: what is asked
  *  for may arrive in another order, or not at all. None has to be waited
- *  for. */
-const asksTalk = (ask: TalkAsk): Promise<void> => {
-  asked = [...asked, { ...ask, at: ++count }];
-  asksAgain(UNANSWERED_MS);
-  return saysAsked();
-};
+ *  for. Resolves once it was answered, or the conversation is over. */
+const asksTalk = (ask: TalkAsk): Promise<void> =>
+  new Promise((done, isRefused) => {
+    asked = [...asked, { ask: { ...ask, at: ++count }, done, isRefused }];
+    asksAgain(UNANSWERED_MS);
+    void saysAsked();
+  });
 
 const saysAsked = async (): Promise<void> => {
   const at = count;
   try {
-    await invoke("talk_asks", { page: PAGE, asks: asked }, { headers: once() });
+    await invoke("talk_asks", { page: PAGE, asks: asked.map((a) => a.ask) }, { headers: once() });
     forgetsAsked(at);
   } catch (e) {
     // The native side refuses in words. Anything else, it may not have heard.
-    if (typeof e === "string") forgetsAsked(at);
-    throw e;
+    if (typeof e === "string") forgetsAsked(at, e);
+    else console.warn("the spoken conversation may not have heard:", e);
   }
 };
 
@@ -345,13 +346,15 @@ const asksAgain = (after: number): void => {
   clearTimeout(again);
   again = setTimeout(() => {
     asksAgain(AGAIN_MS);
-    saysAsked().catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
+    void saysAsked();
   }, after);
 };
 
-const forgetsAsked = (upTo = count): void => {
-  asked = asked.filter((a) => a.at > upTo);
+const forgetsAsked = (upTo = count, refused?: string): void => {
+  const settled = asked.filter((a) => a.ask.at <= upTo);
+  asked = asked.filter((a) => a.ask.at > upTo);
   if (asked.length === 0) clearTimeout(again);
+  settled.forEach((a) => (refused === undefined ? a.done() : a.isRefused(refused)));
 };
 
 /** The spoken conversation, now and each time it changes: null before any. */

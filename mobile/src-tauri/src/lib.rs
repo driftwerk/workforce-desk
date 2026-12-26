@@ -201,9 +201,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let hears = (Arc::clone(&front), Arc::clone(&talks));
     let fronts = move |in_front: bool| {
         hears.0.is(in_front);
-        if !in_front {
-            hears.1.lets_go();
-        }
+        hears.1.goes_away(!in_front);
     };
     if let Err(why) = device.follow_front(fronts) {
         tracing::warn!(error = %why, "the app can't tell when it is put away");

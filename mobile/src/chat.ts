@@ -748,15 +748,15 @@ export class CantTalk extends Error {
 
 const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
 
-const listensNow = (how: TalkListening): Promise<void> =>
-  listenAs(how).catch((e: unknown) => console.warn("the spoken conversation listens as before:", e));
+/** Isn't waited for: the answer may take its time. */
+const listensNow = (how: TalkListening): void =>
+  void listenAs(how).catch((e: unknown) => console.warn("the spoken conversation listens as before:", e));
 
 /** Begins to talk with an agent, whose messages are the conversation's until
  *  it is over, and who `listens` from the first as is said: all the while,
  *  unless it is. One that goes on already does, and listens so from now on.
- *  The speech models
- *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
- *  it can't for anything else. */
+ *  Gives the speech models that are missing, if it can't begin for that; throws
+ *  a {@link CantTalk}, if it can't for anything else. */
 export const startTalking = async (key: string, listens?: TalkListening): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
   await followingTalk();
@@ -768,7 +768,7 @@ export const startTalking = async (key: string, listens?: TalkListening): Promis
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
   if (taken === key) {
-    if (listens) await listensNow(listens);
+    if (listens) listensNow(listens);
     return [];
   }
   if (taken ?? handing) throw new CantTalk("another", TALKS_ELSEWHERE);
@@ -784,7 +784,7 @@ export const startTalking = async (key: string, listens?: TalkListening): Promis
     const start = startTalk(place, id, waitingFor(key), first);
     begins = start.catch(() => undefined);
     await start;
-    if (listensAs && listensAs !== first) await listensNow(listensAs);
+    if (listensAs && listensAs !== first) listensNow(listensAs);
     return [];
   } catch (e) {
     handing = null;
