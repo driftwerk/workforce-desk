@@ -404,6 +404,19 @@ describe("Connect a workspace", () => {
     expect(screen.queryByText(/disconnected here/)).toBeNull();
   });
 
+  it("says that it waits only while nothing is wrong", async () => {
+    keepPending(deskState, { url: acme.url, label: "Acme", code: "K7Q2", approveUrl: PAGE });
+    let answer: () => Promise<unknown> = () => Promise.resolve({ status: "pending" });
+    vi.mocked(invoke).mockImplementation((() => answer()) as typeof invoke);
+    render(<PairHub again={{ url: acme.url, label: "Acme" }} onClose={() => {}} />);
+    expect(await screen.findByText(/^Waiting for approval/)).toBeTruthy();
+    cleanup();
+    answer = () => Promise.reject(new Error("nothing answers"));
+    render(<PairHub again={{ url: acme.url, label: "Acme" }} onClose={() => {}} />);
+    await waitFor(() => expect(screen.queryByText(/^Waiting for approval/)).toBeNull(), { timeout: 8000 });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  }, 10_000);
+
   it("says what a workspace may still have of whoever Desk was there before", async () => {
     vi.mocked(invoke).mockImplementation((async (cmd: string) =>
       cmd === "pair_request"
