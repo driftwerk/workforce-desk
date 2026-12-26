@@ -326,10 +326,12 @@ const asksTalk = (ask: TalkAsk): Promise<void> =>
     void saysAsked();
   });
 
+const unanswered = () => ({ page: PAGE, asks: asked.map((a) => a.ask) });
+
 const saysAsked = async (): Promise<void> => {
   const at = count;
   try {
-    await invoke("talk_asks", { page: PAGE, asks: asked.map((a) => a.ask) }, { headers: once() });
+    await invoke("talk_asks", unanswered(), { headers: once() });
     forgetsAsked(at);
   } catch (e) {
     // The native side refuses in words. Anything else, it may not have heard.
@@ -388,7 +390,9 @@ export const startTalk = (place: string, agent: string, held: Outbox, listens?: 
   return invoke("talk_start", { place, agent, held, listens });
 };
 
-export const endTalk = (): Promise<void> => invoke("talk_end");
+/** What wasn't answered yet goes with it, as it could come too late by itself:
+ *  what they still hold is left as not sent, unless that was to be dropped. */
+export const endTalk = (): Promise<void> => invoke("talk_end", unanswered());
 
 /** Stops what is being said, and the agent. */
 export const interruptTalk = (): Promise<void> => invoke("talk_interrupt", {}, { headers: once() });

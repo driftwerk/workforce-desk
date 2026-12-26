@@ -97,6 +97,8 @@ export class StubNative {
   losesAsks = 0;
   /** What it was asked for each time, with what it was asked for before. */
   readonly talkHears: { at: number; what: string }[][] = [];
+  /** What the last end said wasn’t answered yet. */
+  talkEndsWith: { at: number; what: string }[] = [];
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -390,6 +392,7 @@ export class StubNative {
       case "talk_typed":
         return this.typed(args.message as Outgoing);
       case "talk_end":
+        this.talkEndsWith = args.asks as { at: number; what: string }[];
         return this.talks({ phase: "ended", why: "asked" });
       case "talk_taken_back":
         this.talkIsOut = false;

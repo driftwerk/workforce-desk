@@ -597,6 +597,7 @@ async fn what_was_held_and_not_let_go_of_to_be_sent_is_never_heard_of() {
             talks.end();
         })
         .await;
+        is_dropped_as(|talks, page| talks.page_ends(page, asked(json!([drops()])))).await;
     }
 }
 

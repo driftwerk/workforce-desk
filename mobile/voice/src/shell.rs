@@ -265,6 +265,13 @@ impl Talks {
         })
     }
 
+    /// `page` ends the conversation, and says again with it what wasn't answered
+    /// yet: once the loop knows of the end, what comes by itself is too late.
+    pub fn page_ends(&self, page: Uuid, asks: Vec<Asked>) {
+        let _ = self.page_asks(page, asks);
+        self.end();
+    }
+
     /// The app is put away or the phone locked, or it is back.
     pub fn goes_away(&self, is_away: bool) {
         let mut was_away = locked(&self.is_away);

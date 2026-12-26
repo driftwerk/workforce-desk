@@ -61,8 +61,8 @@ pub fn talk_start(
 }
 
 #[tauri::command]
-pub fn talk_end(talks: Shared<'_>) {
-    talks.end();
+pub fn talk_end(talks: Shared<'_>, page: Uuid, asks: Vec<Asked>) {
+    talks.page_ends(page, asks);
 }
 
 #[tauri::command]
