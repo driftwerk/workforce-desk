@@ -207,8 +207,6 @@ const NO_MESSAGES: RoomMessage[] = [];
 /** A room's thread: its first message, the replies, and a reply box. */
 export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
   const setRoomThread = useUi((u) => u.setRoomThread);
-  const files = usePendingFiles();
-  const drop = useFileDrop(files.add, files.setProblem);
   const parent = useDesk((s) => s.timelines[room.id]?.find((m) => m.id === thread));
   const all = useDesk((s) => s.timelines[room.id]) ?? NO_MESSAGES;
   const drafts = useDesk((s) => s.roomDrafts[room.id]) ?? NO_DRAFTS;
@@ -245,12 +243,22 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
         </span>
       }
     >
-      <div className="thread-body drop-target" {...drop.handlers} onKeyDown={(e) => shiftEscape(e, room.id, parent.id)}>
-        <Timeline room={room} thread={parent.id} />
-        <Composer room={room} threadId={parent.id} placeholder="Reply in thread — @ someone to ask them" files={files} />
-        {drop.dragging && <DropOverlay to="the thread" />}
-      </div>
+      <RoomThreadBody room={room} thread={parent.id} />
     </SidePanel>
+  );
+}
+
+/** What a room's thread holds, wherever it shows: its first message, the
+ *  replies, and a reply box, taking dropped files. */
+export function RoomThreadBody({ room, thread }: { room: Room; thread: string }) {
+  const files = usePendingFiles();
+  const drop = useFileDrop(files.add, files.setProblem);
+  return (
+    <div className="thread-body drop-target" {...drop.handlers} onKeyDown={(e) => shiftEscape(e, room.id, thread)}>
+      <Timeline room={room} thread={thread} />
+      <Composer room={room} threadId={thread} placeholder="Reply in thread — @ someone to ask them" files={files} />
+      {drop.dragging && <DropOverlay to="the thread" />}
+    </div>
   );
 }
 

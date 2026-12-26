@@ -9,6 +9,7 @@ import { openUrl } from "../platform";
 import { openAgent, openAgentBeside } from "../rooms/AgentPanel";
 import { requestFocus, useFocus, useFocusRequest } from "./focus";
 import { openTarget, targetOfItem } from "./navigate";
+import { useThreads } from "../threads/store";
 import { useUi } from "./ui";
 
 vi.mock("../grids/windows", () => ({ reveal: vi.fn(() => false) }));
@@ -148,5 +149,25 @@ describe("asking for focus", () => {
     act(() => (getByLabelText("agent:b/other") as HTMLElement).focus());
     act(() => requestFocus("agent:b/scout"));
     expect(document.activeElement).toBe(getByLabelText("agent:b/scout"));
+  });
+});
+
+describe("asking for the stage", () => {
+  it("steps a covering Threads view back for anything but a thread", () => {
+    const before = useThreads.getState().stageAsks;
+    openTarget({ kind: "room", roomId: "r", threadId: null });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+    openTarget({ kind: "thread", ref: { kind: "room", room: "r", thread: "t" } });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+  });
+});
+
+describe("a thread target", () => {
+  it("opens the Threads view on that thread, focusing nothing in the sidebar", () => {
+    useThreads.setState({ open: false, selected: null });
+    const ref = { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } as const;
+    openTarget({ kind: "thread", ref });
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: ref });
+    expect(useDesk.getState()).toMatchObject({ view: "dashboard", openId: null, activeRoom: null });
   });
 });

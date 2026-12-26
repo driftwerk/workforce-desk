@@ -63,6 +63,7 @@ export function Stage({
   mainName,
   panels,
   notice,
+  away = false,
 }: {
   main: ReactNode;
   mainKey: string;
@@ -70,6 +71,9 @@ export function Stage({
   panels: OpenPanel[];
   /** A band above everything in the stage, in its flow (the update notice). */
   notice?: ReactNode;
+  /** The whole stage is out of sight, though still mounted: the Threads
+   *  view covers it. */
+  away?: boolean;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const [rowWidth, setRowWidth] = useState(0);
@@ -138,8 +142,8 @@ export function Stage({
   };
 
   return (
-    <MainHiddenContext.Provider value={focused}>
-      <div className={`stage ${focused ? "stage-focused" : ""}`}>
+    <MainHiddenContext.Provider value={focused || away}>
+      <div className={`stage ${focused ? "stage-focused" : ""} ${away ? "stage-away" : ""}`} aria-hidden={away || undefined}>
         {notice}
         {focused && (
           <div className="stage-crumbs">
@@ -178,7 +182,7 @@ export function Stage({
                     onCommit={(w) => commit(p.kind, w)}
                   />
                 )}
-                <SlotContext.Provider value={{ kind: p.kind, focused: place === "focused", docked: place === "docked" }}>{p.element}</SlotContext.Provider>
+                <SlotContext.Provider value={{ kind: p.kind, focused: place === "focused", docked: place === "docked" || away }}>{p.element}</SlotContext.Provider>
               </div>
             );
           })}

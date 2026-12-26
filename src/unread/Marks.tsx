@@ -14,6 +14,7 @@ import { useSessionNames } from "../groups/names";
 import { useOverview } from "../overview/store";
 import { unreadRows, type UnreadRow } from "./rows";
 import { keyOf } from "../hub/machines";
+import { useListing } from "../threads/store";
 
 /** A row's mark: the number for you, else a dot for something new. */
 export function Marks({ badge }: { badge: Marked }) {
@@ -137,9 +138,10 @@ export const useUnreadRows = (): UnreadRow[] => {
   const sessionNames = useSessionNames();
   const brief = useOverview((s) => s.overview?.brief ?? null);
   const ready = useUnreadUpdate();
+  const threads = useListing().rows;
   return useMemo(
-    () => unreadRows({ local, dms, rooms, roster, hubs, sessions, sessionNames, timelines, brief, ready, readyAt: readyAt(ready) }),
-    [local, dms, rooms, roster, hubs, sessions, sessionNames, timelines, brief, ready],
+    () => unreadRows({ local, dms, rooms, roster, hubs, sessions, sessionNames, timelines, brief, threads, ready, readyAt: readyAt(ready) }),
+    [local, dms, rooms, roster, hubs, sessions, sessionNames, timelines, brief, threads, ready],
   );
 };
 
