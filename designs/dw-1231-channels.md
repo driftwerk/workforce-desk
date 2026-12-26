@@ -179,6 +179,7 @@ Kept from the first draft.
   - the Threads row carries an **unread count**, the same number as the Unread tab;
   - Desk **remembers** whether the view was left open or closed, across restarts (`deskState` key `threads.open`, which is already mirrored to the hub's `/api/desk/state`);
   - reopening lands on the **thread the person was last in** (`threads.last`, the anchor and hub), falling back to the list when that thread no longer exists.
+- **Alternative, mockup A2b (closer to the person's own words, "collapses to a bar with an icon that says Threads like the Slack one"):** Close folds the view to a **slim bar of its own**, about 64 px, between Desk's sidebar and main, holding a Threads icon with the word under it and the unread count. Clicking the icon, or » at the foot of the bar, opens the view again. Main takes the rest of the width, and the sidebar loses its Threads row. *(Desk's suggestion, not the person's words: the Needs you and Running counts under the icon.)* A2 and A2b share everything else; which one ships is choice 5 (§8).
 - ⌘\ toggles the view (free today: nothing in `src/shortcuts/keys.ts` binds it); it is rebindable like the others. *(Desk's suggestion, not the person's words.)*
 
 **Narrow window and phone** (mockup C):
@@ -398,6 +399,7 @@ Made in a private design canvas, shown to the person before anything is built. D
 |---|---|
 | A1 | Threads open: Desk's sidebar with the Threads row on, the list (search, tabs, filters, rows grouped by day with type icons, unread bold, marks), the Larkspur thread open beside it with its reply box, main narrowed to the right, Close at the top |
 | A2 | Threads closed to the Threads row in the sidebar, with its unread count and "opens on Larkspur PRs" hint; main takes the full width |
+| A2b | Threads closed to a slim bar of its own with a Threads icon and unread count, like Slack's; main takes the rest of the width |
 | B | Search for "rate limit": matches inside replies of a finished old channel, a running thread, a finished thread and a Slack thread; the old channel open at the second match, highlighted |
 | C | Phone: the Threads page, and a thread with a needs-you decision and the reply box |
 
@@ -446,4 +448,4 @@ Each PR is small, merged by its session on green CI, and comes with its rendered
 2. **Which threads the list holds.** The design holds main's threads, other agents' DM threads, room threads and old channels in one list, with the where filter to narrow it. The alternative is main's threads only.
 3. **Whether the Needs you / Running marks and tabs stay** (Desk's suggestion), or the list is plain like Slack's.
 4. **Embedding ("meaning") search over thread text**, beyond keyword search. Not in this design.
-5. **Where the closed view lives.** Desk already has a wide sidebar, so the design folds Threads to a row in it, under Needs you. The alternative is a slim icon bar of its own at the window's left edge, closer to Slack's look, which would mean moving Needs you and the sidebar's other top rows into that bar too.
+5. **Where the closed view lives.** Desk already has a wide sidebar, so the design folds Threads to a row in it, under Needs you. The alternative (mockup A2b) is a slim bar of its own beside the sidebar with a Threads icon, closer to Slack's look and to the person's own words; it leaves the sidebar as it is and only moves Threads out of it.
