@@ -76,7 +76,7 @@ export const confirms = ({ features }: Line): boolean => !!features && NEEDED.ev
 export const mayBeCommand = (text: string): boolean => /^\s*(?:\/|cmd:)/i.test(text);
 
 /** Whether `text` reads as a command, rather than as words about a path. */
-export const readsAsCommand = (text: string): boolean => /^\s*(?:\/[^\s/]+(?!\S)|cmd:)/i.test(text);
+export const readsAsCommand = (text: string): boolean => /^\s*(?:\/[^\s/]+(?!\S)|\/config\S*\s+save|cmd:)/i.test(text);
 
 /** What `said` of a message's own turn means for the message; null for
  *  what comes before the workspace has kept it. `answer` is what its turn

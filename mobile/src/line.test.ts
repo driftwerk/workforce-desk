@@ -97,8 +97,8 @@ describe("a line to a workspace", () => {
 
 describe("what may be a command", () => {
   it.each(["/new", " /status", "cmd: status", "CMD:help"])("is: %s", (text) => expect(mayBeCommand(text)).toBe(true));
-  it.each(["/new", " /model gpt/5", "cmd: status"])("reads as one: %s", (text) => expect(readsAsCommand(text)).toBe(true));
-  it.each(["/etc/hosts looks wrong", "/ is full", "/tmp/", "and/or"])("doesn’t read as one: %s", (text) => expect(readsAsCommand(text)).toBe(false));
+  it.each(["/new", " /model gpt/5", "/config/a save", "cmd: status"])("reads as one: %s", (text) => expect(readsAsCommand(text)).toBe(true));
+  it.each(["/etc/hosts looks wrong", "/config/app.toml looks wrong", "/ is full", "/tmp/", "and/or"])("doesn’t read as one: %s", (text) => expect(readsAsCommand(text)).toBe(false));
   it.each(["and/or", "What does cmd: do?", "1/2"])("isn’t: %s", (text) => expect(mayBeCommand(text)).toBe(false));
 });
 
