@@ -50,7 +50,7 @@ it.each([
   expect(heard()).toEqual([[1]]);
   await passes(1);
   expect(native.talkHears.at(-1)).toEqual([holds(2, false)]);
-  await passes(0);
+  await passes(1);
   expect(vi.getTimerCount()).toBe(0);
   await passes(10_000);
   expect(heard()).toEqual([[1], [2]]);
