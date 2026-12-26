@@ -170,13 +170,13 @@ The switch isn't reachable in this phase (see Phase 4). The code is wired in, an
 - Its voice sample is `sample.wav`, the clearest 3 s of enrolment speech. "Clearest" means the 3 s window with the highest score against the enrolled centroid and the highest speech-to-noise ratio.
 - It runs on its own thread, fed the 16 kHz stream, and hands back aligned extracted samples.
 - To bound CPU, it runs from 0.5 s before each Silero onset (on the raw stream) until 1 s after the segment ends. In between, its state is reset and it passes nothing. The pre-roll is replayed from the raw ring, so its LSTM warms on real audio before the speech.
-- If it falls behind real time by more than a second, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. Extraction never holds up listening.
+- If running it has come to take a second longer than the audio it ran lasts, less what it has since made up, or more than 10 s of audio waits to be run, it stops, says so once (`notice`), and the pipeline continues with personal VAD and verification on raw audio. How fast audio is handed over doesn't count. Extraction never holds up listening beyond 400 ms for an utterance it has still to make. It tries again from the start of later speech, after 30 s of microphone audio, then twice as long each time, to at most 8 minutes; after 3 minutes of audio run without giving up, the next pause is 30 s again.
 
 **Measured:**
 
 - Verification and kept-speech results with and without extraction on overlapped mixes, at 10, 5 and 0 dB signal-to-interference ratio.
 - Parakeet word error rate on the person's words in the same mixes, with and without extraction.
-- The real-time factor on the devbox, with one and two threads.
+- The real-time factor on the devbox, with one and two threads. It was 0.40 with one thread for 100 ms pieces. VoxLock costs about 20 ms a call however little it is given (2.17 of real time at 10 ms pieces, 1.3 at 20 ms, 0.93 at 32 ms), so what is fed is gathered into 100 ms before it is run, unless the speech has ended or the audio is asked for.
 
 ## Phase 4: Test my room, calibration and the switch
 

@@ -186,7 +186,8 @@ export const openNeedAt = (need: FloorNeed, target: Target): void => {
 };
 
 /** What answers `need`, each button naming whose need it answers. `compact`,
- *  in a list whose row opens it: without the buttons that only open it. */
+ *  in a list whose row opens it: without the buttons and words that only
+ *  send you to it. */
 export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compact?: boolean }) {
   const rooms = useDesk((s) => s.rooms);
   const asking = useAsking(need);
@@ -297,7 +298,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
           Reply…
         </button>
       )}
-      {plan && !decides && <span className="small faint">Look at it first</span>}
+      {!compact && plan && !decides && <span className="small faint">Look at it first</span>}
       {!compact && !line && target && approvals === null && (
         <button
           type="button"

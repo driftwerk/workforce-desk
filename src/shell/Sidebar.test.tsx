@@ -119,7 +119,7 @@ describe("Sidebar", () => {
     const boards = screen.getByRole("region", { name: "Boards" });
     // In the middle with Dashboards, Grids, Rooms and Groups, after Rooms; no row at the top.
     const regions = [...document.querySelectorAll(".side-scroll > [role=region]")].map((r) => r.getAttribute("aria-label"));
-    expect(regions).toEqual(["Needs you", "Dashboards", "Grids", "Rooms", "Boards", "Groups"]);
+    expect(regions).toEqual(["Dashboards", "Grids", "Rooms", "Boards", "Groups"]);
     expect(within(document.querySelector<HTMLElement>(".side-top")!).queryByRole("button", { name: /^Board/ })).toBeNull();
     // The same + as Rooms' and Groups'.
     const plus = within(boards).getByRole("button", { name: "New board" });
@@ -278,16 +278,17 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: /^Settings/ }).textContent).toBe("Settings ⌃⌥,");
   });
 
-  it("keeps Ask anyone at the top, the actions, voice and look at the bottom, and scrolls the rest, Dashboards right after Needs you", () => {
+  it("keeps Ask anyone at the top, the actions, voice and look at the bottom, and scrolls the rest, Needs you a row at the top, Dashboards first in the middle", () => {
     const { container } = sidebar();
     const top = container.querySelector(".side-top")!;
     const middle = container.querySelector(".side-scroll")!;
     const foot = container.querySelector(".side-foot")!;
     expect(within(top as HTMLElement).getByRole("button", { name: /Ask anyone/ })).toBeTruthy();
     expect(within(top as HTMLElement).queryByRole("button", { name: /^Dashboard/ })).toBeNull();
-    // First in the middle, Needs you always, even while nothing needs you.
+    // Needs you is a row at the top, always, even while nothing needs you.
+    expect(within(top as HTMLElement).getByRole("button", { name: /^Needs you/ })).toBeTruthy();
     const sections = [...middle.querySelectorAll<HTMLElement>(":scope > [role=region]")].map((r) => r.getAttribute("aria-label"));
-    expect(sections.slice(0, 3)).toEqual(["Needs you", "Dashboards", "Grids"]);
+    expect(sections.slice(0, 2)).toEqual(["Dashboards", "Grids"]);
     // No tabs: one sidebar, whatever the main area shows.
     expect(container.querySelector("[role=tablist]")).toBeNull();
     expect(within(middle as HTMLElement).getByRole("region", { name: "Grids" })).toBeTruthy();
@@ -802,7 +803,7 @@ describe("unread in the sidebar", () => {
     useDesk.setState({ view: "dashboard", inbox: false });
     sidebar();
     expect(within(screen.getByRole("button", { name: /^Unread/ })).getByText("1 needs you")).toBeTruthy();
-    expect(within(screen.getByRole("list", { name: "Blocking work" })).getByText("Which branch?")).toBeTruthy();
+    expect(within(screen.getByRole("button", { name: /^Needs you/ })).getByText("1 needs you")).toBeTruthy();
     useFloor.setState({ hubs: {} });
   });
 });

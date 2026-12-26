@@ -78,10 +78,19 @@ const sized = (pane: HTMLElement, content: number, height = 200) => {
   Object.defineProperty(pane, "scrollHeight", { configurable: true, value: content });
   Object.defineProperty(pane, "clientHeight", { configurable: true, value: height });
 };
+/** The person scrolling the pane to `top`. */
 const scrollTo = (pane: HTMLElement, top: number) => {
+  fireEvent.wheel(pane, { deltaY: top - pane.scrollTop });
   pane.scrollTop = top;
   fireEvent.scroll(pane);
 };
+/** Each message `row` tall, one under the other from the pane's top. */
+const laidOut = (pane: HTMLElement, row = 300) =>
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const i = [...pane.querySelectorAll("[data-message-id]")].indexOf(this);
+    const top = i < 0 ? 0 : i * row - pane.scrollTop;
+    return { top, bottom: top + (i < 0 ? 0 : row), height: i < 0 ? 0 : row, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+  });
 
 beforeEach(() => {
   useChat.setState({
@@ -124,7 +133,7 @@ describe("a room's timeline", () => {
     expect(pane.scrollTop).toBe(300);
   });
 
-  it("lets an answer that outgrows its room grow below what you're reading, with the way back to it", () => {
+  it("follows an answer that outgrows its room while you're at the end", () => {
     useDesk.setState({ timelines: { r1: [msg("a", Date.now() - 1000, { author: "you" })] }, roomDrafts: { r1: [draft("Two")] } });
     let tail = 0;
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -138,9 +147,8 @@ describe("a room's timeline", () => {
     tail = 600;
     sized(pane, 1600);
     act(() => useDesk.setState({ roomDrafts: { r1: [draft("Two PRs are left, and a long story about them")] } }));
-    expect(pane.scrollTop).toBe(800);
-    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
     expect(pane.scrollTop).toBe(1600);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
     vi.restoreAllMocks();
   });
 
@@ -181,6 +189,7 @@ describe("a room's timeline", () => {
     });
     const { container } = render(<Timeline room={room} thread={null} />);
     const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    laidOut(pane);
     sized(pane, 1000);
     scrollTo(pane, 40);
     await vi.waitFor(() => expect(roomMessages).toHaveBeenCalledWith("r1", { before: "c", limit: 100 }));
@@ -204,6 +213,7 @@ describe("a room's timeline", () => {
     });
     const { container } = render(<Timeline room={room} thread={null} />);
     const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    laidOut(pane);
     sized(pane, 1000);
     scrollTo(pane, 40);
     await vi.waitFor(() => expect(roomMessages).toHaveBeenCalled());
@@ -212,6 +222,18 @@ describe("a room's timeline", () => {
     sized(pane, 1600);
     await act(async () => landed());
     expect(pane.scrollTop).toBe(640);
+  });
+
+  it("opens at the kept place when the room is read after it mounts, though its newest message is yours", () => {
+    const now = Date.now();
+    useUi.setState({ anchors: { "room:r1": { id: "b", offset: 0 } } });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    laidOut(pane);
+    sized(pane, 1200);
+    act(() => useDesk.setState({ timelines: { r1: [msg("a", now - 5000), msg("b", now - 4000), msg("c", now - 3000), msg("d", now - 2000, { author: "you" })] } }));
+    expect(pane.scrollTop).toBe(300);
+    expect(useUi.getState().anchors["room:r1"]).toEqual({ id: "b", offset: 0 });
   });
 
   it("says it shows older messages, and goes to the newest", () => {
@@ -252,6 +274,23 @@ describe("a room's timeline", () => {
       act(() => useDesk.setState((s) => ({ timelines: { r1: [...s.timelines.r1!, msg("mine", now, { author: "you" })] } })));
       expect(pane.scrollTop).toBe(1200);
     });
+  });
+
+  it("goes to the end with what you send from an older stretch, once the newest is read for it", () => {
+    const now = Date.now();
+    useDesk.setState({
+      timelines: { r1: [msg("a", now - 5000), msg("b", now - 4000, { author: "you" }), msg("c", now - 3000)] },
+      windows: { r1: { older: { kind: "start" }, newer: { kind: "at", id: "b", at: new Date(now - 4000).toISOString() } } },
+    });
+    const { container } = render(<Timeline room={room} thread={null} />);
+    const pane = container.querySelector<HTMLElement>(".room-scroll")!;
+    sized(pane, 1000);
+    scrollTo(pane, 100);
+    act(() => useDesk.setState({ windows: { r1: { older: { kind: "start" }, newer: { kind: "end" } } } }));
+    expect(pane.scrollTop).toBe(100);
+    sized(pane, 1200);
+    act(() => useDesk.setState((s) => ({ timelines: { r1: [...s.timelines.r1!, msg("mine", now, { author: "you" })] } })));
+    expect(pane.scrollTop).toBe(1200);
   });
 
   it("flashes a message jumped to once, not again when the room is shown later", () => {

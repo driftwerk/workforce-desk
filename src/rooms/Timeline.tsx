@@ -6,7 +6,8 @@ import { clock, dayName } from "../floor/time";
 import { useDesk, type RoomDraft } from "../hub/store";
 import type { Room, RoomMessage, Unread } from "../hub/types";
 import { useOutOfSight } from "../panels/Stage";
-import { AT_NEWEST_PX, useAnchoredScroll, useFollowEnd } from "../restore/scroll";
+import { AT_NEWEST_PX } from "../restore/follow";
+import { useStayPut } from "../restore/scroll";
 import { useTurnSlot } from "../restore/slot";
 import { draftOver } from "./progress";
 import { JumpPill } from "./JumpPill";
@@ -30,7 +31,7 @@ import { useAuthor } from "./names";
 import { memberOf } from "./routing";
 import { after } from "./time";
 import { countsAsUnread, dividerBefore, jumpers, pill, setDivider, useDividers, type Pill } from "./unread";
-import { isLive, ofPlace, placeKey, shown, type Window } from "./window";
+import { isLive, ofPlace, placeKey, shown } from "./window";
 
 // One timeline for a room's main messages and for each of its threads: what
 // of the place is loaded without a gap, with a day before each day's first
@@ -224,59 +225,30 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
 
   // In a pane, its own scroll: never the one Rooms keeps for the room.
   const anchorKey = thread || inPane ? null : `room:${room.id}`;
-  const anchored = useAnchoredScroll<HTMLDivElement>(anchorKey);
-  const followed = useFollowEnd(live, !(anchorKey && useUi.getState().anchors[anchorKey]));
-  const { setAtEnd } = followed;
+  const stay = useStayPut(anchorKey, all !== NO_MESSAGES, live);
   const scroller = useRef<HTMLDivElement | null>(null);
   const pane = useCallback(
     (el: HTMLDivElement | null) => {
       scroller.current = el;
-      anchored(el);
-      followed.pane(el);
+      stay.pane(el);
     },
-    [anchored, followed.pane],
+    [stay.pane],
   );
   // What you send shows: a message of yours new at the end of a live
-  // window takes the view to the end, wherever it was.
+  // window already shown takes the view to the end, wherever it was.
   const mine = live ? messages.findLast((m) => m.author === "you")?.id : undefined;
-  const sentLast = useRef(mine);
-  // The answers on their way keep the room they've taken, and grow below
-  // what you're reading once they outgrow it, with the way back to them.
-  const [outgrown, setOutgrown] = useState(false);
-  const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, {
-    list: followed.list,
-    leaveEnd: () => {
-      setAtEnd(false);
-      setOutgrown(true);
-    },
-  });
-  const toEnd = () => {
-    const el = scroller.current;
-    setOutgrown(false);
-    setAtEnd(true);
-    if (el) el.scrollTop = el.scrollHeight;
-  };
+  const sentLast = useRef({ mine, shown: false });
+  // The answers on their way keep the room they've taken, and are
+  // followed as they outgrow it while you're at the end.
+  const slot = useTurnSlot(live && here.some((d) => !draftOver(d)), mine ?? null, stay);
+  // Every render may change what's shown: an earlier page landing above
+  // what you're reading leaves it where it is.
   useLayoutEffect(() => {
-    if (mine === sentLast.current) return;
-    sentLast.current = mine;
-    if (mine && messages.at(-1)?.id === mine) setAtEnd(true);
-  }, [mine, messages, setAtEnd]);
-  // Where the reader was when an earlier page was asked for: the first row
-  // in sight and how far down it sat (else the distance from the bottom),
-  // so what's being read stays put as the page lands above it, whatever
-  // arrives meanwhile.
-  const hold = useRef<{ window: Window | undefined; distance: number; row: InSight | null } | null>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    const held = hold.current;
     slot.fit();
-    if (!held) followed.follow();
-    else if (el && held.window !== window) {
-      const row = held.row && rowOf(el, held.row.id);
-      if (row && held.row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - held.row.offset;
-      else el.scrollTop = el.scrollHeight - held.distance;
-      hold.current = null;
-    }
+    const was = sentLast.current;
+    sentLast.current = { mine, shown: live && all !== NO_MESSAGES };
+    if (was.shown && mine !== was.mine && mine && messages.at(-1)?.id === mine) return stay.toLatest();
+    stay.keep();
   });
 
   // The New line stays where the place was read to when it was shown (once
@@ -361,8 +333,8 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
       const rows = [...el.querySelectorAll<HTMLElement>("[data-row]")];
       const from = rows.findIndex((r) => r.dataset.row === lastVisible) + 1;
       const next = rows.slice(from).find((r) => r.dataset.unread !== undefined);
-      if (next) next.scrollIntoView?.({ block: "start" });
-      else el.scrollTop = el.scrollHeight;
+      if (next?.dataset.row) stay.showAt(next.dataset.row, 0);
+      else stay.toLatest();
     });
   }, [shownPill?.dir, firstUnread, live, room.id, thread, lastVisible]);
   useEffect(() => {
@@ -397,17 +369,14 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   const more = window?.older.kind === "at";
   const earlier = () => {
     if (!more || paging === "loading") return;
-    const el = scroller.current;
-    if (el) hold.current = { window, distance: el.scrollHeight - el.scrollTop, row: firstInSight(el) };
     void useDesk
       .getState()
       .page(room.id, thread, "older")
-      .catch(() => (hold.current = null));
+      .catch(() => undefined);
   };
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     if (el.scrollTop < EARLIER_PX && more && !paging) earlier();
-    if (el.scrollHeight - el.scrollTop - el.clientHeight <= AT_NEWEST_PX) setOutgrown(false);
     measure();
   };
 
@@ -418,15 +387,15 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
   useEffect(() => {
     const el = flashing && [...(scroller.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find((r) => r.dataset.row === flashing.id);
     if (!el) return;
-    setAtEnd(false);
-    el.scrollIntoView?.({ block: "center" });
+    const pane = scroller.current!;
+    stay.showAt(flashing.id, Math.max(0, Math.round((pane.clientHeight - el.getBoundingClientRect().height) / 2)));
     el.classList.add("msg-flash");
     const t = setTimeout(() => el.classList.remove("msg-flash"), FLASH_MS);
     return () => {
       clearTimeout(t);
       el.classList.remove("msg-flash");
     };
-  }, [flashing, setAtEnd]);
+  }, [flashing, stay.showAt]);
 
   // One message is reached with Tab, the last focused (else the newest);
   // the arrows move between them from there.
@@ -554,7 +523,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
                 type="button"
                 className="link small"
                 onClick={() => {
-                  setAtEnd(true);
+                  stay.toLatest();
                   void useDesk
                     .getState()
                     .toNewest(room.id, thread)
@@ -584,7 +553,7 @@ export function Timeline({ room, thread }: { room: Room; thread: string | null }
           {pillText(shownPill)} <span aria-hidden="true">{shownPill.dir === "up" ? "↑" : "↓"}</span>
         </button>
       ) : (
-        outgrown && slot.held && <JumpPill onClick={toEnd} />
+        stay.away && slot.held && <JumpPill onClick={stay.toLatest} />
       )}
     </div>
   );
@@ -595,19 +564,3 @@ const lastRow = (el: HTMLElement): string | null => {
   const rows = el.querySelectorAll<HTMLElement>("[data-row]");
   return rows[rows.length - 1]?.dataset.row ?? null;
 };
-
-/** A row in sight: its id, and how far below the pane's top it sits. */
-type InSight = { id: string; offset: number };
-
-/** The first message row in sight in `el`. */
-const firstInSight = (el: HTMLElement): InSight | null => {
-  const top = el.getBoundingClientRect().top;
-  for (const r of el.querySelectorAll<HTMLElement>("[data-row]")) {
-    const b = r.getBoundingClientRect();
-    if (b.bottom > top && r.dataset.row) return { id: r.dataset.row, offset: b.top - top };
-  }
-  return null;
-};
-
-const rowOf = (el: HTMLElement, id: string): HTMLElement | undefined =>
-  [...el.querySelectorAll<HTMLElement>("[data-row]")].find((r) => r.dataset.row === id);

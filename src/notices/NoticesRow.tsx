@@ -22,7 +22,7 @@ export function NoticesRow() {
       title={waiting ? `Notifications: ${says}` : "Notifications"}
       onClick={() => showHistory(null)}
     >
-      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" className="side-notices-icon">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" className="side-row-icon">
         <path d="M3.5 9.5V6.5a3.5 3.5 0 0 1 7 0v3l1 1.5h-9l1-1.5ZM5.8 12.5a1.3 1.3 0 0 0 2.4 0" />
       </svg>
       <span className="gi-name">Notifications</span>
