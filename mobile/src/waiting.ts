@@ -116,20 +116,22 @@ export const nowAt = (key: string, saw: Waiting | undefined, waiting: readonly W
 /** What a computer lets a phone allow only with Face ID, whatever is asked. */
 const COMPUTER_ONLY: ReadonlySet<DecideRef["kind"]> = new Set(["prompt", "config", "breaker", "plan", "hand", "other"]);
 
-/** Whether it's a question, whose answer is one of its own or in words:
- *  allowing it would answer nothing. */
-const isQuestion = (need: Need): boolean => need.kind === "question" || !!need.options?.length;
+const isQuestion = (need: Need): boolean => need.kind === "question";
+
+/** Whether its answer is one of its own or in words, as an approval's may be
+ *  too: allowing it would answer nothing. */
+const takesItsOwn = (need: Need): boolean => isQuestion(need) || !!need.options?.length;
 
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 
 /** Whether a session asks for more than the phone knows it can show. */
-export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !isQuestion(need) && !need.request?.whole;
+export const mayAskMore = (need: Need, at: DecideRef): boolean => isSessions(at) && !takesItsOwn(need) && !need.request?.whole;
 
 /** Whether its computer sent none of a request, for being too long. */
 export const tooLongHere = ({ request }: Need): boolean => !!request && !request.whole && !request.revision;
 
 export const phoneMayAllow = (need: Need, at: DecideRef): boolean =>
-  !need.needsFaceId && !isQuestion(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
+  !need.needsFaceId && !takesItsOwn(need) && !COMPUTER_ONLY.has(at.kind) && !mayAskMore(need, at);
 
 /** What `choice` answers: allowing a session's request says which one the
  *  person was shown. */
