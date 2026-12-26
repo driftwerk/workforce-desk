@@ -587,6 +587,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         agent: agent.to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        speaker: None,
         when: BEGUN,
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
@@ -868,6 +869,7 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         agent: "scout".to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        speaker: None,
         when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
@@ -925,6 +927,7 @@ impl Test {
             agent: "scout".to_owned(),
             listens: None,
             held: Vec::new(),
+            speaker: None,
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
@@ -1122,6 +1125,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             agent: "scout".to_owned(),
             listens,
             held: Vec::new(),
+            speaker: None,
             when: BEGUN,
         };
         let never = |_, _| -> Result<Loaded> { unreachable!() };
