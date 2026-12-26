@@ -13,7 +13,7 @@ function StillTalking() {
   if (!isRunning) return null;
   return (
     <>
-      <p role="status">{didntEnd ? DIDNT_END : `${isEnding ? standWords(stand, view, "") : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
+      <p role="status">{`${didntEnd ? DIDNT_END : isEnding ? standWords(stand, view, "") : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
       <Button busy={isEnding} onPress={end}>End the conversation</Button>
     </>
   );
