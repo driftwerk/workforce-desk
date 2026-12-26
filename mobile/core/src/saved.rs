@@ -15,6 +15,11 @@ pub enum Name {
     Desk,
     Chat,
     Outbox,
+    /// What the person wrote to sessions, still to be sent.
+    Line,
+    /// What the person is writing to sessions, and what of theirs they
+    /// answered.
+    Drafts,
     /// The messages whose files are still going up.
     Parcels,
 }
@@ -22,12 +27,16 @@ pub enum Name {
 impl Name {
     /// What came from the place, rather than from the person.
     const RECEIVED: [Self; 2] = [Self::Desk, Self::Chat];
+    /// The messages the person wrote and that are still to be sent.
+    pub(crate) const WRITTEN: [Self; 2] = [Self::Outbox, Self::Line];
 
     fn file(self) -> &'static str {
         match self {
             Self::Desk => "desk",
             Self::Chat => "chat",
             Self::Outbox => "outbox",
+            Self::Line => "line",
+            Self::Drafts => "drafts",
             Self::Parcels => "parcels",
         }
     }
@@ -336,13 +345,16 @@ mod tests {
         let (_folder, saved, key) = saved();
         for computer in [MAC, OTHER] {
             saved.write(computer, Name::Desk, &key, "desk").unwrap();
-            saved.write(computer, Name::Outbox, &key, "[]").unwrap();
+            for name in Name::WRITTEN {
+                saved.write(computer, name, &key, "[]").unwrap();
+            }
         }
         saved.forget_received(MAC).unwrap();
         assert_eq!(saved.read(MAC, Name::Desk, &key).unwrap(), None);
-        assert!(saved.read(MAC, Name::Outbox, &key).unwrap().is_some());
+        let has = |name| saved.read(MAC, name, &key).unwrap().is_some();
+        assert!(Name::WRITTEN.into_iter().all(has));
         saved.forget(MAC).unwrap();
-        assert_eq!(saved.read(MAC, Name::Outbox, &key).unwrap(), None);
+        assert!(!Name::WRITTEN.into_iter().any(has));
         assert!(saved.read(OTHER, Name::Desk, &key).unwrap().is_some());
         saved.forget_all().unwrap();
         saved.forget_all().unwrap();

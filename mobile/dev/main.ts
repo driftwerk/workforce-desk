@@ -6,6 +6,7 @@ import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
+import { SESSION, SESSIONS, standsAt } from "./sessions";
 import { TALKS, TIMES } from "./talks";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
@@ -18,17 +19,22 @@ import { TALKS, TIMES } from "./talks";
 // of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
 // `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
+// `?session=working`, or another of SESSIONS, opens a session that stands so,
+// and with `&asks=1` what it asks.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
-// agent, or be in its conversation; `?attach=sheet` asks where from.
+// agent, or be in its conversation; `?attach=sheet` asks where from, and
+// `?attach=old` has a computer that takes none.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
 const needs = asked.get("needs");
-const me = needs === "many" ? many() : needs === "none" ? nobody() : sam();
+const stands = asked.get("session");
+const me = stands ? standsAt(sam(), stands) : needs === "many" ? many() : needs === "none" ? nobody() : sam();
 if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
 if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
 const hub = new SharedHub({ sam: me, priya: priya() });
+if (asked.get("attach") === "old") hub.features.delete("desk.phone_files");
 if (needs === "unread") hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "It’s restarting." } });
 hub.needFaceId.add("push");
 const look = BUILTIN.find((t) => t.id === asked.get("look"));
@@ -46,7 +52,7 @@ native.pairing = STEPS[asked.get("pair") ?? ""] ?? [];
 if (asked.get("theme")) localStorage.setItem("theme", asked.get("theme")!);
 
 if (asked.get("computers") !== "0") {
-  native.add(computer("mac"), hub.as("sam"));
+  native.add(computer("mac", stands ? { mayRun: SESSIONS[stands]!.mayRun ?? true } : {}), hub.as("sam"));
   if (asked.get("computers") === "2") native.add(computer("server", { name: "build-server" }), hub.as("priya"));
 }
 const connect = asked.get("connect");
@@ -183,6 +189,7 @@ const attached = asked.get("attach");
 if (attached && ATTACHES.includes(attached)) await attaches(attached);
 if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
+if (stands) push(asked.has("asks") ? { page: "need", computer: "mac", key: `floor/${me.needs[0]!.id}` } : { page: "session", computer: "mac", id: SESSION });
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
 const licence = asked.get("licence") as LicencesOf | null;

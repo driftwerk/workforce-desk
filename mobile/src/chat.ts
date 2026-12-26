@@ -929,7 +929,11 @@ const typeIn = async (key: string, message: Outgoing): Promise<void> => {
 };
 
 export const draft = (key: string, text: string): void => {
-  if (isOpen(partsOf(key).place)) useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: text } }));
+  const { place } = partsOf(key);
+  if (!isOpen(place)) return;
+  useChats.setState(({ drafts }) => ({ drafts: { ...drafts, [key]: text } }));
+  if (text) return saveSoon(place, "chat", () => keptOn(place));
+  save(place, "chat", keptOn(place)).catch((e: unknown) => console.warn("what was sent is still kept as being written:", e));
 };
 
 export const filledIn = (key: string, form: string): Filled => useChats.getState().filled[key]?.[form] ?? {};
@@ -1151,13 +1155,17 @@ export const stopAgent = async (key: string): Promise<boolean | "asked" | null> 
 /** What is kept of a place's conversations, by agent. */
 interface Kept {
   agents: Record<string, Talked>;
+  /** What the person was writing to each; an earlier version kept none. */
+  drafts?: Record<string, string>;
 }
 
 /** The last used, and any a message is still held for. */
 const keptOn = (place: string): Kept => {
-  const { chats, outboxes } = useChats.getState();
+  const { chats, drafts, outboxes } = useChats.getState();
   const waitedIn = new Set(outboxes[place]?.map((m) => m.agent));
+  const written = Object.entries(drafts).filter(([key, text]) => text && partsOf(key).place === place);
   return {
+    drafts: Object.fromEntries(written.map(([key, text]) => [partsOf(key).id, text])),
     agents: Object.fromEntries(
       Object.entries(chats)
         .filter(([key]) => partsOf(key).place === place)
@@ -1186,8 +1194,10 @@ export const restoreChat = async (place: string, desk: Desk | null): Promise<voi
   const left = reopened(box ?? []);
   const still = isWorkspace(at) ? aged(left, Date.now(), WAITED) : left;
   const talked = Object.entries(talkedIn(kept, desk)).map(([agent, was]) => [keyOf(place, agent), { ...NO_CHAT, ...was }]);
-  useChats.setState(({ chats, outboxes }) => ({
+  const written = Object.entries((kept && "drafts" in kept && kept.drafts) || {}).map(([agent, text]) => [keyOf(place, agent), text]);
+  useChats.setState(({ chats, drafts, outboxes }) => ({
     chats: { ...chats, ...(Object.fromEntries(talked) as Chats["chats"]) },
+    drafts: { ...drafts, ...(Object.fromEntries(written) as Chats["drafts"]) },
     outboxes: { ...outboxes, [place]: still },
   }));
   new Set(box?.map((m) => m.agent)).forEach((agent) => mind(keyOf(place, agent)));

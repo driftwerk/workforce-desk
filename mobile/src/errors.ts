@@ -5,6 +5,7 @@ export const unanswered = (e: unknown): boolean => !(e instanceof HubError && e.
 
 /** What the hub's refusals mean that it says by a name alone. */
 const NAMED: Readonly<Record<string, (who: string) => string>> = {
+  already_answered: () => "That was already answered.",
   not_offered: () => "It no longer takes that answer. Look at it in Desk on your computer.",
   not_yours: () => "Only the person it asks can answer it.",
   unauthorized: (who) => `${who} doesn’t know this phone just now. Try again in a moment.`,

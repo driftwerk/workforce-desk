@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formAnswerParts } from "../../src/chat/forms";
 import { agentOn } from "./agents";
 import { canLetGo, sendAgain, takeBack, useChats } from "./chat";
@@ -11,7 +12,7 @@ import { isReached, nameOf, type Place } from "./places";
  *  summary without the values under it. */
 export const asRead = (text: string): string => formAnswerParts(text)?.summary ?? text;
 
-const STANDS: Record<Outgoing["state"], string> = {
+export const STANDS: Record<Outgoing["state"], string> = {
   waiting: "Waiting to send",
   sending: "Sending…",
   held: "On its way: it’s still busy",
@@ -38,6 +39,40 @@ export const Unsent = ({ place, box, named = false, quiet = false }: { place: Pl
   </>
 );
 
+/** Words of the person's that the conversation doesn't show, after the
+ *  `files` that go with them, how they stand, and what can be done with them
+ *  (`children`). */
+export const OutgoingWords = ({
+  text,
+  files,
+  stands,
+  isProblem,
+  quiet = false,
+  children,
+}: {
+  text: string | null;
+  files?: ReactNode;
+  stands: ReactNode;
+  isProblem: boolean;
+  quiet?: boolean;
+  children?: ReactNode;
+}) => (
+  <div className="outgoing">
+    {files}
+    {text !== null && <p className="bubble">{asRead(text)}</p>}
+    <p className={isProblem ? "problem" : "muted"} role={quiet ? undefined : "status"}>
+      {stands}
+    </p>
+    {children}
+  </div>
+);
+
+export const LinkButton = ({ children, disabled = false, onPress }: { children: ReactNode; disabled?: boolean; onPress: () => void }) => (
+  <button type="button" className="link" disabled={disabled} onClick={onPress}>
+    {children}
+  </button>
+);
+
 function Waiting({ place, message: m, named, quiet, behind }: { place: Place; message: Outgoing; named: boolean; quiet: boolean; behind: boolean }) {
   const key = keyOf(place.id, m.agent);
   const was = useChats((s) => s.chats[key]?.name ?? null);
@@ -45,25 +80,17 @@ function Waiting({ place, message: m, named, quiet, behind }: { place: Place; me
   const to = agentOn(desk, m.agent, was);
   // The conversation shows what it's sent for again.
   const isAgain = !!m.again && (m.state === "waiting" || m.state === "held");
+  const stands = (
+    <>
+      {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
+      {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
+      {m.why && !behind && `: ${m.why}`}
+    </>
+  );
   return (
-    <div className="outgoing">
-      {!isAgain && m.files && <Files at={key} files={m.files} online={isReached(place)} />}
-      {!isAgain && m.text !== "" && <p className="bubble">{asRead(m.text)}</p>}
-      <p className={isTheirs(m) ? "problem" : "muted"} role={quiet ? undefined : "status"}>
-        {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
-        {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
-        {m.why && !behind && `: ${m.why}`}
-      </p>
-      {(isTheirs(m) || m.state === "stopped") && (
-        <button type="button" className="link" onClick={() => void sendAgain(key, m.id)}>
-          {m.state === "refused" ? "Try again" : "Send again"}
-        </button>
-      )}
-      {canLetGo(key, m) && (
-        <button type="button" className="link" onClick={() => void takeBack(key, m.id)}>
-          {m.state === "unsure" || m.state === "stopped" ? "Leave it" : "Don’t send"}
-        </button>
-      )}
-    </div>
+    <OutgoingWords text={isAgain || m.text === "" ? null : m.text} stands={stands} isProblem={isTheirs(m)} quiet={quiet} files={!isAgain && m.files && <Files at={key} files={m.files} online={isReached(place)} />}>
+      {(isTheirs(m) || m.state === "stopped") && <LinkButton onPress={() => void sendAgain(key, m.id)}>{m.state === "refused" ? "Try again" : "Send again"}</LinkButton>}
+      {canLetGo(key, m) && <LinkButton onPress={() => void takeBack(key, m.id)}>{m.state === "unsure" || m.state === "stopped" ? "Leave it" : "Don’t send"}</LinkButton>}
+    </OutgoingWords>
   );
 }

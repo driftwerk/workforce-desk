@@ -229,8 +229,12 @@ export function Sheet({ title, children, onClose }: { title: string; children: R
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
+    const before = document.activeElement;
     dialog.current?.showModal();
     heading.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog ref={dialog} className="sheet" aria-label={title} onCancel={onClose} onClick={(e) => e.target === e.currentTarget && onClose()}>
