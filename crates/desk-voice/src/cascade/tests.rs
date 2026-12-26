@@ -45,6 +45,8 @@ struct FakeEars {
     in_speech: bool,
     window: Vec<f32>,
     transcriptions: Arc<AtomicU64>,
+    /// How long it takes to make words of speech.
+    slow: Duration,
 }
 
 impl Ears for FakeEars {
@@ -105,6 +107,7 @@ impl Ears for FakeEars {
 
     fn transcribe(&mut self, samples: &[f32], _hearing: crate::voices::Hearing) -> String {
         self.transcriptions.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(self.slow);
         let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
         if peak > PERSON_LEVEL / 2.0 {
             return self.person_says.clone();
@@ -129,6 +132,8 @@ struct Room {
     echo: f32,
     /// What every sentence sounds like.
     voice: Audio,
+    /// How long the recogniser takes.
+    slow: Duration,
     /// Played audio on its way to the microphone, with the sentence it's of:
     /// a speaker may say a sentence is done this long before the room has
     /// heard the end of it.
@@ -154,6 +159,7 @@ impl Room {
         Self {
             echo,
             voice: second(),
+            slow: Duration::ZERO,
             in_flight: Mutex::default(),
             playing: Mutex::default(),
             rendered: Mutex::default(),
@@ -334,6 +340,7 @@ struct Recorded {
     stopped: Mutex<Vec<StopReason>>,
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
     hearing: Mutex<Vec<bool>>,
+    turns: Mutex<Vec<TurnTimes>>,
     /// What was told of turns and of what is said, in order.
     told: Mutex<Vec<String>>,
 }
@@ -369,7 +376,8 @@ impl VoiceEvents for Recorded {
         self.tells("unclear");
     }
 
-    fn turn(&self, _times: &TurnTimes) {
+    fn turn(&self, times: &TurnTimes) {
+        self.turns.lock().unwrap().push(*times);
         self.tells("turn");
     }
 
@@ -480,6 +488,7 @@ impl Sim {
             in_speech: false,
             window: Vec::new(),
             transcriptions: transcriptions.clone(),
+            slow: room.slow,
         };
         let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
         let listener = match pace {
@@ -618,6 +627,10 @@ fn someone_talking_over_it_stops_it() {
     sim.wait_for("it to stop", |s| s.room.stops.load(Ordering::SeqCst) > 0);
     let heard = sim.room.person_said.load(Ordering::SeqCst) as f32 / 16_000.0;
     assert!(heard <= 1.0, "stopped after {heard} s of speech");
+    // Why it stopped is said just after the speaker is stopped.
+    sim.wait_for("it to say why it stopped", |s| {
+        !s.events.stopped.lock().unwrap().is_empty()
+    });
     assert_eq!(*sim.events.stopped.lock().unwrap(), [StopReason::BargeIn]);
     sim.wait_for("what they said", |s| {
         !s.events.utterances.lock().unwrap().is_empty()
@@ -627,6 +640,48 @@ fn someone_talking_over_it_stops_it() {
     assert_eq!(said[0].text, "hold on a second");
     assert!(sim.played() < 3, "the rest of the reply was dropped");
     assert_eq!(sim.events.hearing.lock().unwrap()[..2], [true, false]);
+}
+
+/// What was still to be said when someone interrupted isn't waited for.
+#[test]
+fn what_is_said_after_an_interruption_is_told_of() {
+    let sim = Sim::new(EchoHeardAs::Reply, "hold on a second", 9);
+    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.wait_for("the reply to start", |s| {
+        s.engine.state() == VoiceState::Speaking
+    });
+    sim.room.says(2.0);
+    sim.wait_for("what they said", |s| {
+        !s.events.utterances.lock().unwrap().is_empty()
+    });
+    sim.events.told.lock().unwrap().clear();
+    sim.engine.speak("Fine.".into(), sim.fish());
+    sim.wait_for("it to be told as said", |s| {
+        *s.events.told.lock().unwrap() == ["playing", "said"]
+    });
+}
+
+/// Speech waits behind what is being heard, and that counts for how long a
+/// turn took.
+#[test]
+fn how_long_a_turn_took_is_counted_from_when_the_microphone_heard_its_end() {
+    let slow = Duration::from_millis(600);
+    let room = Room {
+        slow,
+        ..Room::with_echo(0.0)
+    };
+    let sim = Sim::at_pace(Some(Pace::TALK), room, EchoHeardAs::Nothing, "go on", 9);
+    sim.room.says(1.0);
+    sim.room.pauses(0.4);
+    sim.room.says(1.0);
+    sim.wait_for("the turn", |s| !s.events.turns.lock().unwrap().is_empty());
+    let turn = sim.events.turns.lock().unwrap()[0];
+    let waited = Duration::from_millis(300);
+    assert!(
+        turn.words >= Pace::TALK.look + slow + waited,
+        "{:?} until its words",
+        turn.words
+    );
 }
 
 /// The echo canceller has it all, and a word too short to be sustained still

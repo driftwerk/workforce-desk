@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// What happens in a conversation, in order. `id` is the message it is about.
@@ -74,8 +74,7 @@ pub enum Event {
     /// It waits for the person, who can't answer it here.
     Asks {
         what: Asked,
-        /// For the person's eyes: they may hold what isn't for others' ears.
-        words: String,
+        words: OnScreen,
     },
     Ended {
         id: Uuid,
@@ -122,6 +121,18 @@ pub enum By {
 pub enum Asked {
     Approval,
     SignIn,
+}
+
+/// Words for the person's eyes alone, which are never said aloud: they may hold
+/// what isn't for others' ears.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct OnScreen(String);
+
+impl OnScreen {
+    pub fn new(words: impl Into<String>) -> Self {
+        Self(words.into())
+    }
 }
 
 /// How a turn ended.

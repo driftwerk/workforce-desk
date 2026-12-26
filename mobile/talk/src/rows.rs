@@ -285,6 +285,11 @@ impl Rows {
         self.latest.iter().any(|row| row.is_copy(id))
     }
 
+    /// Whether `row` was there before the conversation began.
+    pub fn was_before(&self, row: &Row) -> bool {
+        self.before.contains(&row.id)
+    }
+
     /// The one kept as `id`, if it is among the latest.
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.latest.iter().find(|row| row.id == id)

@@ -98,9 +98,9 @@ export const keptOf = (box: Outbox): ReadonlySet<string> => new Set(box.filter((
  *  it was known comes before the next that it holds, or after all of it. */
 export const following = (box: Outbox, messages: readonly { id: string; clientId?: string }[]): Outbox => {
   const at = box.map((m) => messages.findIndex((o) => isCopy(o.clientId, m.id)));
+  const next = at.find((found) => found >= 0) ?? messages.length;
   let own: string | undefined;
   const now = box.map((m, i) => {
-    const next = at.slice(i).find((found) => found >= 0) ?? messages.length;
     const after = own ?? (m.after === undefined ? (messages[next - 1]?.id ?? null) : m.after);
     own = messages[at[i]!]?.id ?? own;
     return after === m.after ? m : { ...m, after };

@@ -185,7 +185,6 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const agentId = partsOf(at).id;
   const box = outbox.filter((m) => m.agent === agentId);
-  const [placed, left] = [box.filter((m) => isPlaced(box, m)), box.filter((m) => !isPlaced(box, m))];
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
@@ -202,6 +201,10 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const read = chat.read ?? NOTHING_READ;
   const messages = useMemo(() => shownIn(read.messages), [read.messages]);
   const ids = useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
+  // One for the person to settle isn't left out of sight above what is read.
+  const isInReach = (m: Outgoing): boolean => m.state === "stopped" || !read.before || (!!m.after && ids.has(m.after));
+  const isShownInPlace = (m: Outgoing): boolean => isPlaced(box, m) && isInReach(m);
+  const [placed, left] = [box.filter(isShownInPlace), box.filter((m) => !isShownInPlace(m))];
   const cards = useMemo(() => {
     const cards = cardsIn(messages);
     return remote ? answeredElsewhere(cards) : cards;
