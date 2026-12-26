@@ -27,6 +27,7 @@ impl Store {
     }
 
     /// `voice/voiceprint` under Desk's folder.
+    #[cfg(not(target_os = "ios"))]
     pub fn in_desk(paths: &desk_core::Paths) -> Self {
         Self::new(paths.root.join("voice").join("voiceprint"))
     }

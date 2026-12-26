@@ -65,6 +65,9 @@ targets:
     dependencies:
       - framework: {{ lib-output-file-name }}
         embed: false
+      # Desk's speech library, which scripts/ios-speech.sh puts here.
+      - framework: ../../SherpaOnnxC.xcframework
+        embed: true
       - sdk: CoreGraphics.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework

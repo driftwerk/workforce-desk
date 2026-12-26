@@ -22,6 +22,7 @@ security-framework = "3.7.0"
 security-framework-sys = "2.17.0"
 serde = { workspace = true }
 tauri = { workspace = true }
+tauri-plugin-desk-audio = { path = "../audio" }
 tauri-plugin-desk-device = { path = "../device" }
 tokio = { workspace = true }
 tracing = { workspace = true }

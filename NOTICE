@@ -55,6 +55,26 @@ they are not part of Desk's own source:
   8-bit ONNX models it publishes for sherpa-onnx unchanged, fetched when
   separation is first wanted.
 
+The speech library in Desk
+
+Desk, on computers and on the iPhone, has in it the prebuilt library that runs
+those models:
+
+- sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx), Copyright (c) the
+  sherpa-onnx authors and Xiaomi Corporation, licensed under the Apache License
+  2.0 (https://www.apache.org/licenses/LICENSE-2.0). Desk uses it unchanged; on
+  the iPhone, Desk adds its own privacy manifest to it.
+
+- What sherpa-onnx is built with: ONNX Runtime
+  (https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft
+  Corporation, licensed under the MIT License
+  (https://github.com/microsoft/onnxruntime/blob/main/LICENSE), with the parts
+  its own notices name
+  (https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt),
+  and the libraries sherpa-onnx's build names
+  (https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.1/cmake), each under its own
+  licence.
+
 Only my voice's measurements (crates/desk-voice/tests/only_my_voice) are made
 on LibriSpeech (https://www.openslr.org/12) and the DEMAND noise corpus
 (https://zenodo.org/records/1227121), both under the Creative Commons
