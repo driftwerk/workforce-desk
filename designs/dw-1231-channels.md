@@ -418,7 +418,7 @@ Hub PRs follow the helpers PR's merge.
 | H2 | hub | **Thread listing and unread** (§3.2, §3.4). New fields, paging, sealed sessions, `mark`, replies-only counts and unread, anchor rows for goals and tasks, `threads_changed`. | Pure tests for `mark` across every combination; `needs` agreeing with `/needs-you` on one fixture; unread ignores notes and notices; paging returns every thread of a 600-thread fixture once; sealed and retired threads listed. Route contract snapshot. Anchor rows written once across two replicas. |
 | H3 | hub | **Thread search** (§3.3). `GET /api/desk/threads/search`. | Finds a word only in a reply of a finished thread, of a retired channel, and of a sealed session; never matches working notes, notices, tool output or failed rows unless "Notes too" is set; never another person's threads (owner and tenant); groups by thread; cursor pages without repeats; `EXPLAIN` uses the GIN index on the seeded fixture. |
 | D1 | Desk | **Helper chips and answer rows.** `ThreadChip` with state, `said`, facts and replies-only counts. Answer rows' one-line quote. The thread draws main's answer rows for its anchor. The thread header counts replies, not notes (`DmThread.tsx:438`). | Vitest per state; an older hub shows today's chip. A thread of only notes says "No replies yet". An answer row appears in main and its thread once each. Shots of every chip state, both themes. |
-| D2 | Desk | **Threads view: list, open thread, open and closed** (§2.3, §2.4, §2.6). `src/threads/*`, the sidebar's Threads row with its count, Close, `threads.open` and `threads.last`, ⌘\, the narrow layout, Unread page rows. | Pure tests for merge, group by day (timezone), filters, sort, marks. Component tests: Close folds to the row and main widens; the row reopens on the last thread, or the list when it is gone; state survives a restart; a reply goes to the helper route. e2e against a fake hub with 300 messy threads. Shots of A1, A2 and C at 1440, 1100 and 800, both themes. |
+| D2 | Desk | **Threads view: list, open thread, open and closed** (§2.3, §2.4, §2.6). `src/threads/*`, the slim Threads bar with its count (A2b), Close, `threads.open` and `threads.last`, ⌘\, the narrow layout, Unread page rows. | Pure tests for merge, group by day (timezone), filters, sort, marks. Component tests: Close folds to the row and main widens; the row reopens on the last thread, or the list when it is gone; state survives a restart; a reply goes to the helper route. e2e against a fake hub with 300 messy threads. Shots of A1, A2 and C at 1440, 1100 and 800, both themes. |
 | D3 | Desk | **Search** (§2.5). `src/threads/search.ts`, results, jump to the reply, in-thread search. | Merge of hub and room results by rank; a match in a reply opens the thread scrolled to it; an older hub falls back with its one line. Shots of B, both themes. |
 | D4 | Desk | **Remove channel surfaces** (§4.2). Old pointer rows open the view. Voice targets the open thread. Restore drops `channels`. | Removed tests replaced by thread tests. `ChannelRows` still renders old pointer and move rows. The voice target test. The full `rooms` suite green. Shots of an old history with pointers. |
 | P1 | Desk (mobile) | **Phone Threads page and search** (§4.5). | `asks.rs` allow and refuse tests. Vitest for the reply quote, chip, Threads page, search and thread page. A screenshot on the iOS simulator. |
@@ -442,10 +442,12 @@ Each PR is small, merged by its session on green CI, and comes with its rendered
 - **Timezones:** day groups and "Today" use the person's timezone.
 - **No threads at all:** the view says "No threads yet. Longer work Desk does for you shows up here."
 
-## 8. Choices only the person can make
+## 8. Decisions
 
-1. **What ⌘K does.** Today it searches what Desk remembers (coding-session exchanges and notes). The design leaves it and puts thread search in the Threads view's own search field. The alternative is one box that searches both, with threads first.
-2. **Which threads the list holds.** The design holds main's threads, other agents' DM threads, room threads and old channels in one list, with the where filter to narrow it. The alternative is main's threads only.
-3. **Whether the Needs you / Running marks and tabs stay** (Desk's suggestion), or the list is plain like Slack's.
-4. **Embedding ("meaning") search over thread text**, beyond keyword search. Not in this design.
-5. **Where the closed view lives.** Desk already has a wide sidebar, so the design folds Threads to a row in it, under Needs you. The alternative (mockup A2b) is a slim bar of its own beside the sidebar with a Threads icon, closer to Slack's look and to the person's own words; it leaves the sidebar as it is and only moves Threads out of it.
+The person approved the mockups ("threads mockups looks good - lets try that"). The five open choices were then settled on defaults, each easy to change later:
+
+1. **⌘K** stays as it is (memory search). Thread search lives in the Threads view's own field.
+2. **The list holds every thread**: main's, other agents' DM threads, room threads and old channels, with the where filter to narrow it.
+3. **The Needs you / Running marks and tabs stay**, as drawn in the mockups he approved.
+4. **Keyword search only** for now. Meaning search is a later, separate piece.
+5. **The closed view is the slim bar (mockup A2b)**, the shape the person described. The sidebar keeps its rows; Threads moves out of it into the bar. D2 builds A2b, and A2 is dropped.
