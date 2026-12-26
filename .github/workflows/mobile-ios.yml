@@ -125,7 +125,7 @@ jobs:
           for run in 1 2 3 4 5; do
             rm -f "$came"
             pid=$(SIMCTL_CHILD_DESK_SOUND_CHECK=1 xcrun simctl launch --terminate-running-process "$phone" "$app" | awk '{ print $NF }')
-            until=$((SECONDS + 75))
+            until=$((SECONDS + 120))
             until grep -qsE '^(passed|FAILED)' "$came" || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
             echo "run $run"; cat "$came" || true
             grep -qs '^passed' "$came" && continue

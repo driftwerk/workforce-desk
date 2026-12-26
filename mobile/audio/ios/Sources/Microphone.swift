@@ -1,5 +1,6 @@
 import AVFoundation
 import CallKit
+import Catching
 import UIKit
 import os
 
@@ -11,7 +12,7 @@ private enum Event: UInt32 {
 
 /// In the order of Rust's own (`Route::read`).
 private enum Route: UInt32 {
-  case nowhere, phone, wired, bluetooth, car, other
+  case nowhere, phone, wired, bluetooth, car, other, handsFree
 }
 
 typealias Heard = @convention(c) (UInt32, UnsafePointer<Float>, Int) -> Void
@@ -29,10 +30,19 @@ struct Rust {
 
 private struct NoMicrophone: Error {}
 
+/// What AVFAudio threw.
+private struct Thrown: Error {
+  let what: String
+
+  init(_ thrown: NSException) { what = "\(thrown.name.rawValue): \(thrown.reason ?? "")" }
+}
+
 /// The only thing in the app that touches the sound of a conversation: one
 /// session, and one engine that goes on from its start to its end. A headset's
-/// own microphone is never asked for, and the session's mode never changes:
-/// either could put a car or a headset in phone-call mode.
+/// own microphone is never asked for, since that puts a car or a headset in
+/// phone-call mode. Echo cancelling, though, has iOS put the session in its
+/// `voiceChat` mode, which lets such a headset in unasked: one that then comes
+/// is `Route.handsFree`, and all is made anew without.
 final class Microphone {
   static var rust: Rust!
   static let shared = Microphone()
@@ -46,6 +56,8 @@ final class Microphone {
   private let calls = CXCallObserver()
   private let speech = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
   private var engine: AVAudioEngine?
+  /// How many engines there have been: what one before says is ignored.
+  private var made = 0
   private var player = AVAudioPlayerNode()
   private var sink: AVAudioSinkNode?
   private var looks: DispatchSourceTimer?
@@ -53,31 +65,83 @@ final class Microphone {
   private var lowersMusic = false
   private var musicStaysLow = false
   private var behind = false
+  private var was = Route.nowhere
 
   private init() {
-    on(AVAudioSession.interruptionNotification, interrupted)
-    on(AVAudioSession.routeChangeNotification) { _ in self.say(.rerouted) }
-    on(AVAudioSession.mediaServicesWereLostNotification) { _ in
+    on(AVAudioSession.interruptionNotification, Self.interruption) { self.say($0.0, $0.1) }
+    on(AVAudioSession.routeChangeNotification, Self.unplugs) { self.rerouted($0) }
+    on(AVAudioSession.mediaServicesWereLostNotification) {
       self.forget()
       self.say(.servicesLost)
     }
-    on(AVAudioSession.mediaServicesWereResetNotification) { _ in
+    on(AVAudioSession.mediaServicesWereResetNotification) {
       self.forget()
       self.say(.servicesReset)
     }
-    on(.AVAudioEngineConfigurationChange) { change in
-      guard let engine = self.engine, change.object as? AVAudioEngine === engine else { return }
+    let which = { (said: Notification) in
+      (said.object as? AVAudioEngine).map { ObjectIdentifier($0) }
+    }
+    on(.AVAudioEngineConfigurationChange, which) { changed in
+      guard let engine = self.engine, changed == ObjectIdentifier(engine) else { return }
       self.say(.changed)
     }
-    on(UIApplication.didEnterBackgroundNotification) { _ in self.behind = true }
-    on(UIApplication.willEnterForegroundNotification) { _ in self.behind = false }
-    on(UIApplication.didBecomeActiveNotification) { _ in self.say(.cameForward) }
+    on(UIApplication.didEnterBackgroundNotification) { self.behind = true }
+    on(UIApplication.willEnterForegroundNotification) { self.behind = false }
+    on(UIApplication.didBecomeActiveNotification) { self.say(.cameForward) }
   }
 
-  private func on(_ name: Notification.Name, _ act: @escaping (Notification) -> Void) {
+  /// Has `act` done with what `read` takes from what iOS says. The rest is let
+  /// go of where it was said: with an engine in it, it mustn't be the last to
+  /// have it (`forget`).
+  private func on<Read>(
+    _ name: Notification.Name, _ read: @escaping (Notification) -> Read,
+    _ act: @escaping (Read) -> Void
+  ) {
     NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { said in
-      self.queue.async { act(said) }
+      let what = read(said)
+      self.queue.async { act(what) }
     }
+  }
+
+  private func on(_ name: Notification.Name, _ act: @escaping () -> Void) {
+    on(name, { _ in }) { _ in act() }
+  }
+
+  private static func interruption(_ said: Notification) -> (Event, Bool) {
+    let value = { (key: String) in said.userInfo?[key] as? UInt }
+    let type = value(AVAudioSessionInterruptionTypeKey)
+      .flatMap(AVAudioSession.InterruptionType.init)
+    if type == .ended {
+      let options = AVAudioSession.InterruptionOptions(
+        rawValue: value(AVAudioSessionInterruptionOptionKey) ?? 0)
+      return (.interruptionOver, options.contains(.shouldResume))
+    }
+    if #available(iOS 17, *) {
+      let reason = value(AVAudioSessionInterruptionReasonKey)
+      return (
+        .interrupted, reason == AVAudioSession.InterruptionReason.routeDisconnected.rawValue
+      )
+    }
+    return (.interrupted, false)
+  }
+
+  /// Whether something only the person could hear went away.
+  private static func unplugs(_ said: Notification) -> Bool {
+    let reason = said.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+    let before =
+      said.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
+    guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue, let before
+    else { return false }
+    return ![.nowhere, .phone, .other].contains(route(before.outputs.map(\.portType)))
+  }
+
+  private func rerouted(_ unplugged: Bool) {
+    let now = route
+    if now == .handsFree, was != now {
+      log.error("a headset or a car is in phone-call mode; mode \(self.session.mode.rawValue)")
+    }
+    was = now
+    say(.rerouted, unplugged && now == .phone)
   }
 
   func ask() {
@@ -97,7 +161,7 @@ final class Microphone {
 
   func close() { queue.async { self.say(.close) } }
 
-  func hush() { queue.async(execute: silence) }
+  func hush() { queue.async { self.silence() } }
 
   /// A copy of `samples`, before this returns.
   func play(_ samples: UnsafePointer<Float>, _ count: Int, _ id: UInt64) {
@@ -115,13 +179,19 @@ final class Microphone {
     guard Self.rust.wants(id) else { return }
     say(.speaks)
     guard let engine, engine.isRunning, Self.rust.wants(id) else { return }
+    // It is held by the engine, and let go of on iOS's own thread: were it to
+    // hold the engine, that could end there, which can stop for good.
+    let by = made
     player.scheduleBuffer(piece, completionCallbackType: .dataPlayedBack) { _ in
       self.queue.async {
         // An engine iOS has stopped says this of what it never played.
-        if engine.isRunning { Self.rust.played(id) }
+        if by == self.made, self.engine?.isRunning == true { Self.rust.played(id) }
       }
     }
-    if !player.isPlaying { player.play() }
+    if !player.isPlaying, let thrown = DeskPlay(player) {
+      // iOS has just stopped the engine, and is about to say so.
+      log.error("couldn't play: \(Thrown(thrown).what, privacy: .public)")
+    }
   }
 
   /// Tells Rust what happened, and does what it says.
@@ -133,12 +203,13 @@ final class Microphone {
     let flags = facts.reduce(0) { $1.0 ? $0 | $1.1 : $0 }
     let latency = session.inputLatency + session.ioBufferDuration
     let answer = Self.rust.said(event.rawValue, detail, flags, route.rawValue, latency)
-    look(answer & 8 != 0)
-    switch answer & 3 {
+    look(answer & 16 != 0)
+    switch answer & 7 {
     case 1: attempt(build)
     case 2: attempt(startAgain)
-    case 3: release()
-    default: lowerMusic(answer & 4 != 0)
+    case 3: halt()
+    case 4: release()
+    default: lowerMusic(answer & 8 != 0)
     }
   }
 
@@ -149,7 +220,8 @@ final class Microphone {
         "started, cancelling echo: \(self.cancelsEcho), \(self.session.ioBufferDuration) s at once")
       say(.started)
     } catch {
-      log.error("couldn't start: \(error as NSError, privacy: .public)")
+      let why = (error as? Thrown)?.what ?? "\(error as NSError)"
+      log.error("couldn't start: \(why, privacy: .public)")
       let forbidden: [AVAudioSession.ErrorCode] = [
         .cannotStartRecording, .cannotInterruptOthers, .insufficientPriority,
       ]
@@ -170,12 +242,20 @@ final class Microphone {
   }
 
   private var route: Route {
-    let out = session.currentRoute.outputs.map(\.portType)
-    guard let first = out.first, !session.currentRoute.inputs.isEmpty else { return .nowhere }
+    #if targetEnvironment(simulator)
+      if let pretended { return Self.route([pretended]) }
+    #endif
+    guard !session.currentRoute.inputs.isEmpty else { return .nowhere }
+    return Self.route(session.currentRoute.outputs.map(\.portType))
+  }
+
+  fileprivate static func route(_ out: [AVAudioSession.Port]) -> Route {
+    guard let first = out.first else { return .nowhere }
     if out.contains(.builtInSpeaker) || out.contains(.builtInReceiver) { return .phone }
+    if out.contains(.bluetoothHFP) { return .handsFree }
     switch first {
     case .headphones, .headsetMic, .usbAudio, .lineOut: return .wired
-    case .bluetoothA2DP, .bluetoothLE, .bluetoothHFP: return .bluetooth
+    case .bluetoothA2DP, .bluetoothLE: return .bluetooth
     case .carAudio: return .car
     default: return .other
     }
@@ -192,10 +272,10 @@ final class Microphone {
     letGo()
     try category()
     try session.setPreferredIOBufferDuration(0.02)
-    if #available(iOS 17, *) { try? session.setPrefersInterruptionOnRouteDisconnect(false) }
     try session.setActive(true)
     let engine = AVAudioEngine()
     self.engine = engine
+    made += 1
     player = AVAudioPlayerNode()
     cancelsEcho = route == .phone
     if cancelsEcho { try engine.inputNode.setVoiceProcessingEnabled(true) }
@@ -206,7 +286,9 @@ final class Microphone {
       musicStaysLow = false
     }
     engine.attach(player)
-    engine.connect(player, to: engine.mainMixerNode, format: speech)
+    if let thrown = DeskConnect(engine, player, engine.mainMixerNode, speech) {
+      throw Thrown(thrown)
+    }
     try listen(engine)
   }
 
@@ -236,10 +318,11 @@ final class Microphone {
       return noErr
     }
     engine.attach(sink)
-    engine.connect(input, to: sink, format: format)
     self.sink = sink
-    engine.prepare()
-    try engine.start()
+    if let thrown = DeskConnect(engine, input, sink, format) { throw Thrown(thrown) }
+    var error: NSError?
+    if let thrown = DeskStart(engine, &error) { throw Thrown(thrown) }
+    if let error { throw error }
   }
 
   /// Other apps' music goes low while Desk speaks and comes back after. With
@@ -274,6 +357,13 @@ final class Microphone {
     if player.engine != nil { player.stop() }
   }
 
+  /// Stops the sound, to be started again.
+  private func halt() {
+    silence()
+    engine?.stop()
+    lowerMusic(false)
+  }
+
   private func letGo() {
     guard let engine else { return }
     silence()
@@ -282,8 +372,15 @@ final class Microphone {
     forget()
   }
 
-  /// What iOS's sound service took with it can't even be stopped.
+  /// What iOS's sound service took with it can't even be stopped. An engine
+  /// must end neither while iOS says something of it nor on iOS's own threads,
+  /// which can stop for good (AVAudioEngineConfigurationChange): it ends here,
+  /// a while after all has been said.
   private func forget() {
+    if let engine {
+      queue.asyncAfter(deadline: .now() + 1) { withExtendedLifetime(engine) {} }
+    }
+    made += 1
     engine = nil
     sink = nil
     player = AVAudioPlayerNode()
@@ -294,6 +391,10 @@ final class Microphone {
     letGo()
     do {
       if lowersMusic, !cancelsEcho { try category() }
+    } catch {
+      log.error("couldn't let other apps' music be: \(error as NSError, privacy: .public)")
+    }
+    do {
       try session.setActive(false, options: .notifyOthersOnDeactivation)
       lowersMusic = false
       say(.released)
@@ -303,22 +404,56 @@ final class Microphone {
     }
   }
 
-  private func interrupted(_ said: Notification) {
-    let value = { (key: String) in said.userInfo?[key] as? UInt }
-    let type = value(AVAudioSessionInterruptionTypeKey)
-      .flatMap(AVAudioSession.InterruptionType.init)
-    if type == .ended {
-      let options = AVAudioSession.InterruptionOptions(
-        rawValue: value(AVAudioSessionInterruptionOptionKey) ?? 0)
-      return say(.interruptionOver, options.contains(.shouldResume))
+  #if targetEnvironment(simulator)
+    private var pretended: AVAudioSession.Port?
+
+    /// Says what iOS would, for the sound check: a simulator has no calls and
+    /// no headsets.
+    fileprivate func pretend(_ what: Pretence, _ port: AVAudioSession.Port?) {
+      queue.async {
+        let post = { (name: Notification.Name, info: [AnyHashable: Any]) in
+          NotificationCenter.default.post(name: name, object: nil, userInfo: info)
+        }
+        switch what {
+        case .interrupted, .over:
+          let type: AVAudioSession.InterruptionType = what == .over ? .ended : .began
+          let resumes = AVAudioSession.InterruptionOptions.shouldResume
+          post(
+            AVAudioSession.interruptionNotification,
+            [
+              AVAudioSessionInterruptionTypeKey: type.rawValue,
+              AVAudioSessionInterruptionOptionKey: resumes.rawValue,
+            ])
+        case .reset:
+          // iOS's sound service takes the engine with it, and this one goes on.
+          self.engine?.stop()
+          post(AVAudioSession.mediaServicesWereLostNotification, [:])
+          post(AVAudioSession.mediaServicesWereResetNotification, [:])
+        case .routed:
+          self.pretended = port
+          let reason = AVAudioSession.RouteChangeReason.newDeviceAvailable
+          post(
+            AVAudioSession.routeChangeNotification,
+            [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+      }
     }
-    var unplugged = false
-    if #available(iOS 17, *) {
-      let reason = value(AVAudioSessionInterruptionReasonKey)
-      unplugged = reason == AVAudioSession.InterruptionReason.routeDisconnected.rawValue
+
+    /// How the session is, for the sound check to go by.
+    fileprivate var described: String {
+      queue.sync {
+        var facts = [
+          "mode=\(session.mode.rawValue)", "options=\(session.categoryOptions.rawValue)",
+          "cancels=\(engine?.inputNode.isVoiceProcessingEnabled == true)",
+          "engines=\(made)",
+        ]
+        if #available(iOS 17, *) {
+          facts.append("disconnects=\(session.prefersInterruptionOnRouteDisconnect)")
+        }
+        return facts.joined(separator: " ")
+      }
     }
-    say(.interrupted, unplugged)
-  }
+  #endif
 }
 
 @_cdecl("desk_audio_begin")
@@ -347,27 +482,26 @@ func play(_ id: UInt64, _ samples: UnsafePointer<Float>, _ count: Int) {
 func hush() { Microphone.shared.hush() }
 
 #if targetEnvironment(simulator)
-  /// Says what iOS would, for the sound check: a simulator has no calls.
+  /// In the order of the sound check's own (`check.rs`).
+  private enum Pretence: UInt32 {
+    case interrupted, over, reset, routed
+  }
+
   @_cdecl("desk_audio_pretend")
-  func pretend(_ what: UInt32) {
-    let interruption = { (type: AVAudioSession.InterruptionType) -> [AnyHashable: Any] in
-      [
-        AVAudioSessionInterruptionTypeKey: type.rawValue,
-        AVAudioSessionInterruptionOptionKey: AVAudioSession.InterruptionOptions.shouldResume
-          .rawValue,
-      ]
-    }
-    let center = NotificationCenter.default
-    switch what {
-    case 0:
-      center.post(
-        name: AVAudioSession.interruptionNotification, object: nil, userInfo: interruption(.began))
-    case 1:
-      center.post(
-        name: AVAudioSession.interruptionNotification, object: nil, userInfo: interruption(.ended))
-    default:
-      center.post(name: AVAudioSession.mediaServicesWereLostNotification, object: nil)
-      center.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
-    }
+  func pretend(_ what: UInt32, _ port: UnsafePointer<CChar>?) {
+    guard let what = Pretence(rawValue: what) else { return }
+    let port = port.map { AVAudioSession.Port(rawValue: String(cString: $0)) }
+    Microphone.shared.pretend(what, port)
+  }
+
+  @_cdecl("desk_audio_route")
+  func route(_ port: UnsafePointer<CChar>) -> UInt32 {
+    Microphone.route([AVAudioSession.Port(rawValue: String(cString: port))]).rawValue
+  }
+
+  /// Gives how the session is to `told`, before it returns.
+  @_cdecl("desk_audio_describe")
+  func describe(_ told: @convention(c) (UnsafePointer<CChar>) -> Void) {
+    Microphone.shared.described.withCString(told)
   }
 #endif

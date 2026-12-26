@@ -7,5 +7,8 @@ let package = Package(
   products: [
     .library(name: "tauri-plugin-desk-audio", type: .static, targets: ["tauri-plugin-desk-audio"])
   ],
-  targets: [.target(name: "tauri-plugin-desk-audio", path: "Sources")]
+  targets: [
+    .target(name: "Catching", path: "Catching"),
+    .target(name: "tauri-plugin-desk-audio", dependencies: ["Catching"], path: "Sources"),
+  ]
 )

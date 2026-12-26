@@ -7,11 +7,11 @@
 #[cfg(target_abi = "sim")]
 mod check;
 
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use desk_mobile_sound::{Act, Conversation, Event, Facts, Phone, Route, SPEAKER_RATE, Sound};
-pub use desk_mobile_sound::{NotOpened, State, Why};
+use desk_mobile_sound::{Act, Conversation, Converts, Event, Facts, Phone, SPEAKER_RATE, Sound};
+pub use desk_mobile_sound::{NotOpened, Route, State, Why};
 use desk_voice::resample::Resampler;
 use desk_voice::{AudioIn, AudioOut};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -55,6 +55,11 @@ impl Phone for IPhone {
     fn hush(&self) {
         desk_audio_hush();
     }
+
+    fn converts(&self, rate: u32) -> Converts {
+        let mut resampler = Resampler::new(rate, SPEAKER_RATE);
+        Box::new(move |samples| resampler.process(samples))
+    }
 }
 
 static SOUND: LazyLock<Arc<Sound<IPhone>>> = LazyLock::new(|| Arc::new(Sound::new(IPhone)));
@@ -82,9 +87,10 @@ extern "C" fn said(event: u32, detail: bool, flags: u32, route: u32, latency: f6
         Act::Nothing => 0,
         Act::Start => 1,
         Act::Again => 2,
-        Act::Release => 3,
+        Act::Stop => 3,
+        Act::Release => 4,
     };
-    act | u32::from(answer.lowers_music) << 2 | u32::from(answer.looks) << 3
+    act | u32::from(answer.lowers_music) << 3 | u32::from(answer.looks) << 4
 }
 
 extern "C" fn wants(id: u64) -> bool {
@@ -100,8 +106,8 @@ pub struct Audio(());
 
 impl Audio {
     /// Begins a conversation's sound, asking for the microphone if the person
-    /// hasn't said yet; it ends when what this gives is dropped. The app has to
-    /// be in front, so it is opened before the voice models are loaded:
+    /// hasn't said yet; it ends with [`Voice::end`], or once nobody holds what
+    /// this gives. The app has to be in front, so it is opened before the voice models are loaded:
     /// `Cascade::start` is then given it.
     ///
     /// ```ignore
@@ -112,72 +118,56 @@ impl Audio {
     /// })
     /// ```
     pub fn open(&self) -> Result<Arc<Voice>, NotOpened> {
-        Ok(Arc::new(Voice {
-            conversation: SOUND.open()?,
-            resampler: Mutex::default(),
-        }))
+        SOUND
+            .open()
+            .map(|conversation| Arc::new(Voice(conversation)))
     }
 }
 
 /// The sound of one conversation.
-pub struct Voice {
-    conversation: Conversation<IPhone>,
-    resampler: Mutex<Option<Resampler>>,
-}
+///
+/// Where the [`Route`] its [`State`] gives doesn't cancel echo, whoever holds
+/// this must not listen while Desk speaks, nor for [`AudioOut::lag`] after.
+pub struct Voice(Conversation<IPhone>);
 
 impl Voice {
     pub fn state(&self) -> watch::Receiver<State> {
-        self.conversation.state()
+        self.0.state()
     }
 
     /// Gives `input` what the microphone hears from now on, 20 ms at a time.
     pub fn hear(&self, input: AudioIn) {
-        self.conversation.hear(input);
-    }
-
-    fn resampler(&self) -> MutexGuard<'_, Option<Resampler>> {
-        let slot = self.resampler.lock();
-        slot.unwrap_or_else(PoisonError::into_inner)
+        self.0.hear(input);
     }
 
     /// How long a stretch of sound iOS really gives at once.
     pub fn block(&self) -> Duration {
-        self.conversation.block()
+        self.0.block()
     }
 
     /// The person asked for a paused conversation to go on.
     pub fn carry_on(&self) {
-        self.conversation.carry_on();
+        self.0.carry_on();
+    }
+
+    /// Turns the microphone and the speaker off at once, whoever else still
+    /// holds this. It may be called again.
+    pub fn end(&self) {
+        self.0.end();
     }
 }
 
 impl AudioOut for Voice {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
-        let unplayed = {
-            let mut slot = self.resampler();
-            let resampler = match &mut *slot {
-                Some(resampler) if resampler.from_rate() == rate => resampler,
-                slot => slot.insert(Resampler::new(rate, SPEAKER_RATE)),
-            };
-            let mut samples = resampler.process(samples);
-            // `done` has its turn after what came before, even with nothing to say.
-            if samples.is_empty() {
-                samples.push(0.0);
-            }
-            self.conversation.play(samples, done)
-        };
-        if let Some(done) = unplayed {
-            done();
-        }
+        self.0.play(samples, rate, done);
     }
 
     fn stop(&self) {
-        *self.resampler() = None;
-        self.conversation.stop();
+        self.0.stop();
     }
 
     fn lag(&self) -> Duration {
-        self.conversation.lag()
+        self.0.lag()
     }
 }
 

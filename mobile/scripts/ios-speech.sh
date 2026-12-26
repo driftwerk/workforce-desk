@@ -18,7 +18,8 @@ prebuilt=$target/sherpa-onnx-prebuilt
 die() { echo "ios-speech.sh: $*" >&2; exit 1; }
 locked=$(awk '/^name = "sherpa-onnx-sys"$/ { getline; gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
 [ "$locked" = "$pinned" ] || die "Cargo.lock has sherpa-onnx $locked, and $pinned is pinned here"
-if [ "$(cat "$framework/.sha256" 2>/dev/null)" = "$sha256" ] && [ -f "$prebuilt/$archive" ]; then
+there=$(shasum -a 256 "$prebuilt/$archive" 2>/dev/null | cut -d' ' -f1) || true
+if [ "$(cat "$framework/.sha256" 2>/dev/null)" = "$sha256" ] && [ "$there" = "$sha256" ]; then
   exit 0
 fi
 

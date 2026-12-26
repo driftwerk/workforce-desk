@@ -1,8 +1,11 @@
 //! Runs the sound as a conversation would, on a simulator that is asked to
 //! (mobile-ios.yml): nothing else runs the Swift. A simulator's microphone
-//! gives only silence, and it has no calls, headsets or other apps.
+//! gives only silence, and it has no calls, headsets or other apps: what iOS
+//! would say of them is pretended.
 
+use std::ffi::{CStr, CString, c_char};
 use std::io::Write;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
@@ -13,12 +16,38 @@ use desk_voice::speech::speech_spans;
 use super::*;
 
 unsafe extern "C" {
-    safe fn desk_audio_pretend(what: u32);
+    fn desk_audio_pretend(what: u32, port: *const c_char);
+    fn desk_audio_route(port: *const c_char) -> u32;
+    safe fn desk_audio_describe(told: extern "C" fn(*const c_char));
 }
 
-const INTERRUPTED: u32 = 0;
-const MAY_RESUME: u32 = 1;
-const RESET: u32 = 2;
+/// In the order of the Swift's own.
+#[derive(Clone, Copy)]
+enum Pretence {
+    Interrupted,
+    MayResume,
+    Reset,
+    Routed,
+}
+
+const SPEAKER: &str = "Speaker";
+const HEADPHONES: &str = "Headphones";
+const HANDS_FREE: &str = "BluetoothHFP";
+/// `AVAudioSession.Port`'s own names.
+const ROUTES: [(&str, Route); 10] = [
+    (SPEAKER, Route::Phone),
+    ("Receiver", Route::Phone),
+    (HEADPHONES, Route::Wired),
+    ("USBAudio", Route::Wired),
+    ("LineOut", Route::Wired),
+    ("BluetoothA2DPOutput", Route::Bluetooth),
+    ("BluetoothLE", Route::Bluetooth),
+    (HANDS_FREE, Route::HandsFree),
+    ("CarAudio", Route::Car),
+    ("AirPlay", Route::Other),
+];
+/// `AVAudioSession.CategoryOptions.allowBluetoothHFP`.
+const ALLOWS_HANDS_FREE: u32 = 4;
 
 const LIMIT: Duration = Duration::from_secs(20);
 const RATE: u32 = 24_000;
@@ -50,119 +79,303 @@ fn note(line: &str) {
     }
 }
 
-fn check() -> Result<String, String> {
+type Checked<T = ()> = Result<T, String>;
+
+fn check() -> Checked<String> {
     // The speech library is in the app and answers.
-    if speech_spans(&Models::new("/nowhere"), &[0.0; 512]).is_ok() {
-        return Err("a speech model was loaded that isn't there".into());
-    }
-    let audio = Audio(());
-    let voice = open(&audio)?;
-    if audio.open().is_ok() {
-        return Err("two conversations have the sound".into());
+    let spans = within("the speech library", || {
+        speech_spans(&Models::new("/nowhere"), &[0.0; 512]).is_ok()
+    })?;
+    ensure(!spans, || "a speech model was loaded that isn't there")?;
+    for (port, wanted) in ROUTES {
+        let port_named = CString::new(port).map_err(|why| why.to_string())?;
+        // SAFETY: the name is there until this returns.
+        let route = Route::read(unsafe { desk_audio_route(port_named.as_ptr()) });
+        ensure(route == wanted, || format!("{port} is {route:?}"))?;
     }
 
+    let voice = open()?;
+    let second = within("opening a second", || Audio(()).open().is_ok())?;
+    ensure(!second, || "two conversations have the sound")?;
+    let played = speaks_and_hears(&voice)?;
+    let cancelling = described()?;
+    ensure(cancelling.has("cancels=true"), || {
+        format!("echo isn't cancelled on the phone's speaker: {cancelling:?}")
+    })?;
+    if cancelling.0.contains("disconnects=") {
+        ensure(
+            cancelling.has("disconnects=true"),
+            || "iOS was told not to stop the sound as headphones go",
+        )?;
+    }
+
+    is_interrupted(&voice)?;
+    is_reset(&voice)?;
+    let without = changes_route(&voice)?;
+    let state = state_of(&voice)?;
+
+    let shown = voice.state();
+    let last = Arc::clone(&voice);
+    within("ending", move || {
+        voice.end();
+        voice.end();
+    })?;
+    is(&shown, "it was ended", |state| state == State::Off)?;
+    within("letting go", move || drop(last))?;
+    let again = open()?;
+    ended(&tone(&again, 1)?)?;
+    within("letting go again", move || drop(again))?;
+    Ok(format!(
+        "{state:?}, {played}; cancelling {}; without {}",
+        cancelling.0, without.0
+    ))
+}
+
+fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
     static PIECES: AtomicUsize = AtomicUsize::new(0);
     static ODD: AtomicU32 = AtomicU32::new(0);
+    PIECES.store(0, Ordering::Relaxed);
     voice.hear(Box::new(|samples, rate| {
         PIECES.fetch_add(1, Ordering::Relaxed);
         if samples.len() != (rate / 50) as usize {
             ODD.fetch_add(1, Ordering::Relaxed);
         }
     }));
-    note("it runs");
     let before = Instant::now();
-    let sentences = [tone(&voice, 1), tone(&voice, 1)];
+    let sentences = [tone(voice, 1)?, tone(voice, 1)?];
     for played in sentences {
         ended(&played)?;
     }
     let took = before.elapsed();
-    if took < Duration::from_millis(1_900) {
-        return Err(format!("two seconds of speech ended after {took:?}"));
-    }
+    ensure(took >= Duration::from_millis(1_900), || {
+        format!("two seconds of speech ended after {took:?}")
+    })?;
     let pieces = PIECES.load(Ordering::Relaxed);
-    if pieces < 75 || ODD.load(Ordering::Relaxed) > 0 {
-        return Err(format!(
-            "{pieces} pieces came in {took:?}, some of them odd"
-        ));
-    }
-
+    let odd = ODD.load(Ordering::Relaxed);
+    ensure(pieces >= 75 && odd == 0, || {
+        format!("{pieces} pieces came in {took:?}, {odd} of them odd")
+    })?;
     note("speech was played");
-    let long = tone(&voice, 60);
+
+    // It is still being turned to the speaker's rate as it is stopped.
+    let long = tone_begun(voice, 60);
     std::thread::sleep(Duration::from_millis(500));
-    voice.stop();
+    let stops = Arc::clone(voice);
+    let before = Instant::now();
+    within("stopping", move || stops.stop())?;
+    let stopped = before.elapsed();
     ended(&long)?;
-    ended(&tone(&voice, 1))?;
-    let (state, block, lag) = (*voice.state().borrow(), voice.block(), voice.lag());
-
+    ensure(stopped < Duration::from_millis(500), || {
+        format!("it took {stopped:?} to stop")
+    })?;
+    ended(&tone(voice, 1)?)?;
     note("speech was stopped");
-    let cut_off = tone(&voice, 60);
-    desk_audio_pretend(INTERRUPTED);
-    ended(&cut_off)?;
-    let interrupted = State::Paused {
-        why: Why::Interrupted,
-        needs_tap: false,
-    };
-    becomes(&voice, |state| state == interrupted)?;
-    note("it was interrupted");
-    desk_audio_pretend(MAY_RESUME);
-    becomes(&voice, runs)?;
-    note("it went on");
-    let over_a_reset = tone(&voice, 1);
-    desk_audio_pretend(RESET);
-    note("it was reset");
-    ended(&over_a_reset)?;
-    becomes(&voice, runs)?;
-
-    note("it runs after the reset");
-    let shown = voice.state();
-    drop(voice);
-    if *shown.borrow() != State::Off {
-        return Err(format!("{:?} once closed", *shown.borrow()));
-    }
-    note("it was closed");
-    let again = open(&audio)?;
-    ended(&tone(&again, 1))?;
-    drop(again);
+    let its = Arc::clone(voice);
+    let (block, lag) = within("asking how late it is", move || (its.block(), its.lag()))?;
     Ok(format!(
-        "{state:?}, {pieces} pieces in {took:?}, {block:?} at once, {lag:?} behind"
+        "{pieces} pieces in {took:?}, {block:?} at once, {lag:?} behind, stopped in {stopped:?}"
     ))
 }
 
-fn open(audio: &Audio) -> Result<Arc<Voice>, String> {
-    let voice = audio.open().map_err(|why| why.to_string())?;
-    becomes(&voice, runs)?;
+fn is_interrupted(voice: &Arc<Voice>) -> Checked {
+    let cut_off = tone_begun(voice, 60);
+    pretend(Pretence::Interrupted, None)?;
+    ended(&cut_off)?;
+    let state = voice.state();
+    let interrupted = paused(Why::Interrupted, false);
+    is(&state, "it was interrupted", |state| state == interrupted)?;
+    pretend(Pretence::MayResume, None)?;
+    is(&state, "it went on", runs)
+}
+
+fn is_reset(voice: &Arc<Voice>) -> Checked {
+    let cut_off = tone_begun(voice, 60);
+    pretend(Pretence::Reset, None)?;
+    ended(&cut_off)?;
+    let state = voice.state();
+    let reset = paused(Why::SoundReset, true);
+    is(&state, "it was reset", |state| state == reset)?;
+    carries_on(voice)?;
+    ended(&tone(voice, 1)?)
+}
+
+/// Goes from the speaker to headphones and back, and through phone-call mode.
+fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
+    let state = voice.state();
+    let by = |wanted: Route| move |state| matches!(state, State::Running { route, .. } if route == wanted);
+    pretend(Pretence::Routed, Some(HEADPHONES))?;
+    is(&state, "headphones came", by(Route::Wired))?;
+    // Interrupted there too, so that all that sets the session up has.
+    pretend(Pretence::Interrupted, None)?;
+    is(&state, "it was interrupted", |s| {
+        s == paused(Why::Interrupted, false)
+    })?;
+    pretend(Pretence::MayResume, None)?;
+    is(&state, "it went on by headphones", by(Route::Wired))?;
+    ended(&tone(voice, 1)?)?;
+    let without = described()?;
+    ensure(without.has("cancels=false"), || {
+        format!("echo is cancelled on headphones: {without:?}")
+    })?;
+    ensure(without.has("mode=AVAudioSessionModeDefault"), || {
+        format!("not the default mode: {without:?}")
+    })?;
+    let options = without.value("options").and_then(|o| o.parse::<u32>().ok());
+    ensure(options.is_some_and(|o| o & ALLOWS_HANDS_FREE == 0), || {
+        format!("a headset's own microphone is let in: {without:?}")
+    })?;
+
+    let cut_off = tone_begun(voice, 60);
+    std::thread::sleep(Duration::from_millis(300));
+    pretend(Pretence::Routed, Some(SPEAKER))?;
+    ended(&cut_off)?;
+    let unplugged = paused(Why::Unplugged, true);
+    is(&state, "headphones went", |state| state == unplugged)?;
+    carries_on(voice)?;
+
+    pretend(Pretence::Routed, Some(HANDS_FREE))?;
+    is(&state, "phone-call mode came", by(Route::HandsFree))?;
+    std::thread::sleep(Duration::from_secs(3));
+    let engines = described()?;
+    std::thread::sleep(Duration::from_secs(2));
+    let later = described()?;
+    ensure(engines.value("engines") == later.value("engines"), || {
+        format!("it is made anew without end: {engines:?}, {later:?}")
+    })?;
+    pretend(Pretence::Routed, Some(SPEAKER))?;
+    is(&state, "phone-call mode went", |state| state == unplugged)?;
+    carries_on(voice)?;
+    Ok(without)
+}
+
+/// How the session is, as the Swift says it.
+#[derive(Debug)]
+struct Described(String);
+
+impl Described {
+    fn has(&self, fact: &str) -> bool {
+        self.0.split(' ').any(|said| said == fact)
+    }
+
+    fn value(&self, name: &str) -> Option<&str> {
+        let mut facts = self.0.split(' ').filter_map(|fact| fact.split_once('='));
+        facts.find_map(|(its, value)| (its == name).then_some(value))
+    }
+}
+
+fn described() -> Checked<Described> {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    extern "C" fn told(said: *const c_char) {
+        // SAFETY: it is there until this returns.
+        let said = unsafe { CStr::from_ptr(said) }.to_string_lossy();
+        if let Ok(mut kept) = SAID.lock() {
+            *kept = said.into_owned();
+        }
+    }
+    within("saying how it is", || desk_audio_describe(told))?;
+    SAID.lock()
+        .map(|said| Described(said.clone()))
+        .map_err(|why| why.to_string())
+}
+
+fn pretend(what: Pretence, port: Option<&str>) -> Checked {
+    let port = port.map(CString::new).transpose();
+    let port = port.map_err(|why| why.to_string())?;
+    within("pretending", move || {
+        let port = port.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+        // SAFETY: the name is there until this returns.
+        unsafe { desk_audio_pretend(what as u32, port) }
+    })
+}
+
+/// Runs `call`, and says so if it doesn't come back: a check that hangs says
+/// nothing.
+fn within<T: Send + 'static>(what: &str, call: impl FnOnce() -> T + Send + 'static) -> Checked<T> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(call());
+    });
+    let back = rx.recv_timeout(LIMIT);
+    back.map_err(|_| format!("{what} never came back"))
+}
+
+fn ensure<S: Into<String>>(holds: bool, why: impl FnOnce() -> S) -> Checked {
+    if holds { Ok(()) } else { Err(why().into()) }
+}
+
+fn open() -> Checked<Arc<Voice>> {
+    let voice = within("opening", || Audio(()).open())?;
+    let voice = voice.map_err(|why| why.to_string())?;
+    is(&voice.state(), "it runs", runs)?;
     Ok(voice)
+}
+
+fn carries_on(voice: &Arc<Voice>) -> Checked {
+    let its = Arc::clone(voice);
+    within("carrying on", move || its.carry_on())?;
+    is(&voice.state(), "it went on as asked", runs)
+}
+
+fn paused(why: Why, needs_tap: bool) -> State {
+    State::Paused { why, needs_tap }
 }
 
 fn runs(state: State) -> bool {
     matches!(state, State::Running { .. })
 }
 
-fn becomes(voice: &Voice, wanted: impl Fn(State) -> bool) -> Result<(), String> {
-    let state = voice.state();
-    let since = Instant::now();
-    while !wanted(*state.borrow()) {
-        if since.elapsed() > LIMIT {
-            return Err(format!("still {:?} after {LIMIT:?}", *state.borrow()));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    Ok(())
+fn state_of(voice: &Voice) -> Checked<State> {
+    let state = *voice.state().borrow();
+    ensure(runs(state), || format!("{state:?} at the end"))?;
+    Ok(state)
 }
 
-fn tone(voice: &Voice, seconds: u32) -> Receiver<()> {
+/// Waits for the state to be as `wanted`, and notes `what` that shows.
+fn is(state: &watch::Receiver<State>, what: &str, wanted: impl Fn(State) -> bool) -> Checked {
+    let since = Instant::now();
+    loop {
+        let now = *state.borrow();
+        if wanted(now) {
+            note(what);
+            return Ok(());
+        }
+        ensure(since.elapsed() < LIMIT, || {
+            format!("not that {what}, but {now:?} after {LIMIT:?}")
+        })?;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Has a tone said, once all of it has been given to be played.
+fn tone(voice: &Arc<Voice>, seconds: u32) -> Checked<Receiver<()>> {
+    let (rx, given) = say(voice, seconds);
+    let given = given.recv_timeout(LIMIT);
+    given.map_err(|_| "giving speech never came back".to_string())?;
+    Ok(rx)
+}
+
+/// The same, without waiting for that.
+fn tone_begun(voice: &Arc<Voice>, seconds: u32) -> Receiver<()> {
+    say(voice, seconds).0
+}
+
+fn say(voice: &Arc<Voice>, seconds: u32) -> (Receiver<()>, Receiver<()>) {
     let samples: Vec<f32> = (0..seconds * RATE)
         .map(|i| (i as f32 * 0.1).sin() * 0.1)
         .collect();
-    let (tx, rx) = channel();
+    let ((tx, rx), (given, is_given)) = (channel(), channel());
     let done = Box::new(move || {
         let _ = tx.send(());
     });
-    voice.play(&samples, RATE, done);
-    rx
+    let voice = Arc::clone(voice);
+    std::thread::spawn(move || {
+        voice.play(&samples, RATE, done);
+        let _ = given.send(());
+    });
+    (rx, is_given)
 }
 
-fn ended(played: &Receiver<()>) -> Result<(), String> {
+fn ended(played: &Receiver<()>) -> Checked {
     let within = played.recv_timeout(LIMIT);
     within.map_err(|_| "speech never ended".into())
 }

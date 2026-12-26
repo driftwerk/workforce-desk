@@ -17,5 +17,8 @@ pub use state::{Route, State, Why};
 
 /// Given what the microphone hears, 20 ms at a time, and its rate.
 pub type Hears = Box<dyn Fn(&[f32], u32) + Send + Sync>;
+/// Turns speech at one rate into the same at [`SPEAKER_RATE`], a stretch at a
+/// time.
+pub type Converts = Box<dyn FnMut(&[f32]) -> Vec<f32> + Send>;
 /// Told once speech has been played, or won't be.
 pub type Done = Box<dyn FnOnce() + Send>;

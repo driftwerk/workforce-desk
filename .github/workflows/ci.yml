@@ -81,6 +81,7 @@ jobs:
           python3 -I .github/scripts/test_security_scan.py -v
           python3 -I .github/scripts/test_nightly.py
           python3 -I .github/scripts/test_report_issue.py
+          python3 -I .github/scripts/test_ios_speech.py
 
   # The phone app's own workspace, which Desk's builds never compile.
   mobile-link:

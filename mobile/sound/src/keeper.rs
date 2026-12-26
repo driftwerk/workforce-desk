@@ -22,6 +22,9 @@ const UNSAID_IN_FRONT: Duration = Duration::from_secs(3);
 const UNSAID_BEHIND: Duration = Duration::from_secs(60);
 /// How often iOS is asked to let the sound go when it won't.
 const RELEASES: u32 = 10;
+/// How often it is made anew to get a headset or a car out of phone-call mode,
+/// before it goes on in it.
+const HANDS_FREE_TRIES: u32 = 2;
 
 /// What happened to the phone's sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,13 +39,16 @@ pub enum Event {
         forbidden: bool,
     },
     Interrupted {
-        /// Only because a headset or the like went away.
+        /// Only because what it was heard by went away.
         unplugged: bool,
     },
     InterruptionOver {
         may_resume: bool,
     },
-    Rerouted,
+    Rerouted {
+        /// To the phone's own speaker, since something private went away.
+        unplugged: bool,
+    },
     /// iOS changed how the sound is set up, which stops it.
     Changed,
     /// iOS's sound service is gone, and all that was made with it.
@@ -70,7 +76,7 @@ impl Event {
             3 => Self::Failed { forbidden: detail },
             4 => Self::Interrupted { unplugged: detail },
             5 => Self::InterruptionOver { may_resume: detail },
-            6 => Self::Rerouted,
+            6 => Self::Rerouted { unplugged: detail },
             7 => Self::Changed,
             8 => Self::ServicesLost,
             9 => Self::ServicesReset,
@@ -116,6 +122,8 @@ pub enum Act {
     Start,
     /// Start the one there is again.
     Again,
+    /// Stop the one there is, to be started again.
+    Stop,
     /// Stop it and give it back to iOS and the other apps.
     Release,
 }
@@ -139,6 +147,7 @@ enum Until {
         allowed: bool,
     },
     Then(Instant),
+    /// The person asks for it, and nothing else will do.
     Asked,
 }
 
@@ -169,6 +178,12 @@ pub struct Keeper {
     made: bool,
     /// It has been made anew because all it gave was silence.
     renewed: bool,
+    /// What it last went out by.
+    by: Route,
+    /// How often it has been made anew to leave phone-call mode.
+    hands_free: u32,
+    /// How often iOS has refused to have it back, while it is held.
+    refused: u32,
 }
 
 impl Keeper {
@@ -179,6 +194,9 @@ impl Keeper {
             tries: 0,
             made: false,
             renewed: false,
+            by: Route::Nowhere,
+            hands_free: 0,
+            refused: 0,
         }
     }
 
@@ -199,6 +217,11 @@ impl Keeper {
         )
     }
 
+    /// Whether what the microphone gives is for anyone.
+    pub fn hears(&self) -> bool {
+        matches!(self.phase, Phase::Trying | Phase::Going { .. })
+    }
+
     pub fn is_going(&self) -> bool {
         matches!(self.phase, Phase::Going { .. })
     }
@@ -208,6 +231,8 @@ impl Keeper {
         self.state = State::Starting;
         self.tries = 0;
         self.renewed = false;
+        self.by = Route::Nowhere;
+        self.hands_free = 0;
     }
 
     pub fn close(&mut self) {
@@ -247,33 +272,34 @@ impl Keeper {
     }
 
     fn keep(&mut self, event: Event, seen: &Seen) -> Act {
+        if self.phase == Phase::Held(Until::Asked) {
+            return self.asked(event, seen);
+        }
+        if self.is_going() && self.is_exposed(event, seen) {
+            return self.unplug(seen);
+        }
         match event {
             Event::Started => self.started(seen),
             Event::Failed { forbidden } => self.failed(forbidden, seen),
-            Event::Interrupted { unplugged: true } => self.attempt(seen),
+            Event::Interrupted { unplugged: true } if self.is_going() => self.attempt(seen),
+            Event::Interrupted { unplugged: true } => Act::Nothing,
             Event::Interrupted { unplugged: false } => {
                 let why = if seen.facts.on_call {
                     Why::PhoneCall
                 } else {
                     Why::Interrupted
                 };
-                self.interrupted(why, false, seen.now)
+                self.interrupted(why, false, seen)
             }
-            Event::ServicesLost => {
-                self.made = false;
-                self.hold(Why::SoundReset, Until::Then(seen.now + LATER))
-            }
-            Event::ServicesReset => {
-                self.made = false;
-                match self.phase {
-                    Phase::Held(Until::Over { .. } | Until::Asked) => Act::Nothing,
-                    _ => self.attempt(seen),
-                }
+            // Apple has it that nobody is recorded again after this until they
+            // ask for it.
+            Event::ServicesLost | Event::ServicesReset => {
+                self.hold(Why::SoundReset, Until::Asked, seen)
             }
             Event::InterruptionOver { .. } | Event::CameForward | Event::CarryOn => {
                 self.may_go_on(event, seen)
             }
-            Event::Rerouted | Event::Changed | Event::Look => match self.phase {
+            Event::Rerouted { .. } | Event::Changed | Event::Look => match self.phase {
                 Phase::Going { since } => self.look(event, since, seen),
                 Phase::Held(until) if event == Event::Look => self.wait(until, seen),
                 _ => Act::Nothing,
@@ -287,9 +313,49 @@ impl Keeper {
         }
     }
 
+    /// Held until the person asks, and given back to iOS meanwhile.
+    fn asked(&mut self, event: Event, seen: &Seen) -> Act {
+        match event {
+            Event::CarryOn => self.may_go_on(event, seen),
+            Event::NotReleased => {
+                self.refused += 1;
+                Act::Nothing
+            }
+            Event::Released => {
+                self.refused = 0;
+                Act::Nothing
+            }
+            Event::Look if (1..RELEASES).contains(&self.refused) => Act::Release,
+            _ => Act::Nothing,
+        }
+    }
+
+    /// Whether what was for the person's ears alone would now be said aloud.
+    fn is_exposed(&mut self, event: Event, seen: &Seen) -> bool {
+        let Facts { route, on_call, .. } = seen.facts;
+        // What a call goes out by says nothing of what comes after it.
+        if route == Route::Nowhere || on_call {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.by, route);
+        match event {
+            // iOS may say this before it says what is left.
+            Event::Interrupted { unplugged: true } if was == route => was.is_private(),
+            Event::Rerouted { unplugged: true } => route == Route::Phone,
+            _ => route == Route::Phone && was.is_private(),
+        }
+    }
+
+    fn unplug(&mut self, seen: &Seen) -> Act {
+        self.hold(Why::Unplugged, Until::Asked, seen)
+    }
+
     fn started(&mut self, seen: &Seen) -> Act {
         self.phase = Phase::Going { since: seen.now };
         self.made = true;
+        if self.is_exposed(Event::Started, seen) {
+            return self.unplug(seen);
+        }
         // After one that came to nothing it isn't said to run until it is heard.
         if self.tries == 0 {
             self.runs(seen);
@@ -301,7 +367,7 @@ impl Keeper {
         self.tries += 1;
         let why = match seen.facts {
             Facts { on_call: true, .. } => {
-                return self.interrupted(Why::PhoneCall, true, seen.now);
+                return self.interrupted(Why::PhoneCall, true, seen);
             }
             Facts {
                 route: Route::Nowhere,
@@ -310,19 +376,22 @@ impl Keeper {
             _ => Why::NotStarting,
         };
         if seen.facts.behind && (forbidden || self.tries >= SLOWER_AFTER) {
-            return self.hold(why, Until::Asked);
+            return self.hold(why, Until::Asked, seen);
         }
-        self.hold(why, Until::Then(seen.now + self.patience()))
+        self.hold(why, Until::Then(seen.now + self.patience()), seen)
     }
 
     fn may_go_on(&mut self, event: Event, seen: &Seen) -> Act {
         match self.phase {
             Phase::Held(_) if event == (Event::InterruptionOver { may_resume: false }) => {
                 let why = self.why().unwrap_or(Why::Interrupted);
-                self.hold(why, Until::Asked)
+                self.hold(why, Until::Asked, seen)
             }
             Phase::Held(_) => {
                 self.tries = 0;
+                if event == Event::CarryOn {
+                    self.by = Route::Nowhere;
+                }
                 self.attempt(seen)
             }
             Phase::Going { since } => self.look(event, since, seen),
@@ -333,10 +402,11 @@ impl Keeper {
     /// Has the sound started, by whichever way is the more likely to work.
     fn attempt(&mut self, seen: &Seen) -> Act {
         if seen.facts.on_call {
-            return self.interrupted(Why::PhoneCall, true, seen.now);
+            return self.interrupted(Why::PhoneCall, true, seen);
         }
         self.phase = Phase::Trying;
-        if self.made && self.tries < ANEW_AFTER && seen.facts.suits() {
+        let kept = self.made && seen.facts.suits() && seen.facts.route != Route::HandsFree;
+        if kept && self.tries < ANEW_AFTER {
             return Act::Again;
         }
         self.made = false;
@@ -356,7 +426,7 @@ impl Keeper {
         if any.is_some() {
             self.tries = 0;
         }
-        if !facts.suits() {
+        if !facts.suits() || self.leaves_hands_free(event, facts.route) {
             return self.anew(seen);
         }
         if !facts.running {
@@ -394,6 +464,21 @@ impl Keeper {
         Act::Nothing
     }
 
+    /// Whether to make it anew to get what it goes out by out of phone-call
+    /// mode: at once, and once more if iOS has kept it there.
+    fn leaves_hands_free(&mut self, event: Event, route: Route) -> bool {
+        if route != Route::HandsFree {
+            if route != Route::Nowhere {
+                self.hands_free = 0;
+            }
+            return false;
+        }
+        let leaves =
+            self.hands_free == 0 || event == Event::Look && self.hands_free < HANDS_FREE_TRIES;
+        self.hands_free += u32::from(leaves);
+        leaves
+    }
+
     fn is_silent(&self) -> bool {
         self.why() == Some(Why::MicrophoneSilent)
     }
@@ -409,7 +494,7 @@ impl Keeper {
         if self.tries < SLOWER_AFTER {
             return self.attempt(seen);
         }
-        self.hold(why, Until::Then(seen.now + LATER))
+        self.hold(why, Until::Then(seen.now + LATER), seen)
     }
 
     fn wait(&mut self, until: Until, seen: &Seen) -> Act {
@@ -418,7 +503,7 @@ impl Keeper {
             Until::Then(at) if now >= at => self.attempt(seen),
             Until::Then(_) | Until::Asked => Act::Nothing,
             Until::Over { allowed, .. } if facts.on_call => {
-                self.interrupted(Why::PhoneCall, allowed, now)
+                self.interrupted(Why::PhoneCall, allowed, seen)
             }
             Until::Over { allowed: true, .. } => self.attempt(seen),
             Until::Over { since, .. } if !facts.behind && now - since >= UNSAID_IN_FRONT => {
@@ -426,7 +511,7 @@ impl Keeper {
             }
             Until::Over { since, .. } if facts.behind && now - since >= UNSAID_BEHIND => {
                 let why = self.why().unwrap_or(Why::Interrupted);
-                self.hold(why, Until::Asked)
+                self.hold(why, Until::Asked, seen)
             }
             Until::Over { .. } => Act::Nothing,
         }
@@ -440,14 +525,30 @@ impl Keeper {
         }
     }
 
-    fn interrupted(&mut self, why: Why, allowed: bool, since: Instant) -> Act {
-        self.hold(why, Until::Over { since, allowed })
+    fn interrupted(&mut self, why: Why, allowed: bool, seen: &Seen) -> Act {
+        self.hold(
+            why,
+            Until::Over {
+                since: seen.now,
+                allowed,
+            },
+            seen,
+        )
     }
 
-    fn hold(&mut self, why: Why, until: Until) -> Act {
+    /// Nothing is played or heard from now on, until `until`.
+    fn hold(&mut self, why: Why, until: Until, seen: &Seen) -> Act {
         self.phase = Phase::Held(until);
-        self.pause(why, until == Until::Asked);
-        Act::Nothing
+        let needs_tap = until == Until::Asked;
+        self.pause(why, needs_tap);
+        if needs_tap {
+            (self.made, self.refused) = (false, 0);
+            Act::Release
+        } else if seen.facts.running {
+            Act::Stop
+        } else {
+            Act::Nothing
+        }
     }
 
     fn pause(&mut self, why: Why, needs_tap: bool) {

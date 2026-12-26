@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
@@ -30,7 +31,16 @@ pub struct Ear {
     ring: Ring,
     thread: OnceLock<Thread>,
     heard: Mutex<Heard>,
-    to: Mutex<Option<Hears>>,
+    /// Whether what is heard is for anyone: not while the sound is paused.
+    open: AtomicBool,
+    to: Mutex<To>,
+}
+
+/// Who listens, in whose conversation.
+#[derive(Default)]
+struct To {
+    conversation: u64,
+    hears: Option<Hears>,
 }
 
 impl Ear {
@@ -39,6 +49,7 @@ impl Ear {
             ring: Ring::new(ROOM),
             thread: OnceLock::new(),
             heard: Mutex::default(),
+            open: AtomicBool::new(false),
             to: Mutex::default(),
         });
         let its = Arc::clone(&ear);
@@ -58,11 +69,31 @@ impl Ear {
         }
     }
 
-    /// From now on what is heard goes to `hears`, or nowhere. Whoever had it
-    /// before is given no more once this is back.
-    pub fn give(&self, hears: Option<Hears>) {
-        let before = std::mem::replace(&mut *locked(&self.to), hears);
+    /// From now on what is heard is for `conversation`, and for nobody of the
+    /// one before.
+    pub fn begin(&self, conversation: u64) {
+        let to = To {
+            conversation,
+            hears: None,
+        };
+        let before = std::mem::replace(&mut *locked(&self.to), to);
         drop(before);
+    }
+
+    /// From now on what is heard goes to `hears`, or nowhere, if it is still
+    /// for `conversation`. Whoever had it before is given no more once this is
+    /// back.
+    pub fn give(&self, conversation: u64, hears: Option<Hears>) {
+        let mut to = locked(&self.to);
+        if to.conversation == conversation {
+            let before = std::mem::replace(&mut to.hears, hears);
+            drop(to);
+            drop(before);
+        }
+    }
+
+    pub fn open(&self, open: bool) {
+        self.open.store(open, Ordering::Release);
     }
 
     pub fn heard(&self) -> Heard {
@@ -81,13 +112,17 @@ impl Ear {
                 self.note(&samples, rate);
                 let to = locked(&self.to);
                 pieces.cut(&samples, rate, |piece| {
-                    if let Some(hears) = &*to {
+                    if let Some(hears) = to.hears.as_ref().filter(|_| self.is_open()) {
                         hears(piece, rate);
                     }
                 });
             }
             std::thread::park();
         }
+    }
+
+    fn is_open(&self) -> bool {
+        self.open.load(Ordering::Acquire)
     }
 
     fn note(&self, samples: &[f32], rate: u32) {
@@ -98,5 +133,29 @@ impl Ear {
             heard.sound = now;
         }
         heard.block = Duration::from_secs_f64(samples.len() as f64 / f64::from(rate.max(1)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hears(ear: &Ear, sample: f32, when: impl Fn(Heard) -> bool) -> Heard {
+        ear.take(&[sample; 480], 48_000);
+        let since = Instant::now();
+        while !when(ear.heard()) && since.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ear.heard()
+    }
+
+    #[test]
+    fn nothing_at_all_is_told_from_sound() {
+        let ear = Ear::new().unwrap();
+        let silent = hears(&ear, 0.0, |heard| heard.any.is_some());
+        assert!(silent.any.is_some() && silent.sound.is_none());
+        assert_eq!(silent.block, Duration::from_millis(10));
+        let sound = hears(&ear, 0.001, |heard| heard.sound.is_some());
+        assert!(sound.sound.is_some());
     }
 }

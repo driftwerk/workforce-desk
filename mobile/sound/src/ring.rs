@@ -1,16 +1,18 @@
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 /// How many words go before a block's samples: its rate, and how many they are.
 const HEAD: usize = 2;
 
 /// Blocks of samples from one thread to another. Neither ever waits for the
 /// other, and writing allocates nothing, so the thread iOS runs the microphone
-/// on may do it.
+/// on may do it. Should iOS ever run two such threads, as it swaps one engine
+/// for another, what one gives while the other writes is lost.
 pub struct Ring {
     words: Box<[AtomicU32]>,
     /// How many words were ever written and read, going round.
     written: AtomicUsize,
     read: AtomicUsize,
+    writing: AtomicBool,
 }
 
 impl Ring {
@@ -21,6 +23,7 @@ impl Ring {
             words: (0..words).map(|_| AtomicU32::new(0)).collect(),
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
+            writing: AtomicBool::new(false),
         }
     }
 
@@ -28,8 +31,17 @@ impl Ring {
         &self.words[at & (self.words.len() - 1)]
     }
 
-    /// Adds a block, by the one thread that writes, if there is room.
+    /// Adds a block, if there is room and nobody else is adding one.
     pub fn push(&self, rate: u32, samples: &[f32]) -> bool {
+        if self.writing.swap(true, Ordering::Acquire) {
+            return false;
+        }
+        let added = self.write(rate, samples);
+        self.writing.store(false, Ordering::Release);
+        added
+    }
+
+    fn write(&self, rate: u32, samples: &[f32]) -> bool {
         let at = self.written.load(Ordering::Relaxed);
         let used = at.wrapping_sub(self.read.load(Ordering::Acquire));
         if HEAD + samples.len() > self.words.len() - used {
@@ -92,6 +104,29 @@ mod tests {
         assert_eq!(ring.pop(&mut out), Some(3));
         assert_eq!(out, [0.3; 4]);
         assert_eq!(ring.pop(&mut out), None);
+    }
+
+    #[test]
+    fn two_that_write_at_once_mix_nothing() {
+        let ring = Ring::new(1 << 10);
+        let writing = AtomicUsize::new(2);
+        std::thread::scope(|threads| {
+            for from in [1u8, 2] {
+                let (ring, writing) = (&ring, &writing);
+                threads.spawn(move || {
+                    for _ in 0..200_000 {
+                        ring.push(from.into(), &[f32::from(from); 37]);
+                    }
+                    writing.fetch_sub(1, Ordering::Release);
+                });
+            }
+            let mut out = Vec::new();
+            while writing.load(Ordering::Acquire) > 0 {
+                if let Some(rate) = ring.pop(&mut out) {
+                    assert_eq!(out, [rate as f32; 37]);
+                }
+            }
+        });
     }
 
     #[test]

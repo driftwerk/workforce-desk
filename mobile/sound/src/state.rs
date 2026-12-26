@@ -27,6 +27,9 @@ pub enum State {
 #[serde(rename_all = "camelCase")]
 pub enum Why {
     PhoneCall,
+    /// The headphones, headset or car it was heard by went away, and would
+    /// have left Desk speaking aloud.
+    Unplugged,
     /// Another app, or iOS itself, took the sound.
     Interrupted,
     /// There is no microphone or no speaker to use.
@@ -42,6 +45,13 @@ pub enum Why {
 }
 
 /// What the sound goes out by.
+///
+/// Only [`Route::Phone`] has its echo cancelled ([`Route::cancels_echo`]). By
+/// any other the microphone may hear Desk, from a car, a room's speaker or a
+/// television: whoever holds the conversation must then not listen while Desk
+/// speaks, nor for [`crate::Conversation::lag`] after, as Desk on a computer
+/// doesn't without an echo canceller. Headphones can't be told from a speaker
+/// on the same wire or by Bluetooth.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Route {
@@ -54,17 +64,22 @@ pub enum Route {
     Bluetooth,
     Car,
     Other,
+    /// A headset or car in phone-call mode, which Desk doesn't ask for but
+    /// iOS may choose. It ruins what is played, so it is only kept if iOS
+    /// won't leave it.
+    HandsFree,
 }
 
 impl Route {
     /// In the order the phone numbers them.
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Nowhere,
         Self::Phone,
         Self::Wired,
         Self::Bluetooth,
         Self::Car,
         Self::Other,
+        Self::HandsFree,
     ];
 
     pub fn read(code: u32) -> Self {
@@ -76,6 +91,14 @@ impl Route {
     /// that iOS can take what it plays out of what is heard.
     pub fn cancels_echo(self) -> bool {
         self == Self::Phone
+    }
+
+    /// Whether what is said may be for the person's ears alone.
+    pub fn is_private(self) -> bool {
+        matches!(
+            self,
+            Self::Wired | Self::Bluetooth | Self::Car | Self::HandsFree
+        )
     }
 }
 
