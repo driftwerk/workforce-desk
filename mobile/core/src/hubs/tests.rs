@@ -1397,7 +1397,7 @@ async fn a_file_kept_elsewhere_is_asked_for_there_once_and_without_the_token() {
 
     let again = (307, "/kept?signed=1".to_owned());
     store.inside().instead.insert("/kept?signed=1", again);
-    assert_eq!(get(5).await.unwrap().status, 307);
+    assert_eq!(get(99).await.unwrap().status, 307);
     assert_eq!(store.times("GET /kept"), 2);
     hub.inside()
         .instead
