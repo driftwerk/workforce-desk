@@ -129,10 +129,10 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           title={titleOf(shown)}
           at={needKey}
           giving={{ ...giving, away: giving.away || asking === undefined }}
+          note={shown.need.who.engine === "claude" && how?.state !== "failed" ? "What’s typed in its terminal stays there, unsent." : undefined}
           otherwise={<InWords computer={place} need={shown.need} />}
         >
           <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} beside />
-          {shown.need.who.engine === "claude" && <p className="muted">What’s half typed in its terminal stays there, unsent.</p>}
         </Questions>
       )}
       {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}

@@ -399,7 +399,7 @@ export const wordsAt = (place: string, session: string, approval: string, n: num
 const withWords = (drafts: Tells["drafts"], place: string, session: string, words: readonly string[]): Tells["drafts"] => {
   const at = keyOf(place, session);
   const was = draftAt(drafts, at);
-  return { ...drafts, [at]: { ...was, text: [was.text, ...words].filter((text) => text.trim()).join("\n\n") } };
+  return { ...drafts, [at]: { ...(was.text.trim() ? was : NO_DRAFT), text: [was.text, ...words].filter((text) => text.trim()).join("\n\n") } };
 };
 
 /** Leaves `words`, whose question is gone, for the person to send to
@@ -416,15 +416,18 @@ export const leaveWords = (place: string, session: string, words: readonly strin
 export const markWords = (place: string, session: string, approval: string, words: readonly string[], isUngiven: boolean): void =>
   words.forEach((text, n) => text.trim() && setDraft(wordsAt(place, session, approval, n), { text, isUngiven }));
 
+/** Whether a computer, by what it said last (`desk`), still has the dialog
+ *  `approval` of `session`: something else may show in front of it. */
+export const isDialogAsked = (desk: Desk | undefined, session: string, approval: string): boolean =>
+  desk?.sessions?.[session]?.pending?.id === approval || !!desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
+
 /** Drops the words for dialogs that a computer, by what it said last (`desk`),
- *  no longer has: something else may show in front of one that waits. Those
- *  sent and not given are the person's to send, or not, from the session. */
+ *  no longer has. Those sent and not given are the person's to send, or not, from the session. */
 export const dropWords = (place: string, desk: Desk | undefined): void => {
   const isOver = (key: string): boolean => {
     const { place: at, id } = partsOf(key);
     const [kind, session, approval] = id.split(":");
-    if (at !== place || kind !== WORDS) return false;
-    return desk?.sessions?.[session!]?.pending?.id !== approval && !desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
+    return at === place && kind === WORDS && !isDialogAsked(desk, session!, approval!);
   };
   const { drafts } = useTells.getState();
   const over = Object.keys(drafts).filter(isOver).sort();

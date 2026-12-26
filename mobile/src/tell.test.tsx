@@ -48,6 +48,7 @@ const answer = async (name: string | RegExp): Promise<void> => {
   await pass(700);
   await does(name);
 };
+const STAYS = "What’s typed in its terminal stays there, unsent.";
 const field = () => page().getByRole("textbox");
 const send = async (text: string): Promise<void> => {
   fireEvent.change(field(), { target: { value: text } });
@@ -932,7 +933,7 @@ describe("answering what a session asks", () => {
     it("takes an option of a single question in one tap", async () => {
       const hub = await opened([ONE]);
       expect(page().getByText("The first")).toBeTruthy();
-      expect(page().getByText("What’s half typed in its terminal stays there, unsent.")).toBeTruthy();
+      expect(page().getByText(STAYS)).toBeTruthy();
       press("B");
       await pass(20);
       expect(posts(DIALOG)).toEqual([]);
@@ -1062,6 +1063,11 @@ describe("answering what a session asks", () => {
       expect(native.saved.get("mac/drafts")).not.toContain("Neither");
     });
 
+    const held = (hub: SharedHub): (() => void) => {
+      let release = (): void => undefined;
+      hub.holds.set(`POST ${DIALOG}`, new Promise((resolve) => (release = resolve)));
+      return release;
+    };
     const REFUSES = (code: string) => ({ status: 409, body: { error: code, code } });
     const OVER: Partial<Person> = { sessions: [session("one", { state: "idle" })], needs: [] };
     const toSession = async (): Promise<void> => {
@@ -1083,10 +1089,13 @@ describe("answering what a session asks", () => {
       expect(native.saved.get("mac/drafts")).not.toContain("Neither");
     });
 
-    it("leaves words that weren’t given in the session’s own box once their question closes, unsent", async () => {
+    it.each(["question_still_open", "question_in_terminal", "session_not_running"])("leaves words refused as %s in the session’s own box once their question closes, unsent", async (code) => {
       const hub = await opened([ONE]);
-      hub.tells.push(REFUSES("question_still_open"));
+      hub.tells.push(REFUSES(code));
       await send("Neither");
+      expect(page().getByRole("alert").textContent).toMatch(/wasn’t given|takes an answer/);
+      expect(page().queryByText(STAYS)).toBeNull();
+      expect(field()).toHaveProperty("value", "Neither");
       act(() => hub.change("sam", () => OVER));
       await pass(61_500);
       await toSession();
@@ -1094,17 +1103,59 @@ describe("answering what a session asks", () => {
       expect(posts(LINE)).toEqual([]);
     });
 
+    it.each([
+      ["session_not_running", "That session isn’t running any more, so your answer wasn’t given."],
+      ["question_in_terminal", "That question is over now, and your answer wasn’t given."],
+    ])("moves words refused as %s at once where their question is gone too", async (code, why) => {
+      const hub = await opened([ONE]);
+      const release = held(hub);
+      hub.tells.push(REFUSES(code));
+      await send("Neither");
+      act(() => hub.change("sam", () => OVER));
+      release();
+      await pass(100);
+      expect(screen.getByText(`${why} Your words are in the session’s message box, not sent.`)).toBeTruthy();
+      await toSession();
+      expect(field()).toHaveProperty("value", "Neither");
+      expect(posts(LINE)).toEqual([]);
+    });
+
+    it("locks the words that are on their way", async () => {
+      const hub = await opened([ONE]);
+      const release = held(hub);
+      hub.tells.push(REFUSES("question_still_open"));
+      await send("Neither");
+      expect(field()).toHaveProperty("disabled", true);
+      release();
+      await pass(100);
+      expect(field()).toHaveProperty("disabled", false);
+      expect(field()).toHaveProperty("value", "Neither");
+    });
+
+    it("leaves words as a new message where the session’s box was begun in answer to something and emptied", async () => {
+      const hub = await opened([ONE]);
+      const { draftAt, leaveWords, useTells } = await import("./tell");
+      const box = () => draftAt(useTells.getState().drafts, "mac/one");
+      const begun = (text: string) => act(() => useTells.setState(({ drafts }) => ({ drafts: { ...drafts, "mac/one": { text, answers: "mac/question:t@1" } } })));
+      begun("");
+      act(() => void leaveWords("mac", "one", ["Neither"]));
+      expect(box()).toEqual({ text: "Neither" });
+      begun("Mine");
+      act(() => void leaveWords("mac", "one", ["Neither"]));
+      expect(box()).toEqual({ text: "Mine\n\nNeither", answers: "mac/question:t@1" });
+      expect(hub.people.sam!.lines.one ?? []).toEqual([]);
+    });
+
     it("says that a question was closed before its answer came, whose words stay in the session’s box", async () => {
       const hub = await opened([ONE]);
-      let release = (): void => undefined;
-      hub.holds.set(`POST ${DIALOG}`, new Promise((resolve) => (release = resolve)));
+      const release = held(hub);
       hub.tells.push(REFUSES("question_closed"));
       await send("Neither");
       act(() => hub.change("sam", () => OVER));
       await pass(61_500);
       release();
       await pass(100);
-      expect(screen.getByText("That question was closed in its terminal, so your answer wasn’t given. Your words are in the session’s box.")).toBeTruthy();
+      expect(screen.getByText("That question was closed in its terminal, so your answer wasn’t given. Your words are in the session’s message box, not sent.")).toBeTruthy();
       await toSession();
       expect(field()).toHaveProperty("value", "Neither");
       expect(posts(LINE)).toEqual([]);

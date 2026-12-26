@@ -25,8 +25,8 @@ const picking = (q: DialogQuestion, was: readonly number[], at: number): number[
 
 /** All that a session's terminal asks as `approval`, `title` its heading, and
  *  the person's answers: a single question's option in one tap, several with
- *  their own button; `children`, what else can be done of it. `otherwise`,
- *  where this can't be done here. */
+ *  their own button; `note`, what to know of answering here; `children`, what
+ *  else can be done of it. `otherwise`, where this can't be done here. */
 export function Questions({
   computer,
   session,
@@ -34,6 +34,7 @@ export function Questions({
   title,
   at,
   giving,
+  note,
   otherwise,
   children,
 }: {
@@ -43,6 +44,7 @@ export function Questions({
   title: string;
   at: string;
   giving: Giving;
+  note?: string | undefined;
   otherwise: ReactNode;
   children: ReactNode;
 }) {
@@ -147,6 +149,7 @@ export function Questions({
           !mayWrite && asked.some((q) => q.other) && <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>
         )}
         {children}
+        {note && !takesWords && <p className="muted">{note}</p>}
         {!only && !takesWords && (
           <Foot>
             <Button kind="main" busy={busy} disabled={away || !given.every(isGiven)} onPress={() => give(given)}>
@@ -157,7 +160,7 @@ export function Questions({
       </Still>
       {only?.other && mayWrite && (
         <Foot>
-          <Composer label={only.options.length ? "Or say something else" : "Your answer"} text={words[0]!} holds={away || busy} onText={(text) => write(0, text)} onSend={() => give([{ options: [], text: words[0]! }])} />
+          <Composer label={only.options.length ? "Or say something else" : "Your answer"} text={words[0]!} holds={away} locked={busy} onText={(text) => write(0, text)} onSend={() => give([{ options: [], text: words[0]! }])} />
         </Foot>
       )}
     </>
