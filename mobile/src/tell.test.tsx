@@ -170,7 +170,7 @@ describe("writing to a session", () => {
       const hub = await inNamed();
       hub.tells.push("lost");
       await send("Go on");
-      act(() => void hub.tellLine("sam", "one", tells("mac", "one", "Go on")));
+      act(() => void hub.tellLine("sam", "one", tells("mac", "one", "Go on", { at: new Date(Date.now() + hub.ahead).toISOString() })));
       await pass(6_000);
       expect(rows(hub)).toEqual(["Go on", "Go on"]);
     });
@@ -710,6 +710,7 @@ describe("answering what a session asks", () => {
     it("takes the answers of several together, once each has one", async () => {
       await opened([ONE, TOO]);
       expect(page().getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+      await answer("B");
       await answer(/^A/);
       await answer("There");
       await answer("Here");
