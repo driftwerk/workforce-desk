@@ -743,10 +743,12 @@ fn knows_trace(
 /// A Sees read slower than this is logged.
 const KNOWS_SLOW: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What only the native side asks of a paired hub, never the page: minting
-/// a token (its answer holds it: board sync, Desk work, a boss link) and keeping one for this computer's hub to
-/// send by (an address the page chose would be sent the person's work).
-/// Matched on decoded path segments, any case, whatever the query.
+/// What only the native side asks of a paired hub, never the page: whatever
+/// has a token or a key in its answer (pairing, signing in, board sync, Desk
+/// work, a boss link, a voice session), and keeping one for this computer's
+/// hub to send by (an address the page chose would be sent the person's
+/// work). Of pairing, the page may only unpair Desk. Matched on decoded path
+/// segments, any case, whatever the query.
 fn page_refused(method: &str, target: &str) -> bool {
     let (path, _) = split(target);
     let parts: Option<Vec<String>> = path
@@ -763,9 +765,17 @@ fn page_refused(method: &str, target: &str) -> bool {
     let Some(parts) = parts else { return true };
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     let method = method.to_ascii_uppercase();
+    let asked = (method.as_str(), parts.as_slice());
+    if let (_, ["api", "pair", ..]) = asked {
+        return asked != ("POST", &["api", "pair", "device", "revoke-self"]);
+    }
     matches!(
-        (method.as_str(), parts.as_slice()),
-        ("POST", ["api", "me", "desk-knows-tokens"])
+        asked,
+        (_, ["api", "auth", ..])
+            | ("GET", ["api", "vault", _, ..])
+            | ("POST", ["api", "desk", "voice", "session"])
+            | ("POST", ["api", "me", "desk-knows-tokens"])
+            | ("POST", ["api", "me", "remote-mcp-tokens"])
             | ("POST", ["api", "me", "remote-mcp-tokens", "desk"])
             // A boss link's token is in its answer (RBD1).
             | ("POST", ["api", "me", "desk-boss-links"])
@@ -1472,6 +1482,40 @@ pub(crate) mod tests {
             ("GET", "/api/me/desk-boss-links"),
             ("DELETE", "/api/me/desk-boss-links/t1"),
             ("GET", "/api/me"),
+        ] {
+            assert!(!page_refused(method, target), "{method} {target}");
+        }
+    }
+
+    /// However spelled, on any hub: what pairs, signs in or holds a key is
+    /// the native side's, and of all of it the page may only unpair Desk.
+    #[test]
+    fn a_workspaces_sign_in_is_never_the_pages_to_renew_or_read() {
+        for (method, target) in [
+            ("POST", "/api/pair/device/rotate"),
+            ("post", "/api/pair/device/rotate?x=1"),
+            ("POST", "//api/Pair/device/%72otate/"),
+            ("POST", "/api/pair/devices/d1/rotate"),
+            ("POST", "/api/pair/device/request"),
+            ("GET", "/api/pair/device/status/K7Q2XM"),
+            ("POST", "/api/pair/device/approve-self"),
+            ("POST", "/api/pair/approve/K7Q2XM"),
+            ("GET", "/api/pair/pending"),
+            ("GET", "/api/pair/device/revoke-self"),
+            ("POST", "/api/pair/device/revoke-self/x"),
+            ("POST", "/api/pair/anything/new"),
+            ("POST", "/api/auth/login"),
+            ("POST", "/api/auth/refresh"),
+            ("POST", "/api/me/remote-mcp-tokens"),
+            ("GET", "/api/vault/speech/openai/api_key"),
+            ("POST", "/api/desk/voice/session"),
+        ] {
+            assert!(page_refused(method, target), "{method} {target}");
+        }
+        for (method, target) in [
+            ("POST", "/api/pair/device/revoke-self"),
+            ("GET", "/api/me/remote-mcp-tokens"),
+            ("GET", "/api/vault"),
         ] {
             assert!(!page_refused(method, target), "{method} {target}");
         }

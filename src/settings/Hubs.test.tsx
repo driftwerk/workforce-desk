@@ -83,6 +83,7 @@ const approved = { status: "approved", token: "wfp_new", identity: { display_nam
 beforeEach(() => {
   deskState.remove("pairing.email");
   deskState.remove("pairing.pending");
+  deskState.remove("hubs.untold");
   useChat.setState({ hubs: [thisComputer, acme], roster: [], rosterErrors: {}, rosterTrouble: {} });
   setDevToken(acme.id, "wfp_old");
   setDevToken(thisComputer.id, "local-token");
@@ -135,6 +136,21 @@ describe("Workspaces", () => {
     expect(screen.queryByText("Load failed", { selector: ".hub-row > span" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refresh).toHaveBeenCalled();
+  });
+
+  it("says when its list names another address than Desk signed in at, and offers only Disconnect", async () => {
+    hubsAnswer({});
+    useChat.setState({
+      hubs: [thisComputer, { ...acme, url: "https://elsewhere.example", movedFrom: "https://hub.example.com" }],
+      rosterErrors: { [acme.id]: "Desk sends nothing there." },
+      rosterTrouble: { [acme.id]: "other" },
+    });
+    render(<Hubs />);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Desk signed in to Acme at hub.example.com, but its list on this computer now says elsewhere.example. Desk sends nothing there. Disconnect it, then connect it again at the address your team gave you.",
+    );
+    expect(screen.getByText("Not connected")).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Disconnect", "Connect a workspace"]);
   });
 
   it("offers the name the workspace gives itself in place of one typed by hand", async () => {
@@ -344,5 +360,35 @@ describe("Connect a workspace", () => {
     render(<Hubs />);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(asked).toEqual(["revoke-self", "removed"]));
+    await waitFor(() => expect(hubAccounts).toHaveBeenCalled());
+    expect(screen.queryByText(/may still list this computer/)).toBeNull();
+  });
+
+  it.each([
+    ["can't be reached", () => Promise.reject(new TypeError("Load failed"))],
+    ["is too old to be told", () => Promise.resolve(new Response(null, { status: 404 }))],
+    ["fails", () => Promise.resolve(new Response(null, { status: 500 }))],
+  ])("disconnects from a workspace that %s, and says it may still list this computer until that is read", async (_, answer) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+    vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
+    const view = render(<Hubs />);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    const said = /Acme may still list this computer\. It’s disconnected here, but hub\.example\.com couldn’t be told\./;
+    expect(await screen.findByText(said)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
+    view.unmount();
+    render(<Hubs />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(said)).toBeNull();
+    expect(deskState.get("hubs.untold")).toEqual([]);
+  });
+
+  it("says nothing more of a workspace that had already ended this computer's sign-in", async () => {
+    hubsAnswer({ "/api/pair/device/revoke-self": () => new Response(null, { status: 401 }) });
+    vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);
+    render(<Hubs />);
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Disconnect" })).toBeNull());
+    expect(screen.queryByText(/may still list this computer/)).toBeNull();
   });
 });

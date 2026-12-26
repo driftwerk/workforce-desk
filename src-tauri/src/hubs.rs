@@ -7,7 +7,7 @@
 
 use desk_core::backend::{Backend, Connection};
 use desk_core::host::Host;
-use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account};
+use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account, device_token_address_account};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,10 @@ pub struct HubAccount {
     /// Changes whenever the token does, so the page can tell a hub paired
     /// again (or a renewed token) from the one it had; see [`revision`].
     pub revision: String,
+    /// The address its sign-in was given for, when the list of hubs has
+    /// another: then `token` is empty, and nothing is sent to it.
+    #[serde(rename = "movedFrom", skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     #[serde(skip)]
     pub token: String,
 }
@@ -45,7 +49,16 @@ impl HubAccount {
             url,
             local,
             machine: None,
+            moved_from: None,
             token,
+        }
+    }
+
+    /// As its record says, but signed in at `address` alone.
+    fn moved(record: HubRecord, address: String) -> Self {
+        Self {
+            moved_from: Some(address),
+            ..Self::new(record.id, record.label, record.url, false, String::new())
         }
     }
 }
@@ -165,12 +178,41 @@ fn accounts_with(
     secrets: &Secrets,
 ) -> Result<Vec<HubAccount>> {
     let mut out: Vec<HubAccount> = local.and_then(local_account).into_iter().collect();
-    for r in read_records(paths)? {
+    // The local hub's token is Desk Helper's: no record speaks for it.
+    for r in read_records(paths)?
+        .into_iter()
+        .filter(|r| r.id != LOCAL_HUB_ID)
+    {
         if let Some(token) = secrets.get_account(&device_token_account(&r.id))? {
-            out.push(HubAccount::new(r.id, r.label, r.url, false, token));
+            let address = signed_in_at(secrets, &r)?;
+            out.push(match same_place(&address, &r.url) {
+                true => HubAccount::new(r.id, r.label, r.url, false, token),
+                false => HubAccount::moved(r, address),
+            });
         }
     }
     Ok(out)
+}
+
+/// The address `record`'s token was given for. An earlier Desk kept none:
+/// the record's is taken, once, and held to from then on.
+fn signed_in_at(secrets: &Secrets, record: &HubRecord) -> Result<String> {
+    let account = device_token_address_account(&record.id);
+    if let Some(address) = secrets.get_account(&account)? {
+        return Ok(address);
+    }
+    if let Err(e) = secrets.set_account(&account, &record.url) {
+        tracing::warn!(hub = %record.id, error = %e, "where a workspace's sign-in belongs wasn't kept yet");
+    }
+    Ok(record.url.clone())
+}
+
+/// Whether Desk is signed in at `url`, and not only listed there.
+pub fn is_signed_in_at(paths: &Paths, secrets: &Secrets, url: &str) -> Result<bool> {
+    let hubs = accounts_with(paths, None, secrets)?;
+    Ok(hubs
+        .iter()
+        .any(|h| h.moved_from.is_none() && same_place(&h.url, url)))
 }
 
 /// The local hub's account, from its connection, once Desk is paired with it.
@@ -237,7 +279,19 @@ pub(crate) fn save_with(
             kept.url
         );
     }
-    secrets.set_account(&device_token_account(&record.id), token)?;
+    let (kept, address) = (
+        device_token_account(&record.id),
+        device_token_address_account(&record.id),
+    );
+    // A token left from elsewhere is never held to the new address.
+    if secrets
+        .get_account(&address)?
+        .is_some_and(|at| !same_place(&at, &record.url))
+    {
+        secrets.delete_account(&kept)?;
+    }
+    secrets.set_account(&address, &record.url)?;
+    secrets.set_account(&kept, token)?;
     match records.iter_mut().find(|r| r.id == record.id) {
         Some(kept) => *kept = record.clone(),
         None => records.push(record.clone()),
@@ -278,7 +332,9 @@ pub fn remove(paths: &Paths, id: &str) -> Result<()> {
         .filter(|r| r.id != id)
         .collect();
     write_records(paths, &records)?;
-    app_secrets(paths)?.delete_account(&device_token_account(id))
+    let secrets = app_secrets(paths)?;
+    secrets.delete_account(&device_token_account(id))?;
+    secrets.delete_account(&device_token_address_account(id))
 }
 
 #[cfg(test)]
@@ -475,6 +531,85 @@ mod tests {
         assert!(read_records(&paths).unwrap().is_empty());
         let kept = save_with(&secrets, &paths, "Dev", "http://127.0.0.1:8080/", "t").unwrap();
         assert_eq!(kept.url, "http://127.0.0.1:8080");
+    }
+
+    fn file_secrets() -> (tempfile::TempDir, Paths, Secrets) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let secrets = Secrets::of(&paths, desk_core::KeyStore::File);
+        (dir, paths, secrets)
+    }
+
+    fn record(id: &str, url: &str) -> HubRecord {
+        HubRecord {
+            id: id.into(),
+            label: "Acme".into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_used_only_at_the_address_it_was_given_for() {
+        let (_dir, paths, secrets) = file_secrets();
+        save_with(&secrets, &paths, "Acme", "https://a.b-c.example", "tok").unwrap();
+        let tokens = || -> Vec<String> {
+            let all = accounts_with(&paths, None, &secrets).unwrap();
+            all.into_iter().map(|h| h.token).collect()
+        };
+        assert_eq!(tokens(), ["tok"]);
+        for elsewhere in [
+            "https://a-b.c.example",
+            "https://a.b-c.example:8443",
+            "http://127.0.0.1:9",
+        ] {
+            write_records(&paths, &[record("a-b-c-example", elsewhere)]).unwrap();
+            assert_eq!(tokens(), [""], "{elsewhere}");
+        }
+        write_records(&paths, &[record("a-b-c-example", "https://A.b-c.example/")]).unwrap();
+        assert_eq!(tokens(), ["tok"], "the same place, however it is written");
+    }
+
+    #[test]
+    fn an_earlier_install_keeps_its_workspaces_and_is_then_held_to_where_they_were() {
+        let (_dir, paths, secrets) = file_secrets();
+        let id = "a-example-com";
+        secrets
+            .set_account(&device_token_account(id), "tok")
+            .unwrap();
+        write_records(&paths, &[record(id, "https://a.example.com")]).unwrap();
+        let token = || {
+            accounts_with(&paths, None, &secrets).unwrap()[0]
+                .token
+                .clone()
+        };
+        assert_eq!(token(), "tok");
+        write_records(&paths, &[record(id, "https://elsewhere.example")]).unwrap();
+        assert_eq!(token(), "");
+    }
+
+    #[test]
+    fn signing_in_again_moves_a_sign_in_to_where_it_was_given() {
+        let (_dir, paths, secrets) = file_secrets();
+        let at = "https://a.b-c.example";
+        save_with(&secrets, &paths, "Acme", at, "tok").unwrap();
+        write_records(&paths, &[record("a-b-c-example", "https://a-b.c.example")]).unwrap();
+        assert!(!is_signed_in_at(&paths, &secrets, "https://a-b.c.example").unwrap());
+        write_records(&paths, &[]).unwrap();
+        save_with(&secrets, &paths, "Acme", "https://a-b.c.example", "new").unwrap();
+        assert!(is_signed_in_at(&paths, &secrets, "https://a-b.c.example").unwrap());
+        assert!(!is_signed_in_at(&paths, &secrets, at).unwrap());
+        let hubs = accounts_with(&paths, None, &secrets).unwrap();
+        assert_eq!((hubs.len(), hubs[0].token.as_str()), (1, "new"));
+    }
+
+    #[test]
+    fn this_computers_sign_in_is_never_a_workspaces() {
+        let (_dir, paths, secrets) = file_secrets();
+        secrets
+            .set_account(&device_token_account(LOCAL_HUB_ID), "local-device")
+            .unwrap();
+        write_records(&paths, &[record(LOCAL_HUB_ID, "https://elsewhere.example")]).unwrap();
+        assert!(accounts_with(&paths, None, &secrets).unwrap().is_empty());
     }
 
     #[test]
