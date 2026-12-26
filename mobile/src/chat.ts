@@ -157,6 +157,13 @@ const setBox = (key: string, box: Outbox): Outbox => {
   return outbox;
 };
 
+/** Shows `box` as the messages still to go to one agent, and keeps it. */
+const keepBox = (key: string, box: Outbox): Promise<void> =>
+  save(partsOf(key).place, "outbox", setBox(key, box)).catch((e: unknown) => {
+    console.warn("the messages still to go weren’t kept:", e);
+    patch(key, { problem: "This phone couldn’t save your message. Keep the app open until it’s sent." });
+  });
+
 /** Changes the messages still to go to one agent, and keeps them so: one
  *  shown as waiting isn't lost with the app. Not while they are a spoken
  *  conversation's. */
@@ -165,11 +172,7 @@ const patchOutbox = async (key: string, change: (box: Outbox) => Outbox): Promis
   const was = waitingFor(key);
   const box = change(was);
   if (!isOpen(place) || isTaken(key) || box === was) return;
-  const outbox = setBox(key, box);
-  await save(place, "outbox", outbox).catch((e: unknown) => {
-    console.warn("the messages still to go weren’t kept:", e);
-    patch(key, { problem: "This phone couldn’t save your message. Keep the app open until it’s sent." });
-  });
+  await keepBox(key, box);
 };
 
 /** The conversation the person chose last; null when they never did. */
@@ -758,28 +761,52 @@ export const followingTalk = (): Promise<boolean> =>
     return isKnown;
   }));
 
+/** No conversation began: `view` is of another that there is instead. */
+class NotBegun extends Error {
+  constructor(readonly view: TalkView | null) {
+    super("no conversation began");
+  }
+}
+
+/** Told once the native side took it that the person ended what they talk in. */
+let tookEnd = (): void => undefined;
+
+/** Ends the spoken conversation. Resolves once the native side took that. */
+export const endTalking = async (): Promise<void> => {
+  await endTalk();
+  tookEnd();
+};
+
 /** Resolves once `start` is answered, or the conversation with `key` is heard
  *  of. The answer may be lost: then the native side is asked what there is,
- *  until it says so, and only that `last` is still the last, or a refusal,
- *  rejects. Until then the messages may be the conversation's. */
+ *  until it says so or took that the person ended it, and only a refusal, or
+ *  that there is nothing new since the `last`, rejects. Until then the
+ *  messages may be the conversation's. */
 const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Promise<void> =>
   new Promise((resolve, reject) => {
     let isSettled = false;
+    let isEnded = false;
+    let isAsking = false;
     const settles = (): void => {
       isSettled = true;
       clearTimeout(late);
       stop();
     };
-    const isNew = (view: TalkView): boolean => keyOf(view.place, view.agent) === key && JSON.stringify(view) !== JSON.stringify(last);
-    const told = (view: TalkView | null): void => {
-      if (view && isNew(understood(view))) return hearTalk(view);
+    const told = (heard: TalkView | null): void => {
+      const view = heard && JSON.stringify(understood(heard)) !== JSON.stringify(last) ? heard : null;
+      if (view && (isSettled || keyOf(view.place, view.agent) === key)) return hearTalk(view);
       if (isSettled) return;
       settles();
-      reject(new Error("no conversation began"));
+      reject(new NotBegun(view));
     };
     const finds = async (): Promise<void> => {
+      if (isAsking) return;
+      isAsking = true;
       clearTimeout(late);
-      while (!isSettled && !(await follows(told))) await sleep(FOLLOWS_AGAIN_MS);
+      while (!isSettled && !(await follows(told))) {
+        if (isEnded) return told(null);
+        await sleep(FOLLOWS_AGAIN_MS);
+      }
     };
     const late = setTimeout(() => void finds(), BEGINS_MS);
     const stop = useSpoken.subscribe((now) => {
@@ -787,6 +814,7 @@ const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Prom
       settles();
       resolve();
     });
+    tookEnd = () => void (isEnded = true);
     start.then(
       () => {
         settles();
@@ -840,7 +868,11 @@ export const startTalking = async (key: string, listens: TalkListening = "open",
     return [];
   } catch (e) {
     handing = null;
-    if (isTaken(key)) await goesOnWith(key, waitingFor(key));
+    const isBack = isTaken(key) && goesOnWith(key, waitingFor(key));
+    const other = e instanceof NotBegun ? e.view : null;
+    if (other) hearTalk(other);
+    await isBack;
+    if (other && other.phase !== "ended") throw new CantTalk("another", TALKS_ELSEWHERE);
     if (!isRefusal(e)) throw e;
     if (e.code === "missing") return e.missing;
     throw new CantTalk(e.code, e.words);
@@ -849,14 +881,25 @@ export const startTalking = async (key: string, listens: TalkListening = "open",
   }
 };
 
-/** Has the spoken conversation send `message`. One that is just over leaves it
- *  to the page, which goes on with it. */
+/** Has the spoken conversation send `message`, which is kept here while it
+ *  isn't known whether there is one. One that hasn't begun gets it once it
+ *  has; one that is just over leaves it to the page, which goes on with it. */
 const typeIn = async (key: string, message: Outgoing): Promise<void> => {
   typed = [...typed, message];
-  showTaken(key);
+  const isKnown = useSpoken.getState().view !== null;
+  if (isKnown) showTaken(key);
+  else if (isOpen(partsOf(key).place)) void keepBox(key, [...waitingFor(key), message]);
+  const gives = (): Promise<boolean> =>
+    typeInTalk(message).then(
+      () => true,
+      (e: unknown) => {
+        console.warn("the spoken conversation didn’t take a message:", e);
+        return false;
+      },
+    );
+  if (await gives()) return;
   await begins;
-  if (!isTaken(key)) return;
-  await typeInTalk(message).catch((e: unknown) => console.warn("the spoken conversation didn’t take a message:", e));
+  if (isTaken(key)) await gives();
 };
 
 export const draft = (key: string, text: string): void => {
@@ -1135,7 +1178,7 @@ const stopRetrying = (isOne: (key: string) => boolean): void =>
 export const forgetAgent = async (key: string): Promise<void> => {
   const { place } = partsOf(key);
   if (isTaken(key)) {
-    await endTalk();
+    await endTalking();
     await givenBack(key);
   }
   stopRetrying((k) => k === key);

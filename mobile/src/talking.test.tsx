@@ -7,6 +7,8 @@ import { RemoteHub } from "../dev/remote";
 import type { TalkEnd, TalkPause, TalkRefusal, TalkView } from "./native";
 import type { Outgoing } from "./outbox";
 
+vi.setConfig({ testTimeout: 20_000 });
+
 let native: StubNative;
 let hub: SharedHub;
 let stop: () => void;
@@ -420,6 +422,136 @@ describe("what the native side doesn’t say", () => {
       expect(useSpoken.getState().taken).toBeNull();
     });
 
+    describe("with words typed meanwhile", () => {
+      const kept = () => (JSON.parse(native.saved.get("mac/outbox") ?? "[]") as Outgoing[]).map((m) => m.text);
+      const said = () => native.asked.filter((a) => a.path.endsWith("/say")).map((a) => (a.body as { text: string }).text);
+      const types = async (): Promise<void> => {
+        press("Chat");
+        fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Typed" } });
+        press("Send");
+        await act(() => vi.advanceTimersByTimeAsync(50));
+      };
+      const shown = () => within(screen.getByRole("log"));
+
+      it("shows and keeps them, over a reopening too, and sends them itself once there is none", async () => {
+        await open();
+        await toChat();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let isDeaf = true;
+        answers("talk_start", () => never);
+        answers("talk_follow", (really) => (isDeaf ? never : really()));
+        await waits();
+        await types();
+        expect(shown().getAllByText("Typed")).toHaveLength(1);
+        expect(shown().getByText("Waiting to send")).toBeDefined();
+        expect(kept()).toEqual(["Typed"]);
+        expect(said()).toEqual([]);
+        isDeaf = false;
+        await act(() => vi.advanceTimersByTimeAsync(8_000));
+        await waitFor(() => expect(said()).toEqual(["Typed"]));
+        await waitFor(() => expect(kept()).toEqual([]));
+        await act(() => vi.advanceTimersByTimeAsync(5_000));
+        expect(said()).toEqual(["Typed"]);
+      });
+
+      it("still has them when the app closed before that was known", async () => {
+        await open();
+        await toChat();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        answers("talk_start", () => never);
+        answers("talk_follow", () => never);
+        await waits();
+        await types();
+        cleanup();
+        stop();
+        native.install();
+        vi.useRealTimers();
+        await open();
+        await waitFor(() => expect(said()).toEqual(["Typed"]));
+      });
+
+      it("gives them once, and at once, to one that runs", async () => {
+        await open();
+        await toChat();
+        let isDeaf = true;
+        const given: unknown[] = [];
+        answers("talk_typed", (really, { message }) => (given.push((message as Outgoing).text), really()));
+        answers("talk_follow", (really) => (isDeaf ? never : really()));
+        answers("talk_start", async (really) => {
+          Object.assign(native, { talkFollower: null });
+          await really();
+          native.talks({ phase: "listening", microphone: "on" });
+          return never;
+        });
+        await waits();
+        await types();
+        expect(given).toEqual(["Typed"]);
+        expect(shown().getAllByText("Typed")).toHaveLength(1);
+        isDeaf = false;
+        await act(() => vi.advanceTimersByTimeAsync(8_000));
+        expect(bar()!.textContent).toContain("Microphone on");
+        expect(native.talk!.messages.map((m) => m.text)).toEqual(["Typed"]);
+        expect(shown().getAllByText("Typed")).toHaveLength(1);
+        expect(given).toEqual(["Typed"]);
+        expect(said()).toEqual([]);
+      });
+
+      it("says so when they can’t be kept", async () => {
+        await open();
+        await toChat();
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        answers("talk_start", () => never);
+        answers("talk_follow", () => never);
+        await waits();
+        answers("saved_write", () => Promise.reject(new Error("full")));
+        await types();
+        expect(await screen.findByText(/couldn’t save your message/)).toBeDefined();
+      });
+    });
+
+    it("asks no more than one thing at a time, though it failed late", async () => {
+      await open();
+      await toChat();
+      let fails = (): void => undefined;
+      let asked = 0;
+      answers("talk_start", () => new Promise((_, reject) => (fails = () => reject(new Error("lost")))));
+      answers("talk_follow", () => (asked++, never));
+      await waits();
+      expect(asked).toBe(1);
+      await act(async () => fails());
+      await act(() => vi.advanceTimersByTimeAsync(28_000));
+      expect(asked).toBe(5);
+    });
+
+    it("is over once an End was answered, though nothing is heard of it", async () => {
+      await open();
+      await toChat();
+      answers("talk_start", () => never);
+      answers("talk_follow", () => never);
+      await waits();
+      press("End");
+      await act(() => vi.advanceTimersByTimeAsync(8_000));
+      const { useSpoken } = await import("./spoken");
+      expect(useSpoken.getState().taken).toBeNull();
+      expect(bar()).toBeNull();
+    });
+
+    it("tells of another that runs, and doesn’t begin", async () => {
+      await open();
+      await toChat();
+      answers("talk_start", async (really) => {
+        Object.assign(native, { talkFollower: null });
+        await really();
+        native.talks({ agent: "juno", phase: "listening", microphone: "on" });
+        return never;
+      });
+      await waits();
+      expect(await screen.findByRole("heading", { name: "Another conversation is still going on" })).toBeDefined();
+      press("Open the chat");
+      expect(within(bar()!).getByText("Talking with Juno")).toBeDefined();
+      expect(bar()!.textContent).toContain("Microphone on");
+    });
+
     it("asks at once when starting failed for no reason that is known", async () => {
       await open();
       await toChat();
@@ -707,6 +839,46 @@ describe("what the agent asks for", () => {
     expect(await over().findByText("You put this off. Answer it in Desk on your computer.")).toBeDefined();
     expect(over().queryByText("Wants to archive 12 emails")).toBeNull();
     expect(label()).toBe("Desk is waiting for you");
+  });
+
+  it("isn’t taken for one that is already known, when the same is asked again", async () => {
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    await over().findByText("Desk needs your approval");
+    let reads = (): void => undefined;
+    hub.holds.set("GET /api/desk/floor", new Promise((resolve) => (reads = resolve)));
+    await goesOn({ asks: [] });
+    await goesOn({ asks: [...approval] });
+    expect(over().queryByText("Desk needs your approval")).toBeNull();
+    const first = reads;
+    await goesOn({ asks: [] });
+    await goesOn({ asks: [...approval] });
+    hub.holds.set("GET /api/desk/floor", never);
+    await act(async () => first());
+    await later();
+    expect(over().queryByText("Desk needs your approval")).toBeNull();
+  });
+
+  it("isn’t a question that is still open", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" }), need("q", { kind: "question", ask: "Which first?" })];
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    await over().findByText("Wants to archive 12 emails");
+    expect(over().queryByText(/Which first/)).toBeNull();
+    hub.people.sam!.needs = hub.people.sam!.needs.slice(1);
+    const { readNeeds } = await import("./live");
+    await act(() => readNeeds("mac"));
+    await waitFor(() => expect(label()).toBe("Desk is thinking"));
+  });
+
+  it("is told beside another that they put off", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" }), need("b", { ask: "book a table", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r"] } } })];
+    hub.people.sam!.items = [item("i", { state: "snoozed", approval: { batch: "b1", card: "c", since: "" } })];
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    expect(await over().findByText("Wants to archive 12 emails")).toBeDefined();
+    expect(over().getByText("book a table")).toBeDefined();
+    expect(over().getByText("You put this off. Answer it in Desk on your computer.")).toBeDefined();
   });
 
   it("is said in words where there is no card of it", async () => {

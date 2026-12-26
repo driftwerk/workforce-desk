@@ -13,8 +13,8 @@ interface Approvals {
   /** Nothing is left to answer, though the agent hasn't gone on yet: nobody
    *  tells the spoken conversation of an answer. */
   isAnswered: boolean;
-  /** They wait on the list of the computer, but were put off there. */
-  isPutOff: boolean;
+  /** What waits on the list of the computer, but was put off there. */
+  putOff: Need[];
   /** It is known whether there is a card. */
   isRead: boolean;
 }
@@ -29,9 +29,10 @@ export const useApprovals = (view: TalkView | null): Approvals => {
   const desk = useLive((s) => (view ? s.desks[view.place] : undefined));
   const place = view && placeOf(view.place);
   const isHere = !!asked && !!place && !isWorkspace(place);
-  const isTheirs = ({ who }: Need): boolean => who.kind === "agent" && who.id === view?.agent;
-  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && isTheirs(w.need)) : [];
-  const isListed = isHere && !!desk?.floor?.needs.some(isTheirs);
+  const needs = isHere ? (desk?.floor?.needs ?? []).filter(({ kind, who }) => kind === "approval" && who.kind === "agent" && who.id === view.agent) : [];
+  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && needs.includes(w.need)) : [];
+  const putOff = needs.filter((n) => !cards.some((w) => w.from === "floor" && w.need === n));
+  const isListed = needs.length > 0;
   const listed = useListed((s) => s.asked);
   const [read, setRead] = useState<string | null>(null);
   const at = isHere ? place.id : null;
@@ -49,5 +50,5 @@ export const useApprovals = (view: TalkView | null): Approvals => {
       setRead(null);
     };
   }, [at, asked]);
-  return { cards, isAnswered: isHere && listed === asked && !isListed, isPutOff: isListed && cards.length === 0, isRead: !isHere || read === asked };
+  return { cards, isAnswered: isHere && listed === asked && !isListed, putOff, isRead: !isHere || read === asked };
 };

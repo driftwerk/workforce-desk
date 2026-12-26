@@ -350,11 +350,16 @@ function Words({ name, view, isAsking }: { name: string; view: TalkView | null; 
 /** What the agent waits for, answered here by a tap where this phone may. */
 function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; approvals: ReturnType<typeof useApprovals>; place: Place; name: string }) {
   const isFresh = useLive((s) => s.fresh[place.id]?.needs === "read");
-  const { cards, isAnswered, isPutOff, isRead } = approvals;
-  const isUnlisted = cards.length === 0 && !isAnswered && isRead;
+  const { cards, putOff, isAnswered, isRead } = approvals;
+  const isUnlisted = cards.length + putOff.length === 0 && !isAnswered && isRead;
   return (
     <>
       {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />)}
+      {putOff.map(({ id, ask }) => (
+        <Ask key={id} tag="Approval" title={`${name} needs your approval`} words={ask}>
+          <p className="muted">You put this off. Answer it in Desk on your computer.</p>
+        </Ask>
+      ))}
       {asks.map(({ what, words }) =>
         what === "signIn" ? (
           <Ask key={what + words} tag="Sign in" title={`${name} needs you to sign in`} words={words}>
@@ -363,7 +368,7 @@ function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; appr
         ) : (
           isUnlisted && (
             <Ask key={what + words} tag="Approval" title={`${name} needs your approval`} words={words}>
-              {isWorkspace(place) || isPutOff ? <p className="muted">{isPutOff && "You put this off. "}Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
+              {isWorkspace(place) ? <p className="muted">Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
             </Ask>
           )
         ),

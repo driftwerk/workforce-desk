@@ -365,6 +365,7 @@ describe("what is being written", () => {
     await has(() => hub.write("Once"));
     await pass(1_000);
     const { useLines } = await import("./lines");
+    vi.setTimerTickMode("manual");
     let changes = 0;
     const stop = useLines.subscribe(() => void changes++);
     const before = drawn;
@@ -385,6 +386,7 @@ describe("what is being written", () => {
     await ready();
     hub.does.push("works");
     await write("A story");
+    vi.setTimerTickMode("manual");
     await has(() => {
       hub.write("Once upon");
       hub.write(" a time");

@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import { agentOn } from "./agents";
-import { CantTalk, choose, FOLLOWS_AGAIN_MS, followingTalk, startTalking, useChats } from "./chat";
+import { CantTalk, choose, endTalking, FOLLOWS_AGAIN_MS, followingTalk, startTalking, useChats } from "./chat";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
-import { endTalk, holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
+import { holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
 import { back, show, showTalk, useNav } from "./nav";
 import { isWorkspace, placeOf, type Place } from "./places";
 import { setOf, useSpeech } from "./speech";
@@ -190,7 +190,7 @@ const ends = async (): Promise<void> => {
   useTalking.setState({ didntEnd: false });
   const late = sleep(ENDS_MS).then(() => Promise.reject(new Error("nothing was heard of it")));
   try {
-    await Promise.race([endTalk(), late]);
+    await Promise.race([endTalking(), late]);
   } catch (e) {
     console.warn("the spoken conversation didn’t end:", e);
     useTalking.setState({ didntEnd: running() !== null });
