@@ -4,6 +4,8 @@ import { useChange } from "../change";
 import { FetchVoice, Parts } from "../FetchVoice";
 import { Icon } from "../icons";
 import { removeModels, talkTimes, type SpeechModels } from "../native";
+import { useMyVoice } from "../myVoice";
+import { mineWords } from "../myVoiceWords";
 import { push } from "../nav";
 import { setOf, useSpeech } from "../speech";
 import { PART_WORDS, seconds, usual, waitedIn, type Part, type Waited } from "../times";
@@ -14,11 +16,13 @@ const NOT_REMOVED = "Desk couldn’t remove all of it. Try again.";
 const IN_USE = "A conversation is using it. You can remove it once that has ended.";
 
 /** Desk's voice on this phone: fetching it, the space it takes, and removing
- *  it. */
+ *  it; and whom Desk listens to. */
 export function Voice() {
   const speech = useSpeech((s) => s.speech);
+  const mine = useMyVoice((s) => s.mine);
   const [removing, setRemoving] = useState(false);
   const set = setOf(speech, "talk");
+  const onDisk = (speech?.onDisk ?? 0) - (setOf(speech, "myVoice")?.here ?? 0);
   const isResting = set?.step.type === "ready" || set?.step.type === "missing";
   return (
     <main className="screen">
@@ -33,17 +37,32 @@ export function Voice() {
           <Parts set={set} />
         </section>
       )}
-      {speech && set && isResting && speech.onDisk > 0 && (
+      {speech && set && isResting && onDisk > 0 && (
         <section className="group">
           <h2 className="heading">Space</h2>
-          <p className="space">It takes up {sizeWords(speech.onDisk)} on this phone.</p>
+          <p className="space">It takes up {sizeWords(onDisk)} on this phone.</p>
           <Button kind="danger" disabled={speech.inUse} onPress={() => setRemoving(true)}>
             Remove it
           </Button>
           {speech.inUse && <p className="space muted">{IN_USE}</p>}
-          {removing && <RemoveSheet set={set} onDisk={speech.onDisk} inUse={speech.inUse} onClose={() => setRemoving(false)} />}
+          {removing && <RemoveSheet set={set} onDisk={onDisk} inUse={speech.inUse} onClose={() => setRemoving(false)} />}
         </section>
       )}
+      <section className="group">
+        <h2 className="heading">Whom Desk listens to</h2>
+        <ul className="card rows">
+          <li>
+            <button type="button" className="row" onClick={() => push({ page: "myVoice" })}>
+              <Icon name="voice" />
+              <span className="row-words">
+                <b>Only my voice</b>
+                {mine && <span className="muted">{mineWords(mine)}</span>}
+              </span>
+              <Icon name="next" size={18} />
+            </button>
+          </li>
+        </ul>
+      </section>
       <Quickness />
       <button type="button" className="link" onClick={() => push({ page: "licences" })}>
         Licences

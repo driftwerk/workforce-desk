@@ -5,7 +5,9 @@ import { FetchVoice } from "../FetchVoice";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { readNeeds, useLive } from "../live";
-import { carryOnTalk, interruptTalk, openSettings, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "../native";
+import { carryOnTalk, interruptTalk, openSettings, placePhone, type TalkEnd, type TalkPause, type TalkView } from "../native";
+import { useMyVoice } from "../myVoice";
+import { everyoneWords, setupWords } from "../myVoiceWords";
 import { push, show } from "../nav";
 import { isTheirs, type Outgoing } from "../outbox";
 import { PlaceTrouble } from "../Place";
@@ -14,14 +16,13 @@ import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
 import { callOff, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, useAgentName, useTalking, type Refusal, type Stand } from "../talking";
 import { endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
-import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
+import { Bar, Button, IconButton, Mark, Sheet, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
 import { waitingOn } from "../waiting";
+import { Spots } from "./MyVoice";
 import { Card as NeedCard } from "./Needs";
 
 const loud = (what: Promise<void>): void => void what.catch((e: unknown) => console.warn("the spoken conversation didn’t take it:", e));
-
-const EVERYONE = "Desk hears everyone nearby for now, not only you.";
 
 const toSettings = (): void => loud(openSettings());
 
@@ -108,19 +109,22 @@ function Fetch({ at }: { at: string }) {
 }
 
 /** What the microphone is for, once, before the iPhone asks for it. */
-const Explain = ({ at }: { at: string }) => (
-  <Notice
-    title="Desk listens until you end it"
-    text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
-    foot={
-      <Button kind="main" onPress={() => start(at, true)}>
-        Start talking
-      </Button>
-    }
-  >
-    <p className="muted">{EVERYONE}</p>
-  </Notice>
-);
+function Explain({ at }: { at: string }) {
+  const isWanted = useMyVoice((s) => !!s.mine?.isWanted);
+  return (
+    <Notice
+      title="Desk listens until you end it"
+      text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
+      foot={
+        <Button kind="main" onPress={() => start(at, true)}>
+          Start talking
+        </Button>
+      }
+    >
+      <p className="muted">{isWanted ? "Desk listens only to you where that passed your test, and says so where it can’t." : everyoneWords("off", "open")}</p>
+    </Notice>
+  );
+}
 
 function Elsewhere({ at, name, other }: { at: string; name: string; other: string }) {
   const who = useAgentName(other);
@@ -403,14 +407,38 @@ function Approvals({ asks, place, name }: { asks: TalkView["asks"]; place: Place
 }
 
 /** Whom Desk hears, and the other way of being heard. */
-function How({ view: { listens, microphone } }: { view: TalkView }) {
-  const other: TalkListening = listens === "held" ? "open" : "held";
+function How({ view: { listens, microphone, everyone } }: { view: TalkView }) {
+  const mine = useMyVoice((s) => s.mine);
+  const [moving, setMoving] = useState(false);
+  const isHeld = listens === "held";
   return (
     <div className="talk-how">
-      {microphone === "on" && <p className="muted">{listens === "held" ? "While you press, Desk hears everyone nearby." : EVERYONE}</p>}
-      <button type="button" className="link" onClick={() => listen(other)}>
-        {listens === "held" ? "Listen all the time" : "Hold to talk instead"}
+      {microphone === "on" && <p className="muted">{everyoneWords(everyone, listens)}</p>}
+      <button type="button" className="link" onClick={() => listen(isHeld ? "open" : "held")}>
+        {isHeld ? "Listen all the time" : "Hold to talk instead"}
       </button>
+      {mine?.isWanted && everyone !== "notTaught" && everyone !== "noModels" ? (
+        <button type="button" className="link" onClick={() => setMoving(true)}>
+          The phone is {setupWords({ spot: mine.spot, route: "phone" })}
+        </button>
+      ) : (
+        <button type="button" className="link" onClick={() => push({ page: "myVoice" })}>
+          Only my voice
+        </button>
+      )}
+      {moving && mine && (
+        <Sheet title="Where is the phone?" onClose={() => setMoving(false)}>
+          <p>Desk tells your voice from others by what it measured there.</p>
+          <Spots
+            spot={mine.spot}
+            onChoose={(spot) => {
+              loud(placePhone(spot));
+              setMoving(false);
+            }}
+          />
+          <Button onPress={() => setMoving(false)}>Close</Button>
+        </Sheet>
+      )}
     </div>
   );
 }

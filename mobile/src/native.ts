@@ -1,3 +1,4 @@
+import type { EnrolStep, RoomVerdict } from "../../src/voice/api";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { once } from "../../src/hub/broker";
 import type { Outbox, Outgoing } from "./outbox";
@@ -163,9 +164,9 @@ export const disconnectWorkspace = (id: string): Promise<void> => invoke("worksp
 
 export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
-/** What the person fetches and removes as one; so far, what any spoken
- *  conversation needs. */
-export type ModelSet = "talk";
+/** What the person fetches and removes as one: what any spoken conversation
+ *  needs, and what tells their voice from others'. */
+export type ModelSet = "talk" | "myVoice";
 
 /** What the phone is online over: `limited` is a personal hotspot or a
  *  network in Low Data Mode. */
@@ -186,7 +187,7 @@ export type FetchStep =
   | { type: "ready" };
 
 export interface SpeechModel {
-  does: "notices" | "understands" | "speaks";
+  does: "notices" | "understands" | "speaks" | "recognises" | "separates";
   bytes: number;
   here: boolean;
 }
@@ -267,6 +268,12 @@ export type TalkEnd =
 /** Whether the person is listened to all the while, or only as they hold. */
 export type TalkListening = "open" | "held";
 
+/** Why everyone nearby is heard, not only the person: they didn't ask for
+ *  that; Desk doesn't know their voice; what tells voices apart isn't here;
+ *  where the phone is wasn't tested, or didn't pass; the phone is too hot for
+ *  it, or falls behind; or it wasn't there as the conversation began. */
+export type Everyone = "off" | "notTaught" | "noModels" | "notTested" | "notPassed" | "tooHot" | "behind" | "notStarted";
+
 /** A spoken conversation as it is now. */
 export interface TalkView {
   place: string;
@@ -274,6 +281,8 @@ export interface TalkView {
   phase: "starting" | "listening" | "thinking" | "speaking" | "paused" | "ended";
   microphone: "on" | "muted" | "off";
   listens: TalkListening;
+  /** Null while only the person is heard. */
+  everyone: Everyone | null;
   /** They hold to talk now, for all the native side knows: it lets go by
    *  itself after a minute, and when the app is put away. */
   isHeld: boolean;
@@ -336,6 +345,71 @@ export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { 
 
 /** Whether they are listened to all the while, or only as they press. */
 export const listenAs = (how: TalkListening): Promise<void> => invoke("talk_listen", { how });
+
+/** Where the phone is as it hears by its own microphone. */
+export type Spot = "hand" | "table" | "car";
+
+/** Where the phone is, and what its sound goes by; `spot` is null where a
+ *  headset's or a car's own microphone hears. */
+export interface Setup {
+  spot: Spot | null;
+  route: "nowhere" | "phone" | "wired" | "bluetooth" | "car" | "other" | "handsFree" | "plugged";
+}
+
+/** A part of the test of a setup: whoever else is there, and the person
+ *  reading, each as it is and over music. */
+export type TestPart = "quiet" | "quiet-over-music" | "read" | "read-over-music";
+
+/** A step of teaching Desk the person's voice, on the phone. */
+export type TeachStep = Exclude<EnrolStep, "headset">;
+
+/** What this phone knows of the person's voice, and never the voice itself. */
+export interface MyVoice {
+  /** Whether what is kept could be read: not while the phone is locked. */
+  isRead: boolean;
+  /** Whether the person wants only them to be heard. */
+  isWanted: boolean;
+  spot: Spot;
+  /** When it was taught, in seconds since 1970. */
+  taughtAt: number | null;
+  setups: { setup: Setup; made: number; verdict: RoomVerdict }[];
+  /** The steps read so far, of a voice being taught. */
+  steps: TeachStep[];
+  /** A test that goes on: how often the person was heard, of how often it
+   *  takes. */
+  test: { setup: Setup | null; parts: TestPart[]; heard: { trials: number; roomVoices: number; needed: number } } | null;
+  doing: { type: "nothing" } | { type: "opening" } | { type: "recording"; seconds: number } | { type: "working" };
+}
+
+export const followMyVoice = (heard: (mine: MyVoice) => void): Promise<void> => invoke("my_voice_follow", { events: listening(heard) }, { headers: once() });
+
+export const wantMyVoice = (on: boolean): Promise<void> => invoke("my_voice_want", { on }, { headers: once() });
+
+export const placePhone = (spot: Spot): Promise<void> => invoke("my_voice_spot", { spot }, { headers: once() });
+
+/** Records a step of teaching: how many seconds of speech it had. This, and
+ *  what follows it, rejects with what to tell the person, with "cancelled" once
+ *  it was stopped, or with "notAllowed" where the iPhone keeps the microphone
+ *  from Desk. */
+export const teachVoice = (step: TeachStep): Promise<number> => invoke("my_voice_teach", { step }, { headers: once() });
+
+/** Makes the voice of the steps read, in place of the one before. */
+export const learnVoice = (): Promise<void> => invoke("my_voice_learn", {}, { headers: once() });
+
+/** Records a part of the test of the setup the phone is in. */
+export const testVoice = (part: TestPart): Promise<void> => invoke("my_voice_listen", { part }, { headers: once() });
+
+/** Makes the result of the parts recorded. */
+export const measureVoice = (): Promise<void> => invoke("my_voice_measure", {}, { headers: once() });
+
+/** Ends a recording. What was recorded before it stays. */
+export const stopVoice = (): Promise<void> => invoke("my_voice_stop");
+
+/** Lets go of all that was recorded and not made anything of. */
+export const dropVoice = (): Promise<void> => invoke("my_voice_cancel", {}, { headers: once() });
+
+/** Forgets the voice, and every setup that was tested with it. */
+export const forgetVoice = (): Promise<void> => invoke("my_voice_forget", {}, { headers: once() });
 
 /** Sends what the person typed, in turn with what they say. */
 export const typeInTalk = (message: Outgoing): Promise<void> => invoke("talk_typed", { message }, { headers: once() });

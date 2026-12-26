@@ -1,7 +1,8 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
-import { computer, priya, sam, speech, workspace } from "./data";
+import type { ConnectingEnd, ConnectingStep, Everyone, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
+import { computer, priya, sam, speech, withMine, workspace } from "./data";
 import { SharedHub } from "./hub";
+import { MINE } from "./mine";
 import { StubNative } from "./native";
 import { RemoteHub } from "./remote";
 import { TALKS, TIMES } from "./talks";
@@ -14,6 +15,9 @@ import { TALKS, TIMES } from "./talks";
 // `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
 // of Desk's voice. `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
+// `?mine=results`, or another of MINE, opens the page of the person's voice, and
+// with `?talk=` that is what talking knows of it; `?everyone=tooHot` is why it
+// hears everyone, or `?everyone=none` nobody else.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
@@ -90,6 +94,15 @@ const voice = asked.get("voice");
 const talk = asked.get("talk");
 native.times = asked.has("times") ? TIMES : [];
 native.speech = SPEECH[voice ?? asked.get("models") ?? (talk ? "ready" : "missing")] ?? SPEECH.missing!;
+const mine = MINE[asked.get("mine") ?? ""];
+if (mine) {
+  native.speech = withMine(asked.has("models") ? native.speech : SPEECH.ready!, mine.step ?? { type: "ready" }, mine.here);
+  native.mine = mine.mine;
+  if (mine.fails) native.records = Promise.reject(mine.fails);
+  native.records.catch(() => undefined);
+} else native.speech = withMine(native.speech, { type: "missing" });
+const everyone = asked.get("everyone");
+if (everyone) native.everyone = everyone === "none" ? null : (everyone as Everyone);
 
 Object.assign(window, { native, hub });
 
@@ -118,4 +131,12 @@ if (talk) await talks(talk);
 if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
 if (voice) push({ page: "voice" });
+if (mine && !talk && !voice) {
+  const { startTeaching, startTesting, teach } = await import("../src/myVoice");
+  push({ page: "voice" });
+  push({ page: "myVoice" });
+  if (mine.opens === "teach") startTeaching();
+  if (mine.opens === "test") startTesting();
+  if (mine.fails) void teach("quiet-far");
+}
 if (asked.has("licences")) push({ page: "licences" });

@@ -1,4 +1,5 @@
-import type { Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkListening, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
+import type { RoomVerdict } from "../../src/voice/api";
+import type { Computer, ConnectingStep, Everyone, FetchOver, MissingModel, ModelSet, MyVoice, Pairing, Speech, SpeechModels, Spot, TalkListening, TalkTimes, TalkView, TeachStep, TestPart, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -44,6 +45,8 @@ const parsed = (bytes: unknown): unknown => {
   return text ? (JSON.parse(text) as unknown) : undefined;
 };
 
+export const NOT_TAUGHT: MyVoice = { isRead: true, isWanted: false, spot: "hand", taughtAt: null, setups: [], steps: [], test: null, doing: { type: "nothing" } };
+
 export class StubNative {
   readonly hubs = new Map<string, StubHub>();
   readonly saved = new Map<string, string>();
@@ -82,6 +85,8 @@ export class StubNative {
   /** The spoken conversation, or the last; its agent's part of the outbox is
    *  its own until the page has taken it back. */
   talk: TalkView | null = null;
+  /** Why the next spoken conversation hears everyone. */
+  everyone: Everyone | null = "off";
   private talkIsOut = false;
   /** Which of its messages were typed, rather than said aloud. */
   private readonly talkTyped = new Set<string>();
@@ -101,6 +106,17 @@ export class StubNative {
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
   talksStarted = 0;
+  mine: MyVoice = NOT_TAUGHT;
+  /** What the page asked of the person's voice, in order. */
+  readonly mineAsked: string[] = [];
+  /** What a recording waits for, and rejects with if it does. */
+  records: Promise<void> = Promise.resolve();
+  /** Whether the voice can't be forgotten. */
+  keepsVoice = false;
+  /** What the next test comes to. */
+  verdict: RoomVerdict | null = null;
+  private stops: () => void = () => undefined;
+  private mineFollower: ((said: unknown) => void) | null = null;
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -162,11 +178,36 @@ export class StubNative {
     this.tell();
   }
 
-  /** Changes what is told of the speech models, and of the set to talk with. */
-  setSpeech(change: Partial<Speech>, talk: Partial<SpeechModels> = {}): void {
+  /** Changes what is told of the speech models, and of the set `name`. */
+  setSpeech(change: Partial<Speech>, set: Partial<SpeechModels> = {}, name: ModelSet = "talk"): void {
     const speech = { ...this.speech, ...change };
-    this.speech = { ...speech, sets: speech.sets.map((s) => ({ ...s, ...talk })) };
+    this.speech = { ...speech, sets: speech.sets.map((s) => (s.name === name ? { ...s, ...set } : s)) };
     this.speechFollower?.(this.speech);
+  }
+
+  private removes(name: ModelSet): void {
+    const { sets } = this.speech;
+    const others = sets.filter((s) => s.name !== name && s.here > 0);
+    const { parts } = sets.find((s) => s.name === name)!;
+    this.setSpeech({ onDisk: others.reduce((all, s) => all + s.here, 0) }, { step: { type: "missing" }, here: 0, parts: parts.map((p) => ({ ...p, here: false })) }, name);
+  }
+
+  /** Changes what is told of the person's voice. */
+  setMine(change: Partial<MyVoice>): void {
+    this.mine = { ...this.mine, ...change };
+    this.mineFollower?.(this.mine);
+  }
+
+  /** The person records something: what came of it, once `records` lets it. */
+  private async hears(what: string, seconds: number, change: () => Partial<MyVoice>): Promise<void> {
+    this.mineAsked.push(what);
+    this.setMine({ doing: { type: "recording", seconds } });
+    try {
+      await Promise.race([this.records, new Promise((_, stops) => (this.stops = () => stops("cancelled")))]);
+      this.setMine(change());
+    } finally {
+      this.setMine({ doing: { type: "nothing" } });
+    }
   }
 
   setWorkspace(id: string, change: Partial<Workspace>): void {
@@ -223,6 +264,7 @@ export class StubNative {
       phase: "starting",
       microphone: "off",
       listens,
+      everyone: this.everyone,
       isHeld: false,
       connection: "there",
       hears: false,
@@ -375,14 +417,14 @@ export class StubNative {
         const { network } = this.speech;
         this.fetched.push([args.set as string, over]);
         const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
-        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
+        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } }, args.set as ModelSet);
       }
       case "models_cancel":
-        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" });
+        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" }, this.speech.sets.find((s) => s.step.type !== "missing" && s.step.type !== "ready")?.name);
       case "models_remove":
         if (this.speech.inUse) return false;
         if (this.keepsModels) throw new Error("the folder stays");
-        this.setSpeech({ onDisk: 0 }, { step: { type: "missing" }, here: 0, parts: this.speech.sets[0]!.parts.map((p) => ({ ...p, here: false })) });
+        this.removes(args.set as ModelSet);
         return true;
       case "phone_name":
         return "iPhone 16 Pro";
@@ -404,6 +446,40 @@ export class StubNative {
       case "saved_write":
         if (this.computers.some((c) => c.id === args.place && c.link !== "removed") || this.workspaces.hubs.some((w) => w.id === args.place)) this.saved.set(key, this.withTalk(key, args.value as string));
         return;
+      case "my_voice_follow":
+        this.mineFollower = this.channel(args.events);
+        return this.mineFollower(this.mine);
+      case "my_voice_want":
+        return this.setMine({ isWanted: args.on as boolean });
+      case "my_voice_spot":
+        return this.setMine({ spot: args.spot as Spot });
+      case "my_voice_teach":
+        await this.hears(`teach ${args.step as string}`, 25, () => ({ steps: [...this.mine.steps, args.step as TeachStep] }));
+        return 21.4;
+      case "my_voice_learn":
+        this.mineAsked.push("learn");
+        return this.setMine({ steps: [], taughtAt: Math.floor(Date.now() / 1000), isWanted: true, setups: [] });
+      case "my_voice_listen": {
+        const part = args.part as TestPart;
+        const { parts, heard } = this.mine.test ?? { parts: [], heard: { trials: 0, roomVoices: 0, needed: 100 } };
+        const isRead = part.startsWith("read");
+        return this.hears(`listen ${part}`, isRead ? 90 : 30, () => ({
+          test: { setup: { spot: this.mine.spot, route: "phone" }, parts: [...new Set([...parts, part])], heard: { ...heard, trials: heard.trials + (isRead ? 36 : 0) } },
+        }));
+      }
+      case "my_voice_measure": {
+        this.mineAsked.push("measure");
+        const { setup } = this.mine.test!;
+        return this.setMine({ test: null, setups: [...this.mine.setups.filter((s) => JSON.stringify(s.setup) !== JSON.stringify(setup)), { setup: setup!, made: Math.floor(Date.now() / 1000), verdict: this.verdict! }] });
+      }
+      case "my_voice_stop":
+        return this.stops();
+      case "my_voice_cancel":
+        this.stops();
+        return this.setMine({ steps: [], test: null });
+      case "my_voice_forget":
+        if (this.keepsVoice) throw "Unlock the phone, then try again.";
+        return this.setMine(NOT_TAUGHT);
       case "talk_follow":
         this.talkFollower = this.channel(args.events);
         return this.talkFollower(this.talk);

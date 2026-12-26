@@ -10,6 +10,7 @@ export type Page =
   | { page: "agents" }
   | { page: "settings" }
   | { page: "voice" }
+  | { page: "myVoice" }
   | { page: "licences" }
   | { page: "pair" }
   | { page: "workspace" };

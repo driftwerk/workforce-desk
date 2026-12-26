@@ -17,13 +17,13 @@ export const readHeading = (within = ".over h1, .screen.plain h1"): void => {
 
 /** Has each `step` of a screen after its first read out as it comes, by its
  *  heading. */
-export const useStepRead = (step: string): void => {
+export const useStepRead = (step: string, within?: string): void => {
   const was = useRef(step);
   useEffect(() => {
     if (was.current === step) return;
     was.current = step;
-    readHeading();
-  }, [step]);
+    readHeading(within);
+  }, [step, within]);
 };
 
 export function Button({

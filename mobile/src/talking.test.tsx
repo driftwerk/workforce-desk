@@ -365,7 +365,7 @@ describe("while they talk", () => {
   it("says that Desk hears everyone, but not while it hears nobody", async () => {
     await open();
     await talks();
-    expect(over().getByText("Desk hears everyone nearby for now, not only you.")).toBeDefined();
+    expect(over().getByText("Desk hears everyone nearby, not only you.")).toBeDefined();
     await goesOn({ microphone: "muted" });
     expect(over().queryByText(/everyone nearby/)).toBeNull();
   });

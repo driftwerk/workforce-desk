@@ -1,3 +1,4 @@
+import type { RoomVerdict } from "../../src/voice/api";
 import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { Computer, Speech, SpeechModels, Workspace } from "../src/native";
@@ -228,3 +229,33 @@ export const speech = (whole: number, step: SpeechModels["step"], over: Partial<
   const parts = VOICE_PARTS.map((p, i) => ({ ...p, here: i < whole }));
   return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
 };
+
+const MINE_PARTS = [
+  { does: "recognises", bytes: 29_281_678 },
+  { does: "separates", bytes: 79_084_924 },
+] as const;
+
+/** `speech` with what tells voices apart: here once `step` is ready, else with
+ *  `here` bytes of it. */
+export const withMine = (speech: Speech, step: SpeechModels["step"], here = 0): Speech => {
+  const isHere = step.type === "ready";
+  const bytes = MINE_PARTS[0].bytes + MINE_PARTS[1].bytes;
+  const parts = MINE_PARTS.map((p) => ({ ...p, here: isHere }));
+  const had = isHere ? bytes : here;
+  return { ...speech, sets: [...speech.sets, { name: "myVoice", bytes, here: had, parts, over: "free", step }], onDisk: speech.onDisk + had };
+};
+
+/** What a test came to, with so many times that Desk missed the person and
+ *  took others for them. */
+export const verdict = (missed: number, accepted: number): RoomVerdict => ({
+  passed: missed <= 1 && accepted <= 3,
+  missed: { errors: missed, trials: 124, upper: (missed + 3) / 124 },
+  accepted: { errors: accepted, trials: 380, upper: (accepted + 3) / 380 },
+  missedShort: { errors: missed, trials: 31, upper: (missed + 3) / 31 },
+  acceptedShort: { errors: accepted, trials: 96, upper: (accepted + 3) / 96 },
+  roomVoices: 42,
+  referenceVoices: 338,
+  overlap: null,
+  roomLevel: -44,
+  speechAboveRoom: 18,
+});
