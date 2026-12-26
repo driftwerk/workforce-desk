@@ -261,7 +261,31 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .composer textarea { flex: 1; min-width: 0; min-height: 42px; max-height: 30vh; padding: 9px 4px 9px 13px; border: 0; background: none; resize: none; outline: none; font-size: max(16px, 1rem); }
 .composer textarea::placeholder { color: var(--muted); opacity: 1; }
 .composer:focus-within { border-color: var(--signal); }
-.composer button { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--signal); color: var(--on-signal); }
+.composer button[type="submit"], .composer .attach { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--signal); color: var(--on-signal); }
+.composer .attach { background: none; color: var(--muted); }
+.composer .attach + textarea { padding-left: 0; }
+.attach-from { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 10px; }
+.attach-from button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 84px; padding: 10px 4px; border-radius: 18px; background: var(--raised); font-size: .9rem; font-weight: 600; text-align: center; }
+.attached { flex: none; display: flex; gap: 10px; padding: 6px 4px 2px; overflow-x: auto; scrollbar-width: none; }
+.attached li { position: relative; flex: none; }
+.attached-picture { display: block; }
+.attached-picture img { display: block; width: 76px; height: 76px; border-radius: 16px; object-fit: cover; }
+.attached .file { width: 210px; min-height: 76px; padding-right: 40px; }
+.detach { position: absolute; top: -6px; right: -6px; display: flex; align-items: flex-start; justify-content: flex-end; width: 44px; height: 44px; padding: 8px; }
+.detach span { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px var(--border); }
+.attach-says { padding: 0 8px; font-size: .88rem; }
+.files { display: flex; flex-direction: column; gap: 8px; max-width: 100%; min-width: 0; white-space: normal; }
+.reply .files, .bubble > * + .files { margin-top: 8px; }
+.outgoing .files { align-items: flex-end; flex-basis: 100%; margin: 0 0 6px 16%; }
+.file { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 56px; padding: 8px 12px 8px 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--text); font-size: .9rem; }
+.file-kind { display: flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; border-radius: 11px; background: var(--raised); color: var(--muted); font-size: .68rem; font-weight: 700; }
+.file-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.file-words b, .file-words span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-words b { font-weight: 600; }
+.picture { max-width: 100%; }
+.picture button { display: flex; align-items: center; justify-content: center; min-width: 120px; min-height: 80px; max-width: 100%; max-height: 320px; border-radius: 14px; background: var(--raised); overflow: hidden; font-size: .85rem; }
+.picture img { display: block; max-width: 100%; max-height: 320px; border-radius: 14px; }
+.outgoing .picture img { max-height: 200px; }
 
 .scan { gap: 20px; }
 .viewfinder { width: min(72vw, 280px); aspect-ratio: 1; margin: auto; border: 3px solid var(--signal); border-radius: 28px; }

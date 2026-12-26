@@ -110,6 +110,7 @@ afterEach(() => {
 describe("writing to a session", () => {
   it("shows what was written until the conversation does", async () => {
     const hub = await inSession();
+    expect(page().queryByRole("button", { name: "Add a photo or file" })).toBeNull();
     await send(" Go on ");
     expect(posts(LINE)).toEqual([{ text: "Go on", when: "queue" }]);
     expect(told()).toEqual(["Go on|Waiting to go in"]);

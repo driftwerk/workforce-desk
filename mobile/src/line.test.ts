@@ -140,3 +140,9 @@ describe("a message nobody answered", () => {
     expect(unansweredIn([row({}), row({ id: "n", role: "assistant", note: true })], settled)).toMatchObject({ failed: false });
   });
 });
+
+it("says what a message carries, as the spoken conversation does", () => {
+  const { files, attachments } = cases.carried;
+  expect(sentAs(CONNECTED, "scout", { id: ID, text: "", files, ref: "r" })).toMatchObject({ content: "", attachments });
+  expect(sentAs(CONNECTED, "scout", { id: ID, text: "Hi", ref: "r" })).not.toHaveProperty("attachments");
+});

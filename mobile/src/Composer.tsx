@@ -2,9 +2,29 @@ import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./icons";
 
 /** Where the person writes, as `label` says it, with what else goes with it
- *  (`beside`) before the words. */
-export function Composer({ label, text, onText, onSend, beside }: { label: string; text: string; onText: (text: string) => void; onSend: () => void; beside?: ReactNode }) {
-  const ready = text.trim() !== "";
+ *  (`beside`) before the words; `carries`, where that can go without any, and
+ *  `holds`, while it can’t go yet. */
+export function Composer({
+  label,
+  text,
+  onText,
+  onSend,
+  onFiles,
+  beside,
+  carries = false,
+  holds = false,
+}: {
+  label: string;
+  text: string;
+  onText: (text: string) => void;
+  onSend: () => void;
+  /** Files, and no words, were pasted where the words go. */
+  onFiles?: () => void;
+  beside?: ReactNode;
+  carries?: boolean;
+  holds?: boolean;
+}) {
+  const ready = !holds && (carries || text.trim() !== "");
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const { current } = field;
@@ -21,7 +41,14 @@ export function Composer({ label, text, onText, onSend, beside }: { label: strin
       }}
     >
       {beside}
-      <textarea ref={field} aria-label={label} placeholder={label} rows={1} maxLength={20_000} value={text} onChange={(e) => onText(e.target.value)} />
+      <textarea
+        ref={field} aria-label={label} placeholder={label} rows={1} maxLength={20_000} value={text} onChange={(e) => onText(e.target.value)}
+        onPaste={(e) => {
+          if (!onFiles || e.clipboardData.files.length === 0 || e.clipboardData.getData("text") !== "") return;
+          e.preventDefault();
+          onFiles();
+        }}
+      />
       <button type="submit" aria-label="Send" disabled={!ready}>
         <Icon name="send" />
       </button>
