@@ -6,6 +6,7 @@ import { useDesk } from "../hub/store";
 import { inSentence, isGithubProject, looksLikeToken, mintSyncToken, ownerOk, SYSTEM_TITLE, targetOk, targetWords, THIS_COMPUTER, type Checked } from "../hub/boardSync";
 import type { Board, LinkCheck, SyncAssignee, SyncFilter, SyncSystem, SyncVia, TicketState } from "../hub/types";
 import { openUrl, reportOpenFailure } from "../platform";
+import { makesNoKey } from "../talks/words";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { STATE_TITLE } from "./board";
 import { ChooseMe } from "./ChooseMe";
@@ -1213,6 +1214,9 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
         if (m.kind === "kept") {
           setPhase("made");
           kept();
+        } else if (m.kind === "notAllowed" && makesNoKey(m.status)) {
+          setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here.`);
+          setPhase("paste");
         } else if (m.kind === "notAllowed" && m.status !== 403) {
           notMade();
         } else {

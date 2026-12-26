@@ -249,6 +249,16 @@ describe("the link dialog", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
+  it.each([404, 405])("asks for a pasted token, never to try again, where the hub has no way to make one (%s)", async (status) => {
+    native.mint = () => ({ kind: "notAllowed", status, error: "" });
+    render(<LinkBoardDialog board={ACME} tickets={0} onClose={() => {}} />);
+    pickSystem("Jira");
+    await waitFor(() => expect(via().getByText(/Needs a token/)).toBeTruthy());
+    fireEvent.click(via().getByRole("radio", { name: /^Globex/ }));
+    await screen.findByText("Globex has no way for Desk to make its own token. Make one there and paste it here.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("checks the filter live, prefills the state map, and links with what was chosen", async () => {
     const closed = vi.fn();
     render(<LinkBoardDialog board={ACME} tickets={0} onClose={closed} />);

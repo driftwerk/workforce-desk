@@ -7,7 +7,7 @@ import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
-import { KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
+import { KEY_BY_HAND, KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, makesNoKey, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
 
 // Your talks between agents, as this computer follows them: each hub's
 // list, read again whenever its link says your talks changed (and when it
@@ -223,7 +223,7 @@ async function linkThrough(mint: Mint, local: HubAccount, there: HubAccount, id:
     console.warn(`couldn’t make a key on ${there.label}:`, e);
     throw new NoKey(e instanceof Error && NOT_REACHED.test(e.message) ? "unreachable" : KEY_NOT_MADE);
   });
-  if (minted.kind === "notAllowed") throw new NoKey(minted.status === 403 ? KEY_NOT_ALLOWED : KEY_NOT_MADE);
+  if (minted.kind === "notAllowed") throw new NoKey(minted.status === 403 ? KEY_NOT_ALLOWED : makesNoKey(minted.status) ? KEY_BY_HAND : KEY_NOT_MADE);
   if (minted.kind === "unavailable") throw new Error("Linking a workspace needs the Desk app.");
   linkedTimes.set(id, timesLinked(id) + 1);
   await useSyncHubs.getState().load();

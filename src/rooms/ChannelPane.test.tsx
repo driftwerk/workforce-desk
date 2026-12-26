@@ -341,7 +341,7 @@ describe("main's lines about its channels", () => {
     net.fetch.mockImplementation(async () => json({ messages: [{ id: "m-2", from: "agent", text: "Desk wants to talk to quill?", desk: { item: card } }] }));
     row({ content: "#Billing export · needs you: Desk wants to talk to quill?", pointer: { conversation: "c-1", updates: 1, itemId: "it-9" } });
     const answers = await screen.findByRole("group", { name: "Your answer: Desk wants to talk to quill?" });
-    expect(within(answers).getAllByRole("button").map((b) => b.textContent)).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+    expect(within(answers).getAllByRole("button").map((b) => b.textContent)).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
     fireEvent.click(within(answers).getByRole("button", { name: "Open the request to allow it" }));
     expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "it-9" });
     useNeedsYou.setState({ picked: null });

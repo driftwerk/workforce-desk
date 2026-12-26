@@ -359,6 +359,18 @@ describe("a request's card", () => {
     expect(screen.getByRole("dialog").textContent).not.toContain("board sync");
   });
 
+  it("asks for a key of yours, never to try again, where the hub has no way to make one", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "key_refused";
+    minted.mockResolvedValue({ kind: "notAllowed", status: 404, error: "" });
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(screen.getByRole("alert").textContent).toBe("Harbor has no way for Desk to make its own key. Make one there and paste it here.");
+    expect(screen.getByRole("button", { name: "Add a key for Harbor…" })).toBeTruthy();
+  });
+
   it("says a new key was refused too, and asks for one of yours without making another", async () => {
     hub.add(talk("t1"));
     hub.notOffered = "key_refused";
@@ -659,6 +671,15 @@ describe("Needs you", () => {
     render(<DecisionCard hubId="gone" need={item()} />);
     await settledDown();
     expect(screen.getAllByRole("radio").map((r) => r.closest("label")!.textContent)).toEqual(["No"]);
+  });
+
+  it("shows a snoozed request's card at once, with no need to wake it first", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    render(<DecisionCard hubId="home" need={item({ state: "snoozed", snoozedUntil: "2026-12-30T09:00:00Z" })} />);
+    await settledDown();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Wake it now" })).toBeTruthy();
   });
 
   it("draws the hub's request item as the talk's own card, settled only by deciding it there", async () => {

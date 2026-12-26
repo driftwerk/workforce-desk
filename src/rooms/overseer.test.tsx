@@ -13,6 +13,8 @@ import { dmOnScreen } from "../unread/presence";
 import { answerOptions, answeredText, closest, recommended } from "./Answers";
 import { decisionParts, firstSentence, readNeed, readNeedsPost } from "./Overseer";
 
+const net = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock("../hub/net", async (original) => ({ ...(await original<typeof import("../hub/net")>()), pairedHub: () => net }));
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -813,13 +815,15 @@ describe("a request to talk", () => {
   const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
   beforeEach(() => useChat.setState({ hubs: [{ id: "home", label: "This computer", url: "http://home", local: true } as never] }));
   afterEach(() => {
-    useChat.setState({ hubs: [] });
+    useChat.setState({ hubs: [], hubFeatures: {} });
+    useDesk.setState({ detached: false });
     resetNeeds();
+    net.fetch.mockReset();
   });
 
   it("is only turned down on its item's card in the chat, which opens it to allow it", async () => {
     show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t1", options: ANSWERS } }, "question"));
-    expect(buttons()).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
     fireEvent.click(screen.getByRole("button", { name: "Open the request to allow it" }));
     expect(useNeedsYou.getState().picked).toEqual({ hubId: "home", id: "t1" });
     fireEvent.click(screen.getByRole("button", { name: "No" }));
@@ -849,7 +853,23 @@ describe("a request to talk", () => {
   it("is known by its hub's list where the hub offers only No", () => {
     useNeedsYou.setState({ items: { home: [{ id: "t4", talk: { id: "x" } } as never] } });
     show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t4", options: ["No"] } }, "question"));
-    expect(buttons()).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
+  });
+
+  it.each([["the main window", false], ["a grid's own window, which follows no hub", true]])("is known by reading its hub's list when it offers only No, in %s", async (_, detached) => {
+    useDesk.setState({ detached });
+    net.fetch.mockResolvedValue({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ items: [{ id: "t5", talk: { id: "x" } }] }) });
+    if (!detached) useChat.setState({ hubFeatures: { home: new Set(["desk.needs_you"]) } });
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t5", options: ["No"] } }, "question"));
+    await screen.findByRole("button", { name: "Open the request to allow it" });
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
+    expect(net.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads no list for an item that offers more than No", async () => {
+    show(said("**Needs you.** Ship it?", { item: { itemId: "o2", options: ["Yes", "No"] } }, "question"));
+    await new Promise((r) => setTimeout(r));
+    expect(net.fetch).not.toHaveBeenCalled();
   });
 
   it("leaves every other item all its answers", () => {

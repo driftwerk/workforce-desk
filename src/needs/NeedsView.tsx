@@ -122,6 +122,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
           )}
         </div>
       </div>
+      {need.state === "snoozed" && need.talk && decision && <div className="need-decision">{decision}</div>}
       {need.state === "snoozed" ? (
         <div className="need-actions">
           <span className="small muted">Snoozed until {need.snoozedUntil ? backAt(need.snoozedUntil) : "later"}</span>

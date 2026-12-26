@@ -1,7 +1,8 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
+import { openInMain } from "../grids/elsewhere";
 import type { AnswerOption } from "../hub/types";
-import { openNeed, useNeedsYou } from "../needs/store";
+import { lookForNeed, useNeedsYou } from "../needs/store";
 import { turnsDown } from "../needs/waiting";
 import { plainError } from "../ui/plainError";
 import { CardsOn, settledAlready, useCards } from "./cards";
@@ -98,14 +99,20 @@ const labelOf = (o: AnswerOption): string => (typeof o === "string" ? o : o.labe
 const FOR_THE_PAIR = "allow for this pair";
 
 /** Whether item `id`, offered `options`, is an agent's request to talk, and
- *  what opens it: its hub's Needs you list says so, or its answers do. */
+ *  what opens it: its hub's Needs you list says so, or its answers do. One
+ *  that may only be turned down says nothing itself, so its hub's list is
+ *  read for it. */
 const useTalkAsked = (id: string, options: readonly AnswerOption[]): { talk: boolean; open: (() => void) | null } => {
   const on = useContext(CardsOn);
   const hubId = useChat((s) => (on ? s.hubs.find((h) => h.id === on) : s.hubs.find((h) => h.local))?.id);
   const listed = useNeedsYou((s) => !!hubId && !!s.items[hubId]?.some((n) => n.id === id && n.talk));
+  const onlyNo = options.length > 0 && options.every((o) => turnsDown(labelOf(o)));
+  useEffect(() => {
+    if (hubId && onlyNo) void lookForNeed(hubId, id);
+  }, [hubId, onlyNo, id]);
   return {
     talk: listed || options.some((o) => labelOf(o).trim().toLowerCase() === FOR_THE_PAIR),
-    open: hubId ? () => openNeed(hubId, id) : null,
+    open: hubId ? () => openInMain({ kind: "need", hubId, id }) : null,
   };
 };
 
@@ -193,6 +200,11 @@ export function Answers({
   return (
     <>
       <div className="dm-inline" role="group" aria-label={`Your answer: ${label}`}>
+        {talk && open && (
+          <button type="button" className="btn btn-sm btn-blocked" onClick={open}>
+            Open the request to allow it
+          </button>
+        )}
         {answers.map((o, i) => (
           <button
             key={o.label}
@@ -204,11 +216,6 @@ export function Answers({
             {o.label}
           </button>
         ))}
-        {talk && open && (
-          <button type="button" className="link needs-hold" onClick={open}>
-            Open the request to allow it
-          </button>
-        )}
         {answers.length > 0 && !offered && (
           <button type="button" className="link needs-hold" disabled={busy !== null} onClick={() => setHeld(true)}>
             Hold, I'll look

@@ -106,6 +106,11 @@ export interface NotTaken {
 export const KEY_NOT_ALLOWED = "key_not_allowed";
 /** The other hub couldn't make Desk a key, for some other reason. */
 export const KEY_NOT_MADE = "key_not_made";
+/** The other hub has no way to make Desk a key. */
+export const KEY_BY_HAND = "key_by_hand";
+/** Whether a hub that answers a request for a key with `status` has no way
+ *  to make one: asking again can't work. */
+export const makesNoKey = (status: number): boolean => status === 404 || status === 405;
 /** It refused the key Desk had just made there, too. */
 export const KEY_REFUSED_AGAIN = "key_refused_again";
 /** Its key is kept on a hub other than this computer's. */
@@ -118,7 +123,7 @@ export const NOT_LINKED_THERE = "not_linked_there";
 export const KEY_OTHER_ADDRESS = "key_other_address";
 
 /** The reasons a key you make there and paste into Desk may mend. */
-const MENDED_BY_A_KEY: ReadonlySet<string> = new Set([KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN]);
+const MENDED_BY_A_KEY: ReadonlySet<string> = new Set([KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_BY_HAND, KEY_REFUSED_AGAIN]);
 export const wantsKey = (why: NotTaken | null): boolean => !!why && MENDED_BY_A_KEY.has(why.reason);
 
 /** The reasons that pass by themselves, so an old one says nothing now. */
@@ -152,6 +157,8 @@ export const notOffered = ({ reason, said }: NotTaken, n: Names, keeper: string)
       return `${n.hub} doesn’t let Desk make its own key. An administrator there can allow it, or you can make a key there and paste it here.`;
     case KEY_NOT_MADE:
       return `Desk couldn’t get a new key from ${n.hub}. Try again, or make a key there and paste it here.`;
+    case KEY_BY_HAND:
+      return `${n.hub} has no way for Desk to make its own key. Make one there and paste it here.`;
     case KEY_REFUSED_AGAIN:
       return `${n.hub} refused the new key Desk made too. Whoever runs it can say why, or you can make a key there and paste it here.`;
     case KEY_ELSEWHERE:

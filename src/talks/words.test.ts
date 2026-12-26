@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { talkRepeats } from "../chat/cards";
 import type { Agent, ChatMessage, HubAccount } from "../chat/types";
 import type { GrantView, Talk, TalkMessage } from "./api";
-import { activity, answered, KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, lastTalked, namesOf, notOffered, passingNote, resumable, scopeWords, settled } from "./words";
+import { activity, answered, KEY_BY_HAND, KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, lastTalked, namesOf, notOffered, passingNote, resumable, scopeWords, settled } from "./words";
 
 const home = { id: "home", label: "This computer", url: "http://home", local: true } as HubAccount;
 const far = { id: "far", label: "Harbor", url: "https://far.example", local: false } as HubAccount;
@@ -134,7 +134,7 @@ describe("a talk's rows in a conversation", () => {
 describe("a talk the other hub won't take", () => {
   it("has words of its own for each reason, and its hub's for one Desk doesn't know", () => {
     const reasons = ["no_agent", "needs_updating", "switched_off", "not_for_person", "takes_no_talks", "key_refused", "hub_refused", "busy", "unusable", "unreachable"];
-    const said = [...reasons, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN, KEY_ELSEWHERE, KEY_OTHER_ADDRESS, NOT_LINKED_THERE].map((reason) => notOffered({ reason, said: "" }, n, "Build box"));
+    const said = [...reasons, KEY_BY_HAND, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN, KEY_ELSEWHERE, KEY_OTHER_ADDRESS, NOT_LINKED_THERE].map((reason) => notOffered({ reason, said: "" }, n, "Build box"));
     expect(new Set(said).size).toBe(said.length);
     for (const s of said) expect(s).toMatch(/Harbor/);
     expect(notOffered({ reason: "from_a_newer_hub", said: "In the hub’s own words." }, n, "")).toBe("In the hub’s own words.");
