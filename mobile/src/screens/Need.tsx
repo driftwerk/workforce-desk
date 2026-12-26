@@ -5,11 +5,15 @@ import { backAt } from "../../../src/needs/words";
 import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
+import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
 import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameAmong, usePlaces } from "../places";
-import { allOn, answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
+import { allOn, answerTo, askedBy, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
+
+/** What its page shows of what it asks, as it is. */
+const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.request?.fields.map((f) => f.value) ?? (w.command ? [w.command] : [])));
 
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
@@ -44,7 +48,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
       }),
   };
   const putOff = putOffBy(now ?? shown);
-  const words = wordsOf(shown);
+  const words = wordsOf(shown, valuesOf(shown));
   return (
     <main className="screen footed">
       <Bar title={askedBy(shown)} note={name} />
@@ -63,24 +67,26 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           {how.why}
         </p>
       )}
-      {changed ? (
-        <Foot>
-          <p role="alert">This changed while you had it open.</p>
-          <Button kind="main" onPress={() => see(now)}>
-            Show it as it is now
-          </Button>
-        </Foot>
-      ) : isWorkspace(place) ? (
-        <TakesComputer inline={false}>{ANSWERED_THERE}</TakesComputer>
-      ) : putOff ? (
-        <Foot>
-          <Wake computer={place} item={putOff} at={needKey} giving={giving} />
-        </Foot>
-      ) : shown.from === "floor" ? (
-        <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
-      ) : (
-        <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
-      )}
+      <Still className="answers" asks={askedOf(shown)}>
+        {changed ? (
+          <Foot>
+            <p role="alert">This changed while you had it open.</p>
+            <Button kind="main" onPress={() => see(now)}>
+              Show it as it is now
+            </Button>
+          </Foot>
+        ) : isWorkspace(place) ? (
+          <TakesComputer inline={false}>{ANSWERED_THERE}</TakesComputer>
+        ) : putOff ? (
+          <Foot>
+            <Wake computer={place} item={putOff} at={needKey} giving={giving} />
+          </Foot>
+        ) : shown.from === "floor" ? (
+          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+        ) : (
+          <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
+        )}
+      </Still>
     </main>
   );
 }
@@ -128,7 +134,7 @@ const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boole
   const [read, setRead] = useState<string | null>(null);
   useLayoutEffect(() => {
     const look = () => {
-      const last = foot.current?.previousElementSibling;
+      const last = foot.current?.previousElementSibling ?? foot.current?.parentElement?.previousElementSibling;
       if (last && last.getBoundingClientRect().bottom <= foot.current!.getBoundingClientRect().top + 1) setRead(shown);
     };
     look();
@@ -142,7 +148,7 @@ const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boole
   return read === shown;
 };
 
-/** The longest command a card of the list shows whole, on its one line. */
+/** The longest command a card of the list shows whole. */
 const CARD_LINE = 60;
 
 /** Whether a card of the list shows all `need` asks: no request beyond one

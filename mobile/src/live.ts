@@ -61,9 +61,10 @@ export interface Fresh {
 
 export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
 
-/** How an answer the person gave stands: on its way, one only their
- *  computer can take, or not taken. */
-export type Answered = { state: "sending" } | { state: "useComputer"; why: string } | { state: "failed"; why: string };
+/** How an answer the person gave stands: on its way, with what its computer
+ *  `was` known to have as they gave it; one only their computer can take; or
+ *  not taken. */
+export type Answered = { state: "sending"; was: Desk } | { state: "useComputer"; why: string } | { state: "failed"; why: string };
 
 interface Live {
   desks: Record<string, Desk>;
@@ -185,10 +186,12 @@ const readItems = reading("what needs you", async (hub) => {
 });
 
 export const readNeeds = async (id: string, floor = readFloor(id)): Promise<boolean> => {
-  const read = (await Promise.all([floor, readItems(id)])).every(Boolean);
   const { isWorkspace, keepsList } = following.get(id) ?? {};
-  // Until a workspace has said whether it keeps a list, there may be more.
-  freshen(id, { needs: !read ? "failed" : isWorkspace && keepsList === null ? "unread" : "read" });
+  const read = (await Promise.all([floor, readItems(id)])).every(Boolean);
+  // Until a workspace has said whether it keeps a list, there may be more:
+  // as it says so, it's read again.
+  const isAllAsked = !isWorkspace || (keepsList !== null && following.get(id)?.keepsList === keepsList);
+  freshen(id, { needs: !read ? "failed" : isAllAsked ? "read" : "unread" });
   return read;
 };
 
@@ -222,7 +225,7 @@ const readingAgain =
     const places = placesNow().filter(has);
     if (asked) places.filter((p) => !isReached(p)).forEach(tryAgain);
     const went = await Promise.all(places.map((p) => isReached(p) && read(p.id)));
-    const left = places.filter((_, i) => !went[i]).map((p) => nameAmong(p, places));
+    const left = places.filter((p, i) => !went[i] && placeOf(p.id)).map((p) => nameAmong(p, places));
     if (asked && left.length > 0) useLive.setState({ news: left.length > 2 ? `${left.length} places couldn’t be read.` : `${left.join(" and ")} couldn’t be read.` });
     return left.length === 0;
   };
@@ -477,7 +480,7 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
   const computer = computerOf(id);
   const at = `${id}/${key}`;
   if (!computer || !isOnline(id) || useLive.getState().answers[at]?.state === "sending") return false;
-  answered(id, at, { state: "sending" });
+  answered(id, at, { state: "sending", was: useLive.getState().desks[id] ?? {} });
   try {
     await give(computer);
     await readNeeds(id);

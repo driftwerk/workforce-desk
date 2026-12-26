@@ -214,6 +214,22 @@ describe("a page pulled down", () => {
     expect(status()).toBe("");
   });
 
+  it("doesn’t name a place that was removed meanwhile", async () => {
+    const hub = hubOf();
+    native.add(computer("mac", { name: "Studio" }), hub.as("sam"));
+    native.setWorkspaces({ hubs: [workspace("works", { state: "unreachable" })] });
+    await open(/Needs you/);
+    let release = () => undefined as void;
+    hub.holds.set("GET /api/desk/floor", new Promise((done) => (release = done)));
+    pull(title("Needs you"));
+    act(() => native.setWorkspaces({ hubs: [] }));
+    await pass(50);
+    await act(async () => release());
+    await pass(600);
+    expect(screen.queryByText(/couldn’t be read/)).toBeNull();
+    expect(status()).toBe("Up to date");
+  });
+
   it("reads the sessions, and never puts back what changed while they were on their way", async () => {
     const hub = hubOf({ sessions: [session("one"), session("two")] });
     native.add(computer("mac"), hub.as("sam"));

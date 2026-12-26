@@ -58,7 +58,6 @@ const PLACES: Held[] = [
       batch("snoozed", { since: ago(5) }),
       batch("settled", { since: ago(6) }),
       batch("reopened", { since: ago(6.5) }),
-      batch("answering", { since: ago(7) }),
       batch("ancient", { since: ago(80) }),
     ],
     items: [
@@ -68,7 +67,6 @@ const PLACES: Held[] = [
       item("reply", { kind: "followup", title: "Reply to [the auditors](https://example.com/a)", since: ago(1.5) }),
       item("promise", { kind: "promise", title: "Send the *notes*", since: ago(0.5) }),
       item("mail", { kind: "email", title: "Priya asks about `billing`", since: ago(2.5) }),
-      item("given", { title: "Being answered", since: ago(2) }),
       item("blocks", { title: "Which plan?", blocking: true, since: ago(9) }),
       item("later", { title: "Rename the service", state: "snoozed", snoozedUntil: ago(-20), since: ago(30) }),
       item("done", { title: "All done", state: "answered", settledAt: ago(3) }),
@@ -94,24 +92,28 @@ const floorOf = ({ ahead, needs }: Held) => view({ asOf: ago(0, ahead), needs })
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
+  vi.stubGlobal("ResizeObserver", class {
+    observe(): void {}
+    disconnect(): void {}
+  });
   vi.setSystemTime(NOW);
   const hubs = PLACES.map(({ id }): HubAccount => ({ id, label: id, url: `https://${id}.example.com`, local: id === "mac", revision: "" }));
   resetNeeds();
   useChat.setState({ hubs, hubFeatures: byPlace(() => new Set([NEEDS_FEATURE])) });
-  useFloor.setState({ hubs: byPlace((p) => ready(floorOf(p), { offset: p.ahead })), deciding: { "mac/answering": true } as never, problems: {}, answered: {}, load: () => Promise.resolve() });
-  useNeedsYou.setState({ items: byPlace((p) => p.items), reads: byPlace(() => null), settling: { "mac/given": true } });
+  useFloor.setState({ hubs: byPlace((p) => ready(floorOf(p), { offset: p.ahead })), problems: {}, answered: {}, load: () => Promise.resolve() });
+  useNeedsYou.setState({ items: byPlace((p) => p.items), reads: byPlace(() => null) });
 
   useComputers.setState({ list: [computer("mac")] });
   useWorkspaces.setState({ all: { hubs: [workspace("works")], joining: null, untold: [] } });
   useLive.setState({
     desks: byPlace((p) => ({ floor: floorOf(p), offset: p.ahead, items: p.items })),
     fresh: byPlace(() => ({ ...STALE, needs: "read" as const })),
-    answers: { "mac/floor/answering": { state: "sending" }, "mac/list/given": { state: "sending" } },
   });
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 const textOf = (el: Element | null): string => el?.textContent?.trim() ?? "";

@@ -133,6 +133,7 @@ mod tests {
             ("GET", "/api/vault"),
             ("GET", "/api/desk/floor/"),
             ("GET", "/api/desk/floor/x"),
+            ("GET", "/api/desk/%66loor"),
             ("GET", "/api/desk/floor?token=stolen"),
             ("PUT", "/api/desk/floor"),
             ("GET", "/api/desk/needs-you/sources"),

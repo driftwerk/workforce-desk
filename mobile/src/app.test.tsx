@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boss, computer, item, need, nobody, priya, request, sam, says, session, speech, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
@@ -7,6 +8,9 @@ import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer, ConnectingStep, Speech } from "./native";
+
+// Tapped here as fast as a test can; needs.test.tsx has when an answer takes it.
+vi.mock("./Still", () => ({ Still: ({ className, children }: { className: string; children: ReactNode }) => <div className={className}>{children}</div> }));
 
 let native: StubNative;
 let stop: () => void;

@@ -1,9 +1,9 @@
 import { needsOn } from "../../src/floor/merge";
 import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
-import { heldKeyOf, shownOf, type Shown } from "../../src/needs/list";
+import { shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
-import { plainLine } from "../../src/needs/title";
+import { commandIn, plainLine } from "../../src/needs/title";
 import { KIND_LABEL } from "../../src/needs/words";
 import type { Answered, Desk } from "./live";
 
@@ -29,21 +29,52 @@ const commandOf = (need: Need, sessions: Desk["sessions"]): string | null => {
   return pending?.id === at.approvalId && pending.tool === "Bash" && pending.detail ? pending.detail : null;
 };
 
+/** `now`, with `id` of it as and where it `was`. */
+const kept = <T extends { id: string }>(now: readonly T[], was: readonly T[], id: string | undefined): T[] => {
+  const at = was.findIndex((t) => t.id === id);
+  if (at < 0) return [...now];
+  const rest = now.filter((t) => t.id !== id);
+  return [...rest.slice(0, at), was[at]!, ...rest.slice(at)];
+};
+
+/** What place `id` said, with what the person answered there, and `was`
+ *  known by `key` then, as they saw it. */
+const withAnswered = (id: string, now: Known, key: string, was: Known): Known => {
+  const seen = shownIn({ [id]: was }).find((s) => waitingFor(s, undefined).key === key);
+  if (!seen || !now.floor) return now;
+  const session = seen.need?.who.id ?? "";
+  return {
+    ...now,
+    floor: { ...now.floor, needs: kept(now.floor.needs, was.floor?.needs ?? [], seen.need?.id) },
+    items: kept(now.items ?? [], was.items ?? [], seen.item?.id),
+    sessions: was.sessions?.[session] ? { ...now.sessions, [session]: was.sessions[session] } : now.sessions,
+  };
+};
+
+/** `desks` as the person sees them: what they answered stays as it was until
+ *  the answer is settled and what still waits was read, so that nothing
+ *  takes its place under their finger. */
+export const asSeen = (desks: Readonly<Record<string, Known | undefined>>, answers: Readonly<Record<string, Answered>>): Record<string, Known | undefined> =>
+  Object.fromEntries(
+    Object.entries(desks).map(([id, desk]) => [
+      id,
+      desk &&
+        Object.entries(answers).reduce<Known>(
+          (now, [at, how]) => (how.state === "sending" && at.startsWith(`${id}/`) ? withAnswered(id, now, at.slice(id.length + 1), how.was) : now),
+          desk,
+        ),
+    ]),
+  );
+
 /** What waits on the person across `desks`, by place, as Desk on their
- *  computer lists it: without what is being `answered` now. */
-export const shownIn = (desks: Readonly<Record<string, Known | undefined>>, answers: Readonly<Record<string, Answered>> = {}): Shown[] => {
+ *  computer lists it. */
+export const shownIn = (desks: Readonly<Record<string, Known | undefined>>): Shown[] => {
   const known = Object.entries(desks).flatMap(([id, desk]) => (desk ? [{ id, desk }] : []));
-  const isSending = (key: string): boolean => answers[key]?.state === "sending";
-  const needs = known.flatMap(({ id, desk }) => needsOn(desk.floor?.needs ?? [], desk.offset ?? 0, { hubId: id, local: false, stale: false }));
-  const beingAnswered = new Set([
-    ...needs.filter((n) => isSending(`${n.hubId}/floor/${n.id}`)).map((n) => n.key),
-    ...known.flatMap(({ id, desk }) => (desk.items ?? []).filter((i) => isSending(`${id}/list/${i.id}`)).map((i) => heldKeyOf(id, i.id))),
-  ]);
   return shownOf(
-    needs,
+    known.flatMap(({ id, desk }) => needsOn(desk.floor?.needs ?? [], desk.offset ?? 0, { hubId: id, local: false, stale: false })),
     Object.fromEntries(known.map(({ id, desk }) => [id, desk.items ?? []])),
     (id) => desks[id]?.floor?.asOf ?? null,
-    (key) => beingAnswered.has(key),
+    () => false,
   );
 };
 
@@ -150,12 +181,15 @@ export const offersOf = (need: Need): Offer[] => {
 
 /** Whether `a` and `b` ask the same thing, so an answer meant for one is
  *  meant for the other. */
-export const sameAsk = (a: Asks, b: Asks): boolean => JSON.stringify(askedOf(a)) === JSON.stringify(askedOf(b));
+export const sameAsk = (a: Asks, b: Asks): boolean => askedOf(a) === askedOf(b);
 
-const askedOf = (w: Asks): unknown[] =>
-  w.from === "floor"
-    ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer, w.need.request?.revision ?? null]
-    : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou];
+/** All that `w` asks. */
+export const askedOf = (w: Asks): string =>
+  JSON.stringify(
+    w.from === "floor"
+      ? [w.need.ask, w.need.why ?? null, w.need.options ?? null, w.need.answer, w.need.request?.revision ?? null]
+      : [w.item.revision ?? null, w.item.title, w.item.what, w.item.why ?? null, w.item.holdingUp ?? null, w.item.choices, w.item.forYou],
+  );
 
 export const kindOf = ({ shown }: Waiting): string => {
   const kind = shownKind(shown);
@@ -169,12 +203,20 @@ export const toneOf = (w: Waiting): "blocked" | "signal" =>
 
 export const titleOf = (w: Waiting): string => shownTitle(w.shown);
 
-/** Its own words, where its title says them in others and nothing else on
- *  the screen has them. */
-export const wordsOf = (w: Waiting): string | null => {
+/** Whether one of `values` has all that `said` asks for; one that was cut
+ *  short, as far as it goes. */
+const isIn = (values: readonly string[], said: string): boolean => {
+  const asked = plainLine(commandIn(said) ?? said);
+  const [head, isCut] = [asked.replace(/…$/, ""), asked.endsWith("…")];
+  return values.map((v) => v.replace(/\s+/g, " ").trim()).some((v) => (isCut ? v.startsWith(head) : v.includes(head)));
+};
+
+/** Its own words, where its title says them in others and none of the
+ *  `values` on the screen with it has them. */
+export const wordsOf = (w: Waiting, values: readonly string[]): string | null => {
   const said = rawTitleOf(w.shown);
   const isAllSaid = plainLine(said) === titleOf(w) && !said.includes("](");
-  return isAllSaid || (w.from === "floor" && (w.command || w.need.request)) ? null : said;
+  return isAllSaid || isIn(values, said) ? null : said;
 };
 
 /** What put it off, while it is. */

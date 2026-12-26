@@ -8,7 +8,8 @@ import type { Computer } from "./native";
 import { isReached, isWorkspace, type Place } from "./places";
 import { Button } from "./ui";
 import { answersFor, sameThing, waits } from "../../src/needs/waiting";
-import { sameAsk } from "./waiting";
+import { Still } from "./Still";
+import { askedOf, sameAsk } from "./waiting";
 
 /** Reads what waits on the person again when `cards` ask something their
  *  list doesn't have: those it still doesn't have after. */
@@ -124,7 +125,9 @@ function Asked({ computer, item, said, here }: { computer: Computer; item: Item;
               {how.why}
             </p>
           )}
-          {answers()}
+          <Still className="answers" asks={askedOf(asking(seen))}>
+            {answers()}
+          </Still>
         </>
       ) : (
         <p className="muted" ref={outcome} tabIndex={-1}>

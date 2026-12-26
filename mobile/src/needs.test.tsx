@@ -45,6 +45,8 @@ const open = async (): Promise<void> => {
 };
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+/** Long enough for a button to take a tap. */
+const still = () => pass(700);
 const card = (name: string) => screen.findByRole("region", { name });
 const cards = (): string[] => [...document.querySelectorAll(".tabbed .need")].map((c) => c.getAttribute("aria-label")!);
 const headings = (): (string | null)[] => [...document.querySelectorAll(".tabbed .heading")].map((h) => h.textContent);
@@ -72,6 +74,7 @@ beforeEach(() => {
     disconnect(): void {}
   });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
   native = new StubNative().install();
 });
 afterEach(() => {
@@ -135,16 +138,22 @@ describe("Needs you", () => {
     expect(cards()).toEqual(["Still here"]);
   });
 
-  it("is out of the list while its answer is on its way, and back, saying why, when it isn’t taken", async () => {
-    const hub = adds(hubOf({ needs: [need("a", { ask: "read the inbox" }), need("b", { ask: "send an email" })] }));
+  it("stays in its place, busy, while its answer is on its way, and says why when it isn’t taken", async () => {
+    const hub = adds(hubOf({ needs: [need("a", { ask: "read the inbox", since: ago(60_000) }), need("b", { ask: "send an email", since: ago(120_000) })] }));
     const route = "POST /api/desk/needs/decide";
     let release = () => undefined as void;
     hub.holds.set(route, new Promise((done) => (release = done)));
     hub.fails.set(route, { status: 500, body: { error: "It couldn’t be kept." } });
     await open();
-    fireEvent.click(within(await card("Wants to read the inbox")).getByRole("button", { name: "Allow once" }));
-    expect(cards()).toEqual(["Wants to send an email"]);
-    expect(screen.getByText("1 waiting")).toBeDefined();
+    await card("Wants to read the inbox");
+    await still();
+    const allow = within(await card("Wants to read the inbox")).getByRole<HTMLButtonElement>("button", { name: "Allow once" });
+    fireEvent.click(allow);
+    hub.people.sam!.needs = [need("b", { ask: "send an email", since: ago(120_000) })];
+    await act(async () => void (await (await import("./live")).readNeeds("mac")));
+    expect(cards()).toEqual(["Wants to read the inbox", "Wants to send an email"]);
+    expect(allow.disabled).toBe(true);
+    hub.people.sam!.needs = [need("a", { ask: "read the inbox", since: ago(60_000) }), need("b", { ask: "send an email", since: ago(120_000) })];
     await act(async () => release());
     expect(within(await card("Wants to read the inbox")).getByRole("alert")).toBeDefined();
   });
@@ -181,6 +190,7 @@ describe("Needs you", () => {
     const put = within(await card("Wants to archive 12 emails"));
     expect(put.getByText(/^Back /)).toBeDefined();
     expect(put.queryByRole("button", { name: /Allow|Approve/ })).toBeNull();
+    await still();
     fireEvent.click(put.getByRole("button", { name: "Wake" }));
     await waitFor(() => expect(hub.people.sam!.items[0]!.state).toBe("open"));
     expect(await within(await card("Wants to archive 12 emails")).findByRole("button", { name: "Allow once" })).toBeDefined();
@@ -193,9 +203,110 @@ describe("Needs you", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Snoozed/ }));
     fireEvent.click(await screen.findByText("Rename the service"));
     expect(page().queryByRole("button", { name: "Dismiss" })).toBeNull();
+    await still();
     fireEvent.click(page().getByRole("button", { name: "Wake" }));
     await waitFor(() => expect(document.querySelector(".over")).toBeNull());
     expect(cards()).toEqual(["Rename the service"]);
+  });
+});
+
+describe("a tap on an answer", () => {
+  const ROW = 200;
+  const DECIDE = "/api/desk/needs/decide";
+  const two = (): Need[] => [run("lint", "npm run lint", { since: ago(60_000) }), run("deploy", "npm run deploy", { since: ago(120_000) })];
+  const given = () => native.asked.filter((a) => a.method === "POST" && a.path.startsWith(DECIDE)).map((a) => (a.body as { at: { approvalId: string; sessionId: string } }).at.sessionId);
+  /** Taps where the first card's answer is: whatever is there now. */
+  const tap = (): void => {
+    const button = [...document.querySelectorAll<HTMLElement>(".need")].map((c) => within(c).queryByRole("button", { name: "Allow once" })).find((b) => b && b.getBoundingClientRect().top === 0);
+    if (button) fireEvent.click(button);
+  };
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const at = this.tagName === "BUTTON" ? [...document.querySelectorAll(".need")].indexOf(this.closest(".need")!) : 0;
+      return new DOMRect(0, Math.max(0, at) * ROW, 100, 50);
+    });
+  });
+
+  const opened = async (needs = two()): Promise<SharedHub> => {
+    const hub = adds(hubOf({ needs }));
+    await open();
+    await card("Run npm run lint");
+    await still();
+    return hub;
+  };
+
+  it.each([0, 150, 400])("never answers what takes the place of what was answered, tapped again after %i ms", async (ms) => {
+    await opened();
+    tap();
+    await pass(ms);
+    tap();
+    await pass(1_000);
+    expect(given()).toEqual(["lint"]);
+  });
+
+  it("answers the next one a second later", async () => {
+    await opened();
+    tap();
+    await pass(1_000);
+    tap();
+    await pass(100);
+    expect(given()).toEqual(["lint", "deploy"]);
+  });
+
+  it("isn’t taken by one that moved there as another was answered elsewhere, nor by one that just came", async () => {
+    const hub = await opened();
+    act(() => hub.change("sam", () => ({ needs: two().slice(1) })));
+    await waitFor(() => expect(cards()).toEqual(["Run npm run deploy"]));
+    tap();
+    expect(given()).toEqual([]);
+    await still();
+    act(() => hub.change("sam", () => ({ needs: [run("format", "npm run format", { since: ago(1_000) }), ...two().slice(1)] })));
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    tap();
+    expect(given()).toEqual([]);
+    await still();
+    tap();
+    await pass(100);
+    expect(given()).toEqual(["format"]);
+  });
+
+  it("isn’t taken by one that asks something else now", async () => {
+    const hub = await opened();
+    act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
+    await waitFor(() => expect(screen.getByText("rm -rf build")).toBeDefined());
+    tap();
+    expect(given()).toEqual([]);
+  });
+
+  it("isn’t taken by the page of one that was just opened, nor by the list under a page that just went", async () => {
+    await opened();
+    fireEvent.click(screen.getByText("npm run lint"));
+    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    expect(given()).toEqual([]);
+    await still();
+    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(document.querySelector(".over")).toBeNull());
+    tap();
+    await pass(100);
+    expect(given()).toEqual(["lint"]);
+  });
+
+  it("leaves VoiceOver on the next card, not on its answer", async () => {
+    await opened();
+    const allow = within(await card("Run npm run lint")).getByRole("button", { name: "Allow once" });
+    allow.focus();
+    fireEvent.click(allow);
+    await waitFor(() => expect(cards()).toEqual(["Run npm run deploy"]));
+    expect(document.activeElement).toBe(await card("Run npm run deploy"));
+  });
+
+  it("leaves VoiceOver on the page’s title once nothing is left", async () => {
+    const hub = await opened(two().slice(0, 1));
+    within(await card("Run npm run lint")).getByRole("button", { name: "Allow once" }).focus();
+    act(() => hub.change("sam", () => ({ needs: [] })));
+    await waitFor(() => expect(cards()).toEqual([]));
+    expect(document.activeElement?.tagName).toBe("H1");
   });
 });
 
@@ -249,6 +360,44 @@ describe("what waits on the person in a workspace", () => {
     await open();
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
     expect(native.checked).toEqual([]);
+  });
+
+  it("isn’t known to be nothing while a list it turned out to keep wasn’t asked for", async () => {
+    const works = joins({ keepsList: true, needs: [] });
+    works.items = [item("i", { title: "Pick a name" })];
+    const said = works.as();
+    let hello = () => undefined as void;
+    const held = () => {
+      let resolve = () => undefined as void;
+      return { promise: new Promise<void>((done) => (resolve = done)), resolve: () => resolve() };
+    };
+    const [floor, list] = [held(), held()];
+    native.hubs.set("works", {
+      ...said,
+      fetch: async (method, path, body) => {
+        await (path.startsWith(FLOOR) ? floor.promise : path.startsWith(LIST) ? list.promise : null);
+        return said.fetch(method, path, body);
+      },
+      socket: (path, say) => {
+        if (path !== "/ws/desk") return said.socket(path, say);
+        hello = () => void said.socket(path, say);
+        return () => undefined;
+      },
+    });
+    await open();
+    const { readNeeds, useLive } = await import("./live");
+    const known: string[] = [];
+    useLive.subscribe((s) => s.fresh.works && known.push(`${s.fresh.works.needs} ${s.desks.works?.items?.length ?? "no list"}`));
+    const read = readNeeds("works");
+    await pass(10);
+    act(() => hello());
+    await pass(10);
+    floor.resolve();
+    await act(async () => void (await read));
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
+    list.resolve();
+    await card("Pick a name");
+    expect(known.filter((k) => k === "read no list")).toEqual([]);
   });
 
   it("keeps what it last listed until the workspace says whether it keeps a list", async () => {
