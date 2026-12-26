@@ -37,6 +37,9 @@ const NONE: &str = "No conversation is going on.";
 struct Beats {
     clock: Clock,
     last: Instant,
+    /// It was held, and its connection isn't made anew yet.
+    must_wake: bool,
+    /// It was held since it was last in front.
     was_held: bool,
 }
 
@@ -46,17 +49,17 @@ impl Beats {
         Self {
             last: clock.now(),
             clock,
+            must_wake: false,
             was_held: false,
         }
     }
 
-    /// Whether it was held since the last beat.
-    fn beat(&mut self) -> bool {
+    fn beat(&mut self) {
         let now = self.clock.now();
         let is_held = now.duration_since(self.last) > HELD_AFTER;
         self.last = now;
+        self.must_wake |= is_held;
         self.was_held |= is_held;
-        is_held
     }
 }
 
@@ -228,8 +231,8 @@ impl Talks {
             return false;
         };
         let mut beats = locked(&open.beats);
-        let is_held = beats.clock.now().duration_since(beats.last) > HELD_AFTER;
-        !std::mem::take(&mut beats.was_held) && !is_held
+        beats.beat();
+        !std::mem::take(&mut beats.was_held)
     }
 
     pub fn read(&self, place: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -323,7 +326,12 @@ impl Shell {
                     self.has(loaded.map_err(eyre::Report::from).flatten())
                 }
                 _ = beats.tick() => {
-                    if locked(&self.beats).beat() {
+                    let must_wake = {
+                        let mut beats = locked(&self.beats);
+                        beats.beat();
+                        std::mem::take(&mut beats.must_wake)
+                    };
+                    if must_wake {
                         self.conversation.wake();
                     }
                     Input::Woken

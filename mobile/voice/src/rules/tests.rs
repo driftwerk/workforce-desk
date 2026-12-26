@@ -775,6 +775,31 @@ fn what_an_ask_is_for_is_shown_and_never_said() {
 }
 
 #[test]
+fn how_to_listen_has_the_names_the_page_knows() {
+    let read: [Listening; 2] = serde_json::from_str(r#"["open", "held"]"#).unwrap();
+    assert_eq!(read, [Listening::Open, Listening::Held]);
+}
+
+#[test]
+fn one_sent_again_is_waited_for_once() {
+    let mut test = Test::that(false);
+    let (id, _) = test.says("How is the build?");
+    let why = "It has too many.".into();
+    for _ in said(test.tells(Event::Refused { id, why })) {
+        test.hears(Voice::Spoke);
+    }
+    let again = Outgoing::said(id, "scout", "How is the build?");
+    test.asks(Person::Typed(again));
+    assert_eq!(test.rules.view().phase, Phase::Thinking);
+    assert_eq!(said(test.sentence(id, "All green.")), ["All green."]);
+    let how = Ends::Whole;
+    test.tells(Event::Ended { id, how });
+    test.hears(Voice::Spoke);
+    assert_eq!(test.rules.view().phase, Phase::Listening);
+    assert_eq!(test.after(SECOND * 100), []);
+}
+
+#[test]
 fn what_is_typed_goes_and_messages_are_shown_as_they_stand() {
     let mut test = Test::that(false);
     let typed = Outgoing::said(Uuid::new_v4(), "scout", "Typed.");

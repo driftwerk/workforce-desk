@@ -106,3 +106,126 @@ pub enum End {
     /// The voice couldn't be started.
     NoVoice,
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn named(all: &[impl Serialize]) -> Value {
+        serde_json::to_value(all).unwrap()
+    }
+
+    #[test]
+    fn the_page_is_told_by_the_names_it_knows() {
+        let message = Outgoing::said(Uuid::nil(), "scout", "Hi");
+        let view = View {
+            place: Uuid::nil(),
+            agent: "scout".into(),
+            phase: Phase::Paused,
+            microphone: Microphone::Off,
+            hears: false,
+            interrupts: Interrupts::ByVoice,
+            heard: Some(Heard {
+                text: "And".into(),
+                is_final: false,
+            }),
+            saying: None,
+            doing: None,
+            asks: vec![Waits {
+                what: Asked::SignIn,
+                words: OnScreen::new("Sign in"),
+            }],
+            notice: None,
+            why: Some(Reason::Paused(Why::PhoneCall)),
+            needs_tap: true,
+            messages: vec![message.clone()],
+        };
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            json!({
+                "place": Uuid::nil(), "agent": "scout", "phase": "paused", "microphone": "off",
+                "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
+                "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
+                "notice": null, "why": "phoneCall", "needsTap": true, "messages": [message],
+            })
+        );
+    }
+
+    #[test]
+    fn each_value_has_the_name_the_page_knows() {
+        use Phase::*;
+        assert_eq!(
+            named(&[Starting, Listening, Thinking, Speaking, Paused, Ended]),
+            json!([
+                "starting",
+                "listening",
+                "thinking",
+                "speaking",
+                "paused",
+                "ended"
+            ])
+        );
+        assert_eq!(
+            named(&[Microphone::On, Microphone::Muted, Microphone::Off]),
+            json!(["on", "muted", "off"])
+        );
+        assert_eq!(
+            named(&[Interrupts::ByVoice, Interrupts::ByTap]),
+            json!(["byVoice", "byTap"])
+        );
+        let ends = [
+            End::Asked,
+            End::Idle,
+            End::TooHot,
+            End::Lost,
+            End::RefusesPhone,
+            End::MayNotHear,
+            End::UpdateDesk,
+            End::TooOld,
+            End::Removed,
+            End::NoVoice,
+        ];
+        assert_eq!(
+            named(&ends.map(Reason::Ended)),
+            json!([
+                "asked",
+                "idle",
+                "tooHot",
+                "lost",
+                "refusesPhone",
+                "mayNotHear",
+                "updateDesk",
+                "tooOld",
+                "removed",
+                "noVoice",
+            ])
+        );
+        let pauses = [
+            Why::PhoneCall,
+            Why::Unplugged,
+            Why::Interrupted,
+            Why::NoRoute,
+            Why::SoundReset,
+            Why::NotAllowed,
+            Why::MicrophoneSilent,
+            Why::MicrophoneDead,
+            Why::NotStarting,
+        ];
+        assert_eq!(
+            named(&pauses.map(Reason::Paused)),
+            json!([
+                "phoneCall",
+                "unplugged",
+                "interrupted",
+                "noRoute",
+                "soundReset",
+                "notAllowed",
+                "microphoneSilent",
+                "microphoneDead",
+                "notStarting",
+            ])
+        );
+    }
+}

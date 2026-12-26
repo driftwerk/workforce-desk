@@ -307,3 +307,26 @@ it("sends what was stopped anew, in place of what was stopped", async () => {
   await later();
   expect(log().getAllByText("Never mind")).toHaveLength(1);
 });
+
+it("lets go of a conversation whose computer the person let go of", async () => {
+  native.add(computer("two"), new SharedHub({ sam: { ...nobody(), bosses: [boss()] } }).as("sam"));
+  await open();
+  await start();
+  const { removeComputer } = await import("./native");
+  await act(() => removeComputer("mac"));
+  await later();
+  expect(await start("two/desk")).toEqual([]);
+  expect(native.talk!.place).toBe("two");
+});
+
+it("lets go of one whose computer was let go of while no page was there", async () => {
+  await open();
+  await start();
+  close();
+  native.add(computer("two"), new SharedHub({ sam: { ...nobody(), bosses: [boss()] } }).as("sam"));
+  native.computers = native.computers.filter((c) => c.id !== "mac");
+  native.talk = { ...native.talk!, phase: "ended", why: "removed", messages: [] };
+  await open();
+  expect(await start("two/desk")).toEqual([]);
+  expect(native.talk!.place).toBe("two");
+});

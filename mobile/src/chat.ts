@@ -14,7 +14,7 @@ import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
-import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
+import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, takes, useSpoken } from "./spoken";
 import { takingTurns } from "./turns";
@@ -654,12 +654,17 @@ const showTaken = (key: string): void => {
   setBox(key, settled(placed, messages.map((m) => m.clientId), new Set()));
 };
 
-/** The messages of `key` are the page's again: what the outbox now holds. */
-const goesOnWith = async (key: string, left: Outbox): Promise<void> => {
-  const box = reopened(boxOf(key, left));
+/** No messages are a spoken conversation's any more. */
+const takesNone = (): void => {
   typed = [];
   replaced.clear();
   letsGo();
+};
+
+/** The messages of `key` are the page's again: what the outbox now holds. */
+const goesOnWith = async (key: string, left: Outbox): Promise<void> => {
+  const box = reopened(boxOf(key, left));
+  takesNone();
   await patchOutbox(key, () => box);
   resume(key);
 };
@@ -668,10 +673,16 @@ const goesOnWith = async (key: string, left: Outbox): Promise<void> => {
  *  keeps an older outbox of the page's from undoing it until it is told. */
 const takeOver = takingTurns(async (key): Promise<void> => {
   const { place, id } = partsOf(key);
-  if (!isTaken(key) || !isOpen(place) || useSpoken.getState().view?.phase !== "ended") return;
+  if (!isTaken(key) || useSpoken.getState().view?.phase !== "ended") return;
+  const tookBack = (): Promise<void> => tookBackTalk().catch((e: unknown) => console.warn("the messages weren’t taken back:", e));
+  if (isLetGo(place)) {
+    takesNone();
+    return tookBack();
+  }
+  if (!isOpen(place)) return;
   const all = await restore<Outbox>(place, "outbox");
   const left = all?.filter((m) => m.agent === id) ?? useSpoken.getState().view?.messages ?? [];
-  await tookBackTalk().catch((e: unknown) => console.warn("the messages weren’t taken back:", e));
+  await tookBack();
   await goesOnWith(key, left);
 });
 
@@ -1042,11 +1053,7 @@ export const forgetChats = (place: string): void => {
   const isThere = (key: string): boolean => partsOf(key).place === place;
   stopRetrying(isThere);
   const { taken } = useSpoken.getState();
-  if (taken && isThere(taken)) {
-    typed = [];
-    replaced.clear();
-    letsGo();
-  }
+  if (taken && isThere(taken)) takesNone();
   [...minded.keys()].filter(isThere).forEach((key) => minded.delete(key));
   forgetLines(place);
   useChats.setState(({ chats, drafts, filled, outboxes: { [place]: _box, ...outboxes } }) => ({

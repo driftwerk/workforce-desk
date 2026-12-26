@@ -13,6 +13,12 @@ export const isWorkspace = (place: Place): place is Workspace => "state" in plac
 
 export const placeOf = (id: string): Place | undefined => computerOf(id) ?? workspaceOf(id);
 
+/** Whether the person let it go, or it let this phone go. */
+export const isLetGo = (id: string): boolean => {
+  const [{ list }, { all }] = [useComputers.getState(), useWorkspaces.getState()];
+  return !!list && !!all && ![...paired(list), ...all.hubs].some((place) => place.id === id);
+};
+
 export const isReached = (place: Place): boolean => (isWorkspace(place) ? place.state === "connected" : place.link === "online");
 
 /** Every place whose agents the person can see, the computers first. */

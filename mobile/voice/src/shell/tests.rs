@@ -331,15 +331,21 @@ async fn one_said_aloud_and_sent_again_by_hand_is_kept_as_typed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_phone_that_slept_connects_anew() {
-    let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
-    assert!(test.talks.went_on());
-    let beats = Arc::clone(&locked(&test.talks.open).as_ref().unwrap().beats);
-    locked(&beats).last -= HELD_AFTER * 2;
-    assert!(!test.talks.went_on(), "it wasn't awake until now");
-    test.line().await;
-    assert!(!test.talks.went_on(), "it slept a while ago");
-    assert!(test.talks.went_on());
+async fn a_phone_that_slept_connects_anew_and_once() {
+    for is_in_front_first in [true, false] {
+        let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
+        assert!(test.talks.went_on());
+        let beats = Arc::clone(&locked(&test.talks.open).as_ref().unwrap().beats);
+        locked(&beats).last -= HELD_AFTER * 2;
+        if is_in_front_first {
+            assert!(!test.talks.went_on());
+        }
+        test.line().await;
+        if !is_in_front_first {
+            assert!(!test.talks.went_on());
+        }
+        assert!(test.talks.went_on(), "it slept once");
+    }
 }
 
 #[tokio::test]

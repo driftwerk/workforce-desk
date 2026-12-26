@@ -53,5 +53,9 @@ mod tests {
         assert_eq!(missing.len(), PHONE.len());
         assert!(missing.iter().all(|model| model.bytes > 100_000));
         assert_eq!(missing[0].id, PHONE[0].id);
+        assert_eq!(
+            serde_json::to_value(&missing[0]).unwrap(),
+            serde_json::json!({ "id": missing[0].id, "bytes": missing[0].bytes })
+        );
     }
 }

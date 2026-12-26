@@ -462,7 +462,9 @@ impl Loop {
         self.does(Act::Say(id, text));
     }
 
+    /// One sent again under its id begins anew.
     fn awaits(&mut self, mut turn: Turn, now: Instant) {
+        self.turns.retain(|before| before.id != turn.id);
         turn.waits_from(now);
         self.turns.push(turn);
         self.spoke_at = now;

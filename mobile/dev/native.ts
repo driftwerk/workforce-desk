@@ -162,6 +162,17 @@ export class StubNative {
     return JSON.stringify([...others, ...talk.messages]);
   }
 
+  /** The person let `id` go, whom they may be talking with. */
+  private endsTalkAt(id: string): void {
+    if (this.talk?.place !== id || this.talk.phase === "ended") return;
+    this.talkIsOut = false;
+    this.saved.delete(`${id}/outbox`);
+    const over = { microphone: "off", why: "removed", messages: [] } as const;
+    this.talkFollower?.({ ...this.talk, ...over });
+    this.talk = { ...this.talk, ...over, phase: "ended" };
+    this.talkFollower?.(this.talk);
+  }
+
   private async begins(place: string, agent: string, messages: Outbox): Promise<{ missing: MissingModel[] }> {
     await this.opensTalk;
     if (this.missing.length > 0) return { missing: this.missing };
@@ -203,6 +214,7 @@ export class StubNative {
     this.erase(id);
     this.cut(id);
     this.setWorkspaces({ hubs: hubs.filter((w) => w !== gone), untold: [...this.workspaces.untold, ...(this.deaf.has(id) ? [{ name: gone.name, address: gone.address }] : [])] });
+    this.endsTalkAt(id);
   }
 
   private erase(id: string): void {
@@ -265,7 +277,8 @@ export class StubNative {
       case "computer_remove":
         this.erase(id);
         this.computers = this.computers.filter((c) => c.id !== id);
-        return this.tell();
+        this.tell();
+        return this.endsTalkAt(id);
       case "computer_reconnect":
       case "open_settings":
       case "pair_cancel":
