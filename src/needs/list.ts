@@ -22,6 +22,9 @@ export interface Shown {
   since: string;
 }
 
+/** A floor's need that was set aside: nothing waits on it. */
+export const asideShown = (need: FloorNeed): Shown => ({ key: `aside:${need.key}`, hubId: need.hubId, need, item: null, blocking: false, snoozed: false, since: need.since });
+
 const rank = (s: Shown): number => (s.snoozed ? 2 : s.blocking ? 0 : 1);
 
 /** What waits on you across hubs, given each hub's floor `needs` and list

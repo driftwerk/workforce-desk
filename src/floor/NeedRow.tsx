@@ -6,17 +6,18 @@ import { allowLabel } from "../session/Approval";
 import { openTarget, type Target } from "../shell/navigate";
 import { OptionChips } from "../ui/OptionChips";
 import { dismissQuestions } from "../line/LinePanel";
-import { dismissNeed } from "../unread/needsSeen";
 import { useLinePanel } from "../line/panel";
 import { plainError } from "../ui/plainError";
 import { unticked } from "../ui/plain";
 import type { FloorNeed } from "./merge";
+import { notNeeded } from "./aside";
 import { FloorRow, useStaleNote, useWhoName } from "./Row";
 import { useFloor } from "./store";
 import { placeLabel, targetOf } from "./target";
 import { dayClock, durationOf } from "./time";
 import { hubFor } from "../hub/store";
 import { sessionKeyOfItem } from "./needs";
+import { toDecide } from "../needs/waiting";
 import { usePlans } from "../crew/planStore";
 import { budgetText } from "../crew/plan";
 import type { PlanBudget } from "../hub/types";
@@ -316,13 +317,13 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
           Dismiss
         </button>
       )}
-      {!line && !asking && need.answer.kind !== "decide" && (
+      {!line && !asking && !toDecide(need) && (
         <button
           type="button"
           className={btn("btn")}
           aria-label={`Dismiss “${need.ask}” from ${name}: not needed`}
           title="Set this aside: nothing is sent"
-          onClick={() => dismissNeed(need.key)}
+          onClick={() => notNeeded(need)}
         >
           Not needed
         </button>

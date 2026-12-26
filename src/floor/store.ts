@@ -50,6 +50,9 @@ interface FloorStore {
   /** Why an answer didn't go through, by need key. */
   problems: Record<string, string>;
   answered: Record<string, Answered>;
+  /** Needs being set aside or listed again (see `aside`), by need key: each
+   *  is taken to be there already. */
+  moving: Record<string, "aside" | "back">;
   /** Hubs whose link is up and says when their floor changes. */
   heard: Record<string, true>;
   /** The start of the person's day the floor was last read for. */
@@ -119,6 +122,7 @@ export const useFloor = create<FloorStore>((set, get) => {
     deciding: {},
     problems: {},
     answered: {},
+    moving: {},
     heard: {},
     day: startOfLocalDay().getTime(),
     load: (hubId) => {
@@ -332,16 +336,18 @@ export const useMerged = (seenSettles = true): Merged => {
   const w = useWatching();
   const asked = useLine((s) => s.asked);
   const gone = useNeedsDismissed((s) => s.gone);
+  const moving = useFloor((s) => s.moving);
   const posts = useDesk((s) => yourPosts(s.timelines));
   return useMemo(() => {
     const all = merged(hubs, list);
     const needs = all.needs.filter(
-      (n) => (!seenSettles || stillNeeds(n, seen, (key) => watched(w, key))) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && !answeredInRoom(n, posts),
+      (n) => (!seenSettles || stillNeeds(n, seen, (key) => watched(w, key))) && !lineSettled(n, asked, NOT_WAITING) && !gone.has(n.key) && moving[n.key] !== "aside" && !answeredInRoom(n, posts),
     );
+    const setAside = all.setAside.filter((n) => moving[n.key] !== "back");
     const wentAhead = all.wentAhead.filter((n) => !lineSettled(n, asked, CLOSED));
-    if (needs.length === all.needs.length && wentAhead.length === all.wentAhead.length) return all;
-    return { ...all, needs, wentAhead, counts: { ...all.counts, needsYou: needs.length } };
-  }, [hubs, list, seen, w, asked, gone, posts, seenSettles]);
+    if (needs.length === all.needs.length && wentAhead.length === all.wentAhead.length && setAside.length === all.setAside.length) return all;
+    return { ...all, needs, setAside, wentAhead, counts: { ...all.counts, needsYou: needs.length } };
+  }, [hubs, list, seen, w, asked, gone, moving, posts, seenSettles]);
 };
 
 /** Where a question on this computer's lines no longer waits on you, and

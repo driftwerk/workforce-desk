@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HubAccount } from "../chat/types";
+import { FEATURES, type HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import type { Need, NeedAct } from "./api";
-import { agent as agentWho, approval, need as floorNeed, ready, session, view } from "../floor/testing";
+import { agent as agentWho, approval, fakeFetch, fakeHub, need as floorNeed, ready, session, view } from "../floor/testing";
 
 vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
 vi.mock("../chat/BatchCard", () => ({
@@ -66,6 +66,7 @@ const { useNeedsDismissed } = await import("../unread/needsSeen");
 const { notifying } = await import("../alarms/alarm");
 const { chipsOf } = await import("../notices/NoticesView");
 
+const { load } = useFloor.getState();
 const NOW = Date.parse("2026-12-22T09:00:00Z");
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
 let hub: NeedsHub;
@@ -381,6 +382,18 @@ describe("the page", () => {
     expect(document.activeElement).toBe(keep);
   });
 
+  it("offers no Not needed on an approval that waits in its terminal", () => {
+    const inTerminal = { ...lately, answer: { kind: "terminal" as const } };
+    useFloor.setState({
+      hubs: {
+        dw: ready(view({ needs: [floorNeed("t", session("s-1"), { ...inTerminal, kind: "approval", ask: "Run make?" }), floorNeed("q", session("s-2"), { ...inTerminal, ask: "Which port?" })] })),
+      },
+    });
+    render(<NeedsPage />);
+    expect(screen.getByText(/Which port/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /: not needed$/ }).map((b) => b.getAttribute("aria-label"))).toEqual([expect.stringContaining("Which port?")]);
+  });
+
   describe("a session's own questions set aside", () => {
     const setUp = () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -429,6 +442,103 @@ describe("the page", () => {
       await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
       expect([...useNeedsDismissed.getState().gone].sort()).toEqual(["dw/line:l-1", "dw/q-3"]);
       expect(screen.getByRole("alert").textContent).toContain("1 wasn’t told: Something broke while Desk was doing that.");
+    });
+  });
+
+  describe("where the hub keeps what is set aside", () => {
+    const setUp = async (needs: Parameters<typeof fakeHub>[0]) => {
+      const floor = fakeHub(needs);
+      vi.stubGlobal("fetch", fakeFetch({ dw: floor }));
+      useFloor.setState({ load });
+      useChat.setState({ hubFeatures: { dw: new Set([NEEDS_FEATURE, FEATURES.needsAside]) } });
+      await Promise.all([load("dw"), needsMoved(dw)]);
+      render(<NeedsPage />);
+      return floor;
+    };
+    const asks = (id: string, ask: string, over = {}) => floorNeed(id, agentWho("bea"), { ...lately, ask, revision: "r1", ...over });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      useFloor.setState({ moving: {}, problems: {} });
+    });
+
+    it("lists what was set aside last, folded, neither counted nor picked, and lists it again with Undo", async () => {
+      const floor = await setUp({
+        floor: view({ needs: [asks("q-1", "Which branch?"), asks("q-2", "Which port?")] }),
+        aside: new Map([["q-1", { revision: "r1", why: "not_needed" }], ["q-2", { revision: "r1", why: "answered" }]]),
+      });
+      expect(screen.getByText("Nothing needs you.")).toBeTruthy();
+      const group = screen.getByRole("button", { name: "Not needed (1)" });
+      expect(group.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(group);
+      expect(titles()).toEqual(["Which branch?"]);
+      expect(screen.queryByRole("checkbox")).toBeNull();
+      const row = screen.getByRole("button", { name: /^Which branch/ });
+      row.focus();
+      fireEvent.keyDown(row, { key: " " });
+      expect(screen.queryByRole("toolbar", { name: "What is picked" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Undo: Which branch?" }));
+      expect(screen.queryByRole("button", { name: /^Not needed/ })).toBeNull();
+      await settled();
+      expect(floor.asides).toEqual([{ needs: ["q-1"] }]);
+      expect(screen.getByText("1 waiting")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Questions and decisions (1)" })).toBeTruthy();
+    });
+
+    it("sets many aside in one go, brings back the one that asks something else now, and takes the rest back with one Undo", async () => {
+      const [branch, port, tag] = [asks("q-1", "Which branch?"), asks("q-2", "Which port?"), asks("q-3", "Which tag?")];
+      const floor = await setUp({ floor: view({ needs: [branch, port, tag] }) });
+      floor.floor = view({ needs: [branch, port, { ...tag, ask: "Which day?", revision: "r2" }] });
+      fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 3/ }));
+      fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+      await settled();
+      await settled();
+      expect(floor.asides).toHaveLength(1);
+      expect(useNeedsDismissed.getState().gone.size).toBe(0);
+      expect(titles()).toEqual(["Which day?"]);
+      expect(screen.getByText(/2 set aside as not needed/)).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toBe("1 wasn’t taken: It asks something else now. Look at it again.");
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await settled();
+      await settled();
+      expect(floor.asides[1]).toEqual({ needs: ["q-1", "q-2"] });
+      expect(titles()).toHaveLength(3);
+    });
+
+    it("lists a need again whose own item on the list couldn't be settled, and leaves it with its hub as it was", async () => {
+      hub.items = [need("a", { session: "s-1", title: "Which branch?", choices: [] })];
+      const floor = await setUp({ floor: view({ needs: [floorNeed("q-1", session("s-1"), { ...lately, ask: "Which branch?", revision: "r1" })] }) });
+      hub.items[0]!.state = "resolved";
+      fireEvent.click(screen.getByRole("checkbox", { name: "Pick Which branch?" }));
+      fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+      await settled();
+      expect([floor.asides, titles()]).toEqual([[], ["Which branch?"]]);
+      expect(screen.getByRole("alert").textContent).toContain("1 wasn’t taken");
+    });
+
+    it("never asks it to keep a session's own question, which its session is told of", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+      const dismissLine = vi.fn(() => Promise.resolve({ id: "l-1", kind: "ask", to: { kind: "session", id: "s-1" }, delivery: "dismissed" }));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      const floor = await setUp({ floor: view({ needs: [floorNeed("line:l-1", session("s-1"), { ...lately, revision: "r1" })] }) });
+      const setAside = async () => {
+        fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 1/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Not needed" }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(screen.queryByRole("button", { name: "Questions and decisions (1)" })).toBeNull();
+      };
+      await setAside();
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS));
+      expect(screen.getByRole("button", { name: "Questions and decisions (1)" })).toBeTruthy();
+      expect(dismissLine).not.toHaveBeenCalled();
+
+      await setAside();
+      floor.floor = view();
+      await act(() => vi.advanceTimersByTimeAsync(UNDO_MS + 1));
+      expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
+      expect([floor.asides, useNeedsDismissed.getState().gone.size, useFloor.getState().moving]).toEqual([[], 0, {}]);
+      expect(screen.getByText("Nothing needs you.")).toBeTruthy();
     });
   });
 

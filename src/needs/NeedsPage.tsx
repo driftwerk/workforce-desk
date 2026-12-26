@@ -4,6 +4,7 @@ import { useChat } from "../chat/store";
 import { hubShown, sender } from "../chat/types";
 import { usePlans } from "../crew/planStore";
 import type { FloorNeed } from "../floor/merge";
+import { listAgain } from "../floor/aside";
 import { NeedAnswers, openNeedAt } from "../floor/NeedRow";
 import { useWhoName } from "../floor/Row";
 import { ask as readFloor, useFloor } from "../floor/store";
@@ -14,7 +15,7 @@ import type { Need, NeedAct } from "./api";
 import { setAsideAll, snoozeAll, undoBulk, useBulk } from "./bulk";
 import { heldKeyOf, type Shown } from "./list";
 import { canSetAside, canSnooze, entriesOf, groupsOf, rawTitleOf, titleOf, type Entry, type GroupId } from "./page";
-import { useNeedsRead, useShown } from "./shown";
+import { useNeedsRead, useSetAside, useShown } from "./shown";
 import { needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou, usePageLeft } from "./store";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import "../styles/needs.css";
@@ -85,6 +86,23 @@ export function ItemAnswers({ hubId, need }: { hubId: string; need: Need }) {
   );
 }
 
+/** What lists again a need that was set aside, wherever it was. */
+function AsideAnswers({ need }: { need: FloorNeed }) {
+  const problem = useFloor((s) => s.problems[need.key]);
+  return (
+    <span className="need-row-acts">
+      <button type="button" className="btn btn-sm" aria-label={`Undo: ${need.ask}`} disabled={need.stale} onClick={() => listAgain(need)}>
+        Undo
+      </button>
+      {problem && (
+        <span className="small state-blocked need-refused" role="alert">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** What a row of the list says and does: its title, whom it is from, what
  *  opens it, and what answers it. */
 interface Said {
@@ -94,8 +112,9 @@ interface Said {
 }
 
 /** A need a session or agent stopped on: it opens where it is, and is
- *  answered from its row, woken by the list's copy that put it off. */
-const useNeedSaid = (need: FloorNeed, item: Need | null, snoozed: boolean): Said => {
+ *  answered from its row, woken by the list's copy that put it off, or
+ *  listed again once it was set aside. */
+const useNeedSaid = (need: FloorNeed, { item, snoozed }: Shown, aside: boolean): Said => {
   const rooms = useDesk((s) => s.rooms);
   const hubs = useChat((s) => s.hubs);
   const name = useWhoName(need);
@@ -103,12 +122,12 @@ const useNeedSaid = (need: FloorNeed, item: Need | null, snoozed: boolean): Said
   return {
     from: [sender(name, hubShown(hubs, need.hubId)), snoozed && item?.snoozedUntil ? `until ${backAt(item.snoozedUntil)}` : null].filter(Boolean).join(" · "),
     open: target ? () => openNeedAt(need, target) : item ? () => openNeed(need.hubId, item.id) : undefined,
-    answers: snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} compact />,
+    answers: aside ? <AsideAnswers need={need} /> : snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} compact />,
   };
 };
 
 function NeedLine({ shown, need, ...line }: LineProps & { need: FloorNeed }) {
-  return <Line shown={shown} said={useNeedSaid(need, shown.item, shown.snoozed)} {...line} />;
+  return <Line shown={shown} said={useNeedSaid(need, shown, !line.onPick)} {...line} />;
 }
 
 function ItemLine({ shown, item, ...line }: LineProps & { item: Need }) {
@@ -123,7 +142,8 @@ interface LineProps {
   active: boolean;
   picked: boolean;
   now: number;
-  onPick: () => void;
+  /** Absent for what was set aside, which is only listed again. */
+  onPick?: () => void;
   onFocus: () => void;
 }
 
@@ -133,7 +153,7 @@ function Line({ shown, said, at, active, picked, now, onPick, onFocus }: LinePro
   const title = titleOf(shown);
   return (
     <li className={`need-line${picked ? " picked" : ""}`} data-at={at} style={placed(at)} onFocus={onFocus}>
-      <input type="checkbox" className="need-check" tabIndex={-1} checked={picked} aria-label={`Pick ${title}`} onChange={onPick} />
+      {onPick && <input type="checkbox" className="need-check" tabIndex={-1} checked={picked} aria-label={`Pick ${title}`} onChange={onPick} />}
       <button
         type="button"
         className="need-line-open"
@@ -173,7 +193,7 @@ function Head({
   active: boolean;
   picked: number;
   onFold: () => void;
-  onPick: () => void;
+  onPick?: () => void;
   onFocus: () => void;
 }) {
   const { group, open } = entry;
@@ -184,15 +204,17 @@ function Head({
   }, [picked, all]);
   return (
     <li className="need-group-line" data-at={at} style={placed(at)} onFocus={onFocus}>
-      <input
-        ref={box}
-        type="checkbox"
-        className="need-check"
-        tabIndex={-1}
-        checked={picked === all}
-        aria-label={`Pick all ${all} in ${group.label}`}
-        onChange={onPick}
-      />
+      {onPick && (
+        <input
+          ref={box}
+          type="checkbox"
+          className="need-check"
+          tabIndex={-1}
+          checked={picked === all}
+          aria-label={`Pick all ${all} in ${group.label}`}
+          onChange={onPick}
+        />
+      )}
       <button
         type="button"
         className="need-group-toggle"
@@ -293,7 +315,9 @@ function List({
     reveal(next);
     setActive({ key: entryKey(entries[next]!), at: next });
   };
-  const rowsOf = (e: Entry): readonly Shown[] => (e.kind === "row" ? [e.shown] : e.group.rows);
+  const groupOf = (e: Entry): GroupId => (e.kind === "row" ? e.group : e.group.id);
+  /** What picking `e` picks: nothing of what was set aside. */
+  const pickOf = (e: Entry): (() => void) | undefined => (groupOf(e) === "aside" ? undefined : () => onPick(e.kind === "row" ? [e.shown] : e.group.rows));
   const onKey = (e: KeyboardEvent) => {
     if (!(e.target instanceof HTMLElement) || !e.target.matches(".need-line-open, .need-group-toggle")) return;
     const from = Number(e.target.closest<HTMLElement>("[data-at]")?.dataset.at);
@@ -306,7 +330,7 @@ function List({
       move(to);
     } else if (e.key === " ") {
       e.preventDefault();
-      onPick(rowsOf(entry));
+      pickOf(entry)?.();
     } else if (e.key === "Escape" && picked.size) {
       e.preventDefault();
       onUnpick();
@@ -335,11 +359,11 @@ function List({
               active={n === at}
               picked={pickedOf(entry.group.rows)}
               onFold={() => onFold(entry.group.id)}
-              onPick={() => onPick(entry.group.rows)}
+              onPick={pickOf(entry)}
               onFocus={focus}
             />
           ) : (
-            <Row key={entry.shown.key} shown={entry.shown} at={n} active={n === at} picked={picked.has(entry.shown.key)} now={now} onPick={() => onPick([entry.shown])} onFocus={focus} />
+            <Row key={entry.shown.key} shown={entry.shown} at={n} active={n === at} picked={picked.has(entry.shown.key)} now={now} onPick={pickOf(entry)} onFocus={focus} />
           );
         })}
       </ul>
@@ -362,7 +386,7 @@ function Settled() {
             <span aria-hidden="true">✓ </span>
             {bulk.said}
           </span>
-          {(bulk.items.length > 0 || bulk.needs.length > 0) && (
+          {(bulk.items.length > 0 || bulk.needs.length > 0 || bulk.tells.length > 0) && (
             <button type="button" className="link" onClick={() => void undoBulk()}>
               Undo
             </button>
@@ -467,10 +491,12 @@ const tryAgain = (ids: readonly string[]): void =>
 
 /** Needs you's page: everything that waits on you across your hubs, a
  *  plain line each, grouped and folded so hundreds stay easy to go
- *  through; picked many at a time to set aside or snooze; the hubs that
- *  couldn't be read said once, quietly, with Retry. */
+ *  through; picked many at a time to set aside or snooze; what was set aside
+ *  lately last, to list again; the hubs that couldn't be read said once,
+ *  quietly, with Retry. */
 export function NeedsPage() {
   const shown = useShown();
+  const aside = useSetAside();
   const { failed, known } = useNeedsRead();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -479,7 +505,7 @@ export function NeedsPage() {
   }, []);
   const open = usePageLeft((s) => s.open);
   const [picks, setPicks] = useState<ReadonlySet<string>>(new Set());
-  const groups = useMemo(() => groupsOf(shown, now), [shown, now]);
+  const groups = useMemo(() => groupsOf(shown, now, aside), [shown, now, aside]);
   const entries = useMemo(() => entriesOf(groups, open), [groups, open]);
   const picked = useMemo(() => shown.filter((s) => picks.has(s.key)), [shown, picks]);
   const pickedKeys = useMemo(() => new Set(picked.map((s) => s.key)), [picked]);
@@ -513,8 +539,8 @@ export function NeedsPage() {
       )}
       <Settled />
       {picked.length > 0 && <Picked rows={picked} onDone={unpick} />}
-      {shown.length > 0 && <List entries={entries} picked={pickedKeys} now={now} onFold={fold} onPick={pick} onUnpick={() => setPicks(new Set())} />}
       {!shown.length && !failed.length && <p className="needs-none small faint">{known ? "Nothing needs you." : "Reading what needs you…"}</p>}
+      {entries.length > 0 && <List entries={entries} picked={pickedKeys} now={now} onFold={fold} onPick={pick} onUnpick={() => setPicks(new Set())} />}
     </main>
   );
 }

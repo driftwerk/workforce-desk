@@ -273,6 +273,9 @@ export const FEATURES = {
   floor: "desk.floor",
   /** The hub link says when the person's plan usage changes. */
   usage: "desk.usage",
+  /** The hub keeps which of the floor's needs the person set aside, for
+   *  every Desk and phone of theirs (../floor/aside.ts). */
+  needsAside: "desk.needs.aside",
   /** A message may be sent to wait for the running turn: refused as busy
    *  while it works, rather than steering it. */
   queue: "desk.queue",

@@ -76,6 +76,8 @@ describe("what many rows take at once", () => {
     expect(canSetAside(listed("a"))).toBe(true);
     expect(canSetAside(floor("q"))).toBe(true);
     expect(canSetAside(floor("p", { kind: "approval", answer: { kind: "decide", at: { kind: "session", sessionId: "s", approvalId: "p" } } }))).toBe(false);
+    expect(canSetAside(floor("t", { kind: "approval", answer: { kind: "terminal" } }))).toBe(false);
+    expect(canSetAside(floor("o", { answer: { kind: "terminal" }, options: ["Yes", "No"] }))).toBe(true);
     expect(canSetAside(listed("c", { approval: { batch: "b", card: "c", since: "" } }))).toBe(false);
     expect(canSetAside(listed("d", { plan: { id: "p", revision: 1 } }))).toBe(false);
     expect(canSetAside(listed("e", { talk: { id: "t" } }))).toBe(false);

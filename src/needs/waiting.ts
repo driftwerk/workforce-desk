@@ -36,6 +36,10 @@ export const sameThing = (item: Item, need: Need): boolean => decidedBy(item, ne
  *  session's ask given with choices of its own, each one sent to it. */
 export const answersFor = (item: Item, need: Need): boolean => asksFor(item, need) && item.choices.length > 0;
 
+/** Whether `need` has to be decided, here or in its terminal, so is never
+ *  set aside. */
+export const toDecide = (need: Pick<Need, "kind" | "answer">): boolean => need.kind === "approval" || need.answer.kind === "decide";
+
 /** Whether an item still waits on the person, now or once its snooze is up. */
 export const waits = (item: Item): boolean => item.state === "open" || item.state === "snoozed";
 
