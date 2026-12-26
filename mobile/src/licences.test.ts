@@ -2,7 +2,7 @@
 import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { packageLicences } from "../scripts/licence-plugin.mjs";
-import { saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
+import { filled, saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
 import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
 const realFetch = fetch;
@@ -41,10 +41,10 @@ describe("the licences in the app", () => {
   });
 
   it("tell a line that says whose it is from a licence’s own talk of copyright", () => {
-    for (const line of ["Copyright (c) 2016 Dropbox, Inc.", "Copyright © 2004-2017 by René Nyffenegger", "Copyright Amazon.com, Inc.", "Copyright In-Q-Tel, Inc.", "Copyright (c) 2020 On Semiconductor", "Copyright For Good Ltd", "(C) 2024 Trifecta Tech Foundation", "Copyright: Daniel Müllner, 2011", "Copyright The Rust Project Developers", "(MIT) Copyright (c) Titus Wormer <t@example.com>"]) expect([line, saysWhose(line)]).toEqual([line, true]);
+    for (const line of ["Copyright (c) 2016 Dropbox, Inc.", "Copyright © 2004-2017 by René Nyffenegger", "Copyright Amazon.com, Inc.", "Copyright In-Q-Tel, Inc.", "Copyright (c) .NET Foundation and Contributors", "Copyright .NET Foundation", "Copyright @scope authors", "Copyright (c) 2020 On Semiconductor", "Copyright For Good Ltd", "(C) 2024 Trifecta Tech Foundation", "Copyright: Daniel Müllner, 2011", "Copyright The Rust Project Developers", "(MIT) Copyright (c) Titus Wormer <t@example.com>"]) expect([line, saysWhose(line)]).toEqual([line, true]);
     expect(["MIT", "ISC AND (Apache-2.0 OR ISC)", "Apache-2.0 AND MIT"].filter((l) => !wantsWhose(l))).toEqual([]);
     expect(["Apache-2.0", "MIT OR Apache-2.0", "MIT/Apache-2.0", "MPL-2.0"].filter(wantsWhose)).toEqual([]);
-    for (const line of ["The above copyright notice shall be included", "THE COPYRIGHT HOLDERS BE LIABLE", "Copyright (c) <year> <owner>", "Copyright [yyyy] [name of copyright owner]", "Copyright (c) [year] [fullname]", "(C) <organization>", "Copyright (C) <organization>", "applicable copyright doctrines of fair use", "copyright rights in the work", "COPYRIGHT AND PERMISSION NOTICE", "retain the above copyright", ""])
+    for (const line of ["The above copyright notice shall be included", "THE COPYRIGHT HOLDERS BE LIABLE", "Copyright (c) <year> <owner>", "Copyright [yyyy] [name of copyright owner]", "Copyright (c) [year] [fullname]", "(C) <organization>", "Copyright (C) <organization>", "applicable copyright doctrines of fair use", "copyright rights in the work", "subject to copyright. All rights", "COPYRIGHT AND PERMISSION NOTICE", "retain the above copyright", ""])
       expect([line, saysWhose(line)]).toEqual([line, false]);
   });
 
@@ -98,6 +98,26 @@ describe("the licences in the app", () => {
     }
     for (const name of ["cpp", "ruby"]) expect(shipped).toMatch(new RegExp(`keyword[\\w.-]*\\.${name}\\b`));
     expect(words("packages", "The grammar of yaml")).toContain("Permission to copy, use, modify, sell and distribute");
+  });
+
+  it("credit those Visual Studio Code has its grammars from", () => {
+    for (const [name, whose] of [
+      ["rust", "Copyright (c) 2020 Dustin Pomerleau"],
+      ["go", "Copyright (c) 2023 Furkan Ozalp"],
+      ["ini", "Copyright (c) textmate-ini.tmbundle project authors"],
+      ["xml", "Copyright (c) 2014 GitHub Inc."],
+    ] as const) {
+      expect(words("packages", `The grammar of ${name}`)).toContain(whose);
+      expect(words("packages", `The grammar of ${name}`)).toContain("Copyright (c) 2015 - present Microsoft Corporation");
+    }
+    // The hub's renderers may have C++'s and Ruby's built in, with their notices.
+    for (const whose of ["Copyright (c) 2019 Jeff Hykin", "Copyright (c) 2022-present, Shopify Inc.", "Copyright (c) 2016 Peng Lv"]) expect(words("packages", "")).toContain(whose);
+  });
+
+  it("lose only the copyright line of a template nobody filled in", () => {
+    const rest = "Neither the name of the <organization> nor the names of its contributors may be used\n";
+    expect(filled(`Copyright (c) <year>, <organization>\n\n${rest}`)).toBe(rest);
+    expect(filled(`  (c) [year] [fullname]\n${rest}`)).toBe(rest);
   });
 
   it("stop a build that ships a grammar whose licence isn’t allowed, or isn’t known", async () => {

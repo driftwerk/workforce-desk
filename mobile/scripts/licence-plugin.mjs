@@ -59,22 +59,25 @@ const grammarOf = (id) => /@shikijs\/langs\/dist\/([^/]+)\.mjs$/.exec(id)?.[1];
 /** The licences of the grammars `names`, which are by others than the package
  *  they are in; or `refuse`s those that Desk may not ship. */
 const grammarsOf = (names, refuse) => {
-  const kept = new Map(JSON.parse(read(join(desk, "mobile/licences/grammars.json"))).flatMap(({ of, ...licence }) => of.map((name) => [name, licence])));
+  const all = JSON.parse(read(join(desk, "mobile/licences/grammars.json")));
+  // Its own first, then those of what it was made from, which licences.mjs checks.
+  const kept = new Map(names.map((name) => [name, all.filter(({ of }) => of.includes(name))]));
   const may = allowed();
-  const licenceOf = (name) => kept.get(name)?.licence ?? "not known";
+  const licenceOf = (name) => kept.get(name)[0]?.licence ?? "not known";
   const not = names.filter((name) => !may.includes(licenceOf(name)) && READ[name] !== licenceOf(name));
   if (not.length > 0)
     refuse(
       `The page would ship grammars whose licence isn't on deny.toml's list: ${not.map((name) => `${name} (${licenceOf(name)})`).join(", ")}. Leave them out, in LEFT_OUT of mobile/scripts/licence-plugin.mjs; or if one isn't known, have licences.mjs fetch the tm-grammars it is in, and run mobile/scripts/licences.mjs fetched.`,
     );
-  return names.map((name) => ({ of: `The grammar of ${name}`, ...kept.get(name) }));
+  return names.flatMap((name) => kept.get(name).map((licence) => ({ ...licence, of: `The grammar of ${name}` })));
 };
 
 const PACKAGES = "licences/packages.json";
 
 /** Puts the licences of what a build takes into the page beside it, in
  *  licences/packages.json, and leaves out the grammars Desk may not ship. The
- *  dev server has them from a build of its own, made when they are asked for. */
+ *  dev server has them from a build of its own, made when they are asked for: that
+ *  one is for development, so it has a few packages more than the app. */
 export const packageLicences = () => ({
   name: "package-licences",
   enforce: "pre",

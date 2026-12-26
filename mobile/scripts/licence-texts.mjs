@@ -25,7 +25,7 @@ const BLANK = /<(year|owner|organi[sz]ation|name of author|copyright holders?)>|
 
 /** `text` without the lines of a template nobody filled in. Apache's stays: it
  *  is in how to use that licence, not in what it says of the work. */
-export const filled = (text) => text.replace(/^.*(?:<(?:year|owner|organi[sz]ation|copyright holders?)>|\[(?:year|fullname)\]).*\n+/gim, "");
+export const filled = (text) => text.replace(/^[ \t]*(?:copyright\b|\(c\)).*(?:<(?:year|owner|organi[sz]ation|copyright holders?)>|\[(?:year|fullname)\]).*\n+/gim, "");
 
 const MARK = /\(c\)|©|&copy;/i;
 /** What follows "copyright" where a licence talks of it. */
@@ -37,12 +37,14 @@ const names = (line) =>
   !BLANK.test(line) &&
   [...line.matchAll(/\bcopyright\b|©|&copy;|\(c\)(?=\s+\d{4})/gi)].some(({ 0: said, index }) => {
     const [before, name] = /^((?:[\s:]|\(c\)|©|&copy;)*)(.*)$/is.exec(line.slice(index + said.length)).slice(1);
-    if (!/^[\p{L}\d"“`[*<]/u.test(name) || TALK.test(name) || TALK.test(name.toLowerCase())) return false;
-    return MARK.test(said + before) || before.includes(":") || /^(\d{4}|\p{Lu}|["“`[*<]|by\s|the\s.*(authors|contributors|developers)\b)/u.test(name);
+    if (!/^([.@]?\p{L}|[\d"“`[*<])/u.test(name) || TALK.test(name) || TALK.test(name.toLowerCase())) return false;
+    return MARK.test(said + before) || before.includes(":") || /^(\d{4}|[.@]\p{L}|\p{Lu}|["“`[*<]|by\s|the\s.*(authors|contributors|developers)\b)/u.test(name);
   });
 
-/** Whether `text` says whose the work is. */
-export const saysWhose = (text) => tidy(text).split("\n").some(names);
+/** The lines of `text` that say whose the work is. */
+export const whose = (text) => tidy(text).split("\n").filter(names);
+
+export const saysWhose = (text) => whose(text).length > 0;
 
 /** Whether a licence wants its copyright line passed on; not when Apache 2.0,
  *  which wants only what is in its files, can be taken in its place. */
