@@ -50,6 +50,9 @@ const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 
 const routeMissing = (e: unknown) => e instanceof HubError && e.status === 404;
 
+/** The hub is there and won't take this value, however often it is sent. */
+const refused = (e: unknown) => e instanceof HubError && (e.status === 400 || e.status === 413);
+
 /** How long changes wait before going to the hub together. */
 export const HUB_DEBOUNCE_MS = 300;
 
@@ -71,6 +74,7 @@ export class DeskStateStore {
   private entries = new Map<string, StateEntry>();
   private watchers = new Map<string, Set<(value: unknown) => void>>();
   private subscribers = new Set<Subscriber>();
+  private readers = new Set<() => void>();
   private hub: HubState | null = null;
   /** Whether the hub has a state store: unknown until it's asked. */
   hubHas: "unknown" | "no" | "yes" = "unknown";
@@ -89,6 +93,8 @@ export class DeskStateStore {
   ) {}
 
   private markLoaded: () => void = () => {};
+  /** Whether Desk's file has been read (or couldn't be). */
+  fileRead = false;
   /** Settles once Desk's file has been read (or couldn't be): what opened
    *  before then, waiting longer than the shell did, can look again. */
   readonly loaded = new Promise<void>((done) => (this.markLoaded = done));
@@ -98,10 +104,14 @@ export class DeskStateStore {
     try {
       const all = await this.local.load();
       for (const [key, e] of Object.entries(all)) {
+        // Changed or heard of while the file was read: that's newer.
+        if (this.entries.has(key) || this.removed.has(key)) continue;
         this.entries.set(key, e);
         if (e.dirty) this.pending.add(key);
       }
+      if (this.pending.size) this.schedule();
     } finally {
+      this.fileRead = true;
       this.markLoaded();
     }
   }
@@ -128,6 +138,12 @@ export class DeskStateStore {
     const s = { prefix, f };
     this.subscribers.add(s);
     return () => this.subscribers.delete(s);
+  }
+
+  /** Called each time the hub's values have been read and taken. */
+  onRead(f: () => void): () => void {
+    this.readers.add(f);
+    return () => this.readers.delete(f);
   }
 
   private changed(key: string, value: unknown, origin: ChangeOrigin) {
@@ -235,6 +251,40 @@ export class DeskStateStore {
       await this.take(r.key, r.value, r.updatedAt);
     }
     await this.send();
+    for (const f of this.readers) f();
+  }
+
+  /** Gives the hub each of `values` (keys under `prefix`), in order, that
+   *  neither it nor this computer has, kept here once the hub has it: one
+   *  chosen on either side meanwhile stays, and one the hub refuses is kept
+   *  here alone. True once the hub was told them and every change made under
+   *  `prefix` before; false when it couldn't be. */
+  fill(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
+    const filled = this.sending.then(() => this.fillNow(prefix, values));
+    this.sending = filled.then(() => undefined);
+    return filled;
+  }
+
+  private async fillNow(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
+    const hub = this.hub;
+    if (!hub || !(await this.sendNow(prefix))) return false;
+    try {
+      const theirs = new Set((await hub.list(prefix)).flatMap((r) => (r.value === null ? [] : [r.key])));
+      for (const { key, value } of values) {
+        if (theirs.has(key) || this.entries.has(key)) continue;
+        try {
+          const { updatedAt } = await hub.put(key, value);
+          if (!this.pending.has(key)) await this.take(key, value, updatedAt);
+        } catch (e) {
+          if (!refused(e)) throw e;
+          if (!this.entries.has(key)) this.set(key, value);
+        }
+      }
+      return true;
+    } catch (e) {
+      console.warn(`couldn't give the hub its ${prefix} values yet:`, e);
+      return false;
+    }
   }
 
   /** A change the hub announced (null: removed). */
@@ -251,7 +301,9 @@ export class DeskStateStore {
       this.entries.delete(key);
     } else {
       if (mine && same(mine.value, value)) {
-        if (updatedAt && mine.updatedAt !== updatedAt) this.entries.set(key, { ...mine, updatedAt });
+        if (!updatedAt || mine.updatedAt === updatedAt) return;
+        this.entries.set(key, { ...mine, updatedAt });
+        await this.local.synced(key, value, updatedAt).catch(() => undefined);
         return;
       }
       if (!(await this.local.adopt(key, value, updatedAt))) return;
@@ -264,23 +316,26 @@ export class DeskStateStore {
   }
 
   private send(): Promise<void> {
-    this.sending = this.sending.then(() => this.sendNow());
+    this.sending = this.sending.then(async () => void (await this.sendNow()));
     return this.sending;
   }
 
-  private async sendNow(): Promise<void> {
+  /** Whether the hub was told everything under `prefix` that was waiting,
+   *  whether or not it took it. */
+  private async sendNow(prefix = ""): Promise<boolean> {
     const hub = this.hub;
-    if (!hub || this.hubHas !== "yes") return;
-    for (const key of [...this.removed]) {
+    if (!hub || this.hubHas !== "yes") return false;
+    const waiting = (keys: ReadonlySet<string>) => [...keys].filter((key) => key.startsWith(prefix));
+    for (const key of waiting(this.removed)) {
       try {
         await hub.remove(key);
         this.removed.delete(key);
       } catch (e) {
         if (routeMissing(e)) this.removed.delete(key);
-        else return; // The hub is away: tried again when it's back.
+        else return false; // The hub is away: tried again when it's back.
       }
     }
-    for (const key of [...this.pending]) {
+    for (const key of waiting(this.pending)) {
       const e = this.entries.get(key);
       this.pending.delete(key);
       if (!e) continue;
@@ -292,11 +347,14 @@ export class DeskStateStore {
           await this.local.synced(key, e.value, updatedAt).catch(() => undefined);
         }
       } catch (err) {
-        this.pending.add(key);
         if (routeMissing(err)) this.hubHas = "no";
         else console.warn(`couldn't save ${key} on the hub:`, err);
-        return;
+        // Stays in the file as unsent, tried again at the next connection.
+        if (refused(err)) continue;
+        this.pending.add(key);
+        return false;
       }
     }
+    return true;
   }
 }

@@ -161,6 +161,12 @@ pub struct Settings {
     /// keeps them from then on; they stay here for a hub that can't.
     #[serde(default)]
     pub layout_on_hub: bool,
+    /// The hubs, by id, whose agents' `agent_voices` and `voice_speeds` were
+    /// moved to the local hub, which keeps them from then on; its own id
+    /// stands for `default_voice` and `custom_voices` too. They stay here, as
+    /// they were, for an older Desk.
+    #[serde(default)]
+    pub voices_on_hub: std::collections::BTreeSet<String>,
     /// Emoticons typed in a message (`<3`, `:)`) become emoji. On unless
     /// turned off, older files included.
     #[serde(default = "default_true")]
@@ -355,6 +361,7 @@ impl Default for Settings {
             session_names: Default::default(),
             former_names: Default::default(),
             layout_on_hub: false,
+            voices_on_hub: Default::default(),
             emoticons: true,
             chat_activity: default_chat_activity(),
             image_sites: Vec::new(),
@@ -423,7 +430,8 @@ fn migrated(mut settings: Settings) -> Settings {
 /// Writes `settings`, keeping the setup and the audio the file already
 /// holds when they changed later than the ones written: a window whose
 /// store is older (it read the file before another moved them on) never
-/// rolls them back. The update channel is the file's always: only
+/// rolls them back, nor says again that the voices are still to be moved to
+/// the hub. The update channel is the file's always: only
 /// [`save_update_channel`] changes it. Returns what was written.
 pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<Settings> {
     let mut settings = settings.clone();
@@ -433,6 +441,7 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<Settings> {
         .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
     {
         settings.update_channel = held.update_channel;
+        settings.voices_on_hub.extend(held.voices_on_hub);
         settings.setup = later_setup(settings.setup, held.setup);
         if later(&settings.audio_at, &held.audio_at) {
             settings.audio = held.audio;
@@ -867,6 +876,27 @@ mod tests {
                 .contains(r#""themePick": "acme-dusk""#)
         );
         assert_eq!(load_settings(&paths).unwrap(), chosen);
+    }
+
+    #[test]
+    fn voices_moved_to_the_hub_stay_moved_whatever_an_older_window_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
+        let before = load_settings(&paths).unwrap();
+        assert!(before.voices_on_hub.is_empty());
+        let moved = |hubs: &[&str]| Settings {
+            voices_on_hub: hubs.iter().map(|h| h.to_string()).collect(),
+            ..before.clone()
+        };
+        save_settings(&paths, &moved(&["local"])).unwrap();
+        save_settings(&paths, &before).unwrap();
+        assert_eq!(load_settings(&paths).unwrap(), moved(&["local"]));
+        save_settings(&paths, &moved(&["hub-example-com"])).unwrap();
+        assert_eq!(
+            load_settings(&paths).unwrap(),
+            moved(&["hub-example-com", "local"])
+        );
     }
 
     #[test]

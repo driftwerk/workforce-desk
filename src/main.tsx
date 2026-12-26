@@ -31,6 +31,7 @@ import { loadHost } from "./shell/host";
 import { followInput } from "./updates/away";
 import { DeskRichHost } from "./shell/richHost";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { followAgentConfigs, followVoiceChoices, moveVoicesToHub, VOICE_PREFIX } from "./voice/choices";
 import { followSelectAll } from "./shell/selectAll";
 import "./styles/app.css";
 import "./styles/crew.css";
@@ -79,15 +80,16 @@ const OWN_WINDOWS: Readonly<Record<string, ComponentType | undefined>> = {
 };
 const Own = isAlarmWindow(thisWindow()) ? AlarmWindow : OWN_WINDOWS[thisWindow()];
 
-// Grids, the rooms' order (and the boards', under the sidebar's), how far each conversation has been drained and
-// the machines' sessions in the sidebar are kept with the rest of what Desk
-// restores.
+// Grids, the rooms' order (and the boards', under the sidebar's), how far each conversation has been drained,
+// the machines' sessions in the sidebar and how agents sound are kept with
+// the rest of what Desk restores.
 if (!Own) {
   void deskState.register(GRID_PREFIX);
   void deskState.register(ROOMS_PREFIX);
   void deskState.register(DRAIN_PREFIX);
   void deskState.register(SIDEBAR_PREFIX);
   void deskState.register(THREADS_PREFIX);
+  void deskState.register(VOICE_PREFIX);
 }
 
 // The Edit menu's Select All, in every window: what has focus decides.
@@ -122,9 +124,10 @@ else void Promise.all([
     // Unsaved file drafts are kept in every window: a grid's own window can
     // hold a room's or an agent's composer. Whether the person is at Desk
     // counts every window, for an update to wait until they've stepped away
-    // from all of them. Rooms' order and the machines' sessions are the main
-    // window's to follow; files dropped come from the system's drag and drop.
-    follow([keepFileDrafts, followInput, ...(grid ? [] : [followRooms, followMachineSessions]), followDrops]);
+    // from all of them, and every window shows how agents sound. Rooms'
+    // order, the machines' sessions and handing the hub how agents sound are
+    // the main window's; files dropped come from the system's drag and drop.
+    follow([keepFileDrafts, followInput, followVoiceChoices, ...(grid ? [] : [followRooms, followMachineSessions, moveVoicesToHub, followAgentConfigs]), followDrops]);
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
         <ErrorBoundary name="window" whole>

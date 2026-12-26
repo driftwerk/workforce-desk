@@ -50,6 +50,7 @@ let settings = {
   ungrouped: { collapsed: false, items: [] as string[] },
   sessionNames: {} as Record<string, string>,
   layoutOnHub: false,
+  voicesOnHub: [] as string[],
   emoticons: true,
   chatActivity: "normal",
   talkingHead: false,
@@ -107,7 +108,7 @@ function stateCommand(cmd: string, args: Record<string, unknown> = {}): { answer
       if (stateFile[key] && same(stateFile[key].value, args.value)) stateFile[key] = { ...stateFile[key], dirty: false, updatedAt: args.updatedAt as string };
       break;
     case "desk_state_adopt":
-      if (stateFile[key]?.dirty) return { answer: false };
+      if (stateFile[key]?.dirty && !same(stateFile[key].value, args.value)) return { answer: false };
       if (args.value === null || args.value === undefined) delete stateFile[key];
       else stateFile[key] = { value: args.value, updatedAt: (args.updatedAt as string) ?? null, dirty: false };
       store(FILE, stateFile);

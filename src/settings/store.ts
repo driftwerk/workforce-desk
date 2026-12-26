@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { EMPTY_LAYOUT } from "../groups/model";
-import { loadSettings, saveSettings, type AudioPrefs, type CustomVoice, type Settings, type SetupProgress, type VoiceSpec } from "../platform";
+import { loadSettings, saveSettings, type AudioPrefs, type Settings, type SetupProgress, type VoiceSpec } from "../platform";
 
 /** The microphone and speaker as an older file has them: the system's,
  *  echo cancelled, as Desk always listened. */
@@ -44,7 +44,6 @@ interface SettingsStore extends Settings {
   /** Agents (by key) talked to by someone learning a language, and which:
    *  what's said to them is heard by OpenAI. */
   learning: Record<string, LearnLanguage>;
-  /** How fast agents (by key) speak, where it isn't their voice's own pace. */
   voiceSpeeds: Record<string, number>;
   /** Which of agents' (by key) updates are read aloud. */
   spokenUpdates: Record<string, Spoken>;
@@ -81,6 +80,7 @@ const readSettings = async (set: (patch: Partial<SettingsStore>) => void): Promi
     sessionNames: s.sessionNames ?? {},
     formerNames: s.formerNames ?? {},
     layoutOnHub: s.layoutOnHub ?? false,
+    voicesOnHub: s.voicesOnHub ?? [],
     emoticons: s.emoticons ?? true,
     chatActivity: activityOf(s.chatActivity),
     imageSites: s.imageSites ?? [],
@@ -129,6 +129,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   sessionNames: {},
   formerNames: {},
   layoutOnHub: false,
+  voicesOnHub: [],
   emoticons: true,
   chatActivity: "normal",
   imageSites: [],
@@ -175,6 +176,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       sessionNames: s.sessionNames,
       formerNames: s.formerNames,
       layoutOnHub: s.layoutOnHub,
+      voicesOnHub: s.voicesOnHub,
       emoticons: s.emoticons,
       chatActivity: s.chatActivity,
       imageSites: s.imageSites,
@@ -193,27 +195,10 @@ useThemeStore.subscribe((s, before) => {
   if (s.choice !== before.choice || s.pick !== before.pick) useSettings.getState().set({ theme: s.choice, themePick: s.pick });
 });
 
-/** Keeps a voice added by id under `provider` (once: adding it again
- *  renames it). */
-export const addCustomVoice = (provider: string, voice: CustomVoice): void => {
-  const { customVoices, set } = useSettings.getState();
-  const others = (customVoices[provider] ?? []).filter((v) => v.id !== voice.id);
-  set({ customVoices: { ...customVoices, [provider]: [...others, voice] } });
-};
-
 /** Changes some of how voice uses the microphone and speaker. */
 export const setAudio = (patch: Partial<AudioPrefs>): void => {
   const { audio, set } = useSettings.getState();
   set({ audio: { ...audio, ...patch }, audioAt: new Date().toISOString() });
-};
-
-/** Forgets a voice added by id. Agents already speaking with it keep it:
- *  their voice is the id itself, which goes on working. */
-export const removeCustomVoice = (provider: string, id: string): void => {
-  const { customVoices, set } = useSettings.getState();
-  const left = (customVoices[provider] ?? []).filter((v) => v.id !== id);
-  const { [provider]: _was, ...others } = customVoices;
-  set({ customVoices: left.length ? { ...others, [provider]: left } : others });
 };
 
 /** `byAgent` with `key`'s own changed by `patch`: a setting given as

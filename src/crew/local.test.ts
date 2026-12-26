@@ -50,6 +50,8 @@ describe("local crew", () => {
       Record<string, unknown>
     >;
     expect(local.llm!.speech).toBeUndefined();
+    const has = '# mine\n[llm.speech]\nprovider = "fish_audio"\nvoice = "abc"\n';
+    expect(withVoice(has, { provider: "fish_audio", voice: "abc" })).toBe(has);
   });
 
   it("names the agent in its identity", () => {

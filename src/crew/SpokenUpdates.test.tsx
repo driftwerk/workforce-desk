@@ -4,6 +4,7 @@ import { useChat } from "../chat/store";
 import { HubError } from "../hub/client";
 import type { Agent } from "../chat/types";
 import { useSettings } from "../settings/store";
+import { useVoiceChoices } from "../voice/choices";
 import { SpeaksBadge } from "../voice/DmVoice";
 import { saidAt, SPEECH_FEATURE, SPOKEN } from "../voice/updates";
 import { testUpdate } from "../voice/useVoice";
@@ -65,7 +66,8 @@ describe("Spoken updates in an agent's Settings", () => {
 
   it("says updates in their own voice, named, or the one chosen for them, picked from Desk's menu", () => {
     const heart = { provider: "kokoro", voice: "af_heart" };
-    useSettings.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } }, spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });
+    useVoiceChoices.setState({ agentVoices: { "dw/allan": { provider: "kokoro", voice: "am_adam" } } });
+    useSettings.setState({ spokenUpdates: { "dw/allan": { ...SPOKEN, voice: heart } } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     expect(screen.queryByRole("combobox")).toBeNull();
     const picker = screen.getByRole("button", { name: "Voice: af_heart", description: "The voice Allan’s updates are said in." });
@@ -96,11 +98,11 @@ describe("Spoken updates in an agent's Settings", () => {
   });
 
   it("offers only voices Desk can say updates in, and names the one that says them when their own is a live voice", () => {
-    useSettings.setState({
+    useVoiceChoices.setState({
       agentVoices: { "dw/allan": { provider: "gpt-live", voice: "marin" } },
       defaultVoice: { provider: "kokoro", voice: "af_heart" },
-      spokenUpdates: { "dw/allan": SPOKEN },
     });
+    useSettings.setState({ spokenUpdates: { "dw/allan": SPOKEN } });
     render(<SpokenUpdates agent={allan} hub={hub} />);
     fireEvent.click(screen.getByRole("button", { name: "Voice: Their own voice (af_heart)" }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Another voice…/ }));

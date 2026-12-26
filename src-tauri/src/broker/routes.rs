@@ -1081,6 +1081,13 @@ mod tests {
         // A key with a `/` in it stays one segment.
         assert!(http("PUT", "/api/desk/state/grid%2Fa%20b").is_ok());
         assert!(http("PUT", "/api/desk/state/grid%2F..x").is_ok());
+        assert!(
+            http(
+                "PUT",
+                "/api/desk/state/voice.agent.https%3A%2F%2Fhub.example.com%3A8443%2Fnova"
+            )
+            .is_ok()
+        );
         assert_eq!(http("GET", "/api/desk/sessions?").unwrap().query, None);
         // Search is its own route, not a ticket called "search".
         assert!(http("GET", "/api/desk/tickets/search?q=ACM-12").is_ok());

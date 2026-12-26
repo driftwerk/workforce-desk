@@ -4,7 +4,7 @@ import { useSettings } from "../settings/store";
 import { useEdited } from "../ui/useEdited";
 import { voiceEngine } from "../voice/engines";
 import { asSpeed, FASTEST, GRID, PRESETS, SLOWEST, speedLabel } from "../voice/speed";
-import { setSpeed } from "../voice/useVoice";
+import { setSpeed } from "../voice/choices";
 
 /** How fast `agent` speaks its replies (`speed`): a preset, or anywhere
  *  between on the slider, kept when it's let go. The agent changes it too,
