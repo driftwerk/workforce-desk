@@ -12,9 +12,9 @@ const heard = () => native.talkHears.map((asks) => asks.map((a) => a.at));
 const passes = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 /** What it is asked for from now on is only answered, or refused, by hand. */
 const answersByHand = () => {
-  const calls: { at: number[]; answers: () => void; fails: (e: unknown) => void }[] = [];
-  const invoke = (_cmd: string, { asks }: { asks: { at: number }[] }) =>
-    new Promise<void>((answers, fails) => calls.push({ at: asks.map((a) => a.at), answers, fails }));
+  const calls: { cmd: string; end?: number; at: number[]; answers: () => void; fails: (e: unknown) => void }[] = [];
+  const invoke = (cmd: string, { asks = [], at: end }: { asks?: { at: number }[]; at?: number }) =>
+    new Promise<void>((answers, fails) => calls.push({ cmd, end, at: asks.map((a) => a.at), answers, fails }));
   Object.assign(native, { invoke });
   return calls;
 };
@@ -43,6 +43,7 @@ it("asks again, with what is asked for next, for all that wasn’t answered", as
   void page.holdToTalk(true, false);
   await page.holdToTalk(false, false);
   expect(native.talkHears.at(-1)).toEqual([holds(3, false, true), holds(4, true), holds(5, false)]);
+  await passes(0);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -57,6 +58,7 @@ it.each([
   expect(heard()).toEqual([[1]]);
   await passes(1);
   expect(native.talkHears.at(-1)).toEqual([holds(2, false)]);
+  await passes(1);
   expect(vi.getTimerCount()).toBe(0);
   await passes(10_000);
   expect(heard()).toEqual([[1], [2]]);
@@ -98,11 +100,66 @@ it("settles what was asked once a repeat is answered, it is over, or the next be
   native.losesAsks = 2;
   const mutes = page.muteTalk(true);
   native.talks({ phase: "ended", why: "asked" });
-  await passes(0);
+  await passes(1);
   await mutes;
   const unmutes = page.muteTalk(false);
   await starts();
   await unmutes;
+});
+
+it("ends with all that wasn’t answered, or it could come too late", async () => {
+  await page.holdToTalk(true, false);
+  native.losesAsks = 9;
+  void page.holdToTalk(false, true);
+  await page.endTalk();
+  expect(native.talkEndsWith).toEqual([holds(2, false, true)]);
+  await passes(0);
+  expect(vi.getTimerCount()).toBe(0);
+  native.losesAsks = 0;
+  await starts();
+  await page.endTalk();
+  expect(native.talkEndsWith).toEqual([]);
+});
+
+it("ends again by itself until that is answered, with what is asked for meanwhile", async () => {
+  const calls = answersByHand();
+  const said = () => calls.map((c) => [c.cmd, c.end, c.at]);
+  let isEnded = false;
+  void page.endTalk().then(() => (isEnded = true));
+  await passes(499);
+  expect(said()).toEqual([["talk_end", 1, []]]);
+  calls[0]!.fails(new TypeError("Load failed"));
+  await passes(1);
+  void page.holdToTalk(false, true);
+  await passes(500);
+  expect(said().slice(1)).toEqual([
+    ["talk_end", 1, []],
+    ["talk_end", 1, [2]],
+    ["talk_end", 1, [2]],
+  ]);
+  expect(isEnded).toBe(false);
+  await passes(1_000);
+  expect(calls).toHaveLength(5);
+  calls[4]!.answers();
+  await passes(0);
+  expect(isEnded).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ends no more once it is shown to be over, and says what came before the next begins", async () => {
+  const calls = answersByHand();
+  const ends = page.endTalk();
+  native.talks({ phase: "ended", why: "asked" });
+  await passes(0);
+  await ends;
+  await passes(5_000);
+  expect(calls).toHaveLength(1);
+  void starts();
+  void page.endTalk();
+  expect(calls.slice(1).map((c) => [c.cmd, c.end])).toEqual([
+    ["talk_start", 1],
+    ["talk_end", 2],
+  ]);
 });
 
 it("asks no more once the conversation is over, nor of the next one", async () => {
