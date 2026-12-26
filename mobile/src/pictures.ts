@@ -6,12 +6,19 @@ import type { Carried } from "./outbox";
 // while the app is open: none is written down.
 
 /** The most of a picture that is fetched without being asked for. */
-export const UNASKED_BYTES = 4 * 1024 * 1024;
+const UNASKED_BYTES = 4 * 1024 * 1024;
+
+/** The most pixels a picture may have for the page to draw it, which takes four
+ *  bytes for each, however small its file is. */
+const DRAWN_PIXELS = 25_000_000;
 
 const DRAWN = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** Whether the page draws `file` itself. */
 export const isPicture = ({ media_type }: Carried): boolean => DRAWN.has(media_type.split(";")[0]!.trim().toLowerCase());
+
+/** Whether it is small enough to be drawn unasked, as far as its place says. */
+export const isLight = ({ size, width, height }: Carried): boolean => size <= UNASKED_BYTES && !!width && !!height && width * height <= DRAWN_PIXELS;
 
 /** How many characters of them are kept. */
 const KEPT = 24 * 1024 * 1024;

@@ -76,6 +76,15 @@ impl Kept {
             .find(|entry| entry.record.id == id)
     }
 
+    /// What things of a computer that hasn't removed this phone are saved under.
+    fn key(&mut self, id: Uuid) -> Result<DataKey, String> {
+        self.entry(id)
+            .map(|entry| &entry.record)
+            .filter(|record| record.unsent.is_none())
+            .map(|record| record.key.clone())
+            .ok_or_else(|| Unknown.to_string())
+    }
+
     fn stands(&self, entry: &Entry) -> LinkState {
         match &entry.state {
             _ if entry.record.unsent.is_some() => LinkState::Removed,
@@ -503,22 +512,17 @@ impl Computers {
 
     /// Saves something of a computer that hasn't removed this phone.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
-        self.keeping(id, |saved, key| saved.write(id, name, key, value))
+        let mut kept = self.kept();
+        let key = kept.key(id)?;
+        self.saved
+            .write(id, name, &key, value)
+            .map_err(|why| why.to_string())
     }
 
-    /// Has `keeps` save something of a computer that hasn't removed this phone.
-    pub(crate) fn keeping(
-        &self,
-        id: Uuid,
-        keeps: impl FnOnce(&Saved, &DataKey) -> std::io::Result<()>,
-    ) -> Result<(), String> {
-        let mut kept = self.kept();
-        let record = kept
-            .entry(id)
-            .map(|entry| &entry.record)
-            .filter(|record| record.unsent.is_none())
-            .ok_or_else(|| Unknown.to_string())?;
-        keeps(&self.saved, &record.key).map_err(|why| why.to_string())
+    /// Where what is saved of a computer is, and the key it is under.
+    pub(crate) fn keeps(&self, id: Uuid) -> Result<(&Saved, DataKey), String> {
+        let key = self.kept().key(id)?;
+        Ok((&self.saved, key))
     }
 
     /// What the person attached at a computer as `file`.

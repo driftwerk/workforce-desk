@@ -39,16 +39,27 @@ export const leftWith = (box: Outbox, parcels: readonly Parcel[]): { unsent: num
   return { unsent: unsent + parcels.length, unsure };
 };
 
+/** The last thing the person wrote of `parcels` and `box`. */
+export const lastWritten = (parcels: readonly Parcel[], box: Outbox): string | undefined => {
+  const [parcel, message] = [parcels.at(-1), box.at(-1)];
+  return (parcel && message && Date.parse(message.at) > Date.parse(parcel.at) ? message : (parcel ?? message))?.id;
+};
+
 /** Whether one was given back in a conversation that isn't `shown`. */
 export const isGivenBackElsewhere = (all: Record<string, readonly Parcel[]>, shown: (key: string) => boolean): boolean =>
   Object.entries(all).some(([place, parcels]) => parcels.some((p) => p.why && !shown(keyOf(place, p.agent))));
 
+/** How soon files that didn't arrive go again, at first and at the longest. */
 const RETRY_MS = 5_000;
+const LONGEST_MS = 600_000;
+/** How many times a place may answer that it can't take a file just now. */
+const MOST_FAILED = 5;
 const WAITED = "It waited for more than a day.";
 const GONE = "This phone no longer has the file. Attach it again.";
 const TOO_OLD = "This workspace is too old to take pictures and files.";
 const NOT_THERE = "It isn’t there any more, or can’t take files from a phone.";
 const NO_REASON = "The file wasn’t taken.";
+const CANT_NOW = "It can’t take files just now.";
 
 const parcelsAt = (place: string): readonly Parcel[] => useParcels.getState()[place] ?? NO_PARCELS;
 const isAt = (place: string, id: string): boolean => parcelsAt(place).some((p) => p.id === id);
@@ -66,9 +77,26 @@ const unkept = (e: unknown): void => console.warn("how files stand wasn’t kept
 const patch = (place: string, id: string, to: (was: Parcel) => Partial<Parcel>): Promise<void> =>
   change(place, (all) => (all.some((p) => p.id === id) ? all.map((p) => (p.id === id ? { ...p, ...to(p) } : p)) : all)).catch(unkept);
 
+/** How the files of a message that didn't arrive are tried. */
+interface Tries {
+  failed: number;
+  /** How many of those its place answered. */
+  answered: number;
+  /** Until when they rest. */
+  until: number;
+}
+
+const tries = new Map<string, Tries>();
+
+/** Has what never got to a place that can't be reached now go as soon as it
+ *  can be. */
+export const goSoon = (place: string): void => parcelsAt(place).forEach(({ id }) => tries.get(id)?.answered === 0 && tries.delete(id));
+
 /** Lets go of `gone`, with what this phone has of their files. */
 const letGo = async (place: string, gone: (p: Parcel) => boolean): Promise<void> => {
-  const files = parcelsAt(place).filter(gone).flatMap((p) => p.files.map((f) => f.id));
+  const going = parcelsAt(place).filter(gone);
+  const files = going.flatMap((p) => p.files.map((f) => f.id));
+  going.forEach((p) => tries.delete(p.id));
   await change(place, (all) => (all.some(gone) ? all.filter((p) => !gone(p)) : all)).catch(unkept);
   if (files.length > 0) await dropFiles(place, files).catch((e: unknown) => console.warn("files that aren’t needed any more weren’t deleted yet:", e));
 };
@@ -88,34 +116,45 @@ const whyNot = (came: Exclude<Upload, { type: "done" }>): string => {
   return came.type === "tooOld" ? TOO_OLD : GONE;
 };
 
-/** Gives `file` to its place; whether what is next can go on now. */
-const carry = async (place: string, { id, agent }: Parcel, file: Packed): Promise<boolean> => {
+/** Gives `file` of a message to its place, or says why that won't have it, or
+ *  has the message rest a while. */
+const carry = async (place: string, { id, agent, files }: Parcel, file: Packed): Promise<void> => {
   const came = await uploadFile(place, agent, file).catch((e: unknown) => {
     console.warn("a file isn’t known to have arrived:", e);
-    return { type: "later" } as const;
+    return { type: "later", answered: false } as const;
   });
-  if (came.type === "later") return false;
   if (came.type === "done") {
+    tries.delete(id);
     const carried = carriedAs(came.file);
-    await patch(place, id, ({ files }) => ({ files: files.map((f) => (f.id === file.id ? { ...f, carried } : f)) }));
-    return true;
+    return patch(place, id, (p) => ({ files: p.files.map((f) => (f.id === file.id ? { ...f, carried } : f)) }));
   }
-  const why = whyNot(came);
-  await patch(place, id, () => ({ why }));
-  return true;
+  const was = tries.get(id) ?? { failed: 0, answered: 0 };
+  const answered = was.answered + Number(came.type === "later" && came.answered);
+  if (came.type === "later" && answered < MOST_FAILED) {
+    if (isAt(place, id)) tries.set(id, { failed: was.failed + 1, answered, until: Date.now() + Math.min(LONGEST_MS, RETRY_MS * 2 ** was.failed) });
+    return;
+  }
+  tries.delete(id);
+  const why = came.type === "later" ? CANT_NOW : whyNot(came);
+  return patch(place, id, () => ({ why: files.length > 1 ? `${file.name}: ${why}` : why }));
 };
 
 const goAll = async (place: string, handsOver: HandsOver): Promise<void> => {
   for (;;) {
     await giveBackOldParcels(place);
     const at = placeOf(place);
-    const parcel = parcelsAt(place).find((p) => !p.why);
-    if (!at || !isReached(at) || !parcel) return;
+    if (!at || !isReached(at)) return;
+    const left = parcelsAt(place).filter((p) => !p.why);
+    const restsFor = ({ id }: Parcel): number => (tries.get(id)?.until ?? 0) - Date.now();
+    const parcel = left.find((p) => restsFor(p) <= 0);
+    if (!parcel) {
+      if (left.length > 0) retries.set(place, setTimeout(() => void sendParcels(place, handsOver), Math.min(...left.map(restsFor))));
+      return;
+    }
     const file = parcel.files.find((f) => !f.carried);
     if (file) {
-      if (await carry(place, parcel, file)) continue;
-      if (useParcels.getState()[place]) retries.set(place, setTimeout(() => void sendParcels(place, handsOver), RETRY_MS));
-      return;
+      await carry(place, parcel, file);
+      continue;
     }
     await patch(place, parcel.id, () => ({ isHandedOver: true }));
     // The person may have let it go meanwhile.
@@ -126,7 +165,8 @@ const goAll = async (place: string, handsOver: HandsOver): Promise<void> => {
 };
 
 /** Has the files of a place's messages go there, one at a time, while it can be
- *  reached, and each message once its own are there. */
+ *  reached, and each message once its own are there: one whose files don't
+ *  arrive holds up no other. */
 export const sendParcels = async (place: string, handsOver: HandsOver): Promise<void> => {
   clearTimeout(retries.get(place));
   retries.delete(place);
@@ -135,13 +175,24 @@ export const sendParcels = async (place: string, handsOver: HandsOver): Promise<
   await goAll(place, handsOver).finally(() => going.delete(place));
 };
 
-/** Rejects when it couldn't be kept: then it is lost with the app. */
-export const pack = (place: string, parcel: Parcel): Promise<void> => change(place, (all) => [...all, parcel]);
+/** Whether a place's messages with files were restored, and so can be added
+ *  to. */
+export const canPack = (place: string): boolean => place in useParcels.getState();
+
+/** Rejects when it couldn't be kept: then it is lost with the app, or at once
+ *  where nothing can be packed yet. */
+export const pack = async (place: string, parcel: Parcel): Promise<void> => {
+  if (!canPack(place)) throw new Error("its messages with files aren’t restored yet");
+  await change(place, (all) => [...all, parcel]);
+};
 
 /** Lets go of a message, whose files are on none. */
 export const unpack = (place: string, id: string): Promise<void> => letGo(place, (p) => p.id === id);
 
-export const packAgain = (place: string, id: string): Promise<void> => patch(place, id, () => ({ why: undefined, at: new Date().toISOString() }));
+export const packAgain = (place: string, id: string): Promise<void> => {
+  tries.delete(id);
+  return patch(place, id, () => ({ why: undefined, at: new Date().toISOString() }));
+};
 
 export const giveBackOldParcels = (place: string): Promise<void> => {
   const now = Date.now();
@@ -172,5 +223,6 @@ export const forgetParcelsOf = (place: string, agent: string): Promise<void> => 
 export const forgetParcels = (place: string): void => {
   clearTimeout(retries.get(place));
   retries.delete(place);
+  parcelsAt(place).forEach((p) => tries.delete(p.id));
   useParcels.setState((all) => without(all, (id) => id === place), true);
 };

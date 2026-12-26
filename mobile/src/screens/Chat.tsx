@@ -19,7 +19,7 @@ import { readFloor, useLive } from "../live";
 import { push, useNav } from "../nav";
 import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { OnTheWay } from "../OnTheWay";
-import { isGivenBackElsewhere, leftWith, NO_PARCELS, useParcels, type Parcel } from "../parcels";
+import { isGivenBackElsewhere, lastWritten, leftWith, NO_PARCELS, useParcels, type Parcel } from "../parcels";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -280,7 +280,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         }
       />
       <PlaceTrouble place={place} />
-      <Log quiet={isTalking} label={`Conversation with ${name}`} own={parcels.at(-1)?.id ?? box.at(-1)?.id} onEnd={setAtEnd}>
+      <Log quiet={isTalking} label={`Conversation with ${name}`} own={lastWritten(parcels, box)} onEnd={setAtEnd}>
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
         {messages.length === 0 && box.length === 0 && parcels.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
         <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />

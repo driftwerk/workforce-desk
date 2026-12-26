@@ -226,7 +226,7 @@ export const isIdle = (line: Line): boolean => confirms(line) && line.isSettled 
 export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | null => {
   const at = messages.findLastIndex((m) => m.role === "user");
   const message = messages[at];
-  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
+  if (!message?.clientId || !IS_ID.test(message.clientId) || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
   return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };

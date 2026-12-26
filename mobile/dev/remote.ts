@@ -187,7 +187,7 @@ export class RemoteHub {
   }
 
   private keepAsked(agent: string, { content, desk: { message }, attachments = [] }: Chat): void {
-    const files = attachments.map((f) => ({ artifact_id: f.artifact_id, media_type: f.mime_type, filename: f.filename, size: 1_000 }));
+    const files = attachments.map((f) => ({ artifact_id: f.artifact_id, media_type: f.mime_type, filename: f.filename, size: 1_000, width: 4, height: 3 }));
     if (!this.saidWith(agent).some((m) => m.client_id === message)) this.keep(agent, { from: "user", text: content, client_id: message, ...(files.length > 0 && { attachments: files }) });
   }
 

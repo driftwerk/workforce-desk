@@ -60,6 +60,8 @@ pub enum Unfit {
     TooBig,
     Empty,
     Unreadable,
+    /// A picture that takes more memory to draw than there is.
+    TooManyPixels,
     /// There were more than was asked for.
     TooMany,
 }

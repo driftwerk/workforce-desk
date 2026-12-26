@@ -57,7 +57,7 @@ function AttachSheet({ at, cannot, onClose }: { at: string; cannot: string | nul
           </button>
         ))}
       </div>
-      <p className="muted">Up to {MAX_FILES} at a time, 25 MB each. Pictures are made smaller, and where they were taken is left out.</p>
+      <p className="muted">Up to {MAX_FILES} at a time, 25 MB each. Pictures are made smaller, and where they were taken is left out. Videos and other files go as they are, with all they say.</p>
       <Button onPress={onClose}>Cancel</Button>
     </Sheet>
   );

@@ -1322,6 +1322,7 @@ async fn an_attached_file_is_kept_until_its_hub_has_it() {
         assert!(!bytes.windows(5).any(|bytes| bytes == b"a dog"));
     }
 
+    let later = |answered| Upload::Later { answered };
     let refused = |status, words: Option<&str>| Upload::Refused {
         status,
         words: words.map(str::to_owned),
@@ -1341,10 +1342,10 @@ async fn an_attached_file_is_kept_until_its_hub_has_it() {
         (404, "", Upload::TooOld),
         (405, "", Upload::TooOld),
         (200, "<!doctype html>", Upload::TooOld),
-        (401, "{}", Upload::Later),
-        (429, "{}", Upload::Later),
-        (502, "<html>", Upload::Later),
-        (307, "http://127.0.0.1:1/away", Upload::Later),
+        (401, "{}", later(false)),
+        (429, "{}", later(true)),
+        (502, "<html>", later(true)),
+        (307, "http://127.0.0.1:1/away", later(false)),
     ] {
         hub.inside().instead.insert(GOES, (status, body.into()));
         assert_eq!(goes().await.unwrap(), what, "{status}");
@@ -1352,7 +1353,7 @@ async fn an_attached_file_is_kept_until_its_hub_has_it() {
     let kept = json!({ "artifact_id": "f1", "size": 14 });
     hub.inside().instead.insert(GOES, (201, kept.to_string()));
     hub.inside().loses.insert(GOES);
-    assert_eq!(goes().await.unwrap(), Upload::Later);
+    assert_eq!(goes().await.unwrap(), later(false));
     hub.inside().loses.clear();
     assert_eq!(goes().await.unwrap(), Upload::Done { file: kept });
     let asked = hub.inside().asked.last().unwrap().clone();

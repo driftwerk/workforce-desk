@@ -3,7 +3,7 @@ import { describe, kindOf } from "../../src/attachments/kinds";
 import { partsOf } from "./keys";
 import { openFile } from "./native";
 import type { Carried } from "./outbox";
-import { atHand, isPicture, picture, UNASKED_BYTES } from "./pictures";
+import { atHand, isLight, isPicture, picture } from "./pictures";
 
 const nameOf = ({ filename }: Carried): string => filename || "A file";
 
@@ -70,7 +70,7 @@ function Picture({ at, file, online }: { at: string; file: Carried; online: bool
   const [shown, setShown] = useState(() => atHand(at, file));
   const [failed, setFailed] = useState(false);
   const { isOpening, failed: notOpened, open } = useOpening(at, file);
-  const comes = isNear && online && file.size <= UNASKED_BYTES && shown === null;
+  const comes = isNear && online && isLight(file) && shown === null;
   useEffect(() => {
     if (!comes) return;
     let isGone = false;
@@ -86,7 +86,7 @@ function Picture({ at, file, online }: { at: string; file: Carried; online: bool
       isGone = true;
     };
   }, [at, file, comes]);
-  if (file.size > UNASKED_BYTES || (failed && shown === null)) return <FileCard at={at} file={file} />;
+  if (shown === null && (failed || !isLight(file))) return <FileCard at={at} file={file} />;
   const { width, height } = file;
   return (
     <div ref={box} className="picture">

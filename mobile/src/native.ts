@@ -253,7 +253,7 @@ export interface Attached {
 
 export interface Unfit {
   name: string;
-  why: "tooBig" | "empty" | "unreadable" | "tooMany";
+  why: "tooBig" | "empty" | "unreadable" | "tooManyPixels" | "tooMany";
 }
 
 /** What came of the person choosing what to attach: nothing, when they changed
@@ -273,8 +273,8 @@ export const keepOnlyFiles = (place: string, files: string[]): Promise<void> => 
 
 /** What came of giving a place a file: `gone`, the phone has it no more;
  *  `later`, it may be asked again, as a place shows a file nowhere until a
- *  message has it. */
-export type Upload = { type: "done"; file: Carried } | { type: "refused"; status: number; words: string | null } | { type: "tooOld" | "gone" | "later" };
+ *  message has it, and whether the place `answered`. */
+export type Upload = { type: "done"; file: Carried } | { type: "refused"; status: number; words: string | null } | { type: "tooOld" | "gone" } | { type: "later"; answered: boolean };
 
 export const uploadFile = (place: string, agent: string, { id, name, type }: Attached): Promise<Upload> =>
   invoke("file_upload", { place, agent, file: id, name, kind: type }, { headers: once() });

@@ -215,6 +215,103 @@ describe("a message whose files are on their way", () => {
     expect(sent()).toHaveLength(2);
   });
 
+  it("rests ever longer when it can’t be taken, and is given back in the end", async () => {
+    await open();
+    hub.takes.push(...Array.from({ length: 5 }, () => ({ status: 503, body: { error: "no artifact store" } })));
+    await attach("Photos", [photo("a"), pdf("b")]);
+    await press("Send");
+    await pass(4_000);
+    expect(hub.takes).toHaveLength(4);
+    await pass(6_000);
+    expect(hub.takes).toHaveLength(3);
+    await pass(3_000);
+    expect(hub.takes).toHaveLength(3);
+    await pass(67_000);
+    expect(hub.takes).toHaveLength(0);
+    expect(within(talk()).getByText("Not sent: Dog.jpeg: It can’t take files just now.")).toBeDefined();
+    await pass(600_000);
+    expect(hub.files.size).toBe(0);
+    await press("Try again");
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await settled();
+  });
+
+  it("goes at once when its workspace is back, though it was resting", async () => {
+    await open();
+    hub.takes.push("lost", "lost", "lost");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await pass(16_000);
+    expect(hub.takes).toHaveLength(0);
+    await stands("offline");
+    await stands("connected");
+    await pass(500);
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await settled();
+  });
+
+  it("holds up no other whose files are taken", async () => {
+    hub.agents.push({ id: "ada", name: "Ada" });
+    await open();
+    hub.takes.push("lost");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await waitFor(() => expect(hub.takes).toHaveLength(0));
+    const { say, draft } = await import("./chat");
+    const { attach: choose } = await import("./attaching");
+    native.choosing = { type: "attached", files: [photo("b", "Cat.jpeg")], refused: [] };
+    await act(async () => {
+      await choose("w/ada", "photos");
+      draft("w/ada", "For Ada");
+      await say("w/ada");
+    });
+    expect([...hub.files.keys()]).toEqual(["w-file-1"]);
+    expect(parcels().map((p) => p.agent)).toEqual(["scout"]);
+    await pass(5_000);
+    await waitFor(() => expect(sent().map((f) => f.agent_id)).toContain("scout"));
+    await settled();
+  });
+
+  it("isn’t taken from the person before the phone has read what it kept", async () => {
+    await open();
+    await attach("Photos", [photo("a")]);
+    await write("Look");
+    const { useParcels, pack } = await import("./parcels");
+    const was = useParcels.getState();
+    act(() => useParcels.setState({}, true));
+    await press("Send");
+    expect(screen.getByRole("alert").textContent).toMatch(/^This phone is still reading/);
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Look");
+    await expect(pack("w", { id: "p", agent: "scout", text: "", at: "", files: [] })).rejects.toThrow();
+    act(() => useParcels.setState(was, true));
+    await press("Send");
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await settled();
+  });
+
+  it("can be let go of once it was given back, though it may have been handed over", async () => {
+    const at = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    native.saved.set("w/parcels", JSON.stringify([{ id: "p", agent: "scout", text: "Look", at, files: [photo("a")], isHandedOver: true }]));
+    await open();
+    await screen.findByText("Not sent: It waited for more than a day.");
+    await press("Don’t send");
+    expect(parcels()).toEqual([]);
+  });
+
+  it("is sent again with its files when nobody answered it", async () => {
+    await open();
+    hub.does.push({ fails: "The model broke.", row: true });
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await pass(16_000);
+    expect(await screen.findByText(/^Sent, but not answered/)).toBeDefined();
+    await press("Send again");
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]!.attachments).toEqual(sent()[0]!.attachments);
+    expect(sent()[1]!.desk).not.toEqual(sent()[0]!.desk);
+  });
+
   it("goes on where it was once the app is opened again, and leftovers are deleted", async () => {
     await open();
     hub.takes.push("lostAfter");
@@ -321,6 +418,18 @@ describe("a message whose files are on their way", () => {
     expect(sent()).toEqual([]);
   });
 
+  it("isn’t taken for the last thing written when something was written since", async () => {
+    const { lastWritten } = await import("./parcels");
+    const { outgoing } = await import("./outbox");
+    const [early, late] = ["2026-12-26T10:00:00.000Z", "2026-12-26T11:00:00.000Z"];
+    const parcel = (at: string): Parcel => ({ id: "p", agent: "scout", text: "", at, files: [] });
+    const message = (at: string) => outgoing("scout", "Hi", "m", at);
+    expect(lastWritten([parcel(early)], [message(late)])).toBe("m");
+    expect(lastWritten([parcel(late)], [message(early)])).toBe("p");
+    expect(lastWritten([], [message(early)])).toBe("m");
+    expect(lastWritten([parcel(early)], [])).toBe("p");
+  });
+
   it("is counted among what disconnecting its workspace loses", async () => {
     await open();
     await attach("Photos", [photo("a")]);
@@ -332,9 +441,9 @@ describe("a message whose files are on their way", () => {
 });
 
 describe("a file in a conversation", () => {
-  const has = (id: string, media_type: string, filename: string, size = 1_000): void => {
+  const has = (id: string, media_type: string, filename: string, size = 1_000, pixels: object = { width: 4, height: 3 }): void => {
     hub.files.set(id, { type: media_type, data: media_type.startsWith("image/") ? PIXEL : "words" });
-    hub.keep("scout", { text: "", attachments: [{ artifact_id: id, media_type, filename, size }] });
+    hub.keep("scout", { text: "", attachments: [{ artifact_id: id, media_type, filename, size, ...pixels }] });
   };
 
   it("is shown if it’s a picture, and opened", async () => {
@@ -346,6 +455,15 @@ describe("a file in a conversation", () => {
     await act(async () => void fireEvent.click(picture));
     await press(/Report\.pdf/);
     expect(native.viewed).toEqual(["Chart.png", "Report.pdf"]);
+  });
+
+  it("isn’t drawn unasked when it has more pixels than the phone can hold, or doesn’t say", async () => {
+    has("f1", "image/png", "Vast.png", 90_000, { width: 30_000, height: 30_000 });
+    has("f2", "image/png", "Unsaid.png", 90_000, {});
+    await open();
+    expect(await screen.findByRole("button", { name: /Vast\.png/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /Unsaid\.png/ })).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^Picture/ })).toBeNull();
   });
 
   it("waits to be asked for when it’s big, and says when it’s gone", async () => {

@@ -37,9 +37,10 @@ struct Picked: Encodable {
 final class Picker: NSObject {
   private let pick: Pick
   private let work = DispatchQueue(label: "desk.files", qos: .userInitiated)
-  private var done: ((Picked) -> Void)?
+  /// Told nothing when iOS wouldn't show what to choose from.
+  private var done: ((Picked?) -> Void)?
 
-  init(_ pick: Pick, done: @escaping (Picked) -> Void) {
+  init(_ pick: Pick, done: @escaping (Picked?) -> Void) {
     self.pick = pick
     self.done = done
   }
@@ -49,7 +50,10 @@ final class Picker: NSObject {
     return copied.hasImages || copied.itemProviders.contains { type(of: $0) != nil }
   }
 
-  func begin(over screen: UIViewController) {
+  /// What gives what is in front, once something can go over it.
+  typealias InFront = (@escaping (UIViewController?) -> Void) -> Void
+
+  func begin(over front: @escaping InFront) {
     switch pick.from {
     case .photos:
       var how = PHPickerConfiguration()
@@ -58,22 +62,22 @@ final class Picker: NSObject {
       how.preferredAssetRepresentationMode = .current
       let photos = PHPickerViewController(configuration: how)
       photos.delegate = self
-      show(photos, over: screen)
+      show(photos, over: front)
     case .files:
       let files = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
       files.allowsMultipleSelection = pick.most > 1
       files.delegate = self
-      show(files, over: screen)
+      show(files, over: front)
     case .camera:
       AVCaptureDevice.requestAccess(for: .video) { allowed in
-        DispatchQueue.main.async { self.openCamera(over: screen, allowed: allowed) }
+        DispatchQueue.main.async { self.openCamera(over: front, allowed: allowed) }
       }
     case .paste:
       takes(UIPasteboard.general.itemProviders.filter { Self.type(of: $0) != nil })
     }
   }
 
-  private func openCamera(over screen: UIViewController, allowed: Bool) {
+  private func openCamera(over front: InFront, allowed: Bool) {
     guard allowed, UIImagePickerController.isSourceTypeAvailable(.camera) else {
       return end(.noCamera)
     }
@@ -81,15 +85,18 @@ final class Picker: NSObject {
     camera.sourceType = .camera
     camera.delegate = self
     camera.modalPresentationStyle = .fullScreen
-    show(camera, over: screen)
+    show(camera, over: front)
   }
 
-  private func show(_ picker: UIViewController, over screen: UIViewController) {
-    screen.present(picker, animated: true)
-    picker.presentationController?.delegate = self
+  private func show(_ picker: UIViewController, over front: InFront) {
+    front { screen in
+      screen?.present(picker, animated: true)
+      guard picker.presentingViewController != nil else { return self.end(nil) }
+      picker.presentationController?.delegate = self
+    }
   }
 
-  func end(_ picked: Picked) {
+  private func end(_ picked: Picked?) {
     done?(picked)
     done = nil
   }
@@ -126,7 +133,8 @@ final class Picker: NSObject {
       one.loadFileRepresentation(forTypeIdentifier: type.identifier) { file, _ in
         // The file is gone as soon as this returns.
         self.work.sync {
-          taken[at] = file.map { self.take($0, type) } ?? Self.refused(name, .unreadable)
+          taken[at] =
+            autoreleasepool { file.map { self.take($0, type) } } ?? Self.refused(name, .unreadable)
         }
         all.leave()
       }
@@ -152,12 +160,8 @@ final class Picker: NSObject {
   private func take(_ file: URL, _ type: UTType) -> Taken {
     let name = file.lastPathComponent
     return Result {
-      if Picture.isOne(type) {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else {
-          throw Unfit.unreadable
-        }
-        return try write(Picture(source), name)
-      }
+      if let source = Picture.source(at: file) { return try write(Picture(source), name) }
+      guard !Picture.isOne(type) else { throw Unfit.unreadable }
       let about = try file.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
       guard about.isDirectory != true, let size = about.fileSize else { throw Unfit.unreadable }
       guard size > 0 else { throw Unfit.empty }
@@ -209,7 +213,7 @@ extension Picker: UIDocumentPickerDelegate {
         defer { try? FileManager.default.removeItem(at: file) }
         guard at < self.pick.most else { return Self.refused(file.lastPathComponent, .tooMany) }
         let type = UTType(filenameExtension: file.pathExtension) ?? .data
-        return self.take(file, type)
+        return autoreleasepool { self.take(file, type) }
       }
       DispatchQueue.main.async { self.end(with: taken) }
     }
@@ -231,10 +235,8 @@ extension Picker: UIImagePickerControllerDelegate, UINavigationControllerDelegat
     work.async {
       let name = "Photo"
       let taken: Taken = Result {
-        guard let whole = shot?.jpegData(compressionQuality: 1),
-          let source = CGImageSourceCreateWithData(whole as CFData, nil)
-        else { throw Unfit.unreadable }
-        return try self.write(Picture(source), name)
+        guard let shot else { throw Unfit.unreadable }
+        return try self.write(Picture(shot), name)
       }.mapError { Failure(refused: Refused(name: name, why: $0 as? Unfit ?? .unreadable)) }
       DispatchQueue.main.async { self.end(with: [taken]) }
     }

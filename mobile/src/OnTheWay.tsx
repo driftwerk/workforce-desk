@@ -33,7 +33,7 @@ export const OnTheWay = ({ place, parcels, quiet = false }: { place: Place; parc
           Try again
         </button>
       )}
-      {!p.isHandedOver && (
+      {(p.why || !p.isHandedOver) && (
         <button type="button" className="link" onClick={() => void takeFilesBack(place.id, p.id)}>
           Don’t send
         </button>

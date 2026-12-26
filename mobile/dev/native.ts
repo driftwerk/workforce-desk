@@ -338,7 +338,7 @@ export class StubNative {
     if (!has) return { type: "gone" };
     const answer = await this.online(place).upload?.(agent, has);
     if (!answer) return { type: "tooOld" };
-    if (answer === "lost" || answer.status >= 500) return { type: "later" };
+    if (answer === "lost" || answer.status >= 500) return { type: "later", answered: answer !== "lost" };
     if (answer.status >= 400) return { type: "refused", status: answer.status, words: (answer.body as { error?: string } | undefined)?.error ?? null };
     return { type: "done", file: answer.body };
   }

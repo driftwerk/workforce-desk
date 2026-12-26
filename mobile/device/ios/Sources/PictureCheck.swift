@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 /// Writes a picture as a camera does, turned and with where it was taken, and
@@ -37,13 +38,41 @@ private func checkPictures() throws -> String {
   else { throw Wrong(description: "it says more than the picture: \(left)") }
 
   let small = try photo(width: 30, height: 20, turned: false, as: .png)
-  guard let shot = CGImageSourceCreateWithData(small as CFData, nil) else {
+  guard let little = CGImageSourceCreateWithData(small as CFData, nil) else {
     throw Wrong(description: "a PNG can't be read")
   }
-  let kept = try Picture(shot)
+  let kept = try Picture(little)
   guard kept.type == .png, let back = CGImageSourceCreateWithData(kept.bytes as CFData, nil),
     about(back)[kCGImagePropertyPixelWidth] as? Int == 30
   else { throw Wrong(description: "a small PNG came to \(kept.type)") }
+  let unnamed = FileManager.default.temporaryDirectory.appendingPathComponent("a picture")
+  defer { try? FileManager.default.removeItem(at: unnamed) }
+  try wide.write(to: unnamed)
+  guard Picture.source(at: unnamed) != nil else {
+    throw Wrong(description: "a picture without an ending isn't seen to be one")
+  }
+  try Data("words".utf8).write(to: unnamed)
+  guard Picture.source(at: unnamed) == nil else {
+    throw Wrong(description: "words are taken for a picture")
+  }
+
+  guard let turned = UIImage(data: wide) else {
+    throw Wrong(description: "the picture to begin with can't be shown")
+  }
+  let shot = try Picture(turned)
+  guard let upright = CGImageSourceCreateWithData(shot.bytes as CFData, nil),
+    about(upright)[kCGImagePropertyPixelHeight] as? Int == 2048,
+    about(upright)[kCGImagePropertyGPSDictionary] == nil
+  else { throw Wrong(description: "one just taken isn't upright, or of its size") }
+
+  let vast = try photo(width: 10_100, height: 10_000, turned: false, as: .jpeg)
+  guard let source = CGImageSourceCreateWithData(vast as CFData, nil) else {
+    throw Wrong(description: "a vast picture can't be read")
+  }
+  do {
+    _ = try Picture(source)
+    throw Wrong(description: "a vast picture was drawn")
+  } catch Unfit.tooManyPixels {}
   return "\(size), \(ready.bytes.count) bytes of \(wide.count)"
 }
 

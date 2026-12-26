@@ -14,7 +14,7 @@ import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMo
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Carried, type Outbox, type Outgoing } from "./outbox";
-import { forgetParcels, forgetParcelsOf, giveBackOldParcels, pack, packAgain, restoreParcels, sendParcels, unpack, useParcels, type Parcel } from "./parcels";
+import { canPack, forgetParcels, forgetParcelsOf, giveBackOldParcels, pack, packAgain, restoreParcels, sendParcels, unpack, useParcels, type Parcel } from "./parcels";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { seen } from "./pictures";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
@@ -120,6 +120,7 @@ const TOO_OLD = "This workspace is too old to show its chats here.";
 const GONE_ON = "It wasn’t sent again, as the conversation has gone on since.";
 const NOT_READ_BACK = "It couldn’t be read back after you talked, so it isn’t sent by itself.";
 const TALKS_ELSEWHERE = "You’re talking with someone else. End that first.";
+const NOT_READY = "This phone is still reading what it kept. Send it again in a moment.";
 const UNKEPT = "This phone couldn’t save your message. Keep the app open until it’s sent.";
 const COMMANDS_CARRY_NONE = "A command can’t take pictures or files. Remove them, or write something else.";
 const NOT_STOPPED = "It can’t be stopped from a phone. Do it in Desk on your computer.";
@@ -943,10 +944,10 @@ const written = (key: string, id: string, text: string, files: readonly Carried[
   return isOnWorkspace(key) || !read ? message : { ...message, after: shownIn(read.messages).at(-1)?.id ?? null };
 };
 
-const send = async (key: string, id: string, text: string): Promise<void> => {
+const send = async (key: string, id: string, text: string, files?: readonly Carried[]): Promise<void> => {
   choose(key);
   clearProblem(key, true);
-  const message = written(key, id, text);
+  const message = written(key, id, text, files);
   if (isTaken(key)) return typeIn(key, message);
   await patchOutbox(key, (box) => [...box, message]);
   await sendWaiting(key);
@@ -976,6 +977,7 @@ export const say = async (key: string): Promise<void> => {
   }
   if (isOnWorkspace(key) && mayBeCommand(text)) return sayOfAttached(key, COMMANDS_CARRY_NONE);
   const { place, id: agent } = partsOf(key);
+  if (!canPack(place)) return sayOfAttached(key, NOT_READY);
   draft(key, "");
   choose(key);
   clearProblem(key, true);
@@ -1064,12 +1066,18 @@ const isUnanswered = async (key: string, id: string): Promise<boolean | null> =>
   return isLast() && (unansweredIn(readOf(key).messages, lineOf(key)) ? true : null);
 };
 
+/** `message` as a new one that is sent for it again. */
+const anewOf = (key: string, { id, content, attachments: files }: ChatMessage): Outgoing => ({
+  ...outgoing(partsOf(key).id, content, crypto.randomUUID(), new Date().toISOString()),
+  ...(files?.length && { files }),
+  again: id,
+});
+
 /** Has `message` go as a new one, once it's sure that nothing answers it: its
  *  workspace says the same of one that something answered and of one that
  *  waits for a turn that still runs. */
-const askAnew = async (key: string, { id, content }: ChatMessage): Promise<void> => {
-  const anew = outgoing(partsOf(key).id, content, crypto.randomUUID(), new Date().toISOString());
-  await patchOutbox(key, (box) => [{ ...anew, again: id }, ...box]);
+const askAnew = async (key: string, message: ChatMessage): Promise<void> => {
+  await patchOutbox(key, (box) => [anewOf(key, message), ...box]);
   await sendWaiting(key);
 };
 
@@ -1077,10 +1085,10 @@ const askAnew = async (key: string, { id, content }: ChatMessage): Promise<void>
  *  one, where the workspace would still take it up, else as a new one. */
 export const askAgain = async (key: string, { message, failed }: Unanswered): Promise<void> => {
   patch(key, { why: null, problem: null });
-  if (failed) return send(key, crypto.randomUUID(), message.content);
+  if (failed) return send(key, crypto.randomUUID(), message.content, message.attachments);
   choose(key);
-  if (isTaken(key)) return typeIn(key, { ...outgoing(partsOf(key).id, message.content, crypto.randomUUID(), new Date().toISOString()), again: message.id });
-  const { type } = await sendOn(key, { id: message.clientId!, text: message.content }).next();
+  if (isTaken(key)) return typeIn(key, anewOf(key, message));
+  const { type } = await sendOn(key, { id: message.clientId!, text: message.content, files: message.attachments }).next();
   if (type === "ended") return askAnew(key, message);
   if (type === "unsent" || type === "lost") patch(key, { problem: NOT_CONNECTED });
   if (type === "busy") patch(key, { problem: BUSY });

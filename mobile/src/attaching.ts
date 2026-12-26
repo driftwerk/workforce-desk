@@ -36,6 +36,7 @@ const WHY: Record<Unfit["why"], string> = {
   tooBig: "is over 25 MB",
   empty: "is empty",
   unreadable: "can’t be read",
+  tooManyPixels: "is too large a picture",
   tooMany: `is one too many: ${MAX_FILES} go at a time`,
 };
 

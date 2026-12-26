@@ -18,6 +18,7 @@ import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
 import { reconnect, type Computer, type Workspace } from "./native";
 import { leaveComputer } from "./nav";
+import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
@@ -403,6 +404,7 @@ const rest = (id: string, entry: Followed): void => {
   if (!entry.stop) return;
   entry.stop();
   entry.stop = null;
+  goSoon(id);
   useLive.setState(({ fresh }) => ({ fresh: without(fresh, (k) => k === id) }));
 };
 

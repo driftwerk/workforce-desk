@@ -3,7 +3,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use desk_mobile_link::{Answer, tls};
 use desk_net::pairing::{PairedAs, person, text};
-use desk_net::{READ_TIMEOUT, Unanswered, at, read_capped};
+use desk_net::{READ_TIMEOUT, Unanswered, at, read_capped, upload_timeout};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,6 @@ use zeroize::Zeroizing;
 use crate::page::MAX_MESSAGE;
 
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
-/// The slowest a file is let go, in bytes a second.
-const SLOWEST: u64 = 32 * 1024;
 /// The person waits for it.
 const REVOKED_WITHIN: Duration = Duration::from_secs(10);
 const OPENED_WITHIN: Duration = Duration::from_secs(10);
@@ -116,10 +114,9 @@ impl Door {
 
     /// Gives the hub a file, which may take as long as a slow network needs.
     pub async fn upload(&self, target: &str, kind: &str, file: Bytes) -> Result<Answer, Failed> {
-        let goes_within = Duration::from_secs(file.len() as u64 / SLOWEST);
         let request = self
             .asks(&self.uploads, Method::POST, target)?
-            .timeout(ANSWER_WITHIN + goes_within)
+            .timeout(upload_timeout(file.len()))
             .header(CONTENT_TYPE, kind)
             .body(file);
         answer(sent(request).await?, MAX_MESSAGE).await

@@ -170,11 +170,8 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     app.computers
         .save(before, Name::Parcels, r#"[{"id":"p"}]"#)
         .unwrap();
-    app.computers
-        .keeping(before, |saved, key| {
-            saved.write_file(before, photo, key, vec![1, 2])
-        })
-        .unwrap();
+    let (saved, key) = app.computers.keeps(before).unwrap();
+    saved.write_file(before, photo, &key, vec![1, 2]).unwrap();
     let again = app.pair(&phone).await;
     assert_ne!(before, again);
     let all = app.until(|all| all.len() == 1 && all[0].id == again).await;
