@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aged, canTakeBack, changed, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
+import { aged, canTakeBack, changed, following, keptOf, leftIn, nextOf, outgoing, reopened, settled } from "./outbox";
 
 const box = [outgoing("desk", "one", "a", "t"), outgoing("desk", "two", "b", "t")];
 
@@ -67,5 +67,17 @@ describe("messages still to go", () => {
     const sent = changed(box, "a", { state: "kept" });
     expect(settled(sent, [undefined], keptOf(sent)).map((m) => m.id)).toEqual(["b"]);
     expect(settled(sent, [undefined], keptOf(box))).toBe(sent);
+  });
+
+  it("come after what the conversation held as they were written, and after those written before them", () => {
+    const rows = [{ id: "r1", clientId: "theirs:phone:1:a" }, { id: "r2" }];
+    const afters = (of: typeof box, last: string | null = "r2") => following(of, rows, last).map((m) => m.after);
+    const three = [...box, outgoing("desk", "three", "c", "t")].map((m) => ({ ...m, after: "r0" }));
+    expect(afters(three)).toEqual(["r0", "r1", "r1"]);
+    expect(afters(box.slice(1))).toEqual(["r2"]);
+    expect(afters(box.slice(1), null)).toEqual([null]);
+    expect(following(three.slice(1), rows, "r2")).toEqual(three.slice(1));
+    const same = three.slice(1);
+    expect(following(same, rows, "r2")).toBe(same);
   });
 });

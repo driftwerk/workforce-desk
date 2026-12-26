@@ -12,7 +12,7 @@ import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unan
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
-import { aged, changed, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { aged, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
@@ -354,7 +354,8 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     showNoMore(key, over);
     const unsettled = (): number => waitingFor(key).filter(isTheirs).length;
     const were = unsettled();
-    await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
+    const last = shownIn(page.messages).at(-1)?.id ?? null;
+    await patchOutbox(key, (box) => settled(isWorkspace(place) ? box : following(box, page.messages, last), page.messages.map((m) => m.clientId), kept));
     if (unsettled() < were) void sendWaiting(key);
     void lookForGivenUp(key);
     return null;
@@ -614,10 +615,17 @@ export const fill = (key: string, form: string, values: Filled): void => {
   if (isOpen(partsOf(key).place)) useChats.setState(({ filled }) => ({ filled: { ...filled, [key]: { ...filled[key], [form]: values } } }));
 };
 
+/** A message the person writes now, after what they see of the conversation. */
+const written = (key: string, id: string, text: string): Outgoing => {
+  const message = outgoing(partsOf(key).id, text, id, new Date().toISOString());
+  const { read } = chatOf(key);
+  return isOnWorkspace(key) || !read ? message : { ...message, after: shownIn(read.messages).at(-1)?.id ?? null };
+};
+
 const send = async (key: string, id: string, text: string): Promise<void> => {
   choose(key);
   clearProblem(key, true);
-  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
+  await patchOutbox(key, (box) => [...box, written(key, id, text)]);
   await sendWaiting(key);
 };
 
@@ -659,7 +667,7 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
   clearProblem(key, true);
   await patchOutbox(key, (box) => {
     const m = box.find((o) => o.id === message);
-    if (m?.state === "stopped") return [...without(box, message), outgoing(m.agent, m.text, crypto.randomUUID(), new Date().toISOString())];
+    if (m?.state === "stopped") return [...without(box, message), written(key, crypto.randomUUID(), m.text)];
     if (!m || !isTheirs(m)) return box;
     if (!isOnWorkspace(key)) return changed(box, message, { state: "waiting", why: undefined });
     // How long it waits counts from now, and a command is sent blindly.

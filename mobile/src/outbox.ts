@@ -15,8 +15,8 @@ export interface Outgoing {
   tried: boolean;
   /** When it last did. */
   triedAt?: string;
-  /** What the conversation ended with before it first did: it can only be
-   *  after that. */
+  /** What the conversation ended with before it was written or, for a
+   *  workspace, before it first left the phone: it can only be after that. */
   after?: string | null;
   why?: string;
   /** The message a workspace kept and never answered that this is sent for
@@ -91,6 +91,20 @@ export const leftIn = (box: Outbox): { unsent: number; unsure: number } => {
 };
 
 export const keptOf = (box: Outbox): ReadonlySet<string> => new Set(box.filter((m) => m.state === "kept").map((m) => m.id));
+
+/** `box` with what each of it comes after, by order alone, as the phone's
+ *  clock may differ from the computer's: one that the conversation now holds
+ *  goes before those written after it, and what it ends with (`last`) before
+ *  one that was written when nothing of it was known. */
+export const following = (box: Outbox, messages: readonly { id: string; clientId?: string }[], last: string | null): Outbox => {
+  let own: string | undefined;
+  const now = box.map((m) => {
+    const after = own ?? (m.after === undefined ? last : m.after);
+    own = messages.find((o) => isCopy(o.clientId, m.id))?.id ?? own;
+    return after === m.after ? m : { ...m, after };
+  });
+  return now.some((m, i) => m !== box[i]) ? now : box;
+};
 
 /** `box` without what the conversation holds: what it shows under
  *  `clientIds`, and what the computer had (`kept`) before it was read, which
