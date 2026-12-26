@@ -17,10 +17,10 @@ pub enum Refused {
     /// Another conversation is going on.
     Another,
     /// The last one is still ending.
-    NotOverYet,
-    MissingModels,
+    NotOver,
+    Missing,
     /// No such computer or workspace is connected to this phone.
-    NoPlace,
+    NoSuch,
     /// The phone's sound can't be had.
     NoSound,
 }
@@ -38,7 +38,7 @@ impl Refusal {
         let words = "The voices aren’t on this phone yet.";
         Self {
             missing,
-            ..Self::new(Refused::MissingModels, words)
+            ..Self::new(Refused::Missing, words)
         }
     }
 }
@@ -58,20 +58,20 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Refusal::missing(vec![model])).unwrap(),
             json!({
-                "code": "missingModels",
+                "code": "missing",
                 "words": "The voices aren’t on this phone yet.",
                 "missing": [{ "id": "ears", "bytes": 5 }],
             })
         );
         let codes = [
             Refused::Another,
-            Refused::NotOverYet,
-            Refused::NoPlace,
+            Refused::NotOver,
+            Refused::NoSuch,
             Refused::NoSound,
         ];
         assert_eq!(
             serde_json::to_value(codes).unwrap(),
-            json!(["another", "notOverYet", "noPlace", "noSound"])
+            json!(["another", "notOver", "noSuch", "noSound"])
         );
     }
 }

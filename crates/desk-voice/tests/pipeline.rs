@@ -235,8 +235,7 @@ fn a_turn_cut_off_is_heard_to_its_last_word_and_leaves_nothing_behind() {
             })
             .collect();
         eprintln!("{text:?} was heard as {said:?}");
-        // It may make up a word to go after the last.
-        assert!(matches!(&said[..], [said] if said.starts_with(&words(text))));
+        assert_eq!(said, [words(text)]);
         for block in silence(3.0).chunks(320) {
             listener.feed(block, now(), &mut |h| heard.push(h));
         }

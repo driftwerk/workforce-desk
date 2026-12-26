@@ -35,11 +35,11 @@ pub fn talk_start(
     place: Uuid,
     agent: String,
     held: Vec<Outgoing>,
-    listens: Listening,
+    listens: Option<Listening>,
 ) -> Result<(), Refusal> {
     let places = Arc::clone(app.state::<Arc<Places>>().inner());
     if !places.has(place) {
-        return Err(Refusal::new(Refused::NoPlace, NO_PLACE));
+        return Err(Refusal::new(Refused::NoSuch, NO_PLACE));
     }
     let models = app.state::<Arc<Fetches>>().hold(Name::Talk);
     let models = models.map_err(Refusal::missing)?;
@@ -49,7 +49,7 @@ pub fn talk_start(
     let start = Start {
         place,
         agent,
-        listens,
+        listens: listens.unwrap_or_default(),
         held,
     };
     app.state::<Arc<Talks>>().start(

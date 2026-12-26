@@ -1121,3 +1121,37 @@ fn only_so_many_messages_are_remembered() {
     }
     assert_eq!(test.rules.turns.len(), REMEMBERED);
 }
+
+#[test]
+fn words_that_come_too_late_are_left_though_nothing_was_known_of_them() {
+    let as_they_came: [fn(&mut Test); 3] = [
+        |test| {
+            test.hears(Voice::Hears(true));
+            test.takes(Input::Sound(paused()));
+            test.after(SECOND * 11);
+            test.takes(Input::Sound(running()));
+        },
+        // The pause is known before the voice's first word of it.
+        |test| {
+            test.takes(Input::Sound(paused()));
+            test.hears(Voice::Hears(true));
+            test.hears(Voice::Hears(false));
+            test.takes(Input::Sound(running()));
+        },
+        |test| {
+            test.asks(Person::Hold(true));
+            test.after(SECOND * 71);
+        },
+    ];
+    for comes in as_they_came {
+        let mut test = Test::that(false);
+        comes(&mut test);
+        let text = "Fix the tests because".to_owned();
+        test.hears(Voice::Early(text.clone()));
+        let acts = test.hears(Voice::Said(Uuid::new_v4(), text.clone(), Some(SPOKEN)));
+        assert!(acts.contains(&Act::Leave(text)), "{acts:?}");
+        assert!(!acts.iter().any(|act| matches!(act, Act::Say(..))));
+        let (id, acts) = test.says("How is the build?");
+        assert_eq!(acts[0], Act::Say(id, "How is the build?".into()));
+    }
+}

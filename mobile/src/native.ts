@@ -309,7 +309,7 @@ export const followTalk = (heard: (view: TalkView | null) => void): Promise<void
 
 /** Why a conversation can't begin. */
 export interface TalkRefusal {
-  code: "another" | "notOverYet" | "missingModels" | "noPlace" | "noSound";
+  code: "another" | "notOver" | "missing" | "noSuch" | "noSound";
   /** A sentence to show. */
   words: string;
   /** The speech models it lacks, if it is for those. */

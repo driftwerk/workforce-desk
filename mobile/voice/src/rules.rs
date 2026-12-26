@@ -162,6 +162,18 @@ struct Talking {
     is_left: bool,
 }
 
+/// A turn whose words didn't come in time, and what becomes of them if they
+/// come yet. They are never sent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum GivenUp {
+    #[default]
+    No,
+    /// What was known of it was left to the person: the rest comes to nothing.
+    Known,
+    /// Nothing was known of it: it is left to the person.
+    Unknown,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Course {
     Goes,
@@ -189,9 +201,7 @@ pub struct Loop {
     /// Whether someone talks.
     hears: bool,
     talking: Option<Talking>,
-    /// What was known of the last turn was left to the person, as the rest
-    /// didn't come.
-    has_given_up: bool,
+    given_up: GivenUp,
     /// The person cut Desk short, and what they said isn't known yet or came
     /// to nothing.
     is_interrupted: bool,
@@ -228,7 +238,7 @@ impl Loop {
             is_hearing: false,
             hears: false,
             talking: None,
-            has_given_up: false,
+            given_up: GivenUp::No,
             is_interrupted: false,
             goes_on_at: None,
             is_hushing: false,
@@ -350,7 +360,7 @@ impl Loop {
                     talking.quiet_at = (!hears).then_some(now);
                 }
             }
-            Voice::Early(_) if self.has_given_up => {}
+            Voice::Early(_) if self.given_up != GivenUp::No => {}
             Voice::Early(text) => {
                 self.talking
                     .get_or_insert_default()
@@ -372,7 +382,7 @@ impl Loop {
             }
             Voice::Stopped(StopReason::Asked) => {}
             Voice::Stopped(StopReason::BargeIn | StopReason::PushToTalk) => {
-                self.talking.get_or_insert_default();
+                self.begins_turn();
                 self.is_interrupted = true;
                 if let Some(timing) = self.spoken_of().and_then(|turn| turn.timing.as_mut()) {
                     timing.times.is_interrupted = true;
@@ -427,16 +437,23 @@ impl Loop {
     }
 
     fn begins_turn(&mut self) -> &mut Talking {
-        self.has_given_up = false;
-        self.talking.get_or_insert_default()
+        self.given_up = GivenUp::No;
+        let talking = self.talking.get_or_insert_default();
+        talking.is_left |= matches!(self.sound, State::Paused { .. });
+        talking
     }
 
     /// The turn whose words are known now; none if they were left to the
     /// person already.
     fn ends_turn(&mut self) -> Option<Talking> {
-        let talking = self.talking.take();
-        let is_known = std::mem::take(&mut self.has_given_up) && talking.is_none();
-        (!is_known).then(|| talking.unwrap_or_default())
+        match (self.talking.take(), std::mem::take(&mut self.given_up)) {
+            (Some(talking), _) => Some(talking),
+            (None, GivenUp::Known) => None,
+            (None, given_up) => Some(Talking {
+                is_left: given_up == GivenUp::Unknown,
+                ..Talking::default()
+            }),
+        }
     }
 
     /// Someone talked, and it says nothing to the agent: Desk goes on.
@@ -901,7 +918,10 @@ impl Loop {
             self.queue.push(Rank::First, Whose::Desk, words::HELD_LONG);
         }
         if self.heard_by().is_some_and(|by| now >= by) {
-            self.has_given_up = self.leaves_what_was_begun();
+            self.given_up = match self.leaves_what_was_begun() {
+                true => GivenUp::Known,
+                false => GivenUp::Unknown,
+            };
             self.is_nothing(now);
         }
         if self.goes_on().is_some_and(|at| now >= at) {

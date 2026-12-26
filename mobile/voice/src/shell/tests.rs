@@ -746,7 +746,7 @@ async fn none_begins_until_the_last_is_let_go_of() {
     test.comes_to(Phase::Ended).await;
     for agent in ["scout", "ada"] {
         let refused = test.starts(agent, Vec::new(), &[]).unwrap_err();
-        assert_eq!(refused.code, Refused::NotOverYet);
+        assert_eq!(refused.code, Refused::NotOver);
     }
     lets_go.send(()).unwrap();
     until("starting anew", || test.starts("ada", Vec::new(), &[]).ok()).await;

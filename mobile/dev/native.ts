@@ -202,7 +202,7 @@ export class StubNative {
   private async begins(place: string, agent: string, messages: Outbox, listens: TalkListening): Promise<void> {
     await this.opensTalk;
     const refuses = (code: TalkRefusal["code"], words: string): TalkRefusal => ({ code, words, missing: this.missing });
-    if (this.missing.length > 0) throw refuses("missingModels", "The voices aren’t on this phone yet.");
+    if (this.missing.length > 0) throw refuses("missing", "The voices aren’t on this phone yet.");
     if (this.talk && this.talk.phase !== "ended") throw refuses("another", "Another conversation is going on.");
     this.talkIsOut = true;
     this.talkCloses = false;

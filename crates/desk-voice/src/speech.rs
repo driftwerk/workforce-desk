@@ -1220,6 +1220,8 @@ impl Listener {
     /// No more audio comes for now: what is being said ends, whatever it breaks
     /// off on, and what comes later begins afresh.
     pub fn cut_off(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
+        // Cut dead after a word, the recogniser makes up one to go after it.
+        self.feed(&[0.0; SPEECH_RATE as usize / 10], now, out);
         self.flush(now, out);
         // The voice activity model would go on hearing someone talk.
         self.ears.reset();
