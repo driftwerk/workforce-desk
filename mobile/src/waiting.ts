@@ -146,6 +146,12 @@ const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
  *  ask by one id again. */
 export const askId = ({ id, askedAt }: FloorNeed): string => named(id, askedAt);
 
+/** What it was that has this [askId], as its computer has it. */
+export const askOf = (asked: string): { need: string; since: string } => {
+  const at = asked.lastIndexOf("@");
+  return { need: asked.slice(0, at), since: new Date(Number(asked.slice(at + 1))).toISOString() };
+};
+
 /** Whether what a session asked as `asked` is still open among what its
  *  computer said waits. */
 export const isStillAsked = (desk: Known | undefined, asked: string): boolean => !!desk?.floor?.needs.some((n) => named(n.id, n.since) === asked);

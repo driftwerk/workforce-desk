@@ -11,7 +11,7 @@ import { useAgentName } from "../talking";
 import { Bar, Button, Empty } from "../ui";
 import type { Computer } from "../native";
 import { PlayButton, useSilence, VoiceList } from "../VoiceRows";
-import { agentKey, chooseDefault, chooseVoice, DEFAULT, HERE, isSpoken, ownOf, readVoices, spokenIn, useChoosing, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type AgentVoice, type Voice, type Voices } from "../voices";
+import { agentKey, chooseDefault, chooseVoice, DEFAULT, HERE, isSpoken, ownOf, readVoices, spokenIn, useChoosing, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type AgentVoice, type Choosing, type Voice, type Voices } from "../voices";
 import { addKey, modelOf, nameVoice, OPEN_DESK_ONCE, privacyWords, UPDATE_DESK, WAITS } from "../voiceWords";
 
 /** How one agent sounds, and choosing that. */
@@ -112,7 +112,7 @@ function OfDefault({ computer, voices }: { computer: string; voices: Voices }) {
 }
 
 /** The voice now, where its words go, and whether the computer knows. */
-function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem }: { computer: string; voices: Voices; voice: Voice; speed: number; isDefault: boolean; whose: string; waits: boolean; problem: string | null }) {
+function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem }: { computer: string; voices: Voices; voice: Voice; speed: number; isDefault: boolean; whose: string; waits: Choosing["waits"]; problem: string | null }) {
   const { name, description, maker, model } = nameVoice(voices, useVoicesHere(), voice);
   const lacksKey = voices.providers.find((p) => p.id === voice.provider && !p.hasKey);
   const silence = useSilence(computer, voice);
@@ -134,7 +134,7 @@ function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem 
       <p className="muted">{lacksKey ? `${addKey(lacksKey)} Until then Desk’s own voice speaks.` : privacyWords(voice, maker, whose)}</p>
       {!lacksKey && silence && <p className="muted">{silence}</p>}
       <p className="now-news" role="status">
-        {waits && WAITS}
+        {waits && WAITS[waits]}
       </p>
       {(problem ?? unheard) && (
         <p className="problem" role="alert">

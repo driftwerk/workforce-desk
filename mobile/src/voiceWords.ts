@@ -1,11 +1,16 @@
 import { HubError } from "../../src/hub/client";
 import { said, unanswered } from "./errors";
 import type { VoiceHere } from "./native";
+import { Unplayed } from "./sample";
 import { HERE, type Lookup, type Provider, type Voice, type Voices } from "./voices";
 
 export const OPEN_DESK_ONCE = "Open Desk on your computer once to use its voices here.";
 export const UPDATE_DESK = "Update Desk on your computer to use its voices here.";
-export const WAITS = "Saved on your computer when it’s connected.";
+export const WAITS = {
+  away: "Saved on your computer when it’s connected.",
+  untaken: "Your computer hasn’t taken this yet. Desk keeps trying.",
+};
+export const UNPLAYED = "This iPhone couldn’t play it. Try again.";
 const NOT_CONNECTED = "Your computer isn’t connected.";
 const NO_ANSWER = "Your computer didn’t answer. Try again in a moment.";
 
@@ -61,6 +66,7 @@ export const privacyWords = (voice: Voice, maker: string, whose: string): string
 
 /** Why a sample didn't come from `provider`. */
 export const sampleWords = (e: unknown, provider: string, isOnline: boolean): string => {
+  if (e instanceof Unplayed) return UNPLAYED;
   if (unanswered(e)) return isOnline ? NO_ANSWER : NOT_CONNECTED;
   switch ((e as HubError).code) {
     case "no_key":

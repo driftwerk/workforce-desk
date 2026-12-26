@@ -6,7 +6,7 @@ import { setOf, useSpeech } from "./speech";
 import { Button, IconButton } from "./ui";
 import { useComputer } from "./computers";
 import { HERE, type Voice, type Voices } from "./voices";
-import { addKey, HERE_NAME, nameVoice, sampleWords } from "./voiceWords";
+import { addKey, HERE_NAME, nameVoice, sampleWords, UNPLAYED } from "./voiceWords";
 import type { VoiceHere } from "./native";
 
 /** Why no sample of `voice` can be heard now; null where one can. */
@@ -29,7 +29,7 @@ export function PlayButton({ computer, voice, speed, name, maker, onProblem }: {
     onProblem(null);
     playSample(computer, voice, speed).catch((e: unknown) => {
       console.warn("a sample didn’t come:", e);
-      onProblem(voice.provider === HERE ? "This iPhone couldn’t say it. Try again." : sampleWords(e, maker, isOnline));
+      onProblem(voice.provider === HERE ? UNPLAYED : sampleWords(e, maker, isOnline));
     });
   };
   const label = step === "getting" ? `Getting a sample of ${name}. Stop.` : step === "playing" ? `Stop ${name}` : `Hear ${name}`;

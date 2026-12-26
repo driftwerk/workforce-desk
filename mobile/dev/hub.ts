@@ -1,4 +1,4 @@
-import type { BossView, DecideRef, FloorView, LineMessage, Need, Session, Work } from "../../src/hub/types";
+import type { BossView, DecideRef, DialogQuestion, FloorView, LineMessage, Need, Session, Work } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
@@ -49,6 +49,10 @@ export class SharedHub {
   readonly features = new Set(["desk.conversation", "desk.appearance", "desk.phone_voices"]);
   /** The voices of its agents. */
   readonly voices = new HubVoices();
+  /** Whether it has yet to say so. */
+  silent = false;
+  /** What each dialog asks, by its request. */
+  readonly dialogs = new Map<string, readonly DialogQuestion[]>();
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
@@ -69,8 +73,8 @@ export class SharedHub {
       fetch: async (method, path, body) => {
         const url = new URL(path, "https://computer.invalid");
         const route = `${method} ${url.pathname}`;
-        const said = this.fails.get(route) ?? this.answer(person, method, url, body);
-        await this.holds.get(route);
+        const said = new Promise<Reply>((answered) => answered(this.fails.get(route) ?? this.answer(person, method, url, body)));
+        await Promise.allSettled([said, this.holds.get(route)]);
         return said;
       },
       socket: (path, say) => {
@@ -79,10 +83,20 @@ export class SharedHub {
         const socket = { path, say };
         heard.add(socket);
         if (path === "/api/desk/events") say({ type: "snapshot", sessions: this.people[person]!.sessions, restore: [], rooms: [] });
-        if (path === "/ws/desk") say({ type: "hello", features: [...this.features] });
+        if (path === "/ws/desk" && !this.silent) this.greet(say);
         return () => heard.delete(socket);
       },
     };
+  }
+
+  private greet(say: Say): void {
+    say({ type: "hello", features: [...this.features] });
+  }
+
+  /** Says what it can do after all. */
+  speak(): void {
+    this.silent = false;
+    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && this.greet(say)));
   }
 
   /** Changes what `person` has, and says so to their phones. */
@@ -195,9 +209,12 @@ export class SharedHub {
         return ok((lines[id] ?? []).slice(-200));
       case "POST line":
         return this.taking(() => {
-          const { text } = body as { text: string };
+          const { text, id: message, need } = body as { text: string; id?: string; need?: string };
+          const had = message && lines[id]?.find((m) => m.id === message);
+          if (had) return ok(had);
+          if (need && !needs.some((n) => n.id === need)) return refused(409, "The session is asking something else now.", "phone_request_changed");
           const isBusy = session.state === "working";
-          const row = tells(`${id}-line-${(lines[id] ?? []).length}`, id, text, {
+          const row = tells(message ?? `${id}-line-${(lines[id] ?? []).length}`, id, text, {
             at: new Date(Date.now() + this.ahead).toISOString(),
             delivery: session.live ? "queued" : "held",
             ...(isBusy ? { waiting: "working" as const, actions: ["send_now" as const] } : {}),
@@ -214,6 +231,21 @@ export class SharedHub {
       default:
         return refused(403, "This phone can't do that.", "phone_not_allowed");
     }
+  }
+
+  private dialog(person: string, method: string, id: string, approval: string): Reply {
+    const { sessions } = this.people[person]!;
+    const [asked, session] = [this.dialogs.get(approval), sessions.find((s) => s.id === id)];
+    if (session?.pending?.id !== approval) return refused(409, "Already answered.");
+    if (!asked) return refused(409, "It asks this in its terminal.");
+    if (method === "GET") return ok({ questions: asked });
+    return this.taking(() => {
+      this.change(person, ({ needs }) => ({
+        sessions: sessions.map((s) => (s === session ? { ...s, state: "working", pending: null } : s)),
+        needs: needs.filter((n) => !n.id.endsWith(`:${approval}`)),
+      }));
+      return { status: 204 };
+    });
   }
 
   private decide(person: string, { at, choice }: { at: DecideRef; choice: string }): Reply {
@@ -275,6 +307,8 @@ export class SharedHub {
     if (ask) return this.taking(() => this.answerLine(person, ask[1]!, ask[2]!, (body as { text?: string } | undefined)?.text ?? ""));
     const own = /^\/api\/desk\/sessions\/([^/]+)\/(line|interrupt|resume|asked\/dismiss)$/.exec(pathname);
     if (own) return this.ofSession(person, method, decodeURIComponent(own[1]!), own[2]!, body);
+    const dialog = /^\/api\/desk\/sessions\/([^/]+)\/questions\/([^/]+)$/.exec(pathname);
+    if (dialog) return this.dialog(person, method, dialog[1]!, dialog[2]!);
     const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
     if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
     if (route === "GET /api/desk/sessions") return ok(mine.sessions);

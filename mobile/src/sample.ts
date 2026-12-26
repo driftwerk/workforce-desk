@@ -38,39 +38,43 @@ const soundOf = async (computer: string, voice: Voice, speed: number): Promise<B
   return answer.blob();
 };
 
-const play = async (sound: Blob): Promise<void> => {
+/** The sound came, and this phone couldn't play it. */
+export class Unplayed extends Error {}
+
+/** Plays `sound` until it ends or is stopped; resolves once it is heard. */
+const play = async (sound: Blob, onEnd: () => void): Promise<void> => {
   const url = URL.createObjectURL(sound);
   const audio = new Audio(url);
-  await new Promise<void>((resolve, reject) => {
-    stops = () => {
-      audio.pause();
-      resolve();
-    };
-    audio.onended = () => resolve();
-    audio.onerror = () => reject(new Error("the sample can’t be played"));
-    audio.play().catch(reject);
-  }).finally(() => URL.revokeObjectURL(url));
+  stops = () => {
+    audio.pause();
+    URL.revokeObjectURL(url);
+  };
+  audio.onended = onEnd;
+  try {
+    await audio.play();
+  } catch (e) {
+    throw new Unplayed("the sample can’t be played", { cause: e });
+  }
 };
 
 /** Has `voice` heard, as `computer` or the phone makes it, in place of any
- *  other sample. Rejects where it doesn't come; resolves to whether it was
- *  heard, once it plays. */
+ *  other sample. Resolves once it is heard, to whether it was, or was stopped
+ *  before; rejects where it doesn't come, or is {@link Unplayed}. */
 export const playSample = async (computer: string, voice: Voice, speed: number): Promise<boolean> => {
   stopSample();
   const mine = asked;
   const isMine = () => mine === asked;
+  const ends = () => isMine() && stopSample();
   useSampling.setState({ key: sampleKey(voice), step: "getting" });
   try {
     const sound = await soundOf(computer, voice, speed);
     if (!isMine()) return false;
     useSampling.setState({ step: "playing" });
-    void play(sound)
-      .catch((e: unknown) => console.warn("a sample wasn’t heard:", e))
-      .finally(() => isMine() && stopSample());
-    return true;
+    await play(sound, ends);
+    return isMine();
   } catch (e) {
     if (!isMine()) return false;
-    stopSample();
+    ends();
     throw e;
   }
 };

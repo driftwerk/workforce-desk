@@ -93,12 +93,16 @@ impl Link {
         self.now.borrow().state.clone()
     }
 
-    /// Until it isn't online.
+    /// Until the connection there is now has ended, however soon there is
+    /// another: at once where there is none.
     pub fn left(&self) -> impl Future<Output = ()> + Send + use<> {
         let mut now = self.now.clone();
+        let is_online = matches!(now.borrow_and_update().state, State::Online(_));
         async move {
-            let left = |now: &Now| !matches!(now.state, State::Online(_));
-            let _ = now.wait_for(left).await;
+            // While online, all that is told is that it no longer is.
+            if is_online {
+                let _ = now.changed().await;
+            }
         }
     }
 

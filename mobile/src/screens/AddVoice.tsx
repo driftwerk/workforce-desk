@@ -5,11 +5,11 @@ import type { Computer } from "../native";
 import { back } from "../nav";
 import { partsOf } from "../keys";
 import { placeOf } from "../places";
-import { playSample, stopSample } from "../sample";
+import { playSample, stopSample, Unplayed } from "../sample";
 import { useSilence } from "../VoiceRows";
 import { Bar, Button, Problem } from "../ui";
 import { addVoice, chooseDefault, chooseVoice, DEFAULT, lookUp, ownOf, spokenIn, useSpeaker, type Lookup, type Provider, type Voices } from "../voices";
-import { addKey, askedWords, cantSpeak, lookupWords } from "../voiceWords";
+import { addKey, askedWords, cantSpeak, lookupWords, UNPLAYED } from "../voiceWords";
 import { NoSpeaker, VoicesOf } from "./Sounds";
 
 const WHERE: Readonly<Record<string, { find: string; like: string }>> = {
@@ -93,10 +93,12 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
 
   const hears = async (isMine: () => boolean, of: Omit<Found, "speaks">) => {
     try {
-      await playSample(computer.id, { provider: provider.id, ...(model ? { model } : {}), voice: id }, own?.speed ?? 1);
-      if (isMine()) setFound({ ...of, speaks: true });
+      const isHeard = await playSample(computer.id, { provider: provider.id, ...(model ? { model } : {}), voice: id }, own?.speed ?? 1);
+      if (isMine() && isHeard) setFound({ ...of, speaks: true });
     } catch (e) {
-      if (isMine()) setProblem(cantSpeak(e, provider.name, isOnline));
+      if (!isMine()) return;
+      if (e instanceof Unplayed) setFound({ ...of, speaks: true });
+      setProblem(e instanceof Unplayed ? UNPLAYED : cantSpeak(e, provider.name, isOnline));
     }
   };
 

@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { HubError, hubCall } from "../../src/hub/client";
 import { asSpeed, NORMAL } from "../../src/voice/speed";
-import { computerOf, isOnline, paired, useComputers } from "./computers";
+import { computerOf, isOnline, paired, useComputer, useComputers } from "./computers";
 import { unanswered } from "./errors";
 import { without } from "./keys";
 import { voicesHere, type Computer, type VoiceHere } from "./native";
@@ -73,6 +73,8 @@ interface State {
   /** The computers whose voices couldn’t be read as they are now. */
   unread: Record<string, boolean>;
   choices: Record<string, Choices>;
+  /** The computers that didn’t take the last choice they were given. */
+  untaken: Record<string, boolean>;
   /** Why a choice wasn't taken, by its computer and {@link choiceKey}. */
   problems: Record<string, string>;
   /** The phone's own; null until they are read. */
@@ -94,7 +96,7 @@ export const MAKES_VOICES = "desk.phone_voices";
 /** The provider of the phone's own voices. */
 export const HERE = "kokoro";
 
-export const useVoices = create<State>(() => ({ voices: {}, makes: {}, unread: {}, choices: {}, problems: {}, here: null, speaker: localStorage.getItem(SPEAKER) }));
+export const useVoices = create<State>(() => ({ voices: {}, makes: {}, unread: {}, choices: {}, untaken: {}, problems: {}, here: null, speaker: localStorage.getItem(SPEAKER) }));
 
 export const agentKey = ({ place, agent }: Pick<AgentVoice, "place" | "agent">): string => `${place}/${agent}`;
 
@@ -136,7 +138,10 @@ export const useSpeaker = (place: Place | undefined): Speaker | null => {
   return place ? speakerAmong(place, computers, chosen) : null;
 };
 
-export const chosenSpeaker = (): string | undefined => useVoices.getState().speaker ?? undefined;
+/** The computer that speaks for the agents at `place` in a conversation begun
+ *  now: the one its voice screens show. */
+export const speakerFor = (place: Place | undefined): string | undefined =>
+  place && speakerAmong(place, paired(useComputers.getState().list), useVoices.getState().speaker)?.computer.id;
 
 export const chooseSpeaker = (computer: string): void => {
   localStorage.setItem(SPEAKER, computer);
@@ -187,15 +192,17 @@ export const useVoicesOf = (computer: string): Voices | null => {
 
 /** The choice of the default voice, or of the agent `of`. */
 export interface Choosing {
-  /** Whether its computer hasn't taken the last one yet. */
-  waits: boolean;
+  /** Whether its computer, away or not, can't take the last one yet. */
+  waits: "away" | "untaken" | null;
   problem: string | null;
 }
 
 export const useChoosing = (computer: string, of: Pick<AgentVoice, "place" | "agent"> | null): Choosing => {
   const key = of ? agentKey(of) : DEFAULT;
-  const waits = useVoices(({ choices }) => (of ? key in (choices[computer]?.agents ?? {}) : !!choices[computer]?.default));
-  return { waits, problem: useVoices((s) => s.problems[problemKey(computer, key)] ?? null) };
+  const isKept = useVoices(({ choices }) => (of ? key in (choices[computer]?.agents ?? {}) : !!choices[computer]?.default));
+  const isUntaken = useVoices((s) => s.untaken[computer] ?? false);
+  const isAway = useComputer(computer)?.link !== "online";
+  return { waits: !isKept ? null : isAway ? "away" : isUntaken ? "untaken" : null, problem: useVoices((s) => s.problems[problemKey(computer, key)] ?? null) };
 };
 
 /** The phone's own voices, read the first time they are shown. */
@@ -231,6 +238,8 @@ const keep = (computer: string, voices: Voices): void => {
 };
 
 const setUnread = (computer: string, unread: boolean): void => useVoices.setState((s) => ({ unread: { ...s.unread, [computer]: unread } }));
+
+const setUntaken = (computer: string, untaken: boolean): void => useVoices.setState((s) => ({ untaken: { ...s.untaken, [computer]: untaken } }));
 
 /** Reads the voices of `computer` as they are there. */
 export const readVoices = takingTurns(async (computer): Promise<void> => {
@@ -292,10 +301,15 @@ export const sendChoices = takingTurns(async (computer): Promise<void> => {
     const { key, choice, give } = next;
     try {
       const kept = await give();
+      setUntaken(computer, false);
       const voices = useVoices.getState().voices[computer];
       if (voices) keep(computer, chosenOver(voices, kept));
     } catch (e) {
-      if (mayPass(e)) return console.warn("a chosen voice wasn’t taken yet:", e);
+      if (mayPass(e)) {
+        if (computerOf(computer)) setUntaken(computer, true);
+        return console.warn("a chosen voice wasn’t taken yet:", e);
+      }
+      setUntaken(computer, false);
       const isLatest = nextOf(computer)?.choice === choice;
       if (isLatest) useVoices.setState(({ problems }) => ({ problems: { ...problems, [problemKey(computer, key)]: notTaken(e as HubError) } }));
     }
@@ -348,10 +362,11 @@ export const hearVoices = (computer: string, makes: boolean): void => {
 };
 
 export const forgetVoices = (computer: string): void =>
-  useVoices.setState(({ voices, makes, unread, choices, problems }) => ({
+  useVoices.setState(({ voices, makes, unread, choices, untaken, problems }) => ({
     voices: without(voices, (k) => k === computer),
     makes: without(makes, (k) => k === computer),
     unread: without(unread, (k) => k === computer),
+    untaken: without(untaken, (k) => k === computer),
     choices: without(choices, (k) => k === computer),
     problems: without(problems, (k) => k.startsWith(`${computer}/`)),
   }));

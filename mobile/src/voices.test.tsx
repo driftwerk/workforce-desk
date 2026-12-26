@@ -21,6 +21,7 @@ const mine = (speed = 1): AgentVoice => ({ ...DESK, voice: { provider: FISH, mod
 let native: StubNative;
 let hub: SharedHub;
 let stop: () => void = () => undefined;
+let playing: () => Promise<void>;
 let sounds: { url: string; ends: () => void; paused: boolean }[];
 
 const open = async (page: Page = { page: "sounds", at: "mac/desk" }): Promise<void> => {
@@ -60,6 +61,7 @@ const adding = async (pasted: string): Promise<void> => {
 beforeEach(() => {
   localStorage.clear();
   sounds = [];
+  playing = () => Promise.resolve();
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     disconnect(): void {}
@@ -72,7 +74,7 @@ beforeEach(() => {
       this.sound = { url, ends: () => this.onended(), paused: false };
       sounds.push(this.sound);
     }
-    play = () => Promise.resolve();
+    play = () => playing();
     pause = () => void (this.sound.paused = true);
   });
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
@@ -220,13 +222,25 @@ describe("while the computer can’t be asked", () => {
     await now();
     hub.fails.set("PUT /api/desk/voices/agent", { status: 503, body: { error: "It’s restarting." } });
     await press(/^My own voice/);
-    expect((await now()).getByText(/^Saved on your computer/)).toBeDefined();
+    expect((await now()).getByText("Your computer hasn’t taken this yet. Desk keeps trying.")).toBeDefined();
     hub.fails.set("PUT /api/desk/voices/agent", { status: 409, body: { error: "Too many agents have a voice of their own.", code: "too_many" } });
     act(() => native.set("mac", { link: "offline" }));
     act(() => native.set("mac", { link: "online" }));
     expect(await screen.findByText("Too many agents have a voice of their own.")).toBeDefined();
     expect((await now()).getByText("Energetic Male")).toBeDefined();
-    expect((await now()).queryByText(/^Saved on/)).toBeNull();
+    expect((await now()).queryByText(/Desk keeps trying/)).toBeNull();
+  });
+
+  it("says nothing of a choice on its way", async () => {
+    await open();
+    await now();
+    let takes = (): void => undefined;
+    hub.holds.set("PUT /api/desk/voices/agent", new Promise((resolve) => (takes = resolve)));
+    await press(/^My own voice/);
+    expect((await now()).getByText("My own voice")).toBeDefined();
+    expect((await now()).getByRole("status").textContent).toBe("");
+    takes();
+    await later();
   });
 });
 
@@ -312,6 +326,14 @@ describe("samples", () => {
     expect(await screen.findByText("Fish Audio has no credit left.")).toBeDefined();
   });
 
+  it("says so where the phone can’t play one", async () => {
+    playing = () => Promise.reject(new Error("not allowed"));
+    await open();
+    fireEvent.click((await now()).getByRole("button", { name: "Hear Energetic Male" }));
+    expect(await screen.findByText("This iPhone couldn’t play it. Try again.")).toBeDefined();
+    expect((await now()).getByRole("button", { name: "Hear Energetic Male" })).toBeDefined();
+  });
+
   it("has none during a conversation, nor from a computer that’s away", async () => {
     await open();
     await now();
@@ -374,6 +396,18 @@ describe("a voice by its id", () => {
     expect(native.sampled).toEqual([]);
   });
 
+  it("can’t be added where its sample was stopped before it came", async () => {
+    let comes = (): void => undefined;
+    native.opensSample = new Promise((resolve) => (comes = resolve));
+    await open(add);
+    await adding(LIGHTHOUSE);
+    const { stopSample } = await import("./sample");
+    act(stopSample);
+    comes();
+    await later();
+    expect((screen.getByRole("button", { name: "Add voice" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("is asked for again when what was pasted changes", async () => {
     await open(add);
     await adding(LIGHTHOUSE);
@@ -414,10 +448,19 @@ describe("the voices in the settings", () => {
     native.setWorkspaces({ hubs: [workspace("works")] });
     native.add(computer("server", { name: "build-server" }), new SharedHub({ sam: nobody() }).as("sam"));
     await open({ page: "voice" });
-    await press("build-server");
     const { startTalking } = await import("./chat");
-    await act(async () => void (await startTalking("works/scout")));
-    expect(native.speaker).toBe("server");
+    const speaks = async () => {
+      await act(async () => void (await startTalking("works/scout")));
+      act(() => native.talks({ phase: "ended", why: "asked" }));
+      await later();
+      return native.speaker;
+    };
+    expect(await speaks()).toBe("mac");
+    await press("build-server");
+    expect(await speaks()).toBe("server");
+    act(() => native.set("server", { link: "removed" }));
+    await later();
+    expect(await speaks()).toBe("mac");
   });
 });
 

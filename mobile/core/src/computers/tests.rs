@@ -515,8 +515,9 @@ async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
     let left = speaker.left();
     speaker.reconnects(true);
     left.await;
-    app.until_link(LinkState::Online).await;
+    sleep(Duration::from_secs(1)).await;
     assert_eq!(phone.desk.dialed(), dialed + 1);
+    app.until_link(LinkState::Online).await;
 
     speaker.keep_voices("{}").unwrap();
     assert_eq!(speaker.voices().unwrap().as_deref(), Some("{}"));
