@@ -375,9 +375,9 @@ export const followTalk = (heard: (view: TalkView | null) => void): Promise<void
     { headers: once() },
   );
 
-/** Why a conversation can't begin. */
+/** Why a conversation can't begin; `ended`, the page ended it before that came. */
 export interface TalkRefusal {
-  code: "another" | "notOver" | "missing" | "noSuch" | "noSound";
+  code: "another" | "notOver" | "ended" | "missing" | "noSuch" | "noSound";
   /** A sentence to show. */
   words: string;
   /** The speech models it lacks, if it is for those. */

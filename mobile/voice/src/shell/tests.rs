@@ -904,7 +904,7 @@ async fn one_ended_before_its_start_came_never_begins_and_the_next_does() {
         // One before it, said again and late, changes nothing.
         test.talks.end(ends(PAGE, 2, json!([])));
         let refused = test.starts("scout", Vec::new(), &["Hi"]).unwrap_err();
-        assert_eq!(refused.code, Refused::NotOver);
+        assert_eq!(refused.code, Refused::Ended);
         assert!(test.talks.shown().borrow().is_none());
         test.begun = next;
         test.starts("scout", Vec::new(), &["Hi"]).unwrap();

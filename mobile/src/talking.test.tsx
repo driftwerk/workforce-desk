@@ -266,6 +266,30 @@ describe("beginning to talk", () => {
     await waitFor(() => expect(native.talk?.phase).toBe("starting"));
   });
 
+  it("tells of no failure when it was ended before the native side heard of it, gives back what was typed, and can begin again", async () => {
+    await open();
+    await toChat();
+    let begins = 0;
+    let refuses = (): void => undefined;
+    const isEnded = { code: "ended", words: "This conversation was ended before it began.", missing: [] };
+    answers("talk_start", (really) => (++begins === 1 ? new Promise((_, no) => (refuses = () => no(isEnded))) : really()));
+    press("Talk with Desk");
+    await waitFor(() => expect(begins).toBe(1));
+    press("Chat");
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Typed" } });
+    press("Send");
+    const said = () => native.asked.filter((a) => a.path.endsWith("/say")).map((a) => (a.body as { text: string }).text);
+    await later();
+    expect(said()).toEqual([]);
+    press("Back to talking with Desk");
+    await act(async () => refuses());
+    const start = await over().findByRole("button", { name: "Start talking" });
+    expect(over().queryByText(/didn’t|still closing/)).toBeNull();
+    await waitFor(() => expect(said()).toEqual(["Typed"]));
+    fireEvent.click(start);
+    await waitFor(() => expect(native.talk).toMatchObject({ agent: "desk", phase: "starting" }));
+  });
+
   it("asks before it ends one with another agent", async () => {
     await open();
     await talks();

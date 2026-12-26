@@ -180,7 +180,7 @@ impl Talks {
         } = start;
         let mut open = locked(&self.open);
         if locked(&self.ended).is_some_and(|ended| when.is_before(ended)) {
-            return Err(Refusal::new(Refused::NotOver, ENDED_BEFORE));
+            return Err(Refusal::new(Refused::Ended, ENDED_BEFORE));
         }
         if let Some(open) = open.as_mut().filter(|open| !open.runs.is_finished()) {
             let not_over = || Refusal::new(Refused::NotOver, NOT_OVER_YET);

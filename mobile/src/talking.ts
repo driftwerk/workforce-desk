@@ -130,9 +130,9 @@ const hindrance = (key: string): Refusal | null => {
 };
 
 /** The refusals by their codes. */
-const REFUSED: Readonly<Record<Exclude<CantTalk["code"], "missing">, Refusal>> = { another: "another", notConnected: "notConnected", notOver: "notOver", noSound: "noSound", noSuch: "gone" };
+const REFUSED: Readonly<Record<CantTalk["code"], Refusal>> = { another: "another", notConnected: "notConnected", notOver: "notOver", noSound: "noSound", noSuch: "gone" };
 
-const refusalOf = (e: unknown): Refusal => (e instanceof CantTalk && e.code !== "missing" && REFUSED[e.code]) || "failed";
+const refusalOf = (e: unknown): Refusal => (e instanceof CantTalk && REFUSED[e.code]) || "failed";
 
 /** Has the native side do `what`, in the order it is asked for: nothing waits
  *  for an answer, which may never come. */
