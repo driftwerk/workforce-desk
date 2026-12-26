@@ -768,6 +768,11 @@ button.card-icon:hover:not(:disabled) {
 
 /* ── The agent's tabs ───────────────────────────────────────────────────── */
 
+/* Beside its name while both fit, else on a line of their own, scrolling
+   only when even that is too narrow. */
+.room-head:has(> .agent-tabs) {
+  flex-wrap: wrap;
+}
 .agent-tabs {
   margin-left: auto;
   flex: 0 1 auto;
@@ -779,6 +784,12 @@ button.card-icon:hover:not(:disabled) {
 .agent-tabs button {
   padding: 6px 16px;
   white-space: nowrap;
+}
+@container chat (max-width: 520px) {
+  .agent-tabs button {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
 }
 .agent-page {
   flex: 1;

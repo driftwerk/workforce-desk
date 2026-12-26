@@ -52,8 +52,8 @@ const hub = (features: string[]) =>
     hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
   });
 
-function Dock() {
-  return <ThreadsDock layout={useThreadsLayout()} />;
+function Dock({ columns = [] }: { columns?: string[] }) {
+  return <ThreadsDock layout={useThreadsLayout(columns.length)} columns={columns.join(" ")} />;
 }
 
 Element.prototype.scrollIntoView = () => {};
@@ -91,6 +91,27 @@ describe("ThreadsDock", () => {
     expect(await screen.findByText("Name of a")).toBeTruthy();
   });
 
+  it("stays folded when the last thread open is gone, forgetting it", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: false, selected: { kind: "dm", hub: "h", agent: "retired-agent", parent: "x" } });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
+  });
+
+  it("keeps the last thread while its hub's agents can't be read", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    useChat.setState({ roster: [], rosterErrors: { h: "unreachable" } });
+    const ref = { kind: "dm", hub: "h", agent: "kestrel", parent: "x" } as const;
+    useThreads.setState({ open: false, selected: ref });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState().selected).toEqual(ref);
+    useChat.setState({ rosterErrors: {} });
+  });
+
   it("lists an older hub's threads without the tabs it can't answer", async () => {
     hub([]);
     listed.threads = [thread("a", { name: null, snippet: null }), thread("b", { name: null, snippet: null, working: true })];
@@ -125,6 +146,18 @@ describe("ThreadsDock", () => {
     render(<Dock />);
     await screen.findByPlaceholderText("Reply in thread");
     act(() => useDesk.setState({ view: "board" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("gives the stage back when a column opens on it while it's covered, not when one goes", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    const { rerender } = render(<Dock columns={["session:s1", "thread:Thread"]} />);
+    await screen.findByPlaceholderText("Reply in thread");
+    rerender(<Dock columns={["session:s1"]} />);
+    expect(useThreads.getState().selected).not.toBeNull();
+    rerender(<Dock columns={["session:s1", "ticket:Ticket"]} />);
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
   });
 });

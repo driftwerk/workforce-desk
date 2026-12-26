@@ -2,18 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import type { ListedThread, ThreadRow } from "./list";
-import { goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, selectThread, threadsLast, threadsMoved, threadsOpen, useThreads } from "./store";
+import { renderHook } from "@testing-library/react";
+import { HubError } from "../hub/client";
+import { useDesk } from "../hub/store";
+import { forgetThread, goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, selectThread, showRoomThread, threadsLast, threadsMoved, threadsOpen, useListing, useThreads } from "./store";
 
 // The view's state: open or folded, the thread open, and each agent's
 // threads read a page at a time, or whole from an older hub.
 
 const pages = vi.hoisted(() => ({ calls: [] as { agent: string; before?: string; limit?: number }[], threads: [] as ListedThread[] }));
 const history = vi.hoisted(() => ({ calls: 0 }));
+const slow = vi.hoisted(() => ({ gate: null as Promise<void> | null }));
 
 vi.mock("../chat/thread", async (orig) => ({
   ...(await orig<typeof import("../chat/thread")>()),
   fetchThreadPage: async (_hub: unknown, agent: string, p: { before?: string; limit?: number }) => {
     pages.calls.push({ agent, ...p });
+    await slow.gate;
     const all = pages.threads.filter((t) => !p.before || t.lastAt < p.before);
     return p.limit ? all.slice(0, p.limit) : all;
   },
@@ -54,6 +59,7 @@ beforeEach(() => {
   useThreads.setState(fresh, true);
   pages.calls = [];
   history.calls = 0;
+  slow.gate = null;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -66,6 +72,15 @@ describe("open and picked", () => {
     expect(useThreads.getState()).toMatchObject({ open: true, opened: { id: "t-1" } });
     selectThread(null);
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null, opened: null });
+  });
+
+  it("forgets a thread gone without opening the view", () => {
+    const ref = { kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" } as const;
+    useThreads.setState({ open: false, selected: ref });
+    forgetThread({ ...ref, parent: "t-2" });
+    expect(useThreads.getState().selected).toEqual(ref);
+    forgetThread(ref);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
   });
 
   it("comes back after a restart folded or open, on the last thread without opening it", () => {
@@ -121,6 +136,61 @@ describe("readDm", () => {
     expect(history.calls).toBe(1);
   });
 
+  it("looks for an older hub's thread starts once, found or not", async () => {
+    hubWith([]);
+    pages.threads = [thread(5, null)];
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(useThreads.getState().anchors["h/kestrel#t-5"]).toBeNull());
+    await readDm("h/kestrel");
+    await Promise.resolve();
+    expect(history.calls).toBe(1);
+  });
+
+  it("drops what an older hub no longer lists", async () => {
+    hubWith([]);
+    pages.threads = [thread(0), thread(1)];
+    await readDm("h/kestrel");
+    pages.threads = [thread(1)];
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]!.threads.map((t) => t.parent)).toEqual(["t-1"]);
+  });
+
+  it("starts paging again when more changed than a page holds", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => thread(i + 100));
+    await readDm("h/kestrel");
+    await readOlder();
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false });
+    pages.threads = [...Array.from({ length: PAGE }, (_, i) => thread(i)), ...pages.threads];
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: true, oldest: minute(PAGE - 1) });
+    expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE);
+  });
+
+  it("keeps what it read when the newest page joins up with it", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => thread(i + 100));
+    await readDm("h/kestrel");
+    await readOlder();
+    pages.threads = [thread(0), ...pages.threads];
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false });
+    expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 11);
+  });
+
+  it("reads once more for any number of asks while a read is under way", async () => {
+    hubWith([FEATURES.threads]);
+    pages.threads = [thread(0)];
+    let open = () => {};
+    slow.gate = new Promise((r) => (open = r));
+    const first = readDm("h/kestrel");
+    await vi.waitFor(() => expect(pages.calls).toHaveLength(1));
+    const reads = [first, readDm("h/kestrel"), readDm("h/kestrel"), readDm("h/kestrel")];
+    open();
+    await Promise.all(reads);
+    expect(pages.calls).toHaveLength(2);
+  });
+
   it("pages once its hub starts to, after reading it whole", async () => {
     hubWith([]);
     pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => thread(i));
@@ -153,6 +223,31 @@ describe("threadsMoved", () => {
     expect(pages.calls).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(pages.calls).toHaveLength(1);
+  });
+});
+
+describe("room threads", () => {
+  it("forgets one its hub no longer has, and keeps one it couldn't read", async () => {
+    const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockRejectedValueOnce(new HubError(404, "no such message"));
+    useDesk.setState({ hub: { roomMessage } as never, timelines: {} });
+    const ref = { kind: "room", room: "r", thread: "p" } as const;
+    useThreads.setState({ open: false, selected: ref });
+    await showRoomThread("r", "p");
+    expect(useThreads.getState().selected).toEqual(ref);
+    await showRoomThread("r", "p");
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
+  });
+});
+
+describe("useListing", () => {
+  it("names a hub whose agents couldn't be read, and doesn't wait on its threads", () => {
+    hubWith([FEATURES.dmThreads, FEATURES.threads]);
+    useChat.setState({ roster: [], rosterErrors: { h: "unreachable" } });
+    useDesk.setState({ hub: null });
+    useThreads.setState({ dms: { "h/kestrel": { hub: "h", agent: "kestrel", threads: [thread(0)], more: true, oldest: minute(0), state: "ready", paged: true } } });
+    const { result } = renderHook(() => useListing());
+    expect(result.current).toMatchObject({ unreachable: ["Hub"], complete: true, cursor: null });
+    useChat.setState({ rosterErrors: {} });
   });
 });
 

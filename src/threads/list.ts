@@ -1,7 +1,7 @@
 import type { ReadPoint, RoomMessage } from "../hub/types";
 import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
-import { firstLine } from "../unread/rows";
+import { firstLine, plural } from "../unread/rows";
 
 // The Threads view's list: every thread a person can see, each a row, as
 // pure functions over what the hubs list. A DM's threads come from its
@@ -157,12 +157,13 @@ const whoIn = (who: string, agent: string): string => (who === "user" || who ===
 export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: { text: string; mine: boolean }): ThreadRow => {
   const origin = t.origin ?? (owner.main ? "main" : "dm");
   const mark = t.mark ?? (t.working ? "running" : null);
+  const ref: ThreadRef = { kind: "dm", hub: owner.hub, agent: owner.agent, parent: t.parent };
   return {
-    ref: { kind: "dm", hub: owner.hub, agent: owner.agent, parent: t.parent },
-    key: `${owner.hub}/${owner.agent}#${t.parent}`,
+    ref,
+    key: refKey(ref),
     name: nameOf(t.name, t.anchor?.text ?? anchor?.text),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
-    snippet: t.snippet ? firstLine(t.snippet.text) : `${t.replies} ${t.replies === 1 ? "reply" : "replies"}`,
+    snippet: t.snippet ? firstLine(t.snippet.text) : plural(t.replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,
     replies: t.replies,
     mark,

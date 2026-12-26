@@ -31,13 +31,17 @@ import {
   type ThreadRow,
   type Where,
 } from "./list";
-import { coversMain, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
+import { plural } from "../unread/rows";
+import { coversMain, layoutOf, PANE_PX, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
+  forgetThread,
   goneFrom,
+  listedSignature,
   PAGE,
   readOlder,
   readOpened,
   readThreads,
+  retryThreads,
   roomsMoved,
   selectThread,
   setFilters,
@@ -64,13 +68,15 @@ export const useThreadsLayout = (columns = 0): ThreadsLayout => {
   return layoutOf({ open, picked, window, side, columns });
 };
 
-/** Keeps the list read, every source on start and as the roster and hubs
- *  change, and ⌘\ opening and closing the view. */
+/** Keeps the list read: every source on start and as agents come and go,
+ *  those that failed again as the roster is read again, and ⌘\ opening and
+ *  closing the view. */
 function useThreadsFeed(): void {
+  const listed = useChat(listedSignature);
   const roster = useChat((s) => s.roster);
-  const features = useChat((s) => s.hubFeatures);
   const local = useDesk((s) => s.connected);
-  useEffect(() => readThreads(), [roster, features, local]);
+  useEffect(() => readThreads(), [listed, local]);
+  useEffect(() => retryThreads(), [roster]);
   useEffect(() => {
     const heard = (e: DeskEvent) => e.type === "roomMessage" && e.message.threadId && roomsMoved();
     deskListeners.add(heard);
@@ -177,7 +183,7 @@ function Pick<T extends string>({ label, value, options, onPick }: { label: stri
   );
 }
 
-const plural = (n: number, complete: boolean) => `${n}${complete ? "" : "+"} thread${n === 1 && complete ? "" : "s"}`;
+const threadCount = (n: number, complete: boolean) => `${n}${complete ? "" : "+"} thread${n === 1 && complete ? "" : "s"}`;
 
 /** The list: tabs, filters, and the rows under their days. */
 function ThreadList({ listing, width }: { listing: Listing; width: number | null }) {
@@ -193,14 +199,14 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
   const wants = !listing.complete && (sort !== "newest" || shown.length < PAGE);
   useEffect(() => {
     if (wants) void readOlder();
-  }, [wants, listing.rows.length]);
+  }, [wants, listing.cursor]);
   useEffect(() => {
     const el = end.current;
     if (!el || listing.complete || typeof IntersectionObserver === "undefined") return;
     const o = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && void readOlder(), { rootMargin: "400px" });
     o.observe(el);
     return () => o.disconnect();
-  }, [listing.complete, listing.rows.length]);
+  }, [listing.complete, listing.cursor]);
   return (
     <section className="threads-list" aria-label="Threads" style={width ? { width } : undefined}>
       <header className="threads-head">
@@ -226,7 +232,7 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
           Unread only
         </button>
         <Pick label="Sort" value={sort} options={SORTS.map((s) => ({ value: s.sort, label: s.label }))} onPick={setSort} />
-        <span className="threads-total">{plural(shown.length, listing.complete)}</span>
+        <span className="threads-total">{threadCount(shown.length, listing.complete)}</span>
       </div>
       {listing.unreachable.length > 0 && (
         <p className="threads-note small" role="status">
@@ -260,7 +266,7 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
 
 /** "Running · 2 sessions · 7 replies", or since when nothing ran. */
 const stateLine = (row: ThreadRow): ReactNode => {
-  const replies = `${row.replies} ${row.replies === 1 ? "reply" : "replies"}`;
+  const replies = plural(row.replies, "reply", "replies");
   const sessions = row.helper?.sessions ? `${row.helper.sessions} session${row.helper.sessions === 1 ? "" : "s"}` : null;
   const rest = [row.paused, sessions, replies].filter(Boolean).join(" · ");
   return row.mark ? (
@@ -276,7 +282,7 @@ const stateLine = (row: ThreadRow): ReactNode => {
 };
 
 /** The thread picked: its name and state, then the thread itself. */
-function ThreadPane({ picked, row, alone }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean }) {
+function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean; width: number | null }) {
   const agent = useChat((s) => (picked.kind === "dm" ? s.roster.find((a) => agentKey(a) === `${picked.hub}/${picked.agent}`) : undefined));
   const hub = useChat((s) => (agent ? s.hubs.find((h) => h.id === agent.hubId) : undefined));
   const room = useDesk((s) => (picked.kind === "room" ? s.rooms[picked.room] : undefined));
@@ -292,7 +298,7 @@ function ThreadPane({ picked, row, alone }: { picked: ThreadRef; row: ThreadRow 
   }, [picked, roomReady, connected]);
   const name = row?.name ?? "Thread";
   return (
-    <section className="threads-pane" aria-label={`Thread ${name}`}>
+    <section className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
       <header className="threads-pane-head">
         {alone && (
           <button type="button" className="threads-back" onClick={() => selectThread(null)}>
@@ -366,33 +372,37 @@ function ThreadsBar({ listing }: { listing: Listing }) {
 }
 
 /** The view between Desk's sidebar and main, as `layout` places it. Main
- *  covered, picking something else in the sidebar brings it back. */
-export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
+ *  covered, picking something else for main, or opening a column on its
+ *  right (`columns` names those open), brings it back. */
+export function ThreadsDock({ layout, columns = "" }: { layout: ThreadsLayout; columns?: string }) {
   useThreadsFeed();
   const listing = useListing();
   const selected = useThreads((s) => s.selected);
   const dms = useThreads((s) => s.dms);
   const rooms = useThreads((s) => s.rooms);
   const rosterRead = useChat((s) => s.rosterRead);
+  const rosterErrors = useChat((s) => s.rosterErrors);
   const roster = useChat((s) => s.roster);
   const loaded = useDesk((s) => s.loaded);
   const roomList = useDesk((s) => s.rooms);
   const mainKey = useMainKey();
   const covered = coversMain(layout);
-  const was = useRef(mainKey);
+  const was = useRef({ mainKey, columns });
   useEffect(() => {
-    if (was.current === mainKey) return;
-    was.current = mainKey;
-    if (!covered) return;
+    const before = was.current;
+    was.current = { mainKey, columns };
+    const opened = columns.split(" ").some((c) => c && !before.columns.split(" ").includes(c));
+    if (!covered || (mainKey === before.mainKey && !opened)) return;
     if (layout.kind === "alone") setThreadsOpen(false);
     else selectThread(null);
-  }, [mainKey, covered, layout.kind]);
+  }, [mainKey, columns, covered, layout.kind]);
+  const agentsKnown = rosterRead && !(selected?.kind === "dm" && rosterErrors[selected.hub] !== undefined);
   const gone =
     !!selected &&
-    goneFrom(selected, { dms, rooms }, { agents: rosterRead ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows);
+    goneFrom(selected, { dms, rooms }, { agents: agentsKnown ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows);
   useEffect(() => {
-    if (gone) selectThread(null);
-  }, [gone]);
+    if (gone && selected) forgetThread(selected);
+  }, [gone, selected]);
   if (layout.kind === "closed") return <ThreadsBar listing={listing} />;
   const row = selected ? listing.rows.find((r) => sameRef(r.ref, selected)) : undefined;
   const pane = selected && !gone && (layout.kind !== "beside" || layout.pane);
@@ -400,7 +410,7 @@ export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
   return (
     <div className={`threads threads-${layout.kind}`}>
       {list && <ThreadList listing={listing} width={layout.kind === "alone" ? null : layout.list} />}
-      {pane && <ThreadPane picked={selected} row={row} alone={layout.kind === "alone"} />}
+      {pane && <ThreadPane picked={selected} row={row} alone={layout.kind === "alone"} width={layout.kind === "beside" ? PANE_PX : null} />}
     </div>
   );
 }

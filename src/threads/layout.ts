@@ -5,8 +5,6 @@ import { GUTTER, HANDLE, MAIN_MIN as COLUMNS_MAIN_MIN, MIN_WIDTH } from "../pane
 // slim bar, or open as a list with the thread picked beside it, main
 // narrowed beside both while there's room for it, else covered.
 
-/** The slim bar the closed view folds to. */
-export const BAR_PX = 64;
 export const LIST_MAX = 440;
 export const LIST_MIN = 340;
 /** The open thread's width while main shows beside it. */

@@ -523,7 +523,7 @@ export function App() {
               />
             </ErrorBoundary>
             <ErrorBoundary name="threads">
-              <ThreadsDock layout={threadsLayout} />
+              <ThreadsDock layout={threadsLayout} columns={panels.map((p) => (p.kind === "session" ? `session:${open?.id}` : `${p.kind}:${p.label}`)).join(" ")} />
             </ErrorBoundary>
             <Stage
               away={coversMain(threadsLayout)}
