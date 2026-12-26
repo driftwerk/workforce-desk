@@ -351,6 +351,9 @@ impl CloudSpeech for Cloud {
     }
 }
 
+/// Who made something, and who couldn't before.
+type MadeBy = (Provider, Option<Provider>);
+
 #[derive(Default)]
 struct Recorded {
     utterances: Mutex<Vec<Utterance>>,
@@ -359,8 +362,7 @@ struct Recorded {
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
     hearing: Mutex<Vec<bool>>,
     turns: Mutex<Vec<TurnTimes>>,
-    /// Who made each thing, and who couldn't before.
-    made: Mutex<Vec<Option<(Provider, Option<Provider>)>>>,
+    made: Mutex<Vec<Option<MadeBy>>>,
     /// What was told of turns and of what is said, in order.
     told: Mutex<Vec<String>>,
 }
