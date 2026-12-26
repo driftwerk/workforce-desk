@@ -718,6 +718,7 @@ describe("what the native side doesn’t say", () => {
       press(/^Choose an agent/);
       fireEvent.click(await over().findByRole("button", { name: "Talk with Juno" }));
       await screen.findByRole("heading", { name: "You’re talking with Desk" });
+      expect(over().getByText("Microphone on")).toBeDefined();
       press("End that, and talk with Juno");
     };
 
@@ -728,6 +729,23 @@ describe("what the native side doesn’t say", () => {
       expect(screen.getByRole("heading", { name: "Talking with Juno" })).toBeDefined();
       expect([label(), microphone()]).toEqual(["Starting…", "Microphone on"]);
       expect(spokenUp()).toBe("");
+    });
+
+    it("says on the next one’s screen that the microphone may be on, while nothing was heard of the last", async () => {
+      await open();
+      await toChat();
+      answers("talk_start", () => Promise.resolve());
+      answers("talk_end", () => never);
+      press("Talk with Desk");
+      await later();
+      press("Back, and keep talking");
+      press(/^Choose an agent/);
+      fireEvent.click(await over().findByRole("button", { name: "Talk with Juno" }));
+      expect(await over().findByText("The microphone may be on")).toBeDefined();
+      press("End that, and talk with Juno");
+      await later(1_000);
+      expect(screen.getByRole("heading", { name: "Talking with Juno" })).toBeDefined();
+      expect(microphone()).toBe("The microphone may be on");
     });
 
     it("doesn’t say on the next one’s screen that the last didn’t end", async () => {
@@ -786,6 +804,34 @@ describe("what the native side doesn’t say", () => {
     });
   });
 
+  it("is ending until it is over, not until the native side says why", async () => {
+    await open();
+    await talks();
+    let closes = (): void => undefined;
+    native.closesTalk = new Promise((resolve) => (closes = resolve));
+    const { useTalking } = await import("./talking");
+    press("End");
+    await later(1_000);
+    expect(native.talk).toMatchObject({ phase: "listening", why: "asked" });
+    expect(useTalking.getState().ending).toBe("asked");
+    await act(async () => closes());
+    await later();
+    expect(useTalking.getState().ending).toBeNull();
+  });
+
+  it("is ending no more once that was answered of one that was never heard of", async () => {
+    await open();
+    await toChat();
+    answers("talk_start", () => never);
+    press("Talk with Desk");
+    await later();
+    press("End");
+    const { useTalking } = await import("./talking");
+    expect(useTalking.getState().ending).toBe("asked");
+    await later(6_000);
+    expect(useTalking.getState().ending).toBeNull();
+  });
+
   it("still says how things are in words that this page doesn’t know", async () => {
     await open();
     await talks({ phase: "listening", microphone: "shared" as never });
@@ -835,6 +881,19 @@ describe("what the native side doesn’t say", () => {
     expect(screen.getByText("Ending… Microphone off.")).toBeDefined();
     await goesOn({ microphone: "on" });
     expect(screen.getByText("Ending… Microphone on.")).toBeDefined();
+  });
+
+  it("says where the microphone is when it didn’t end and the page itself failed", async () => {
+    await open();
+    await talks();
+    await breaks();
+    answers("talk_end", () => never);
+    press("End the conversation");
+    await later(5_500);
+    expect(screen.getByText("It didn’t end. Try again. Microphone on.")).toBeDefined();
+    expect(button("End the conversation").hasAttribute("disabled")).toBe(false);
+    await goesOn({ microphone: "muted" });
+    expect(screen.getByText("It didn’t end. Try again. Muted.")).toBeDefined();
   });
 
   it("says that it ends when the page itself failed, for as long as the native side takes", async () => {
@@ -1039,7 +1098,7 @@ describe("what the agent asks for", () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", notice: "The phone is getting hot.", connection: "lost", asks: [...approval] });
     const card = await over().findByRole("region", { name: "Wants to archive 12 emails" });
-    const changing = [over().getByText("I need your approval."), over().getByText("The phone is getting hot."), over().getByText(/^Can’t reach/), over().getByRole("button", { name: /Stop it/ })];
+    const changing = [over().getByText("I need your approval."), over().getByText("The phone is getting hot."), over().getByText(/^Can’t reach/)];
     changing.forEach((el) => expect(card.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
   });
 
@@ -1060,17 +1119,41 @@ describe("what the agent asks for", () => {
     expect(room()).toEqual([{ room: "Desk is waiting for you", or: "Press and hold to talk" }, { room: "Microphone on, used only while you press" }]);
   });
 
-  it("leaves a button that stops Desk among those always in view, in its place also while Desk says nothing", async () => {
+  it("changes no button’s place among those always in view, whatever is asked or goes on", async () => {
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
     await open();
-    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
-    const controls = () => within(document.querySelector<HTMLElement>(".talk-foot .talk-controls")!).getAllByRole<HTMLButtonElement>("button");
-    expect(controls().map((b) => [b.textContent, b.disabled])).toEqual([["Chat", false], ["Mute", false], ["Stop", true], ["End", false]]);
+    await talks({ phase: "thinking", microphone: "on" });
+    const row = () => within(document.querySelector<HTMLElement>(".talk-foot .talk-controls")!).getAllByRole<HTMLButtonElement>("button");
+    const first = row();
+    const isAs = (words: string[], stops: boolean): void => {
+      expect(row().map((b) => b.textContent)).toEqual(words);
+      expect(row()[2]!.disabled).toBe(!stops);
+      expect([row()[0], row()[2], row()[3]]).toEqual([first[0], first[2], first[3]]);
+    };
+    const words = ["Chat", "Mute", "Stop", "End"];
+    isAs(words, false);
+    await goesOn({ asks: [...approval] });
+    isAs(words, false);
     await goesOn({ phase: "speaking", saying: "I need your approval." });
-    expect(controls().map((b) => [b.textContent, b.disabled])).toEqual([["Chat", false], ["Mute", false], ["Stop", false], ["End", false]]);
-    press("Desk is speaking. Stop it, and what it’s doing.");
+    isAs(words, true);
+    await goesOn({ asks: [] });
+    isAs(words, true);
+    await goesOn({ microphone: "muted" });
+    isAs(["Chat", "Unmute", "Stop", "End"], true);
+    await goesOn({ phase: "listening", saying: null, microphone: "on", listens: "held" });
+    isAs(["Chat", "Hold to talk", "Stop", "End"], false);
+    await goesOn({ phase: "paused", microphone: "off", why: "phoneCall", listens: "open" });
+    isAs(words, false);
+  });
+
+  it("is stopped by the button in the row too", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", asks: [...approval] });
+    press("Stop Desk, and what it’s doing");
     expect(native.talkAsked).toEqual(["talk_interrupt"]);
   });
+
 
   it("has room while Desk still speaks, until it is answered", async () => {
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];

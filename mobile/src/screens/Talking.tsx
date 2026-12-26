@@ -83,6 +83,13 @@ function Notice({ title, text, children, foot }: { title: string; text: string; 
   );
 }
 
+/** Where the microphone is while a conversation goes on, whoever it is with. */
+function Microphone() {
+  const isRunning = useSpoken(runningIn) !== null;
+  const last = useSpoken((s) => s.view);
+  return isRunning && <p className="muted">{microphoneWords(last, true)}</p>;
+}
+
 const ToChat = ({ at }: { at: string }) => <Button onPress={() => toChat(at)}>Open the chat</Button>;
 
 function Fetch({ at }: { at: string }) {
@@ -125,14 +132,14 @@ function Elsewhere({ at, name, other }: { at: string; name: string; other: strin
           <Button onPress={leave}>Keep talking with {who}</Button>
         </>
       }
-    />
+    >
+      <Microphone />
+    </Notice>
   );
 }
 
 function Refused({ at, name, place, placeName, why }: { at: string; name: string; place: Place | undefined; placeName: string; why: Refusal }) {
   const { title, text } = refusalWords(why, name, placeName, !!place && isWorkspace(place));
-  const isRunning = useSpoken(runningIn) !== null;
-  const last = useSpoken((s) => s.view);
   const isUnreached = why === "unreached" && !!place;
   const isBack = isUnreached && isReached(place);
   const mayGo = why !== "readOnly" && why !== "gone" && why !== "another";
@@ -167,7 +174,7 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
         </>
       }
     >
-      {isRunning && <p className="muted">{microphoneWords(last, true)}</p>}
+      <Microphone />
       {isUnreached && !isBack && <PlaceTrouble place={place} />}
     </Notice>
   );
@@ -262,7 +269,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           </p>
         )}
         {goes && <How view={view!} />}
-        <Controls at={at} view={view} goes={goes} isEnding={stand === "ending"} stops={asksThem ? { name, isIdle: stand !== "speaking" } : undefined} />
+        <Controls at={at} view={view} name={name} goes={goes} stand={stand} />
       </footer>
       <p className="heard" role="status">
         {spokenUp(stand, hears, name, placeName)}
@@ -296,15 +303,13 @@ function Stage({ name, view, hears, stand, isAsked, asksThem }: Omit<Going, "at"
   );
 }
 
-const stopsWhat = (view: TalkView | null, name: string): string => `${standWords("speaking", view, name)}. Stop it, and what it’s doing.`;
-
 const cut = (): void => asks(interruptTalk());
 
 /** Stops what Desk says, and what it is doing. */
 function Cut({ name, view }: { name: string; view: TalkView | null }) {
   const isByTap = view?.interrupts === "byTap" || view?.microphone !== "on";
   return (
-    <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={stopsWhat(view, name)} onClick={cut}>
+    <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={`${standWords("speaking", view, name)}. Stop it, and what it’s doing.`} onClick={cut}>
       {isByTap ? "Tap to stop" : "Talk over it, or tap to stop it"}
     </button>
   );
@@ -420,16 +425,15 @@ function How({ view: { listens, microphone } }: { view: TalkView }) {
   );
 }
 
-/** `stops`, whom a button among these stops, which has its place there also
- *  while there is nothing to stop. */
-function Controls({ at, view, goes, isEnding, stops }: { at: string; view: TalkView | null; goes: boolean; isEnding: boolean; stops: { name: string; isIdle: boolean } | undefined }) {
+/** Each has its place whatever goes on: a tap may already be on its way. */
+function Controls({ at, view, name, goes, stand }: { at: string; view: TalkView | null; name: string; goes: boolean; stand: Stand }) {
   const isMuted = view?.microphone === "muted";
   return (
     <div className="talk-controls">
       <Control icon="chat" label="Chat" onPress={() => toChat(at)} />
       {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes || view.microphone !== "on"} /> : <Mute isMuted={isMuted} disabled={!goes} />}
-      {stops && <Control icon="stop" label="Stop" means={stops.isIdle ? undefined : stopsWhat(view, stops.name)} disabled={stops.isIdle} onPress={cut} />}
-      <Control icon="close" label="End" kind="end" disabled={isEnding} onPress={view ? end : callOff} />
+      <Control icon="stop" label="Stop" means={`Stop ${name}, and what it’s doing`} disabled={stand !== "speaking"} onPress={cut} />
+      <Control icon="close" label="End" kind="end" disabled={stand === "ending"} onPress={view ? end : callOff} />
     </div>
   );
 }
