@@ -374,6 +374,7 @@ fn an_update_that_changes_the_files_asks_the_person_again_and_keeps_the_old_unti
         settles().await;
         assert_eq!(fetches.shown().borrow().sets[0].step, Step::Missing);
         assert!(test.server.asked().is_empty());
+        assert!(!test.voice.path().join("fetching.json").exists());
         fetches.fetch(Name::Talk, false);
         until_step(&fetches, lost()).await;
         assert!(models.join("before").exists());

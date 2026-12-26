@@ -73,6 +73,10 @@ impl Fetches {
         let wish = voice.join("fetching.json");
         let (here, on_disk) = found(&models, sets);
         let kept = wish_in(&wish, sets);
+        if kept.is_none() {
+            // A later update could have the size of one no longer good.
+            let _ = std::fs::remove_file(&wish);
+        }
         let state = State::new(here, on_disk, kept.clone());
         let fetches = Arc::new(Self {
             shown: watch::Sender::new(shown(sets, &state)),
@@ -469,7 +473,7 @@ fn shown(sets: &[Set], state: &State) -> Shown {
 }
 
 /// What was being fetched as the app ended, unless what they'd get is no longer
-/// what they were told, or it is all here.
+/// what they were told.
 fn wish_in(file: &Path, sets: &[Set]) -> Option<Wish> {
     let wish: Wish = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
     let is_same = |set: &Set| set.name == wish.set && set.size() == wish.bytes;
