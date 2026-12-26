@@ -835,7 +835,7 @@ const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Prom
 /** Why a conversation can't begin, in words to show. */
 export class CantTalk extends Error {
   constructor(
-    readonly code: TalkRefusal["code"] | "notConnected",
+    readonly code: Exclude<TalkRefusal["code"], "missing" | "ended"> | "notConnected",
     words: string,
   ) {
     super(words);
@@ -852,8 +852,8 @@ const listensNow = (how: TalkListening): void =>
  *  it is over, and who `listens` from the first as is said: all the while,
  *  unless it is. One that goes on already does, and listens so from now on.
  *  Gives the speech models that are missing, if it can't begin for that; throws
- *  a {@link CantTalk}, if it can't for anything else. Nothing is begun that the
- *  person called off before. */
+ *  a {@link CantTalk}, if it can't for anything else. Nothing is begun that was
+ *  called off or ended before, which is no failure. */
 export const startTalking = async (key: string, listens?: TalkListening, isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
   if (!(await followingTalk())) throw new Error("it isn’t known what goes on");
@@ -892,7 +892,8 @@ export const startTalking = async (key: string, listens?: TalkListening, isCalle
     await isBack;
     if (other && other.phase !== "ended") throw new CantTalk("another", TALKS_ELSEWHERE);
     if (!isRefusal(e)) throw e;
-    if (e.missing.length > 0) return e.missing;
+    if (e.code === "missing") return e.missing;
+    if (e.code === "ended") return [];
     throw new CantTalk(e.code, e.words);
   } finally {
     handing = null;

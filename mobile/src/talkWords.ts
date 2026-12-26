@@ -101,6 +101,16 @@ export const microphoneMeans = (view: TalkView | null, stand: Stand, isAsked: bo
   return isUnused ? "Microphone on, used only while you press" : microphoneWords(view, isAsked);
 };
 
+/** The words that take the most room of those that may stand for how it is and
+ *  for the microphone while the agent waits for the person. */
+export const roomiest = (view: TalkView, name: string): { stands: readonly [string, string]; microphone: string } => {
+  const isHeld = view.listens === "held";
+  return {
+    stands: [standWords("asking", view, name), standWords(isHeld ? "resting" : "muted", view, name)],
+    microphone: microphoneMeans({ ...view, microphone: isHeld ? "on" : "muted", isHeld: false }, "asking", true),
+  };
+};
+
 /** A stand in a few words. */
 export const standWords = (stand: Stand, view: TalkView | null, name: string): string => {
   switch (stand) {

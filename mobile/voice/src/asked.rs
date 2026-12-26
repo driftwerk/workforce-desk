@@ -51,6 +51,13 @@ pub struct When {
     pub at: u64,
 }
 
+impl When {
+    /// Whether the page did this before what it did at `other`.
+    pub fn is_before(self, other: Self) -> bool {
+        self.page == other.page && self.at < other.at
+    }
+}
+
 /// That a page ends the conversation, and what it asked for that wasn't
 /// answered yet. Whatever of it can't be read is left out, as the conversation
 /// must end all the same.

@@ -3,7 +3,7 @@ import { thinkingLine } from "../../../src/chat/thinking";
 import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
 import { FetchVoice } from "../FetchVoice";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
 import { mayIsolate, useMyVoice } from "../myVoice";
@@ -15,8 +15,8 @@ import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
-import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
-import { DIDNT_END, endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
+import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
+import { DIDNT_END, endWords, isForSettings, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, Sheet, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
 import { Spots } from "./MyVoice";
@@ -41,7 +41,7 @@ export function Talking({ at }: { at: string }) {
     switch (shows) {
       case "talk": {
         const view = running === at ? last : null;
-        return <Conversation at={at} name={name} place={place} view={view} isAsked={running === at} />;
+        return <Conversation at={at} name={name} place={place} view={view} hears={last} isAsked={running !== null} />;
       }
       case "elsewhere":
         return <Elsewhere at={at} name={name} other={running!} />;
@@ -135,6 +135,8 @@ function Elsewhere({ at, name, other }: { at: string; name: string; other: strin
 
 function Refused({ at, name, place, placeName, why }: { at: string; name: string; place: Place | undefined; placeName: string; why: Refusal }) {
   const { title, text } = refusalWords(why, name, placeName, !!place && isWorkspace(place));
+  const isRunning = useSpoken(runningIn) !== null;
+  const last = useSpoken((s) => s.view);
   const isUnreached = why === "unreached" && !!place;
   const isBack = isUnreached && isReached(place);
   const mayGo = why !== "readOnly" && why !== "gone" && why !== "another";
@@ -169,6 +171,7 @@ function Refused({ at, name, place, placeName, why }: { at: string; name: string
         </>
       }
     >
+      {isRunning && <p className="muted">{microphoneWords(last, true)}</p>}
       {isUnreached && !isBack && <PlaceTrouble place={place} />}
     </Notice>
   );
@@ -226,15 +229,17 @@ interface Going {
   name: string;
   /** None until the native side tells of it. */
   view: TalkView | null;
-  /** The native side was asked to begin. */
+  /** What was heard last, which may be of the one before: that has the
+   *  microphone until it is over. */
+  hears: TalkView | null;
+  /** The native side was asked for one that isn't over. */
   isAsked: boolean;
 }
 
-function Conversation({ at, name, place, view, isAsked }: Going & { place: Place | undefined }) {
+function Conversation({ at, name, place, view, hears, isAsked }: Going & { place: Place | undefined }) {
   const approvals = useApprovals(view);
-  const ending = useTalking((s) => s.ending);
   const has = standOf(view, approvals.isAnswered);
-  const stand = ending === "asked" ? "ending" : has;
+  const { stand, didntEnd } = useStand(view, approvals.isAnswered);
   const placeName = place ? nameOf(place) : "its computer";
   // Until it's known to end they can still mute it, and what they hold is kept.
   const goes = has !== "starting" && has !== "ending" && has !== "paused";
@@ -243,11 +248,11 @@ function Conversation({ at, name, place, view, isAsked }: Going & { place: Place
   return (
     <>
       <div className="talk-body" data-full={isLeft || asksThem || undefined} data-asks={asksThem || undefined}>
-        <Stage name={name} view={view} stand={stand} isAsked={isAsked} />
+        <Stage name={name} view={view} hears={hears} stand={stand} isAsked={isAsked} asksThem={asksThem} />
         {stand === "paused" && <Paused at={at} view={view!} />}
         {view && place && <Asks view={view} approvals={approvals} place={place} name={name} />}
         <div className="talk-said">
-          {stand === "speaking" && <Cut name={name} view={view} />}
+          {stand === "speaking" && !asksThem && <Cut name={name} view={view} />}
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
@@ -255,16 +260,16 @@ function Conversation({ at, name, place, view, isAsked }: Going & { place: Place
         {place && <Left at={at} place={place} />}
       </div>
       <footer className="talk-foot">
-        {ending === "late" && stand !== "ending" && (
+        {didntEnd && (
           <p className="problem" role="status">
             {DIDNT_END}
           </p>
         )}
         {goes && <How view={view!} />}
-        <Controls at={at} view={view} goes={goes} isEnding={stand === "ending"} />
+        <Controls at={at} view={view} goes={goes} isEnding={stand === "ending"} stops={asksThem ? { name, isIdle: stand !== "speaking" } : undefined} />
       </footer>
       <p className="heard" role="status">
-        {spokenUp(stand, view, name, placeName)}
+        {spokenUp(stand, hears, name, placeName)}
       </p>
     </>
   );
@@ -273,7 +278,9 @@ function Conversation({ at, name, place, view, isAsked }: Going & { place: Place
 const BARS = [16, 39, 59, 66, 51, 19, 52, 81, 86, 64, 22, 54, 82, 84, 61, 24, 43, 62, 61, 44, 22];
 
 /** Who the person talks with and what goes on, at a glance. */
-function Stage({ name, view, stand, isAsked }: { name: string; view: TalkView | null; stand: Stand; isAsked: boolean }) {
+function Stage({ name, view, hears, stand, isAsked, asksThem }: Omit<Going, "at"> & { stand: Stand; asksThem: boolean }) {
+  // What they answer holds still while these lines change.
+  const room = asksThem && view ? roomiest(view, name) : null;
   const doing = stand === "thinking" && view?.doing ? thinkingLine(view.doing) : null;
   return (
     <div className="talk-stage" data-stand={stand}>
@@ -283,17 +290,25 @@ function Stage({ name, view, stand, isAsked }: { name: string; view: TalkView | 
           <i key={i} style={{ height: `${height}%`, animationDelay: `${-((i * 7) % 11) / 8}s` }} />
         ))}
       </span>
-      <span className="talk-stand">{doing ? `${name} is ${doing}` : standWords(stand, view, name)}</span>
-      <span className="talk-microphone muted">{microphoneMeans(view, stand, isAsked)}</span>
+      <span className="talk-stand" data-room={room?.stands[0]} data-or={room?.stands[1]}>
+        <span>{doing ? `${name} is ${doing}` : standWords(stand, view, name)}</span>
+      </span>
+      <span className="talk-microphone muted" data-room={room?.microphone}>
+        <span>{microphoneMeans(hears, stand, isAsked)}</span>
+      </span>
     </div>
   );
 }
+
+const stopsWhat = (view: TalkView | null, name: string): string => `${standWords("speaking", view, name)}. Stop it, and what it’s doing.`;
+
+const cut = (): void => asks(interruptTalk());
 
 /** Stops what Desk says, and what it is doing. */
 function Cut({ name, view }: { name: string; view: TalkView | null }) {
   const isByTap = view?.interrupts === "byTap" || view?.microphone !== "on";
   return (
-    <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={`${standWords("speaking", view, name)}. Stop it, and what it’s doing.`} onClick={() => asks(interruptTalk())}>
+    <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={stopsWhat(view, name)} onClick={cut}>
       {isByTap ? "Tap to stop" : "Talk over it, or tap to stop it"}
     </button>
   );
@@ -438,19 +453,22 @@ function How({ view: { listens, microphone, everyone, mode } }: { view: TalkView
   );
 }
 
-function Controls({ at, view, goes, isEnding }: { at: string; view: TalkView | null; goes: boolean; isEnding: boolean }) {
+/** `stops`, whom a button among these stops, which has its place there also
+ *  while there is nothing to stop. */
+function Controls({ at, view, goes, isEnding, stops }: { at: string; view: TalkView | null; goes: boolean; isEnding: boolean; stops: { name: string; isIdle: boolean } | undefined }) {
   const isMuted = view?.microphone === "muted";
   return (
     <div className="talk-controls">
       <Control icon="chat" label="Chat" onPress={() => toChat(at)} />
       {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes || view.microphone !== "on"} /> : <Mute isMuted={isMuted} disabled={!goes} />}
+      {stops && <Control icon="stop" label="Stop" means={stops.isIdle ? undefined : stopsWhat(view, stops.name)} disabled={stops.isIdle} onPress={cut} />}
       <Control icon="close" label="End" kind="end" disabled={isEnding} onPress={view ? end : callOff} />
     </div>
   );
 }
 
-const Control = ({ icon, label, kind, disabled = false, onPress }: { icon: "chat" | "close"; label: string; kind?: "end"; disabled?: boolean; onPress: () => void }) => (
-  <button type="button" className="talk-control" data-kind={kind} disabled={disabled} onClick={onPress}>
+const Control = ({ icon, label, means, kind, disabled = false, onPress }: { icon: IconName; label: string; means?: string; kind?: "end"; disabled?: boolean; onPress: () => void }) => (
+  <button type="button" className="talk-control" data-kind={kind} aria-label={means} disabled={disabled} onClick={onPress}>
     <span>
       <Icon name={icon} />
     </span>
