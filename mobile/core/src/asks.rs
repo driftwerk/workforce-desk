@@ -5,13 +5,13 @@ use percent_encoding::percent_decode_str;
 /// Whether the page may ask a computer to do `method` to `target`: only what Desk's own
 /// screens on the phone use, so that a fault in the page reaches no further.
 /// What this phone may do there is still the computer's to say. A voice
-/// session is the native side's.
+/// session and speech, which cost the person money, are the native side's.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let of_desk = |path: &str| {
         path.strip_prefix("/api/desk/")
             .is_some_and(|rest| !rest.is_empty() && !rest.split('/').any(climbs))
-            && !is_voice_session(path)
+            && !is_spoken(path)
     };
     match method {
         "GET" => matches!(path, "/ws/desk" | "/api/agents") || of_desk(path),
@@ -45,11 +45,13 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
     is_asked && !names_a_token
 }
 
-fn is_voice_session(path: &str) -> bool {
+fn is_spoken(path: &str) -> bool {
     let path = percent_decode_str(path).decode_utf8_lossy().to_lowercase();
-    path.split('/')
-        .filter(|part| !part.is_empty())
-        .eq(["api", "desk", "voice", "session"])
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    matches!(
+        parts[..],
+        ["api", "desk", "voice", "session"] | ["api", "desk", "voices", "say" | "sample"]
+    )
 }
 
 /// Whether `part` of a path could lead out of where it is.
@@ -69,6 +71,9 @@ mod tests {
             "/api/agents",
             "/api/desk/events",
             "/api/desk/dm/a%20b/say",
+            "/api/desk/voices",
+            "/api/desk/voices/agent",
+            "/api/desk/voices/custom",
             "/api/desk/sessions/s1/conversation?limit=50&before=../x",
         ] {
             assert!(asks_for_desk("GET", target), "{target}");
@@ -117,6 +122,11 @@ mod tests {
             "/api/desk/voice/%73ession?x=1",
             "/api/desk/Voice/session/",
             "/api/desk/voice%2Fsession",
+            "/api/desk/voices/say",
+            "/api/desk/voices/%53ay?x=1",
+            "/api/desk//Voices//say/",
+            "/api/desk/voices/sample",
+            "/api/desk/voices%2Fsample",
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");

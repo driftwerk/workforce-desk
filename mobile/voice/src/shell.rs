@@ -17,11 +17,12 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::asked::{Asked, Ending, Page, When};
+use crate::cloud::{Computer, Speaking};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
-use crate::queue::Say;
+use crate::queue::{Say, Whose};
 use crate::refusal::{Refusal, Refused};
 use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
@@ -115,6 +116,9 @@ pub struct Start {
     /// is.
     pub listens: Option<Listening>,
     pub held: Vec<Outgoing>,
+    /// The computer that makes the agent's voice, and what that is kept under
+    /// there; none where there is no computer.
+    pub speaker: Option<(Arc<dyn Computer>, String)>,
     pub when: When,
 }
 
@@ -176,6 +180,7 @@ impl Talks {
             agent,
             listens,
             held,
+            speaker,
             when,
         } = start;
         let mut open = locked(&self.open);
@@ -221,6 +226,9 @@ impl Talks {
         }
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
+        let speaking = speaker.map(|(computer, place)| {
+            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
+        });
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
         let mut rules = Loop::new(place, &agent, listens.unwrap_or_default(), false, now);
@@ -232,6 +240,7 @@ impl Talks {
             agent: agent.clone(),
             rules,
             conversation,
+            speaking,
             sound: Sounding(Arc::clone(&sound)),
             ear,
             voice: None,
@@ -435,6 +444,7 @@ struct Shell {
     agent: String,
     rules: Loop,
     conversation: Conversation,
+    speaking: Option<Speaking>,
     sound: Sounding,
     ear: Arc<Ear>,
     voice: Option<Loaded>,
@@ -482,6 +492,7 @@ impl Shell {
     ) {
         let mut loading = Some(loading);
         let mut state = self.sound.0.state();
+        let mut lacks = self.speaking.as_ref().map(Speaking::lacks);
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -504,6 +515,14 @@ impl Shell {
                     None => pending().await,
                 }
             };
+            let lacked = async {
+                if let Some(lacks) = &mut lacks
+                    && lacks.changed().await.is_ok()
+                {
+                    return *lacks.borrow_and_update();
+                }
+                pending().await
+            };
             let input = tokio::select! {
                 biased;
                 // First, as what the person asks for next goes by it.
@@ -511,6 +530,7 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
+                lacks = lacked => Input::Lacks(lacks),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
@@ -522,6 +542,9 @@ impl Shell {
                         std::mem::take(&mut beats.must_wake)
                     };
                     if must_wake {
+                        if let Some(speaking) = &self.speaking {
+                            speaking.wakes();
+                        }
                         self.conversation.wake();
                     }
                     match &self.voice {
@@ -607,16 +630,32 @@ impl Shell {
                 let kept = Arc::clone(&self.talks.times);
                 spawn_blocking(move || kept.keep(times));
             }
-            Act::Speak(say) => self.tells_voice(|voice| match say {
-                Say::Words(words) => voice.speak(words, None),
-                Say::Tone => voice.play(tones::soft()),
-            }),
+            Act::Speak(Say::Tone, _) => self.tells_voice(|voice| voice.play(tones::soft())),
+            Act::Speak(Say::Words(words), Whose::Desk) => {
+                self.tells_voice(|voice| voice.speak(words, None));
+            }
+            Act::Speak(Say::Words(words), Whose::Agent(reply)) => self.reads(words, reply),
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
             Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
             Act::LetGo => self.tells_voice(Cascade::let_go),
             Act::End => {}
         }
+    }
+
+    /// Says the agent's `words`, of the answer to the message `reply`, in its
+    /// own voice.
+    fn reads(&self, words: String, reply: Option<Uuid>) {
+        let own = self.speaking.as_ref().and_then(|speaking| {
+            let voice = speaking.voice()?;
+            let is_cloud = voice.provider.is_cloud_speech();
+            Some((is_cloud.then(|| speaking.of(reply)), voice))
+        });
+        self.tells_voice(|voice| match own {
+            Some((Some(cloud), own)) => voice.speak_by(words, own, cloud),
+            Some((None, own)) => voice.speak(words, Some(own)),
+            None => voice.speak(words, None),
+        });
     }
 
     fn tells_voice(&self, tells: impl FnOnce(&Cascade)) {

@@ -93,6 +93,15 @@ impl Link {
         self.now.borrow().state.clone()
     }
 
+    /// Until it isn't online.
+    pub fn left(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut now = self.now.clone();
+        async move {
+            let left = |now: &Now| !matches!(now.state, State::Online(_));
+            let _ = now.wait_for(left).await;
+        }
+    }
+
     /// Tells `heard` how it stands, now and at each change, until the link is
     /// gone.
     pub fn follow<F>(&self, mut heard: F) -> impl Future<Output = ()> + Send + use<F>

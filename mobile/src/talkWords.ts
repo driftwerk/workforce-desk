@@ -1,4 +1,4 @@
-import type { TalkEnd, TalkPause, TalkView } from "./native";
+import type { TalkEnd, TalkLack, TalkPause, TalkView } from "./native";
 import type { Refusal, Stand } from "./talking";
 
 /** What the person is told, and what they can do. */
@@ -76,6 +76,24 @@ export const PAUSES: Record<TalkPause, Told> = {
   microphoneDead: { title: "The microphone isn’t answering", text: "Desk keeps trying. If it stays like this, check that Desk may use it." },
   notStarting: { title: "The microphone won’t start", text: "Desk keeps trying." },
 };
+
+const LACKS: Record<Exclude<TalkLack, "notMoved">, (maker: string, name: string) => string> = {
+  notConnected: () => "Your computer isn’t connected",
+  slow: (maker) => `${maker} is slow right now`,
+  unavailable: (maker) => `${maker} isn’t answering right now`,
+  busy: (maker) => `${maker} is busy right now`,
+  noKey: (maker) => `Desk on your computer has no ${maker} key`,
+  voiceGone: (maker, name) => `${maker} no longer has ${name}’s voice`,
+  noAccess: (maker, name) => `${maker} doesn’t let your key use ${name}’s voice`,
+  noCredit: (maker) => `${maker} has no credit left`,
+  dailyLimit: () => "This phone has reached today’s limit for voices made on your computer",
+};
+
+/** Why `name` has the phone's built-in voice, and not its own. */
+export const lackWords = ({ why, provider }: NonNullable<TalkView["lacks"]>, name: string): string =>
+  why === "notMoved"
+    ? `Open Desk on your computer once to use its voices here. Until then ${name} has the built-in voice.`
+    : `${LACKS[why](provider ?? "The voice’s provider", name)}, so ${name} has the built-in voice for now.`;
 
 /** The pauses that the iPhone's Settings may put right. */
 export const isForSettings = (why: TalkPause): boolean => ["notAllowed", "microphoneSilent", "microphoneDead"].includes(why);

@@ -369,6 +369,15 @@ impl Computers {
             .ok_or(Unknown)
     }
 
+    /// The first there is of those that may still be asked.
+    pub fn first(&self) -> Option<Uuid> {
+        let kept = self.kept();
+        let mut entries = kept.entries.iter().flatten();
+        entries
+            .find(|entry| entry.record.unsent.is_none() && entry.link.is_some())
+            .map(|entry| entry.record.id)
+    }
+
     /// Whether `name` can be shown, and is what the computer is called now.
     pub fn rename(&self, id: Uuid, name: &str) -> Result<bool, Unreadable> {
         let mut kept = self.kept();

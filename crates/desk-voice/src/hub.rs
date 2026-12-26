@@ -121,6 +121,17 @@ impl SpeechError {
 /// Speech in a cloud voice.
 pub trait CloudSpeech: Send + Sync {
     fn speak(&self, voice: &VoiceSpec, text: &str) -> std::result::Result<Audio, SpeechError>;
+
+    /// As [`speak`](Self::speak), for one that can let go of what it asked for:
+    /// it is back soon after `is_wanted` says no.
+    fn speak_while(
+        &self,
+        voice: &VoiceSpec,
+        text: &str,
+        _is_wanted: &(dyn Fn() -> bool + Sync),
+    ) -> std::result::Result<Audio, SpeechError> {
+        self.speak(voice, text)
+    }
 }
 
 /// The local hub, reached with the app's gateway token.
