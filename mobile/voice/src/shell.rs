@@ -152,9 +152,7 @@ impl Talks {
         let mut open = locked(&self.open);
         if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
             return match open.place == place && open.agent == agent {
-                _ if open.inputs.is_closed() => {
-                    Err(Refusal::new(Refused::NotOver, NOT_OVER_YET))
-                }
+                _ if open.inputs.is_closed() => Err(Refusal::new(Refused::NotOver, NOT_OVER_YET)),
                 true => Ok(()),
                 false => Err(Refusal::new(Refused::Another, ANOTHER)),
             };
