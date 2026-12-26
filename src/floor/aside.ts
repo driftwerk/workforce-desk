@@ -61,13 +61,12 @@ const atNextRead = (hubId: string, then: () => void): void => {
   });
 };
 
-/** Those of `needs` are where they were sent once their hub's floor has been
- *  read since: one that couldn't be read is waited for. */
-const movedOnceRead = async (hubId: string, needs: readonly FloorNeed[], to: To): Promise<void> => {
+/** Reads `hubId`'s floor and calls `then`: one that couldn't be read is waited
+ *  for. */
+const onceRead = async (hubId: string, then: () => void): Promise<void> => {
   await useFloor.getState().load(hubId);
-  const now = () => moved(needs, to);
-  if (isRead(useFloor.getState().hubs[hubId])) now();
-  else atNextRead(hubId, now);
+  if (isRead(useFloor.getState().hubs[hubId])) then();
+  else atNextRead(hubId, then);
 };
 
 /** Takes `needs` out of Desk's own marks. */
@@ -91,7 +90,7 @@ const send = async <N extends FloorNeed>(needs: readonly N[], to: To, tell: (hub
         const hub = useChat.getState().hubs.find((h) => h.id === hubId);
         if (!hub) throw new Error("That workspace isn’t paired any more.");
         const refused = await tell(floorOf(hub), theirs);
-        void movedOnceRead(hubId, theirs, to);
+        void onceRead(hubId, () => moved(theirs, to));
         return refused;
       } catch (e) {
         moved(theirs, to);
@@ -141,14 +140,16 @@ export const showNeeds = (needs: readonly FloorNeed[]): void => {
 
 /** The session of the hidden `need` was told: it is where its floor says from
  *  its hub's next read on. */
-export const needTold = (need: FloorNeed): void => void movedOnceRead(need.hubId, [need], "aside");
+export const needTold = (need: FloorNeed): void => void onceRead(need.hubId, () => showNeeds([need]));
 
 /** Whether `need`, asking what it did, is still aside as its floor was last
- *  read: with its hub, or with Desk where its hub keeps none. */
+ *  read: with its hub, or with Desk where its hub keeps none; never one on its
+ *  way back. */
 export const isAside = (need: FloorNeed): boolean => {
-  const floor = useFloor.getState().hubs[need.hubId]?.floor;
+  const { hubs, moving } = useFloor.getState();
+  const floor = hubs[need.hubId]?.floor;
   const isIt = (n: Need) => n.id === need.id && n.revision === need.revision;
-  return !!floor && (!!floor.setAside?.some(isIt) || (useNeedsDismissed.getState().gone.has(need.key) && floor.needs.some(isIt)));
+  return !!floor && moving[need.key] !== "back" && (!!floor.setAside?.some(isIt) || (useNeedsDismissed.getState().gone.has(need.key) && floor.needs.some(isIt)));
 };
 
 /** Sets `needs` aside as not needed: those refused are listed again. */

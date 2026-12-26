@@ -13,7 +13,7 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { Need, NeedAct } from "./api";
 import { NeedsPage } from "./NeedsPage";
-import { leaveNeed } from "./bulk";
+import { leaveWith, listWith } from "./bulk";
 import { heldKeyOf, needOf } from "./list";
 import { useShown } from "./shown";
 import { needTitle } from "./title";
@@ -67,7 +67,8 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
     setProblem(null);
     try {
       await actOnNeed(hubId, need.id, act);
-      const [left] = act.act === "dismiss" && settles && !toDecide(settles) ? await leaveNeed(settles) : [];
+      const [left] =
+        act.act === "undo" ? await listWith(hubId, need.id) : act.act === "dismiss" && settles && !toDecide(settles) ? await leaveWith(hubId, need.id, settles) : [];
       if (left) setProblem(left.why);
       setTyped("");
     } catch (e) {
