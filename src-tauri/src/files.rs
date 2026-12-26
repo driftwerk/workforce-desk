@@ -165,7 +165,7 @@ pub struct Settings {
     /// moved to the local hub, which keeps them from then on; its own id
     /// stands for `default_voice` and `custom_voices` too. They stay here, as
     /// they were, for an older Desk.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "ids_or_none")]
     pub voices_on_hub: std::collections::BTreeSet<String>,
     /// Emoticons typed in a message (`<3`, `:)`) become emoji. On unless
     /// turned off, older files included.
@@ -305,6 +305,15 @@ pub struct Setup {
     /// one's setup is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
+}
+
+/// A list of ids; anything else counts as none, never as a file that can't
+/// be read.
+fn ids_or_none<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<std::collections::BTreeSet<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 fn default_theme() -> String {
@@ -885,6 +894,8 @@ mod tests {
         std::fs::write(paths.settings(), r#"{"theme":"system"}"#).unwrap();
         let before = load_settings(&paths).unwrap();
         assert!(before.voices_on_hub.is_empty());
+        std::fs::write(paths.settings(), r#"{"theme":"system","voicesOnHub":true}"#).unwrap();
+        assert_eq!(load_settings(&paths).unwrap(), before);
         let moved = |hubs: &[&str]| Settings {
             voices_on_hub: hubs.iter().map(|h| h.to_string()).collect(),
             ..before.clone()

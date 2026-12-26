@@ -92,18 +92,21 @@ export class DeskStateStore {
     private readonly delay = HUB_DEBOUNCE_MS,
   ) {}
 
-  private markLoaded: () => void = () => {};
+  private markLoaded: (held: Readonly<Record<string, StateEntry>>) => void = () => {};
   /** Whether Desk's file has been read (or couldn't be). */
   fileRead = false;
   /** Settles once Desk's file has been read (or couldn't be): what opened
-   *  before then, waiting longer than the shell did, can look again. */
-  readonly loaded = new Promise<void>((done) => (this.markLoaded = done));
+   *  before then, waiting longer than the shell did, can look again. Hands
+   *  over what the file held, for what is joined with what was changed
+   *  meanwhile, not replaced by it. */
+  readonly loaded = new Promise<Readonly<Record<string, StateEntry>>>((done) => (this.markLoaded = done));
 
   /** Reads Desk's file. */
   async load(): Promise<void> {
+    let held: Record<string, StateEntry> = {};
     try {
-      const all = await this.local.load();
-      for (const [key, e] of Object.entries(all)) {
+      held = await this.local.load();
+      for (const [key, e] of Object.entries(held)) {
         // Changed or heard of while the file was read: that's newer.
         if (this.entries.has(key) || this.removed.has(key)) continue;
         this.entries.set(key, e);
@@ -112,7 +115,7 @@ export class DeskStateStore {
       if (this.pending.size) this.schedule();
     } finally {
       this.fileRead = true;
-      this.markLoaded();
+      this.markLoaded(held);
     }
   }
 

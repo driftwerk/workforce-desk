@@ -255,6 +255,15 @@ describe("Desk's state store", () => {
     expect(hub.kept.get("ui.other")?.value).toBe("unsent");
   });
 
+  it("sends what the file has unsent when the hub was there before the file was read", async () => {
+    const hub = fakeHub();
+    const s = new DeskStateStore(fakeFile({ "ui.other": { value: "unsent", dirty: true } }));
+    await s.connect(hub);
+    await s.load();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(hub.kept.get("ui.other")?.value).toBe("unsent");
+  });
+
   it("gives the hub only what neither side has, after what was changed here", async () => {
     const file = fakeFile();
     const s = new DeskStateStore(file);
