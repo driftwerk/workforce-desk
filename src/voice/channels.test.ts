@@ -22,6 +22,8 @@ const BASE = "dw/allan";
 const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title,

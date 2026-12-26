@@ -127,6 +127,8 @@ const PLACES = [
 const channel = {
   conversation: "c-1",
   item: "i-1",
+  helps: null,
+  name: null,
   handle: "w1",
   anchor: "row-1",
   title: "Billing export",

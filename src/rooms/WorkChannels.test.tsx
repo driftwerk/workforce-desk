@@ -11,6 +11,7 @@ import { SearchMemory } from "../memory/SearchMemory";
 import { servePictures } from "../pictures/testing";
 import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
+import { useThreads } from "../threads/store";
 import { useBossUpdatesOf } from "./bossState";
 import { DirectMessage } from "./Rooms";
 import { DmThreadPanel, openDmThread } from "./DmThread";
@@ -47,6 +48,8 @@ const agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: 
 const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title,
@@ -131,6 +134,7 @@ beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
   useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
+  useThreads.setState({ open: false, selected: null });
   useChat.setState({
     hubs: [hub],
     roster: [agent],
@@ -197,7 +201,7 @@ describe("a boss's Work list", () => {
     expect((mainBox() as HTMLTextAreaElement).value).toBe("half a thought");
   });
 
-  it("opens a channel's thread in main's place, never beside it as well", async () => {
+  it("opens a channel's thread in main's place, and a plain thread in the Threads view, never beside it as well", async () => {
     await shown();
     useUi.getState().setDmThread(BASE, "row-1");
     openDmThread(BASE, "row-2");
@@ -206,7 +210,8 @@ describe("a boss's Work list", () => {
     fireEvent.click(row(/Billing export/));
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     openDmThread(BASE, "row-5");
-    expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-5" } });
+    expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     expect(opened()).toBe("row-1");
   });
 

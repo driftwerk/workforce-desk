@@ -15,6 +15,7 @@ import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
+import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, CHIP_THREADS, chipThread } from "./chips";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -22,7 +23,9 @@ import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidI
 // find=<words> (typed into the search), in=<words> (searched inside the
 // thread open, at=<message id> its match), hang=1 (the hub's thread search
 // never answers), page=<n> (an older hub's DM search answers n at a time),
-// earlier=fail (a thread's earlier pages can't be read).
+// earlier=fail (a thread's earlier pages can't be read), chips=1 (Desk's
+// main conversation is a boss's whose threads are helpers: hub=old drops
+// boss.threads_are_helpers, hub=h2 adds the paged listing).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -32,25 +35,40 @@ const SEARCHED = q.has("find") || q.get("pick") === LONG.parent;
 const HANG = q.get("hang") === "1";
 const DM_PAGE = Number(q.get("page") ?? 50);
 const EARLIER_FAILS = q.get("earlier") === "fail";
+const CHIPS = q.get("chips") === "1";
+const H2 = q.get("hub") === "h2";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
-const FEATURES = OLD ? BASE : [...BASE, "desk.threads", "desk.threads_search"];
+const BOSS = CHIPS ? ["boss.work_channels", "boss.channel_resume", "boss.helpers", ...(OLD ? [] : ["boss.threads_are_helpers"])] : [];
+const PAGED = CHIPS ? H2 : !OLD;
+// The boss whose threads are helpers goes by an id of its own: the preview
+// adds its design's conversation to the agent called desk.
+const MAIN = CHIPS ? "boss" : "desk";
+const FEATURES = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const real = globalThis.fetch.bind(globalThis);
 const lists = Object.fromEntries(AGENTS.map((a) => [a.id, threadsOf(a.id, N)]));
+const chipListed = CHIP_THREADS.map((t) => ({ ...t, name: null, snippet: null, mark: t.working ? "running" : null, helper: null, origin: "main", unread: null, anchor: null }));
+if (CHIPS) {
+  lists[MAIN] = [...(chipListed as never[]), ...lists.desk!.map((t) => ({ ...t, last_at: ago(400 + (Date.now() - Date.parse(t.last_at)) / 60_000) }))];
+  delete lists.desk;
+}
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
+  if (CHIPS && path === `/api/desk/boss/${MAIN}/state`) return json({ runtime: "conversation", conversations: [] });
+  if (CHIPS && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: CHIP_CHANNELS }] });
+  if (CHIPS && /^\/api\/desk\/conversations\/boss\/helpers\/[^/]+\/(stop|resume)$/.test(path)) return json(path.endsWith("stop") ? { stopped: true } : { resumed: null, said: "Your plan's limit holds it until 18:00." });
   if (path === "/api/desk/threads/search") return HANG ? new Promise<Response>(() => undefined) : json(searchThreads(lists, url.searchParams));
   const dmSearch = /^\/api\/desk\/conversations\/([^/]+)\/search$/.exec(path);
   if (dmSearch) return json(searchDms(dmSearch[1]!, url.searchParams.get("q") ?? "", url.searchParams.get("before"), DM_PAGE));
   const m = /^\/api\/desk\/conversations\/([^/]+)(\/threads)?$/.exec(path);
   if (m && m[2]) {
     const all = lists[m[1]!] ?? [];
-    if (OLD) return json({ threads: all.slice(0, 200).map(older) });
+    if (!PAGED) return json({ threads: all.slice(0, 200).map(older) });
     const before = url.searchParams.get("before");
     const limit = Number(url.searchParams.get("limit") ?? 200);
     return json({ threads: all.filter((t) => !before || t.last_at < before).slice(0, limit) });
@@ -58,6 +76,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (m) {
     const channel = url.searchParams.get("channel");
     const around = url.searchParams.get("around");
+    if (channel?.startsWith("desk:thread:") && CHIPS && CHIP_IDS.has(channel.slice("desk:thread:".length))) return json({ messages: chipThread(channel.slice("desk:thread:".length)), more: false });
     if (channel?.startsWith("desk:thread:")) {
       const all = lists[m[1]!] ?? [];
       const i = all.findIndex((x) => x.parent === channel.slice("desk:thread:".length));
@@ -73,7 +92,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
       return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
     }
-    return json({ messages: m[1] === "desk" ? HISTORY : [], more: false });
+    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : HISTORY) : [], more: false });
   }
   if (path.endsWith("/read")) return json({});
   if (path === "/api/desk/needs-you") return json({ items: [] });
@@ -140,7 +159,7 @@ const localHub = {
 };
 useChat.setState({
   hubs: [{ id: HUB, label: "This computer", url: "http://dw.test", local: true, revision: "t" }] as never,
-  roster: AGENTS.map((a) => ({ hubId: HUB, id: a.id, name: a.name, model: null, provider: null, isDefault: a.isDefault })) as never,
+  roster: AGENTS.map((a) => ({ hubId: HUB, id: a.id === "desk" ? MAIN : a.id, name: a.name, model: null, provider: null, isDefault: a.isDefault })) as never,
   rosterRead: true,
   hubFeatures: { [HUB]: new Set(FEATURES) } as never,
 });
@@ -156,11 +175,11 @@ useDesk.setState({
   rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
 } as never);
 useUi.setState({ dmThreads: {}, channels: {} } as never);
-useChat.getState().openDm(`${HUB}/desk`);
+useChat.getState().openDm(`${HUB}/${MAIN}`);
 const pick = q.get("pick");
 useThreads.setState({
   open: q.get("open") === "1",
-  selected: pick ? (pick.startsWith("rp-") ? { kind: "room", room: rooms.find((r) => r.parent.id === pick)!.parent.roomId, thread: pick } : { kind: "dm", hub: HUB, agent: pick.split("-")[1]!, parent: pick }) : null,
+  selected: pick ? (pick.startsWith("rp-") ? { kind: "room", room: rooms.find((r) => r.parent.id === pick)!.parent.roomId, thread: pick } : { kind: "dm", hub: HUB, agent: CHIP_IDS.has(pick) ? MAIN : pick.split("-")[1]!, parent: pick }) : null,
   filters: { tab: (q.get("tab") as never) ?? "all", where: "all", unreadOnly: q.get("unreadOnly") === "1" },
   find: q.get("in") !== null ? { q: q.get("in")!, at: q.get("at") } : null,
 });

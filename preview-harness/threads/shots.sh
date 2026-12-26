@@ -67,3 +67,32 @@ W=1440 node shoot.mjs "$out" \
   search-room-1440 "open=1&find=metadata" "" \
   jump-room-1440 "open=1&find=metadata" "$room" \
   search-room-in-thread-1440 "open=1&pick=rp-0&in=metadata" 'await new Promise(r => setTimeout(r, 2500));' 
+# Helper chips and answer rows (DW-1231 D1): main's conversation with a boss
+# whose threads are helpers, a chip in each state under the person's asks,
+# its answers quoted in main and drawn in their thread, a thread of notes
+# alone, Stop and Resume, on a hub before the paged listing (h1), one with
+# it (h2) and an older hub without helpers' threads.
+resume='[...document.querySelectorAll(".threads-pane-stop")].find(b => b.textContent === "Resume").click(); await new Promise(r => setTimeout(r, 1200));'
+for theme in night day; do
+  for w in 1440 1100 800; do
+    H=1800 W=$w node shoot.mjs "$out" "chips-$theme-$w" "theme=$theme&chips=1" ""
+  done
+  W=1440 node shoot.mjs "$out" \
+    "chips-thread-running-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-run" "" \
+    "chips-thread-done-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-done" "" \
+    "chips-thread-failed-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-fail" "" \
+    "chips-thread-notes-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-notes" ""
+done
+top='document.querySelector(".dm-scroll").scrollTop = 0; await new Promise(r => setTimeout(r, 400));'
+H=1800 W=1440 node shoot.mjs "$out" \
+  chips-top-night-1440 "chips=1" "$top" \
+  chips-top-day-1440 "theme=day&chips=1" "$top" \
+  chips-h2-1440 "chips=1&hub=h2" "" \
+  chips-older-hub-1440 "chips=1&hub=old" "" \
+  chips-older-hub-day-1440 "theme=day&chips=1&hub=old" ""
+W=1440 node shoot.mjs "$out" \
+  chips-older-hub-thread-1440 "chips=1&hub=old&open=1&pick=a-run" "" \
+  chips-thread-resume-refused-1440 "chips=1&open=1&pick=a-stop" "$resume" \
+  chips-closed-bar-1440 "chips=1&pick=a-run" ""
+W=1100 node shoot.mjs "$out" chips-thread-1100 "chips=1&open=1&pick=a-run" ""
+W=800 node shoot.mjs "$out" chips-thread-800 "chips=1&open=1&pick=a-run" ""

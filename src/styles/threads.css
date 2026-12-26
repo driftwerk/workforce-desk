@@ -418,6 +418,7 @@
 }
 .threads-pane-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: calc(var(--title-h) + 2px) 14px 12px;
@@ -541,4 +542,11 @@
   inset: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+.threads-pane-said {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
 }

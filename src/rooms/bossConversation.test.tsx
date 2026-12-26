@@ -32,6 +32,7 @@ import { NIGHT } from "../theme/builtin";
 import { parsePropose, propose } from "../theme/proposal";
 import { useProposals } from "../theme/proposals";
 import { useUi } from "../shell/ui";
+import { useThreads } from "../threads/store";
 
 vi.mock("@workforce/rich", async (real) => ({
   ...(await real<typeof import("@workforce/rich")>()),
@@ -107,7 +108,8 @@ const show = (messages: ChatMessage[], live: ChatMessage[] = []) => {
 };
 
 beforeEach(() => {
-  useDesk.setState({ activeRoom: null, hub: null });
+  useDesk.setState({ activeRoom: null, hub: null, detached: false });
+  useThreads.setState({ open: false, selected: null });
   useBossStates.setState({}, true);
   useBossWorks.setState({}, true);
   useReads.setState({ local: {}, dms: {}, loaded: false });
@@ -1056,19 +1058,30 @@ describe("a boss's turn answering you in a thread", () => {
     expect(cancel).toHaveBeenCalledWith("dw/allan");
   });
 
-  it("opens the thread from the pointer", async () => {
+  it("opens the thread from the pointer in the Threads view", async () => {
     seedTurn(running("k4"));
     render(<Rooms />);
     fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
-    expect(useUi.getState().dmThreads["dw/allan"]).toBe("k4");
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
+    expect(useUi.getState().dmThreads["dw/allan"]).toBeUndefined();
   });
 
-  it("opens it beside the DM in Rooms from the narrow side panel", async () => {
+  it("opens it in the Threads view from the narrow side panel, leaving main as it is", async () => {
     seedTurn(running("k4"), { activeAgent: null });
+    render(<DirectMessage agent="dw/allan" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
+    expect(useChat.getState().activeAgent).toBeNull();
+  });
+
+  it("opens it beside the DM in Rooms in a grid's own window, which has no Threads view", async () => {
+    seedTurn(running("k4"), { activeAgent: null });
+    useDesk.setState({ detached: true });
     render(<DirectMessage agent="dw/allan" />);
     fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
     expect(useUi.getState().dmThreads["dw/allan"]).toBe("k4");
     expect(useChat.getState().activeAgent).toBe("dw/allan");
+    expect(useThreads.getState().selected).toBeNull();
   });
 
   it("works in the DM as before when it answers there", async () => {

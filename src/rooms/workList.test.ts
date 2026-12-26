@@ -6,6 +6,8 @@ import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, offersMove, pointerOf, pr
 const channel = (anchor: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title: `Work ${anchor}`,

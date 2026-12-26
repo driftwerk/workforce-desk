@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { fetchHistory } from "../chat/history";
@@ -14,6 +15,7 @@ import { instant } from "../rooms/time";
 import { SETTINGS_SECTIONS } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { useUnread } from "../unread/summary";
+import { answersByAnchor, answersTo, helperOn, withHelper } from "./helpers";
 import {
   dmRow,
   frontier,
@@ -80,6 +82,8 @@ interface ThreadsState {
   anchors: Record<string, Anchor | null>;
   /** The DM thread open's first message, where it isn't loaded with its DM. */
   opened: ChatMessage | null;
+  /** Its helper's answers in main read around it with it. */
+  openedAnswers: readonly ChatMessage[];
   /** How often the person asked again for what main or a column shows. */
   stageAsks: number;
   /** The words searched for in the thread open, and the message to show
@@ -96,6 +100,8 @@ export interface ThreadFind {
   at: string | null;
 }
 
+const NO_ANSWERS: readonly ChatMessage[] = [];
+
 const NO_ROOMS: RoomFeed = { replies: [], more: true, oldest: null, state: "idle" };
 
 export const useThreads = create<ThreadsState>(() => ({
@@ -108,6 +114,7 @@ export const useThreads = create<ThreadsState>(() => ({
   parents: {},
   anchors: {},
   opened: null,
+  openedAnswers: NO_ANSWERS,
   stageAsks: 0,
   find: null,
   named: null,
@@ -123,7 +130,7 @@ export const setSort = (sort: Sort): void => useThreads.setState({ sort });
  *  list alone. */
 export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null, named: string | null = null): void =>
   useThreads.setState((s) =>
-    sameRef(ref, s.selected) ? { open: true, find: find ?? s.find, named: named ?? s.named } : { open: true, selected: ref, opened: null, find, named },
+    sameRef(ref, s.selected) ? { open: true, find: find ?? s.find, named: named ?? s.named } : { open: true, selected: ref, opened: null, openedAnswers: NO_ANSWERS, find, named },
   );
 
 /** Searches inside the thread open for `find`; null stops. */
@@ -133,9 +140,15 @@ export const setThreadFind = (find: ThreadFind | null): void => useThreads.setSt
  *  already: a view covering it steps back. */
 export const stageWanted = (): void => useThreads.setState((s) => ({ stageAsks: s.stageAsks + 1 }));
 
+/** The parent of the thread of DM `key` open in the view, if one is. */
+export const parentOpenIn =
+  (key: string) =>
+  (s: Pick<ThreadsState, "open" | "selected">): string | undefined =>
+    s.open && s.selected?.kind === "dm" && `${s.selected.hub}/${s.selected.agent}` === key ? s.selected.parent : undefined;
+
 /** Thread `ref` is gone: the view, open or folded, comes back to the list. */
 export const forgetThread = (ref: ThreadRef): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, find: null, named: null } : s));
+  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, openedAnswers: NO_ANSWERS, find: null, named: null } : s));
 
 export const threadsOpen: Restorable = {
   key: "threads.open",
@@ -147,7 +160,7 @@ export const threadsOpen: Restorable = {
 export const threadsLast: Restorable = {
   key: "threads.last",
   read: () => useThreads.getState().selected,
-  write: (v) => useThreads.setState((s) => (sameRef(refOf(v), s.selected) ? s : { selected: refOf(v), opened: null })),
+  write: (v) => useThreads.setState((s) => (sameRef(refOf(v), s.selected) ? s : { selected: refOf(v), opened: null, openedAnswers: NO_ANSWERS })),
   subscribe: (onChange) => useThreads.subscribe(onChange),
 };
 
@@ -289,11 +302,16 @@ const readAnchors = async (key: string, threads: readonly ListedThread[]): Promi
 
 /** The first message of DM thread `ref` open in the view, read from its
  *  hub when its DM hasn't it loaded. */
+/** How many messages of a DM are read around a thread's first one: enough
+ *  for its helper's answers after it. */
+const AROUND = 40;
+
 export const readOpened = async (ref: Extract<ThreadRef, { kind: "dm" }>): Promise<void> => {
   const at = target(`${ref.hub}/${ref.agent}`);
-  const around = at && (await readAround(at.hub, at.agent.id, ref.parent, 1).catch(() => null));
-  const first = around?.messages.find((m) => m.id === ref.parent);
-  if (first && sameRef(useThreads.getState().selected, ref)) useThreads.setState({ opened: first });
+  const around = at && (await readAround(at.hub, at.agent.id, ref.parent, AROUND).catch(() => null));
+  const messages = around?.messages ?? [];
+  const first = messages.find((m) => m.id === ref.parent);
+  if (first && sameRef(useThreads.getState().selected, ref)) useThreads.setState({ opened: first, openedAnswers: answersTo(answersByAnchor(messages), first) });
 };
 
 const placeOf = (m: RoomMessage): string => `room:${m.roomId}/${m.threadId}`;
@@ -451,6 +469,8 @@ export const useListing = (): Listing => {
   const hubs = useChat((s) => s.hubs);
   const rosterErrors = useChat((s) => s.rosterErrors);
   const histories = useChat((s) => s.histories);
+  const channels = useChat((s) => s.channels);
+  const helping = useChat(useShallow((s) => Object.keys(s.conversations).filter((k) => s.conversations[k]?.features?.has(FEATURES.threadsAreHelpers))));
   const reads = useReads((s) => s.dms);
   const local = useUnread((s) => s.local);
   const roomList = useDesk((s) => s.rooms);
@@ -458,6 +478,7 @@ export const useListing = (): Listing => {
   const hasLocal = useDesk((s) => !!s.hub);
   return useMemo(() => {
     const owners = new Map(roster.map((a) => [agentKey(a), a]));
+    const helpersOf = (key: string) => helping.includes(key);
     const dmRows = Object.entries(dms).flatMap(([key, f]) => {
       const a = owners.get(key);
       if (!a) return [];
@@ -466,7 +487,9 @@ export const useListing = (): Listing => {
       return f.threads.map((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.find((x) => x.id === t.parent);
-        return dmRow(t, owner, reads[k], m ? { text: m.content, mine: m.role === "user" } : (anchors[k] ?? undefined));
+        const anchor = m ? { text: m.content, mine: m.role === "user" } : (anchors[k] ?? undefined);
+        const helper = helpersOf(key) && helperOn(channels[key] ?? [], t.parent);
+        return dmRow(helper ? withHelper(t, helper, t.anchor?.text ?? anchor?.text) : t, owner, reads[k], anchor);
       });
     });
     const nameOf = (author: string) => authorOf(author, roster, hubs).name;
@@ -505,7 +528,7 @@ export const useListing = (): Listing => {
       marked: feeds.some((f) => f.paged),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [dms, rooms, parents, anchors, roster, hubs, rosterErrors, histories, reads, local, roomList, timelines, hasLocal]);
+  }, [dms, rooms, parents, anchors, roster, hubs, rosterErrors, histories, channels, helping, reads, local, roomList, timelines, hasLocal]);
 };
 
 /** Whether thread `ref` is gone for good: its agent or room is no more, or
