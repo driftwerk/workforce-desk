@@ -7,6 +7,7 @@ import { setOf, useSpeech } from "../speech";
 import { Bar, Button, Problem, Sheet } from "../ui";
 import { sizeWords } from "../words";
 
+const NOT_REMOVED = "Desk couldn’t remove all of it. Try again.";
 const IN_USE = "A conversation is using it. You can remove it once that has ended.";
 
 /** Desk's voice on this phone: fetching it, the space it takes, and removing
@@ -48,7 +49,7 @@ export function Voice() {
 }
 
 function RemoveSheet({ set, onDisk, inUse, onClose }: { set: SpeechModels; onDisk: number; inUse: boolean; onClose: () => void }) {
-  const { busy, problem, change } = useChange(onClose);
+  const { busy, problem, change } = useChange(onClose, NOT_REMOVED);
   const remove = async () => {
     if (!(await removeModels(set.name))) throw new Error("a conversation uses the speech models");
   };

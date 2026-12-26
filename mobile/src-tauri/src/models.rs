@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use desk_mobile_models::{Fetches, Name, Network, Phone, Shown};
+use desk_mobile_core::Screen;
+use desk_mobile_models::{Fetches, Name, Network, Over, Phone, Shown};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_desk_device::{Device, Online};
@@ -25,9 +26,7 @@ impl Phone for IPhone {
     }
 
     fn keep_awake(&self, on: bool) {
-        if let Err(why) = self.0.state::<Device<Wry>>().keep_awake(on) {
-            tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
-        }
+        self.0.state::<Screen>().stays_on(on);
     }
 }
 
@@ -42,11 +41,10 @@ pub fn models_follow(models: Shared<'_>, following: State<'_, Following>, events
     following.models.replace(follow(models.shown(), events));
 }
 
-/// Fetches `set`; `costly`, also over mobile data, a hotspot or a network in
-/// Low Data Mode.
+/// Fetches `set` over what the person chose.
 #[tauri::command]
-pub fn models_fetch(models: Shared<'_>, set: Name, costly: bool) {
-    models.fetch(set, costly);
+pub fn models_fetch(models: Shared<'_>, set: Name, over: Over) {
+    models.fetch(set, over);
 }
 
 #[tauri::command]

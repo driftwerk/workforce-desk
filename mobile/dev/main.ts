@@ -74,6 +74,8 @@ const SPEECH: Record<string, Speech> = {
   full: speech(1, { type: "stopped", why: { type: "full", more: 182_400_000 } }, {}, HALF),
   damaged: speech(1, { type: "stopped", why: { type: "damaged" } }),
   gone: speech(1, { type: "stopped", why: { type: "gone" } }),
+  refused: speech(1, { type: "stopped", why: { type: "refused" } }, {}, HALF),
+  untrusted: speech(1, { type: "stopped", why: { type: "untrusted" } }, {}, HALF),
   failed: speech(1, { type: "stopped", why: { type: "failed" } }, {}, HALF),
   ready: speech(3, { type: "ready" }),
   inUse: speech(3, { type: "ready" }, { inUse: true }),

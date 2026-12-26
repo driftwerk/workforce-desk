@@ -171,6 +171,10 @@ export type ModelSet = "talk";
  *  network in Low Data Mode. */
 export type NetworkKind = "none" | "free" | "mobile" | "limited";
 
+/** What a set may be fetched over: what costs the person nothing, a personal
+ *  hotspot or Low Data Mode too, or mobile data as well. */
+export type FetchOver = "free" | "limited" | "mobile";
+
 /** Where the fetching of a set stands. One that is `waiting` goes on by
  *  itself, one that has `stopped` once the person says so. */
 export type FetchStep =
@@ -178,7 +182,7 @@ export type FetchStep =
   | { type: "fetching" }
   | { type: "settling" }
   | { type: "waiting"; why: "offline" | "costly" | "lost" }
-  | { type: "stopped"; why: { type: "full"; more: number } | { type: "damaged" } | { type: "gone" } | { type: "failed" } }
+  | { type: "stopped"; why: { type: "full"; more: number } | { type: "damaged" } | { type: "gone" | "refused" | "untrusted" } | { type: "failed" } }
   | { type: "ready" };
 
 export interface SpeechModel {
@@ -194,8 +198,8 @@ export interface SpeechModels {
   /** How much of it is on this phone. */
   here: number;
   parts: SpeechModel[];
-  /** Whether the person chose to fetch it over a network that costs them. */
-  costly: boolean;
+  /** What the person chose to have it fetched over. */
+  over: FetchOver;
   step: FetchStep;
 }
 
@@ -212,8 +216,7 @@ export interface Speech {
 export const followModels = (heard: (speech: Speech) => void): Promise<void> =>
   invoke("models_follow", { events: listening(heard) }, { headers: once() });
 
-/** Fetches `set`; `costly`, also over a network that costs the person. */
-export const fetchModels = (set: ModelSet, costly: boolean): Promise<void> => invoke("models_fetch", { set, costly }, { headers: once() });
+export const fetchModels = (set: ModelSet, over: FetchOver): Promise<void> => invoke("models_fetch", { set, over }, { headers: once() });
 
 export const cancelModels = (): Promise<void> => invoke("models_cancel", {}, { headers: once() });
 

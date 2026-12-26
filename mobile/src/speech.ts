@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { cancelModels, fetchModels, followModels, type ModelSet, type Speech, type SpeechModels } from "./native";
+import { cancelModels, fetchModels, followModels, type FetchOver, type ModelSet, type Speech, type SpeechModels } from "./native";
 
 /** Whether Settings has a Voice page. The screen a conversation is held on
  *  turns it on: until then nothing here would use what the page fetches. */
@@ -12,8 +12,8 @@ export const listenToModels = (): Promise<void> => followModels((speech) => useS
 
 export const setOf = (speech: Speech | null, name: ModelSet): SpeechModels | undefined => speech?.sets.find((s) => s.name === name);
 
-/** Has `set` fetched; `costly`, also over a network that costs the person. */
-export const fetchSet = (set: ModelSet, costly: boolean): void =>
-  void fetchModels(set, costly).catch((e: unknown) => console.warn("the speech models aren’t being fetched:", e));
+/** Has `set` fetched over what the person chose. */
+export const fetchSet = (set: ModelSet, over: FetchOver): void =>
+  void fetchModels(set, over).catch((e: unknown) => console.warn("the speech models aren’t being fetched:", e));
 
 export const cancelFetch = (): void => void cancelModels().catch((e: unknown) => console.warn("fetching wasn’t cancelled:", e));

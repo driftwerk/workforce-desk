@@ -15,14 +15,15 @@ export const readHeading = (within = ".over h1, .screen.plain h1"): void => {
   heading.focus({ preventScroll: true });
 };
 
-/** Has each `step` of a screen after its first read out as it comes. */
-export const useStepRead = (step: string): void => {
+/** Has each `step` of a screen after its first read out as it comes, by its
+ *  heading `within`. */
+export const useStepRead = (step: string, within?: string): void => {
   const was = useRef(step);
   useEffect(() => {
     if (was.current === step) return;
     was.current = step;
-    readHeading();
-  }, [step]);
+    readHeading(within);
+  }, [step, within]);
 };
 
 export function Button({

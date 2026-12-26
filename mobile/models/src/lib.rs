@@ -21,7 +21,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, sleep_until};
 
 pub use set::{Does, Name, SETS, Set};
-pub use shown::{Network, Part, SetShown, Shown, Step, Stop, Wait};
+pub use shown::{Network, Over, Part, SetShown, Shown, Step, Stop, Wait};
 use state::{Came, Clear, Here, Plan, State, Wish};
 
 const MEGABYTE: u64 = 1_000_000;
@@ -98,11 +98,11 @@ impl Fetches {
     }
 
     /// Fetches what is missing of `set`, by the person's choice and at the size
-    /// they were shown; `costly`, also over a network that costs them. Of two
-    /// sets, the last asked for is fetched.
-    pub fn fetch(&self, set: Name, costly: bool) {
+    /// they were shown, over what they chose. Of two sets, the last asked for is
+    /// fetched.
+    pub fn fetch(&self, set: Name, over: Over) {
         let bytes = self.set(set).size();
-        self.change(|state| state.wants(Wish { set, costly, bytes }));
+        self.change(|state| state.wants(Wish { set, over, bytes }));
     }
 
     /// Ends the fetching. The models that are whole stay.
@@ -303,7 +303,7 @@ impl Fetches {
             Came::Stopped(Stop::Failed)
         });
         if is_wanted || came == Came::Whole {
-            self.change(|state| state.came(came, Instant::now()));
+            self.change(|state| state.came(set.name, came, Instant::now()));
         }
     }
 
@@ -340,8 +340,9 @@ impl Fetches {
             }
             if here.abs_diff(looked) >= LOOKS_EVERY {
                 looked = here;
-                full = self.lacks(set, SPARE / 2);
-                if full.is_some() {
+                if self.lacks(set, SPARE / 2).is_some() {
+                    // As much as it takes to begin again.
+                    full = self.lacks(set, SPARE);
                     stop.store(true, Ordering::Relaxed);
                 }
             }
@@ -360,6 +361,8 @@ impl Fetches {
             Cause::Lost => Came::Lost,
             Cause::Damaged => Came::Stopped(Stop::Damaged),
             Cause::Gone => Came::Stopped(Stop::Gone),
+            Cause::Refused => Came::Stopped(Stop::Refused),
+            Cause::Untrusted => Came::Stopped(Stop::Untrusted),
             Cause::Full => Came::Stopped(Stop::Full {
                 more: self.lacks(set, SPARE).unwrap_or(MEGABYTE),
             }),
@@ -460,7 +463,7 @@ fn shown(sets: &[Set], state: &State) -> Shown {
                     here: *whole,
                 })
                 .collect(),
-            costly: state.is_costly(set.name),
+            over: state.over(set.name),
             step: state.step(set),
         }
     };

@@ -4,7 +4,6 @@
 #![cfg(target_os = "ios")]
 
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -63,21 +62,17 @@ struct Folder<'a> {
     path: &'a Path,
 }
 
-pub struct Device<R: Runtime> {
-    plugin: PluginHandle<R>,
-    /// How many want the screen to stay on.
-    awake: Mutex<usize>,
-}
+pub struct Device<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> Device<R> {
     /// Shows the camera behind the page until it sees a QR code.
     pub async fn scan(&self) -> Result<Scan> {
-        self.plugin.run_mobile_plugin_async("scan", ()).await
+        self.0.run_mobile_plugin_async("scan", ()).await
     }
 
     /// Doesn't wait for the camera, but one asked for after this is another.
     pub fn stop_scan(&self) -> Result<()> {
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("stopScan", ())
             .map(drop)
     }
@@ -101,7 +96,7 @@ impl<R: Runtime> Device<R> {
             }
             Ok(())
         });
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("followNetwork", Follow { events })
             .map(drop)
     }
@@ -113,7 +108,7 @@ impl<R: Runtime> Device<R> {
             hears();
             Ok(())
         });
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("followActive", Follow { events })
             .map(drop)
     }
@@ -130,29 +125,18 @@ impl<R: Runtime> Device<R> {
             }
             Ok(())
         });
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("followHeat", Follow { events })
             .map(drop)
     }
 
-    /// Whether the screen stays on by itself: it does for as long as anyone who
-    /// said so hasn't taken it back, once each.
+    /// Whether the screen stays on by itself.
     pub fn keep_awake(&self, on: bool) -> Result<()> {
         #[derive(Serialize)]
         struct Awake {
             on: bool,
         }
-        let mut awake = self.awake.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = *awake;
-        *awake = if on {
-            before + 1
-        } else {
-            before.saturating_sub(1)
-        };
-        if (before > 0) == (*awake > 0) {
-            return Ok(());
-        }
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("keepAwake", Awake { on })
             .map(drop)
     }
@@ -179,7 +163,7 @@ impl<R: Runtime> Device<R> {
 
     /// Makes `folder`, and has the phone's backups leave it out.
     pub fn keep_out_of_backups(&self, folder: &Path) -> Result<()> {
-        self.plugin
+        self.0
             .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", Folder { path: folder })
             .map(drop)
     }
@@ -191,7 +175,7 @@ impl<R: Runtime> Device<R> {
         struct Room {
             bytes: Option<u64>,
         }
-        self.plugin
+        self.0
             .run_mobile_plugin::<Room>("room", Folder { path: folder })
             .map(|room| room.bytes)
     }
@@ -202,12 +186,12 @@ impl<R: Runtime> Device<R> {
         struct Known {
             model: String,
         }
-        let known: Known = self.plugin.run_mobile_plugin_async("model", ()).await?;
+        let known: Known = self.0.run_mobile_plugin_async("model", ()).await?;
         Ok(known.model)
     }
 
     async fn does(&self, command: &str, args: impl Serialize) -> Result<()> {
-        self.plugin
+        self.0
             .run_mobile_plugin_async::<IgnoredAny>(command, args)
             .await
             .map(drop)
@@ -217,10 +201,7 @@ impl<R: Runtime> Device<R> {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("desk-device")
         .setup(|app, api| {
-            app.manage(Device {
-                plugin: api.register_ios_plugin(init_plugin_desk_device)?,
-                awake: Mutex::default(),
-            });
+            app.manage(Device(api.register_ios_plugin(init_plugin_desk_device)?));
             Ok(())
         })
         .build()

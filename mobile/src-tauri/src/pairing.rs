@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use desk_mobile_core::{Computers, model_name};
+use desk_mobile_core::{Computers, Screen, model_name};
 use desk_mobile_link::{Code, NotPaired, shown_name};
 use serde::Serialize;
 use tauri::async_runtime::spawn;
@@ -91,31 +91,25 @@ pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
 
 /// Keeps the screen on until it is dropped: the person looks from it to the
 /// computer meanwhile, and a phone that locks loses its connection.
-struct Awake<'a>(&'a Device<Wry>);
+struct Awake<'a>(&'a Screen);
 
 impl<'a> Awake<'a> {
-    fn keep(device: &'a Device<Wry>) -> Self {
-        let awake = Self(device);
-        awake.set(true);
-        awake
-    }
-
-    fn set(&self, on: bool) {
-        if let Err(why) = self.0.keep_awake(on) {
-            tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
-        }
+    fn keep(screen: &'a Screen) -> Self {
+        screen.stays_on(true);
+        Self(screen)
     }
 }
 
 impl Drop for Awake<'_> {
     fn drop(&mut self) {
-        self.set(false);
+        self.0.stays_on(false);
     }
 }
 
 async fn paired(app: &AppHandle, name: &str, events: &Channel<Step>) -> Result<Uuid, End> {
     let device = app.state::<Device<Wry>>();
-    let _awake = Awake::keep(&device);
+    let screen = app.state::<Screen>();
+    let _awake = Awake::keep(&screen);
     let failed = |why| {
         tracing::error!(error = %why, "a code couldn't be scanned");
         End::Failed

@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::set::{Does, Name};
 
@@ -25,6 +25,27 @@ impl Network {
             (_, false) => Self::Free,
         }
     }
+
+    /// What the person has to have chosen for fetching over it.
+    pub(crate) fn takes(self) -> Option<Over> {
+        match self {
+            Self::None => None,
+            Self::Free => Some(Over::Free),
+            Self::Limited => Some(Over::Limited),
+            Self::Mobile => Some(Over::Mobile),
+        }
+    }
+}
+
+/// What the person has a set fetched over: that, and what is above it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Over {
+    /// What costs them nothing.
+    Free,
+    /// A personal hotspot, or a network in Low Data Mode.
+    Limited,
+    Mobile,
 }
 
 /// All of it, for the page.
@@ -47,8 +68,8 @@ pub struct SetShown {
     pub bytes: u64,
     pub here: u64,
     pub parts: Vec<Part>,
-    /// Whether the person chose to fetch it over a network that costs them.
-    pub costly: bool,
+    /// What the person chose to have it fetched over.
+    pub over: Over,
     pub step: Step,
 }
 
@@ -84,7 +105,7 @@ pub enum Step {
 #[serde(rename_all = "camelCase")]
 pub enum Wait {
     Offline,
-    /// The network would cost the person, and they didn't choose that.
+    /// The network would cost the person, and they didn't choose that one.
     Costly,
     /// The connection ended, or nobody answered: it is tried again.
     Lost,
@@ -100,5 +121,9 @@ pub enum Stop {
     Damaged,
     /// Its address has it no longer.
     Gone,
+    /// Its server won't give it.
+    Refused,
+    /// No secure connection could be made, as before one signs in to a network.
+    Untrusted,
     Failed,
 }
