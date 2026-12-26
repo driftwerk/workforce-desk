@@ -7,6 +7,7 @@ import { MINE } from "./mine";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
+import { SESSION, SESSIONS, standsAt } from "./sessions";
 import { TALKS, TIMES } from "./talks";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
@@ -22,12 +23,17 @@ import { TALKS, TIMES } from "./talks";
 // `?mine=results`, or another of MINE, opens the page of the person's voice, and
 // with `?talk=` that is what talking knows of it; `?everyone=tooHot` is why it
 // hears everyone, or `?everyone=none` nobody else.
+// `?session=working`, or another of SESSIONS, opens a session that stands so,
+// and with `&asks=1` what it asks.
+// `?attach=picked`, or another of ATTACHES, has files go to a workspace's
+// agent, or be in its conversation; `?attach=sheet` asks where from.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
 const needs = asked.get("needs");
-const me = needs === "many" ? many() : needs === "none" ? nobody() : sam();
+const stands = asked.get("session");
+const me = stands ? standsAt(sam(), stands) : needs === "many" ? many() : needs === "none" ? nobody() : sam();
 if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
 if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
 const hub = new SharedHub({ sam: me, priya: priya() });
@@ -48,7 +54,7 @@ native.pairing = STEPS[asked.get("pair") ?? ""] ?? [];
 if (asked.get("theme")) localStorage.setItem("theme", asked.get("theme")!);
 
 if (asked.get("computers") !== "0") {
-  native.add(computer("mac"), hub.as("sam"));
+  native.add(computer("mac", stands ? { mayRun: SESSIONS[stands]!.mayRun ?? true } : {}), hub.as("sam"));
   if (asked.get("computers") === "2") native.add(computer("server", { name: "build-server" }), hub.as("priya"));
 }
 const connect = asked.get("connect");
@@ -62,6 +68,23 @@ if (state) {
   if (asked.has("unanswered")) works.keep("scout", { from: "user", text: "Tell the shop, please", client_id: "3f0c1e2a-0000-4000-8000-000000000002" });
   if (asked.has("old")) works.hasConversations = "notFound";
   if (needs && needs !== "none") waitsAt(works);
+  const attach = asked.get("attach");
+  if (attach === "seen") {
+    works.files.set("f1", { type: "image/jpeg", data: drawn(1200, 900) });
+    works.keep("scout", { from: "user", text: "Can you make the sky darker?", attachments: [{ artifact_id: "f1", media_type: "image/jpeg", filename: "Hill.jpeg", size: 412_000, width: 1200, height: 900 }] });
+    works.files.set("f2", { type: "image/jpeg", data: drawn(900, 900) });
+    works.keep("scout", {
+      text: "Here it is, with the plan as a PDF.",
+      attachments: [
+        { artifact_id: "f2", media_type: "image/jpeg", filename: "Hill, darker.jpeg", size: 390_000, width: 900, height: 900 },
+        { artifact_id: "f3", media_type: "application/pdf", filename: "Plan for the spring opening.pdf", size: 1_900_000 },
+        { artifact_id: "f4", media_type: "image/png", filename: "Poster.png", size: 9_400_000 },
+      ],
+    });
+  }
+  if (attach === "going") works.opensFiles = new Promise(() => undefined);
+  if (attach === "refused") works.takes.push({ status: 413, body: { error: "a file may be at most 1 MB" } });
+  native.hasCopied = true;
   native.hubs.set("works", works.as());
   native.setWorkspaces({ hubs: [workspace("works", { state })] });
   Object.assign(window, { works });
@@ -132,11 +155,52 @@ const talks = async (state: string): Promise<void> => {
   const is = TALKS[state];
   if (is) native.talks({ ...(is.phase && is.phase !== "ended" ? { microphone: "on" as const } : {}), ...is, messages: (is.messages ?? []).map((m) => ({ ...m, agent: native.talk!.agent })) });
 };
+/** A picture of a hill at dusk, so many points wide and high. */
+function drawn(width: number, height: number): string {
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const page = canvas.getContext("2d")!;
+  const sky = page.createLinearGradient(0, 0, 0, height);
+  [["0", "#27405e"], ["0.6", "#e08a5a"], ["1", "#f3cf8a"]].forEach(([at, colour]) => sky.addColorStop(Number(at), colour!));
+  page.fillStyle = sky;
+  page.fillRect(0, 0, width, height);
+  page.fillStyle = "#1f2d2a";
+  page.beginPath();
+  page.ellipse(width * 0.4, height * 1.15, width * 0.8, height * 0.45, 0, 0, Math.PI * 2);
+  page.fill();
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
+const PHOTO = { id: "a", name: "Hill at dusk.jpeg", type: "image/jpeg", size: 412_000, preview: drawn(480, 360) };
+const TALL = { id: "b", name: "Path.jpeg", type: "image/jpeg", size: 380_000, preview: drawn(360, 480) };
+const PLAN = { id: "c", name: "Plan for the spring opening, second draft.pdf", type: "application/pdf", size: 1_900_000, preview: null };
+const ATTACHES = ["sheet", "picked", "problem", "camera", "going", "refused"];
+
+const attaches = async (state: string): Promise<void> => {
+  const [{ useChats, draft, say }, { attach }] = await Promise.all([import("../src/chat"), import("../src/attaching")]);
+  const at = "works/scout";
+  await new Promise<void>((resolve) => {
+    const look = () => "works" in useChats.getState().outboxes && resolve();
+    useChats.subscribe(look);
+    look();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  if (state === "sheet") return void document.querySelector<HTMLElement>(".attach")!.click();
+  native.choosing = state === "camera" ? { type: "noCamera" } : { type: "attached", files: [PHOTO, PLAN, TALL], refused: state === "problem" ? [{ name: "Holiday.mov", why: "tooBig" }] : [] };
+  await attach(at, "photos");
+  if (state === "going" || state === "refused") {
+    draft(at, "Here is the hill, and what we plan for it");
+    await say(at);
+  }
+};
+
 await import("../src/main");
 const { push, show } = await import("../src/nav");
 if (talk) await talks(talk);
+const attached = asked.get("attach");
+if (attached && ATTACHES.includes(attached)) await attaches(attached);
 if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
+if (stands) push(asked.has("asks") ? { page: "need", computer: "mac", key: `floor/${me.needs[0]!.id}` } : { page: "session", computer: "mac", id: SESSION });
 if (voice) push({ page: "voice" });
 if (mine && !talk && !voice) {
   const { startTeaching, startTesting, teach } = await import("../src/myVoice");

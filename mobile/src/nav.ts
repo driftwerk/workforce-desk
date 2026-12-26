@@ -36,6 +36,13 @@ export const showTalk = (at: string): void =>
     return top?.page === "talk" && top.at === at ? {} : { over: [...over.filter((p) => p.page !== "talk"), { page: "talk", at }] };
   });
 export const back = (): void => useNav.setState(({ over }) => ({ over: over.slice(0, -1) }));
+/** Takes the person to a session, in place of what it asked. */
+export const showSession = (computer: string, id: string): void =>
+  useNav.setState(({ over }) => {
+    const under = over.at(-1)?.page === "need" ? over.slice(0, -1) : over;
+    const top = under.at(-1);
+    return { over: top?.page === "session" && top.computer === computer && top.id === id ? under : [...under, { page: "session", computer, id }] };
+  });
 /** Closes the need `key` once it's answered, unless the person has gone on
  *  to another screen. */
 export const leaveNeed = (computer: string, key: string): void => {

@@ -4,6 +4,7 @@
 
 #![cfg(target_os = "ios")]
 
+mod files;
 mod hub;
 mod keychain;
 mod latest;
@@ -148,6 +149,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let (computers_folder, hubs_folder) = (data.join("computers"), data.join("hubs"));
     let voice_folder = data.join("voice");
     let mine_folder = data.join("my-voice");
+    files::clear_passing();
     let device = app.state::<Device<Wry>>();
     for folder in [&computers_folder, &hubs_folder, &voice_folder, &mine_folder] {
         if let Err(why) = device.keep_out_of_backups(folder) {
@@ -311,7 +313,7 @@ fn once(
             return handler(invoke);
         }
         match message.command() {
-            "hub_fetch" | "hub_socket_open" => {
+            "file_upload" | "files_pick" | "hub_fetch" | "hub_socket_open" => {
                 resolver.clone().reject("What came of it isn't known.");
             }
             _ => resolver.clone().resolve(()),
@@ -348,6 +350,14 @@ pub fn run() {
             computer_remove,
             computer_rename,
             computers_follow,
+            files::file_open,
+            files::file_read,
+            files::file_show,
+            files::file_upload,
+            files::files_drop,
+            files::files_keep_only,
+            files::files_pasteable,
+            files::files_pick,
             hub::hub_fetch,
             hub::hub_socket_open,
             hub::socket_ack,

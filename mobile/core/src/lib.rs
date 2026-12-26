@@ -6,6 +6,7 @@
 
 mod asks;
 mod computers;
+mod files;
 mod front;
 mod hubs;
 mod model;
@@ -22,6 +23,7 @@ mod vault;
 mod wire;
 
 pub use computers::{Computers, Unknown};
+pub use files::Upload;
 pub use front::Front;
 pub use hubs::{End, Hub, HubState, Hubs, Joining, Shown, Step, Untold};
 pub use model::model_name;

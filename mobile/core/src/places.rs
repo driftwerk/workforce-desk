@@ -16,8 +16,8 @@ use crate::wire::{Unanswered, Why, Wire};
 /// Everywhere the page may ask for something, by one id: the person's
 /// computers and their hubs, each held to what may be asked of its kind.
 pub struct Places {
-    computers: Arc<Computers>,
-    hubs: Arc<Hubs>,
+    pub(crate) computers: Arc<Computers>,
+    pub(crate) hubs: Arc<Hubs>,
 }
 
 enum Place {

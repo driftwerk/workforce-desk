@@ -9,6 +9,7 @@ use url::form_urlencoded;
 use uuid::Uuid;
 
 use crate::event::Asked;
+use crate::messages::Carried;
 
 const DM: &str = "desk";
 /// What a turn that names none goes by: one the agent began by itself.
@@ -346,7 +347,7 @@ pub fn sent_as(
     line: &Line,
     agent: &str,
     id: Uuid,
-    text: &str,
+    (text, files): (&str, &[Carried]),
     reference: &str,
     is_spoken: bool,
 ) -> Value {
@@ -361,7 +362,7 @@ pub fn sent_as(
     if is_spoken {
         desk["voice"] = json!({ "reply": "spoken", "speech": { "provider": "kokoro" } });
     }
-    json!({
+    let mut frame = json!({
         "type": "chat",
         "content": text,
         "session_id": line.session,
@@ -370,7 +371,20 @@ pub fn sent_as(
         "desk": desk,
         "turn_ref": reference,
         "mode": "queue",
-    })
+    });
+    if !files.is_empty() {
+        frame["attachments"] = files
+            .iter()
+            .map(|file| {
+                json!({
+                    "filename": file.filename,
+                    "mime_type": file.media_type,
+                    "artifact_id": file.artifact_id,
+                })
+            })
+            .collect();
+    }
+    frame
 }
 
 pub fn cancels(line: &Line, agent: &str) -> Value {
@@ -388,6 +402,7 @@ mod tests {
     struct Cases {
         path: Path,
         sent: Sent,
+        carried: Taken,
         words: Vec<(Value, Option<String>, Option<String>)>,
         lines: Vec<Case>,
         #[serde(rename = "unanswered")]
@@ -409,6 +424,12 @@ mod tests {
         #[serde(rename = "ref")]
         reference: String,
         frame: Value,
+    }
+
+    #[derive(Deserialize)]
+    struct Taken {
+        files: Vec<Carried>,
+        attachments: Value,
     }
 
     #[derive(Deserialize)]
@@ -529,21 +550,25 @@ mod tests {
             session: Some(sent.session),
             ..Line::default()
         };
-        let as_sent = |is_spoken| {
+        let as_sent = |is_spoken, files: &[Carried]| {
             sent_as(
                 &line,
                 &sent.agent,
                 sent.id,
-                &sent.text,
+                (&sent.text, files),
                 &sent.reference,
                 is_spoken,
             )
         };
         let mut expected = sent.frame;
         expected["desk"]["spoken"] = json!(true);
-        assert_eq!(as_sent(false), expected);
+        assert_eq!(as_sent(false, &[]), expected);
+        let Taken { files, attachments } = cases().carried;
+        let mut carries = expected.clone();
+        carries["attachments"] = attachments;
+        assert_eq!(as_sent(false, &files), carries);
         expected["desk"]["voice"] =
             json!({ "reply": "spoken", "speech": { "provider": "kokoro" } });
-        assert_eq!(as_sent(true), expected);
+        assert_eq!(as_sent(true, &[]), expected);
     }
 }

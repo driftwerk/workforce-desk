@@ -40,7 +40,8 @@ impl Private {
             Err(why) => return Err(why.to_string()),
         };
         let key = self.key()?;
-        Ok(key.and_then(|key| decrypted(file, self.bound_to(), &key)))
+        let opened = key.and_then(|key| decrypted(file, self.bound_to(), &key));
+        Ok(opened.and_then(|bytes| String::from_utf8(bytes).ok()))
     }
 
     pub fn write(&self, value: &str) -> Result<(), String> {
@@ -55,7 +56,7 @@ impl Private {
                 key
             }
         };
-        let sealed = encrypted(value, self.bound_to(), &key).map_err(said)?;
+        let sealed = encrypted(value.into(), self.bound_to(), &key).map_err(said)?;
         replaced(&self.file, &sealed).map_err(said)
     }
 

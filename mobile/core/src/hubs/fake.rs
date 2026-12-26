@@ -130,6 +130,7 @@ impl FakeHub {
         desk_mobile_link::tls::install();
         Reach {
             client: desk_net::loopback(),
+            uploads: desk_net::uploading(true),
             allows: |_| true,
         }
     }
