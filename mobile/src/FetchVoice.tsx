@@ -1,6 +1,7 @@
+import { useEffect, useRef, useState } from "react";
 import type { NetworkKind, SpeechModels } from "./native";
 import { cancelFetch, fetchSet, setOf, useSpeech } from "./speech";
-import { Button, useStepRead } from "./ui";
+import { Button, readHeading } from "./ui";
 import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, sizeWords, toFetch } from "./words";
 
 /** What a spoken conversation needs and this phone lacks: its size, fetching
@@ -25,13 +26,54 @@ const stepOf = ({ step }: SpeechModels): string => {
   }
 };
 
+/** How long a step may take to follow what the person tapped. */
+const FOLLOWS_MS = 2_000;
+
+const titleOf = (set: SpeechModels, network: NetworkKind): string => {
+  const { step } = set;
+  switch (step.type) {
+    case "missing":
+      return set.here > 0 ? `Desk needs the rest of its voice: ${toFetch(set)}` : `Desk needs to fetch its voice first: ${toFetch(set)}`;
+    case "ready":
+      return "Desk’s voice is on this phone";
+    case "fetching":
+    case "settling":
+      return "Fetching Desk’s voice";
+    default:
+      return pausedWords(step, network, set.over).title;
+  }
+};
+
+/** Has VoiceOver go to each step that follows the person's own tap, and only
+ *  speak of one that came by itself: they may be on a button. */
+const useSteps = (step: string, title: string): { told: string | null; taps: () => void } => {
+  const was = useRef(step);
+  const tappedAt = useRef(-Infinity);
+  const [told, tell] = useState<string | null>(null);
+  useEffect(() => {
+    if (was.current === step) return;
+    was.current = step;
+    const isTheirs = performance.now() - tappedAt.current < FOLLOWS_MS;
+    tappedAt.current = -Infinity;
+    if (isTheirs) readHeading(".fetch h2");
+    tell(isTheirs ? null : title);
+  }, [step, title]);
+  return { told, taps: () => void (tappedAt.current = performance.now()) };
+};
+
 function Stand({ set, network }: { set: SpeechModels; network: NetworkKind }) {
-  useStepRead(stepOf(set), ".fetch h2");
-  if (set.step.type === "ready") return null;
+  const { told, taps } = useSteps(stepOf(set), titleOf(set, network));
   return (
-    <section className="card fetch">
-      {set.step.type === "missing" ? <Offer set={set} network={network} /> : <Under set={set} network={network} />}
-    </section>
+    <>
+      <p className="heard" role="status">
+        {told}
+      </p>
+      {set.step.type !== "ready" && (
+        <section className="card fetch" onClickCapture={taps}>
+          {set.step.type === "missing" ? <Offer set={set} network={network} /> : <Under set={set} network={network} />}
+        </section>
+      )}
+    </>
   );
 }
 
@@ -54,7 +96,7 @@ function Offer({ set, network }: { set: SpeechModels; network: NetworkKind }) {
   return (
     <>
       <div>
-        <h2>{set.here > 0 ? `Desk needs the rest of its voice: ${toFetch(set)}` : `Desk needs to fetch its voice first: ${toFetch(set)}`}</h2>
+        <h2>{titleOf(set, network)}</h2>
         <p className="muted">It’s fetched once, and stays on this phone.</p>
       </div>
       <Parts set={set} />
@@ -76,7 +118,7 @@ function Under({ set, network }: { set: SpeechModels; network: NetworkKind }) {
   return (
     <>
       <div>
-        <h2>{paused?.title ?? "Fetching Desk’s voice"}</h2>
+        <h2>{titleOf(set, network)}</h2>
         <p className="muted">{paused?.text ?? "Keep Desk open. If you leave it or lock the phone, it goes on once you’re back."}</p>
       </div>
       <div className="fetched">

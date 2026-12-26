@@ -1,10 +1,6 @@
 import { create } from "zustand";
 import { cancelModels, fetchModels, followModels, type FetchOver, type ModelSet, type Speech, type SpeechModels } from "./native";
 
-/** Whether Settings has a Voice page. The screen a conversation is held on
- *  turns it on: until then nothing here would use what the page fetches. */
-export const HAS_VOICE: boolean = false;
-
 /** The speech models on this phone; null until the native side has said. */
 export const useSpeech = create<{ speech: Speech | null }>(() => ({ speech: null }));
 

@@ -10,6 +10,7 @@ import { followKeyboard } from "./keyboard";
 import { followDesks } from "./live";
 import { Failed } from "./Failed";
 import { listenToModels } from "./speech";
+import { listenToTalk } from "./talking";
 import { restoreTheme } from "./theme";
 import { listenToWorkspaces } from "./workspaces";
 import "./styles.css";
@@ -22,6 +23,7 @@ followKeyboard();
 listenToComputers().catch(loud("following the computers"));
 listenToWorkspaces().catch(loud("following the workspaces"));
 listenToModels().catch(loud("following the speech models"));
+listenToTalk().catch(loud("following the spoken conversation"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
