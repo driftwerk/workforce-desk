@@ -203,6 +203,17 @@ impl Test {
         names.sort();
         names
     }
+
+    async fn has_part_of_a_model(&self) {
+        let is_begun = |name: &String| {
+            let file = self.voice.path().join("models").join(name);
+            name.ends_with(".download") && file.metadata().is_ok_and(|m| m.len() > 0)
+        };
+        while !self.folders().iter().any(is_begun) {
+            std::thread::sleep(Duration::from_millis(1));
+            tokio::task::yield_now().await;
+        }
+    }
 }
 
 async fn until(fetches: &Fetches, is: impl Fn(&Shown) -> bool) -> Shown {
@@ -291,6 +302,7 @@ async fn it_waits_for_wifi_unless_the_person_says_otherwise() {
     fetches.network(Network::Free);
     until_step(&fetches, Step::Fetching).await;
     assert_eq!(test.server.next().await, 0);
+    test.has_part_of_a_model().await;
     fetches.network(Network::Mobile);
     until_step(&fetches, waits(Wait::Costly)).await;
     drop(gate);
