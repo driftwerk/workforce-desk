@@ -109,6 +109,22 @@ export interface PendingApproval {
   options?: string[];
 }
 
+/** One question of a dialog that a session shows in its terminal. */
+export interface DialogQuestion {
+  question: string;
+  options: { label: string; description?: string }[];
+  /** Whether it takes more than one of them. */
+  many: boolean;
+  /** Whether it takes other words than its options. */
+  other: boolean;
+}
+
+/** What answers one: its options, by their place, and your own words. */
+export interface DialogAnswer {
+  options: number[];
+  text: string;
+}
+
 /** A tool auto mode refused in the turn a session stopped on. */
 export interface Denied {
   /** Its label: "Bash(security find-generic-password …)". */
