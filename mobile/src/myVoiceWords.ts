@@ -33,7 +33,7 @@ export const titled = (words: string): string => words.charAt(0).toUpperCase() +
 
 /** What a test came to, in a sentence. */
 export const verdictWords = (v: RoomVerdict): string => {
-  if (v.passed) return "Desk gets at least 99% right here, so it can listen only to you.";
+  if (v.passed) return "Desk tells your voice from others’ at least 99% of the time here, so it can listen only to you.";
   const [missed, answered] = [isOver(v.missed), isOver(v.accepted)];
   if (missed && answered) return "Desk missed you too often, and took others for you too often.";
   if (missed) return "Desk missed you too often to be sure.";

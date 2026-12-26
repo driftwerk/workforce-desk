@@ -16,8 +16,8 @@ import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { readKept, restore, save, saveSoon } from "./saved";
-import { isTaken, letsGo, takes, useSpoken } from "./spoken";
-import { takingTurns } from "./turns";
+import { isTaken, letsGo, runningIn, takes, understood, useSpoken } from "./spoken";
+import { sleep, takingTurns } from "./turns";
 
 /** What is kept of the person's conversation with an agent. */
 interface Talked {
@@ -95,6 +95,10 @@ const AFTER_STOP_MS = [1_000, 3_000];
 const HANDS_OVER_MS = 5_000;
 /** How long a spoken conversation may take to give its messages back. */
 const GIVEN_BACK_MS = 10_000;
+/** How long the native side may take to say which spoken conversation there
+ *  is, and that one has begun. */
+const FOLLOWS_MS = 5_000;
+const BEGINS_MS = 10_000;
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
@@ -118,7 +122,6 @@ const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_R
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 const sending = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -708,7 +711,8 @@ const givenBack = (key: string): Promise<void> =>
     check();
   });
 
-const hearTalk = (view: TalkView | null): void => {
+const hearTalk = (heard: TalkView | null): void => {
+  const view = heard && understood(heard);
   // The first that is heard may have ended while no page was there.
   const isFirst = useSpoken.getState().view === null;
   useSpoken.setState({ view });
@@ -721,21 +725,49 @@ const hearTalk = (view: TalkView | null): void => {
   } else if (isTaken(key)) void takeOver(key);
 };
 
-let talkKnown: Promise<void> | null = null;
+let talkKnown: Promise<boolean> | null = null;
 
 /** Follows the spoken conversation. Resolves once it's known whether there is
- *  one: its messages aren't the page's to send. */
-export const followingTalk = (): Promise<void> =>
+ *  one, as its messages aren't the page's to send; or to false when that can't
+ *  be told, and the next who asks tries again. */
+export const followingTalk = (): Promise<boolean> =>
   (talkKnown ??= new Promise((resolve) => {
+    const settles = (isKnown: boolean): void => {
+      clearTimeout(late);
+      if (!isKnown) talkKnown = null;
+      resolve(isKnown);
+    };
+    const late = setTimeout(() => settles(false), FOLLOWS_MS);
     const heard = (view: TalkView | null): void => {
       hearTalk(view);
-      resolve();
+      settles(true);
     };
     followTalk(heard).catch((e: unknown) => {
       console.error("following the spoken conversation failed:", e);
-      resolve();
+      settles(false);
     });
   }));
+
+/** Resolves once `start` is answered, or the conversation with `key` is heard
+ *  of: an answer may be lost. Rejects as `start` does, or when nothing comes. */
+const isBegun = (key: string, start: Promise<void>): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const settles = (): void => {
+      clearTimeout(late);
+      stop();
+    };
+    const late = setTimeout(() => {
+      settles();
+      endTalk().catch((e: unknown) => console.warn("one that never answered couldn’t be ended:", e));
+      reject(new Error("nothing was heard of the conversation"));
+    }, BEGINS_MS);
+    const stop = useSpoken.subscribe((now) => {
+      if (isTaken(key) && !(now.view && runningIn(now) === key)) return;
+      settles();
+      resolve();
+    });
+    start.finally(settles).then(resolve, reject);
+  });
 
 /** Why a conversation can't begin, in words to show. */
 export class CantTalk extends Error {
@@ -752,10 +784,11 @@ const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !
 /** Begins to talk with an agent, whose messages are the conversation's until
  *  it is over, and who `listens` from the first as is said. The speech models
  *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
- *  it can't for anything else. */
-export const startTalking = async (key: string, listens: TalkListening = "open"): Promise<MissingModel[]> => {
+ *  it can't for anything else. Nothing is begun that the person called off
+ *  before. */
+export const startTalking = async (key: string, listens: TalkListening = "open", isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
-  await followingTalk();
+  if (!(await followingTalk())) throw new Error("it isn’t known what goes on");
   if (handing === key) return [];
   const last = useSpoken.getState();
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
@@ -765,11 +798,12 @@ export const startTalking = async (key: string, listens: TalkListening = "open")
   handing = key;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
+    if (isCalledOff()) return [];
     if (!isOpen(place)) throw new CantTalk("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = startTalk(place, id, waitingFor(key), listens);
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), listens));
     begins = start.catch(() => undefined);
     await start;
     return [];

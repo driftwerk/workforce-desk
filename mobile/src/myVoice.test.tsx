@@ -167,7 +167,11 @@ describe("testing where the phone is", () => {
   it("is never done as the person drives", async () => {
     await open({ ...TAUGHT, spot: "car" });
     press("Test it in your car");
-    expect(await over().findByText("Do this parked, never while you drive.")).toBeDefined();
+    const parked = "Do this parked, never while you drive.";
+    expect(await over().findByText(parked)).toBeDefined();
+    press("Record it");
+    expect(await over().findByText("Say nothing, with music on")).toBeDefined();
+    expect(over().getByText(parked)).toBeDefined();
   });
 });
 

@@ -89,7 +89,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
   const change = useChange(() => undefined);
   return (
     <>
-      <p className="space">Desk listens to you, and leaves out music and other people. It does so only where a test showed that it gets at least 99% right.</p>
+      <p className="space">Desk listens to you, and leaves out music and other people. It does so only where a test showed that it tells your voice from others’ at least 99% of the time. Over loud music, or while somebody talks close to you, it can still miss some of what you say.</p>
       <FetchVoice />
       <FetchVoice name="myVoice" />
       {isHere && !isTaught && (
@@ -334,7 +334,7 @@ function Testing({ mine, said }: { mine: Mine; said: Said | null }) {
         <h2>{words?.title ?? "Desk heard you often enough"}</h2>
         {words && <p className="muted">{words.text}</p>}
       </div>
-      {spot === "car" && !mine.test && <p>Do this parked, never while you drive.</p>}
+      {spot === "car" && <p>Do this parked, never while you drive.</p>}
       {isRead && <Reading read={ROOM_COMMANDS} />}
       {!!heard?.trials && (
         <div className="fetched">

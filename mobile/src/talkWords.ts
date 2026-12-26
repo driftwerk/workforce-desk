@@ -24,8 +24,8 @@ export const refusalWords = (why: Refusal, name: string, place: string, remote: 
       return { title: `${name} is no longer there`, text: "Choose another agent to talk with." };
     case "notOver":
       return { title: "The last conversation is still closing", text: `Give it a moment. ${AGAIN}` };
-    case "notAllowed":
-      return PAUSES.notAllowed;
+    case "noSound":
+      return { title: "The microphone didn’t start", text: "Something else on the iPhone, such as a call, may be using it. Try again in a moment." };
     case "failed":
       return { title: "It didn’t start", text: "Something went wrong on this phone. Try again." };
   }
@@ -35,7 +35,6 @@ export const refusalWords = (why: Refusal, name: string, place: string, remote: 
 export const endWords = (why: TalkEnd | null, name: string, place: string): Told => {
   switch (why) {
     case "asked":
-    case null:
       return { title: "You ended it", text: "The microphone is off." };
     case "idle":
       return { title: "Nobody spoke for a while", text: "So Desk stopped listening. The microphone is off." };
@@ -56,9 +55,14 @@ export const endWords = (why: TalkEnd | null, name: string, place: string): Told
     case "noVoice":
       return { title: "Desk’s voice didn’t start", text: "Try again. If it keeps happening, remove Desk’s voice in Settings, then fetch it again." };
     case "failed":
-      return { title: "Something went wrong", text: "So this conversation ended. What was said is in the chat." };
+      return { title: "Something went wrong", text: "So this conversation ended. What got there is in the chat." };
+    default:
+      return { title: "The conversation ended", text: "The microphone is off. If it keeps happening, look for an update of this app." };
   }
 };
+
+/** The person ended it, and it goes on. */
+export const DIDNT_END = "It didn’t end. Try again.";
 
 /** Why a conversation is paused. */
 export const PAUSES: Record<TalkPause, Told> = {
@@ -76,8 +80,10 @@ export const PAUSES: Record<TalkPause, Told> = {
 /** The pauses that the iPhone's Settings may put right. */
 export const isForSettings = (why: TalkPause): boolean => ["notAllowed", "microphoneSilent", "microphoneDead"].includes(why);
 
-/** Where the microphone is, whatever else goes on. */
-export const microphoneWords = (view: TalkView | null): string => {
+/** Where the microphone is, whatever else goes on. Of one that was asked for
+ *  and not heard of yet, nobody knows. */
+export const microphoneWords = (view: TalkView | null, isAsked: boolean): string => {
+  if (!view && isAsked) return "The microphone may be on";
   switch (view?.microphone) {
     case "muted":
       return "Muted";
@@ -89,10 +95,10 @@ export const microphoneWords = (view: TalkView | null): string => {
 };
 
 /** The same, and what it means for whoever is near, under `stand`. */
-export const microphoneMeans = (view: TalkView | null, stand: Stand): string => {
+export const microphoneMeans = (view: TalkView | null, stand: Stand, isAsked: boolean): string => {
   if (view?.microphone === "muted") return stand === "muted" ? "Desk listens to nobody" : "Muted: Desk listens to nobody";
   const isUnused = view?.microphone === "on" && view.listens === "held" && !view.isHeld;
-  return isUnused ? "Microphone on, used only while you press" : microphoneWords(view);
+  return isUnused ? "Microphone on, used only while you press" : microphoneWords(view, isAsked);
 };
 
 /** A stand in a few words. */
@@ -101,9 +107,9 @@ export const standWords = (stand: Stand, view: TalkView | null, name: string): s
     case "starting":
       return view?.microphone === "on" ? "Almost ready…" : "Starting…";
     case "listening":
-      return view?.isHeld ? "Listening. Let go to send" : "Listening";
+      return "Listening";
     case "hearing":
-      return view?.isHeld ? "Hearing you. Let go to send" : "Hearing you";
+      return "Hearing you";
     case "resting":
       return "Press and hold to talk";
     case "thinking":
@@ -120,6 +126,8 @@ export const standWords = (stand: Stand, view: TalkView | null, name: string): s
       return "Ending…";
     case "ended":
       return "Ended";
+    case "unknown":
+      return `In a conversation with ${name}`;
   }
 };
 

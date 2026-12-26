@@ -1,5 +1,5 @@
 import type { RoomVerdict } from "../../src/voice/api";
-import type { Computer, ConnectingStep, Everyone, FetchOver, MissingModel, ModelSet, MyVoice, Pairing, Speech, SpeechModels, Spot, TalkListening, TalkTimes, TalkView, TeachStep, TestPart, Workspace, Workspaces } from "../src/native";
+import type { Computer, ConnectingStep, Everyone, FetchOver, MissingModel, ModelSet, MyVoice, Pairing, Speech, SpeechModels, Spot, TalkListening, TalkRefusal, TalkTimes, TalkView, TeachStep, TestPart, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -98,7 +98,7 @@ export class StubNative {
   /** What a spoken conversation waits for before it begins. */
   opensTalk: Promise<void> = Promise.resolve();
   /** Why the next spoken conversation can't begin, by its code. */
-  refuses: string | null = null;
+  refuses: TalkRefusal["code"] | null = null;
   /** What one that was ended waits for before it is over. */
   closesTalk: Promise<void> = Promise.resolve();
   times: TalkTimes[] = [];
@@ -250,9 +250,11 @@ export class StubNative {
 
   private async begins(place: string, agent: string, messages: Outbox, listens: TalkListening): Promise<void> {
     await this.opensTalk;
-    const refuses = (code: string, words: string) => ({ code, words, missing: this.missing });
-    if (this.missing.length > 0) throw refuses("missing", "The voices aren’t on this phone yet.");
-    if (this.refuses === "missing") this.setSpeech({}, { step: { type: "missing" } });
+    const refuses = (code: TalkRefusal["code"], words: string): TalkRefusal => ({ code, words, missing: this.missing });
+    if (this.missing.length > 0) {
+      this.setSpeech({}, { step: { type: "missing" } });
+      throw refuses("missing", "The voices aren’t on this phone yet.");
+    }
     if (this.refuses) throw refuses(this.refuses, "It can’t begin.");
     if (this.talk && this.talk.phase !== "ended") throw refuses("another", "Another conversation is going on.");
     this.talkIsOut = true;
@@ -287,6 +289,7 @@ export class StubNative {
 
   private async closes(): Promise<void> {
     if (!this.talk || this.talk.phase === "ended") return;
+    this.talkCloses = true;
     this.talks({ microphone: "off", isHeld: false, needsTap: false, why: "asked" });
     await this.closesTalk;
     this.talks({ phase: "ended" });

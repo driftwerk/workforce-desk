@@ -34,6 +34,7 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   silent: { phase: "paused", microphone: "off", why: "microphoneSilent" },
   lost: { phase: "listening", connection: "lost", heard: ASKED, saying: null },
   hot: { phase: "listening", notice: "The phone is getting hot." },
+  speakingApproval: { phase: "speaking", microphone: "on", saying: "I’d like to archive 12 emails. Is that all right?", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
   approval: { phase: "thinking", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
   signIn: { phase: "thinking", heard: { text: "Is anything left to review?", isFinal: true }, asks: [{ what: "signIn", words: "Desk wants to read your pull requests on GitHub." }] },
   notSent: { phase: "listening", heard: ASKED, messages: [notSent, unsure] },
