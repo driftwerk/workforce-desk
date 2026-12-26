@@ -68,7 +68,7 @@ export const threadsOf = (agent: string, n: number) => {
     const who = k % 5 === 3 ? "user" : k % 7 === 2 ? `${NAMES[k % NAMES.length]!.split(" ")[0]} helper` : "agent";
     return {
       parent: `t-${agent}-${i}`,
-      replies: agent === "desk" && i === 0 ? 4 : 1 + ((k * 7) % 23),
+      replies: agent === "desk" && i === 0 ? 4 : `t-${agent}-${i}` === LONG.parent ? LONG.replies : 1 + ((k * 7) % 23),
       last_at: at,
       authors: ["user", "agent"],
       working: mark === "running",
@@ -149,10 +149,24 @@ const SAID = [
   "Can we ask the vendor whether the SSO metadata endpoint has a rate limit?",
 ];
 
+const BETWEEN = ["Looking at it now.", "ok, go ahead", "Done, the checks are green.", "Can you say which one?"];
+
+/** The thread the long-thread shots open: far down the list, with a match
+ *  only in its first reply, many pages back. */
+export const LONG = { parent: "t-desk-180", replies: 260, said: "The quokka migration needs the old export kept for a week." };
+
 /** The replies of the `i`th thread of its agent as the search shots tell
- *  them, so a match opened is found in its thread. */
-export const saidIn = (t: Listed, i: number) =>
-  Array.from({ length: 1 + ((i * 7) % 5) }, (_, k) => ({ id: `${t.parent}-${k}`, text: SAID[(i + k) % SAID.length]!, at: new Date(Date.parse(t.last_at) - k * 11 * 60_000).toISOString(), you: (i + k) % 3 === 1 }));
+ *  them, newest first, as many as the list says, so a match opened is found
+ *  in its thread. */
+export const saidIn = (t: Listed, i: number) => {
+  const n = t.parent === LONG.parent ? LONG.replies : t.replies;
+  return Array.from({ length: n }, (_, k) => ({
+    id: `${t.parent}-${k}`,
+    text: t.parent === LONG.parent ? (k === n - 1 ? LONG.said : BETWEEN[k % BETWEEN.length]!) : k % 2 ? BETWEEN[k % BETWEEN.length]! : SAID[(i + k / 2) % SAID.length]!,
+    at: new Date(Date.parse(t.last_at) - k * 11 * 60_000).toISOString(),
+    you: (i + k) % 3 === 1,
+  }));
+};
 
 const fits = (text: string, words: string[]) => words.every((w) => text.toLowerCase().includes(w));
 const marked = (text: string, words: string[]) => {
@@ -164,14 +178,15 @@ const marked = (text: string, words: string[]) => {
 /** `/api/desk/threads/search` on a new hub: threads whose replies hold the
  *  words, best first, several matches each, paged. */
 export const searchThreads = (lists: Record<string, Listed[]>, p: URLSearchParams) => {
-  const words = (p.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = (p.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean).map((w) => w.replace(/(ing|ed|s)$/, ""));
   const limit = Number(p.get("limit") ?? 50);
   const from = p.get("from");
   const found = Object.entries(lists).flatMap(([agent, ts]) =>
-    ts.slice(0, 60).flatMap((t, i) => {
+    ts.flatMap((t, i) => {
+      if (i >= 60 && t.parent !== LONG.parent) return [];
       if (p.get("in") && p.get("in") !== t.parent) return [];
       if (p.get("finished") === "false" && t.mark === "done") return [];
-      const replies = saidIn(t, i);
+      const replies = saidIn(t, i).slice(0, 12).concat(t.parent === LONG.parent ? saidIn(t, i).slice(-1) : []);
       const matches = replies
         .filter((r) => fits(r.text, words) && (!from || (from === "you") === r.you))
         .map((r) => ({ id: r.id, who: r.you ? { kind: "you", id: "you", name: "You" } : { kind: "agent", id: agent, name: AGENTS.find((a) => a.id === agent)!.name }, at: r.at, kind: "reply", excerpt: marked(r.text, words) }));
@@ -185,9 +200,13 @@ export const searchThreads = (lists: Record<string, Listed[]>, p: URLSearchParam
   return { threads: page, more: start + limit < sorted.length, ...(start + limit < sorted.length ? { next: String(start + limit) } : {}) };
 };
 
-/** An older hub's DM search: the main chain's own messages. */
-export const searchDms = (agent: string, q: string) => {
+/** An older hub's DM search: the main chain's own messages, newest first,
+ *  `page` at a time before `before`. */
+export const searchDms = (agent: string, q: string, before: string | null, page = 50) => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const said = agent === "desk" ? [...HISTORY, ...SAID.map((text, i) => ({ id: `dm-${i}`, from: i % 2 ? "user" : "agent", text, at: ago(i * 300 + 60) }))] : [];
-  return { matches: said.filter((m) => fits(m.text ?? "", words)).map((m) => ({ id: m.id, from: m.from, at: m.at, excerpt: marked(m.text!, words) })), more: false };
+  const said = agent === "desk" ? [...HISTORY, ...Array.from({ length: 4 }, (_, n) => SAID.map((text, i) => ({ id: `dm-${n}-${i}`, from: i % 2 ? "user" : "agent", text, at: ago((n * SAID.length + i) * 300 + 60) }))).flat()] : [];
+  const found = said.filter((m) => fits(m.text ?? "", words)).sort((a, b) => Date.parse(b.at!) - Date.parse(a.at!));
+  const from = before ? found.findIndex((m) => m.id === before) + 1 : 0;
+  const shown = found.slice(from, from + page);
+  return { matches: shown.map((m) => ({ id: m.id, from: m.from, at: m.at, excerpt: marked(m.text!, words) })), more: from + page < found.length };
 };

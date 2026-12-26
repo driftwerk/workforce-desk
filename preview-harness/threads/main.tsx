@@ -20,13 +20,16 @@ import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, saidIn, sea
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
 // session open on the right), down=1 (this computer's rooms don't answer),
 // find=<words> (typed into the search), in=<words> (searched inside the
-// thread open, at=<message id> its match).
+// thread open, at=<message id> its match), hang=1 (the hub's thread search
+// never answers), page=<n> (an older hub's DM search answers n at a time).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
 const N = Number(q.get("n") ?? 300);
 const DOWN = q.get("down") === "1";
 const SEARCHED = q.has("find");
+const HANG = q.get("hang") === "1";
+const DM_PAGE = Number(q.get("page") ?? 50);
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
 const FEATURES = OLD ? BASE : [...BASE, "desk.threads", "desk.threads_search"];
 const HUB = "dw";
@@ -39,9 +42,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
-  if (path === "/api/desk/threads/search") return json(searchThreads(lists, url.searchParams));
+  if (path === "/api/desk/threads/search") return HANG ? new Promise<Response>(() => undefined) : json(searchThreads(lists, url.searchParams));
   const dmSearch = /^\/api\/desk\/conversations\/([^/]+)\/search$/.exec(path);
-  if (dmSearch) return json(searchDms(dmSearch[1]!, url.searchParams.get("q") ?? ""));
+  if (dmSearch) return json(searchDms(dmSearch[1]!, url.searchParams.get("q") ?? "", url.searchParams.get("before"), DM_PAGE));
   const m = /^\/api\/desk\/conversations\/([^/]+)(\/threads)?$/.exec(path);
   if (m && m[2]) {
     const all = lists[m[1]!] ?? [];
@@ -57,8 +60,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const all = lists[m[1]!] ?? [];
       const i = all.findIndex((x) => x.parent === channel.slice("desk:thread:".length));
       const t = all[i];
-      const said = (t: (typeof all)[number]) => saidIn(t, i).map((r) => ({ id: r.id, from: r.you ? "user" : "agent", text: r.text, at: r.at })).reverse();
-      return json({ messages: t ? (SEARCHED ? said(t) : repliesOf(t)) : [], more: false });
+      const said = t ? (SEARCHED ? saidIn(t, i).map((r) => ({ id: r.id, from: r.you ? "user" : "agent", text: r.text, at: r.at })).reverse() : repliesOf(t)) : [];
+      const before = url.searchParams.get("before");
+      const end = before ? said.findIndex((r) => r.id === before) : said.length;
+      const limit = Number(url.searchParams.get("limit") ?? 200);
+      return json({ messages: said.slice(Math.max(0, end - limit), end), more: end > limit });
     }
     if (around) {
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);

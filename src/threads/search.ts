@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { searchDm, type Match } from "../chat/search";
+import { searchDm, termsOf, type Match } from "../chat/search";
 import { useChat } from "../chat/store";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { refusal } from "../hub/client";
@@ -25,6 +25,8 @@ export type FoundKind = "anchor" | "reply" | "message";
 export interface FoundMatch {
   id: string;
   who: string;
+  /** Whether the person said it. */
+  mine: boolean;
   at: string;
   kind: FoundKind;
   excerpt: string;
@@ -43,6 +45,8 @@ export interface FoundThread {
   origin: Origin;
   where: string;
   mark: Mark | null;
+  /** Whether the Threads list has it, so its mark is known. */
+  listed: boolean;
   rank: number | null;
   /** When its best match was said. */
   at: string;
@@ -70,6 +74,10 @@ export const NO_FILTERS: FindFilters = {
 export const FOUND_PAGE = 50;
 /** How many room thread replies one ask of this computer's hub reads. */
 export const ROOM_FOUND = 100;
+/** How long a source has to answer before it's said not to. */
+export const FOUND_DEADLINE_MS = 15_000;
+/** A found thread's name where its source had none. */
+export const UNNAMED = "A thread";
 
 const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -79,21 +87,18 @@ const KINDS: Readonly<Record<string, FoundKind>> = {
   reply: "reply",
 };
 
-/** Who said a match, as a hub's speaker says it. */
-const speakerName = (v: unknown, agent: string): string => {
-  const s = record(v);
-  return s?.kind === "you" ? "You" : (text(s?.name) ?? agent);
-};
-
 const matchOf = (v: unknown, agent: string): FoundMatch | null => {
   const m = record(v);
   const id = text(m?.id);
   const at = text(m?.at);
+  const who = record(m?.who);
+  const mine = who?.kind === "you";
   return m && id && at && typeof m.excerpt === "string"
     ? {
         id,
         at,
-        who: speakerName(m.who, agent),
+        who: mine ? "You" : (text(who?.name) ?? agent),
+        mine,
         kind: KINDS[String(m.kind)] ?? "reply",
         excerpt: m.excerpt,
       }
@@ -107,10 +112,12 @@ export interface FoundOwner {
   main: boolean;
 }
 
-/** A page of a hub's thread search: its threads, and where the next starts. */
+/** A page of a source's search: its threads, where the next starts, and
+ *  whether it held back more it can't page to. */
 export interface FoundPage {
   threads: FoundThread[];
   next: string | null;
+  capped?: boolean;
 }
 
 const WHERE_OF = (owner: FoundOwner): { origin: Origin; where: string } => (owner.main ? { origin: "main", where: "Main" } : { origin: "dm", where: `${owner.name}’s DM` });
@@ -131,9 +138,10 @@ export const parseFound = (body: unknown, hub: string, owners: ReadonlyMap<strin
       {
         key: refKey(ref),
         target: { kind: "thread", ref },
-        name: text(t.name) ?? "A thread",
+        name: text(t.name) ?? UNNAMED,
         ...WHERE_OF(owner),
         mark: null,
+        listed: false,
         rank: typeof t.rank === "number" && Number.isFinite(t.rank) ? t.rank : null,
         at: matches[0]!.at,
         matches,
@@ -155,14 +163,14 @@ export const roomFound = (hits: readonly SearchHit[], authorName: (key: string) 
     const match: FoundMatch = {
       id: h.message.id,
       who: authorName(h.message.author),
+      mine: h.message.author === "you",
       at: h.message.createdAt,
       kind: "reply",
       excerpt: h.snippet || h.message.content,
     };
     const was = by.get(key);
     if (was) was.matches.push(match);
-    else {
-      const rank = (h as SearchHit & { rank?: unknown }).rank;
+    else
       by.set(key, {
         key,
         target: { kind: "thread", ref },
@@ -170,11 +178,11 @@ export const roomFound = (hits: readonly SearchHit[], authorName: (key: string) 
         origin: "room",
         where: `Room ${roomName(h.roomId)}`,
         mark: null,
-        rank: typeof rank === "number" && Number.isFinite(rank) ? rank : null,
+        listed: false,
+        rank: null,
         at: match.at,
         matches: [match],
       });
-    }
   }
   return [...by.values()];
 };
@@ -189,11 +197,13 @@ export const dmFound = (matches: readonly Match[], hub: string, owner: FoundOwne
         name: owner.main ? "Main" : `Your DM with ${owner.name}`,
         ...WHERE_OF(owner),
         mark: null,
+        listed: false,
         rank: null,
         at: matches[0]!.at,
         matches: matches.map((m) => ({
           id: m.id,
           who: m.from === "user" ? "You" : owner.name,
+          mine: m.from === "user",
           at: m.at,
           kind: "message",
           excerpt: m.excerpt,
@@ -228,6 +238,18 @@ export const mergeFound = (lists: readonly (readonly FoundThread[])[]): FoundThr
   }
 };
 
+/** `page` read after `was`: a thread found on both, as an older hub's DM
+ *  is, keeps its place with the page's matches after its own. */
+export const appendPage = (was: readonly FoundThread[], page: readonly FoundThread[]): FoundThread[] => {
+  const more = new Map(page.map((t) => [t.key, t]));
+  const kept = was.map((t) => {
+    const next = more.get(t.key);
+    return next ? { ...t, matches: [...t.matches, ...next.matches.filter((m) => !t.matches.some((n) => n.id === m.id))] } : t;
+  });
+  const had = new Set(was.map((t) => t.key));
+  return [...kept, ...page.filter((t) => !had.has(t.key))];
+};
+
 /** Found threads with what the list knows of them: their mark, where they
  *  live and their name where the search had none. */
 export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string, ThreadRow>): FoundThread[] =>
@@ -237,9 +259,10 @@ export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string
       ? {
           ...f,
           mark: row.mark,
+          listed: true,
           origin: row.origin,
           where: row.where,
-          name: f.target.kind === "thread" && f.name === "A thread" ? row.name : f.name,
+          name: f.target.kind === "thread" && f.name === UNNAMED ? row.name : f.name,
         }
       : f;
   });
@@ -260,7 +283,7 @@ export const afterOf = (when: FindFilters["when"], now: number): string | null =
 
 /** Whether `m` passes what a source couldn't filter itself: who said it and
  *  when. */
-export const keeps = (m: FoundMatch, f: FindFilters, after: string | null): boolean => (f.from === "anyone" || (f.from === "you") === (m.who === "You")) && (!after || instant(m.at) >= instant(after));
+export const keeps = (m: FoundMatch, f: FindFilters, after: string | null): boolean => (f.from === "anyone" || (f.from === "you") === m.mine) && (!after || instant(m.at) >= instant(after));
 
 /** Found threads with only the matches `keeps` lets through. */
 export const kept = (found: readonly FoundThread[], f: FindFilters, after: string | null): FoundThread[] =>
@@ -269,10 +292,11 @@ export const kept = (found: readonly FoundThread[], f: FindFilters, after: strin
     return matches.length ? [{ ...t, matches, at: matches[0]!.at }] : [];
   });
 
-/** "23 matches in 9 threads · best match first · 6 of them finished". */
+/** "23 matches in 9 threads · best match first · 6 of them finished"; how
+ *  many are finished only where the list knows every one. */
 export const summaryOf = (found: readonly FoundThread[], more: boolean): string => {
   const matches = found.reduce((n, t) => n + t.matches.length, 0);
-  const done = found.filter((t) => t.mark === "done").length;
+  const done = found.every((t) => t.listed) ? found.filter((t) => t.mark === "done").length : 0;
   const plus = more ? "+" : "";
   return [
     `${matches}${plus} match${matches === 1 && !more ? "" : "es"} in ${found.length}${plus} thread${found.length === 1 && !more ? "" : "s"}`,
@@ -283,6 +307,26 @@ export const summaryOf = (found: readonly FoundThread[], more: boolean): string 
     .join(" · ");
 };
 
+/** The words of query `q` as a hub's full-text search reads them: phrases
+ *  unquoted, `or` and the `-words` it excludes left out, and each cut to
+ *  its stem as English endings go ("limits", "limited" to "limit"), so
+ *  what the hub matched by a stem is marked; longest first. */
+export const findTerms = (q: string): string[] =>
+  termsOf(
+    q
+      .replace(/(^|\s)-("[^"]*"?|\S+)/g, " ")
+      .replace(/(^|\s)or(?=\s|$)/gi, " ")
+      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+      .replace(/(\p{L}{3,}?)(?:ing|ed|s)(?=\s|$)/gu, "$1"),
+  );
+
+/** `p`, or a refusal once `ms` pass without its answer. */
+export const withDeadline = <T>(p: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("No answer in time.")), ms);
+    p.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+
 /** One place a search reads from. */
 export type SourceKind = "threads" | "rooms" | "dm";
 
@@ -290,16 +334,21 @@ export interface FoundSource {
   kind: SourceKind;
   /** The hub it is, by its label, for saying it didn't answer. */
   label: string;
-  state: "loading" | "ready" | "failed";
+  /** Reading its first page, its next one, read, or not answering. */
+  state: "loading" | "more" | "ready" | "failed";
   threads: FoundThread[];
   /** Where its next page starts; null when it has no more. */
   next: string | null;
+  /** Whether it held back more than it can page to. */
+  capped: boolean;
 }
 
 interface FindState {
   /** What's typed in the view's search field. */
   text: string;
   filters: FindFilters;
+  /** The words the sources were last asked for; null before any ask. */
+  ran: string | null;
   sources: Record<string, FoundSource>;
   /** Hubs searched as older hubs are: each DM's own messages only. */
   older: string[];
@@ -310,21 +359,18 @@ interface FindState {
 export const useThreadFind = create<FindState>(() => ({
   text: "",
   filters: NO_FILTERS,
+  ran: null,
   sources: {},
   older: [],
   asked: 0,
 }));
 
-export const setFindText = (text: string): void => useThreadFind.setState({ text });
+const NOTHING_ASKED = { ran: null, sources: {}, older: [] } satisfies Partial<FindState>;
+
+export const setFindText = (text: string): void =>
+  useThreadFind.setState((s) => (text.trim() ? { text } : { text, ...NOTHING_ASKED, asked: s.asked + 1 }));
 export const setFindFilters = (f: Partial<FindFilters>): void => useThreadFind.setState((s) => ({ filters: { ...s.filters, ...f } }));
-export const clearFind = (): void =>
-  useThreadFind.setState((s) => ({
-    text: "",
-    filters: NO_FILTERS,
-    sources: {},
-    older: [],
-    asked: s.asked + 1,
-  }));
+export const clearFind = (): void => useThreadFind.setState((s) => ({ text: "", filters: NO_FILTERS, ...NOTHING_ASKED, asked: s.asked + 1 }));
 
 /** What a search asks every source for. */
 export interface FindAsk {
@@ -351,30 +397,40 @@ export const searchHubThreads = async (hub: HubAccount, ask: FindAsk, owners: Re
   return parseFound(await res.json(), hub.id, owners);
 };
 
+/** One source's read of a page, from where the last ended. */
+interface Read {
+  key: string;
+  kind: SourceKind;
+  label: string;
+  read: (cursor: string | null) => Promise<FoundPage>;
+}
+
 /** What each source reads, and the hubs searched as older ones. */
 interface Plan {
-  reads: {
-    key: string;
-    kind: SourceKind;
-    label: string;
-    read: (cursor: string | null) => Promise<FoundPage>;
-  }[];
+  reads: Read[];
   older: string[];
 }
 
+const unanswered = (): Promise<FoundPage> => Promise.reject(new Error("Its hub hasn't said what it can do."));
+
 /** Where `ask` is read: each agent hub, as its features let it, and this
- *  computer's rooms. Only the open thread's source with `within: "open"`. */
+ *  computer's rooms. Only the open thread's source with `within: "open"`.
+ *  A hub that hasn't said what it can do is a source that doesn't answer. */
 const planOf = (ask: FindAsk): Plan => {
   const { hubs, roster, hubFeatures } = useChat.getState();
   const desk = useDesk.getState();
   const open = ask.filters.within === "open" ? ask.open : null;
   const after = afterOf(ask.filters.when, ask.now);
-  const reads: Plan["reads"] = [];
+  const reads: Read[] = [];
   const older: string[] = [];
   for (const hub of hubs) {
     const features = hubFeatures[hub.id];
     const owners = owned(roster, hub.id);
-    if (!features || !owners.size || (open && (open.kind !== "dm" || open.hub !== hub.id))) continue;
+    if (!owners.size || (open && (open.kind !== "dm" || open.hub !== hub.id))) continue;
+    if (!features) {
+      reads.push({ key: `threads:${hub.id}`, kind: "threads", label: hub.label, read: unanswered });
+      continue;
+    }
     if (features.has(FEATURES.threadsSearch)) {
       const only = open?.kind === "dm" ? new Map([...owners].filter(([id]) => id === open.agent)) : owners;
       reads.push({
@@ -385,8 +441,9 @@ const planOf = (ask: FindAsk): Plan => {
       });
       continue;
     }
-    if (!features.has(FEATURES.search) || open) continue;
+    if (!features.has(FEATURES.search)) continue;
     older.push(hub.label);
+    if (open) continue;
     for (const owner of owners.values()) {
       reads.push({
         key: `dm:${hub.id}/${owner.agent}`,
@@ -423,22 +480,19 @@ const planOf = (ask: FindAsk): Plan => {
         );
         const { rooms, timelines } = useDesk.getState();
         const { roster: agents, hubs: accounts } = useChat.getState();
-        const name = (room: string, thread: string) => {
-          const parent = timelines[room]?.find((m) => m.id === thread);
-          return parent
-            ? (parent.content
-                .split("\n")
-                .find((l) => l.trim())
-                ?.trim() ?? "A thread")
-            : "A thread";
-        };
+        const name = (room: string, thread: string) =>
+          timelines[room]
+            ?.find((m) => m.id === thread)
+            ?.content.split("\n")
+            .find((l) => l.trim())
+            ?.trim() ?? UNNAMED;
         const found = roomFound(
           hits.filter((h) => open?.kind !== "room" || h.message.threadId === open.thread),
           (author) => authorOf(author, agents, accounts).name,
           name,
           (room) => rooms[room]?.name ?? "a room",
         );
-        return { threads: kept(found, ask.filters, after), next: null };
+        return { threads: kept(found, ask.filters, after), next: null, capped: hits.length >= ROOM_FOUND };
       },
     });
   }
@@ -448,7 +502,7 @@ const planOf = (ask: FindAsk): Plan => {
 const put = (asked: number, key: string, f: (was: FoundSource | undefined) => FoundSource): void =>
   useThreadFind.setState((s) => (s.asked === asked ? { sources: { ...s.sources, [key]: f(s.sources[key]) } } : s));
 
-let reads = new Map<string, Plan["reads"][number]>();
+let reads = new Map<string, Read>();
 
 /** Searches every source for `ask` afresh. */
 export const runFind = (ask: FindAsk): void => {
@@ -457,32 +511,25 @@ export const runFind = (ask: FindAsk): void => {
   reads = new Map(plan.reads.map((r) => [r.key, r]));
   useThreadFind.setState({
     asked,
+    ran: ask.q,
     older: plan.older,
     sources: Object.fromEntries(
-      plan.reads.map((r) => [
-        r.key,
-        {
-          kind: r.kind,
-          label: r.label,
-          state: "loading",
-          threads: [],
-          next: null,
-        } satisfies FoundSource,
-      ]),
+      plan.reads.map((r) => [r.key, { kind: r.kind, label: r.label, state: "loading", threads: [], next: null, capped: false } satisfies FoundSource]),
     ),
   });
   for (const r of plan.reads) void readSource(asked, r, null);
 };
 
-const readSource = async (asked: number, r: Plan["reads"][number], cursor: string | null): Promise<void> => {
+const readSource = async (asked: number, r: Read, cursor: string | null): Promise<void> => {
   try {
-    const page = await r.read(cursor);
+    const page = await withDeadline(r.read(cursor), FOUND_DEADLINE_MS);
     put(asked, r.key, (was) => ({
       kind: r.kind,
       label: r.label,
       state: "ready",
-      threads: [...(cursor ? (was?.threads ?? []) : []), ...page.threads],
+      threads: appendPage(cursor ? (was?.threads ?? []) : [], page.threads),
       next: page.next,
+      capped: !!page.capped,
     }));
   } catch {
     put(asked, r.key, (was) => ({
@@ -491,6 +538,7 @@ const readSource = async (asked: number, r: Plan["reads"][number], cursor: strin
       state: "failed",
       threads: was?.threads ?? [],
       next: null,
+      capped: false,
     }));
   }
 };
@@ -501,28 +549,41 @@ export const findMore = (): void => {
   for (const [key, s] of Object.entries(sources)) {
     const r = reads.get(key);
     if (r && s.next && s.state === "ready") {
-      put(asked, key, (was) => ({ ...was!, state: "loading" }));
+      put(asked, key, (was) => ({ ...was!, state: "more" }));
       void readSource(asked, r, s.next);
     }
   }
 };
 
-/** What the results show: every source's threads merged, whether more
- *  remain or are still coming, and the hubs that didn't answer. */
+/** What the results show: every source's threads merged; whether more
+ *  remain, can be read, or are still coming; and the sources that didn't
+ *  answer at all, or stopped partway. */
 export interface Found {
   threads: FoundThread[];
   more: boolean;
+  next: boolean;
   loading: boolean;
+  paging: boolean;
+  answered: boolean;
   failed: string[];
+  stopped: string[];
 }
+
+/** How a source that didn't answer is named. */
+const nameOf = (s: FoundSource): string => (s.kind === "rooms" ? `${s.label}’s rooms` : s.label);
 
 export const foundOf = (sources: Readonly<Record<string, FoundSource>>, rows: ReadonlyMap<string, ThreadRow>, filters: FindFilters): Found => {
   const all = Object.values(sources);
+  const failed = all.filter((s) => s.state === "failed");
   return {
     threads: withRows(mergeFound(all.map((s) => s.threads)), rows).filter((t) => filters.finished || t.mark !== "done"),
-    more: all.some((s) => s.next !== null),
+    more: all.some((s) => s.next !== null || s.capped),
+    next: all.some((s) => s.next !== null),
     loading: all.some((s) => s.state === "loading"),
-    failed: [...new Set(all.filter((s) => s.state === "failed").map((s) => s.label))],
+    paging: all.some((s) => s.state === "more"),
+    answered: all.some((s) => s.state === "ready" || s.state === "more"),
+    failed: [...new Set(failed.filter((s) => !s.threads.length).map(nameOf))],
+    stopped: [...new Set(failed.filter((s) => s.threads.length).map(nameOf))],
   };
 };
 

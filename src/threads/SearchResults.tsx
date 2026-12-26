@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { termsOf } from "../chat/search";
 import { useChat } from "../chat/store";
 import { dayClock, dayName, useMinute } from "../floor/time";
 import { useDesk } from "../hub/store";
 import { usePaneChanges, useSearchMarks } from "../rooms/DmSearch";
 import { snippetParts } from "../rooms/SearchPanel";
 import { MARK_TONES, MARK_WORDS, refKey, type ThreadRow } from "./list";
-import { agentOf, clearFind, findMore, foundOf, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, type FindFilters, type FoundMatch, type FoundThread } from "./search";
-import { selectThread, setThreadFind, stageWanted, useThreads, type ThreadFind } from "./store";
+import { agentOf, clearFind, findMore, findTerms, foundOf, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, type FindFilters, type FoundMatch, type FoundThread } from "./search";
+import { listedSignature, selectThread, setThreadFind, stageWanted, useThreads, type ThreadFind } from "./store";
 
 // The Threads view's search (DW-1231): the field atop the list, the results
 // grouped by thread in the list's place, and the search inside the thread
@@ -49,8 +48,7 @@ export function useFindFeed(): string {
   const filters = useThreadFind((s) => s.filters);
   const open = useThreads((s) => s.selected);
   const within = filters.within === "open" ? open : null;
-  const hubs = useChat((s) => s.hubFeatures);
-  const roster = useChat((s) => s.roster);
+  const agents = useChat((s) => `${listedSignature(s)}|${s.hubs.map((h) => `${h.id}:${[...(s.hubFeatures[h.id] ?? [])].sort().join(",")}`).join(" ")}`);
   const local = useDesk((s) => !!s.hub);
   const q = text.trim();
   const openKey = within ? refKey(within) : "";
@@ -60,7 +58,7 @@ export function useFindFeed(): string {
     return () => clearTimeout(t);
     // `within` is read through `openKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, filters, openKey, hubs, roster, local]);
+  }, [q, filters, openKey, agents, local]);
   return q;
 }
 
@@ -89,9 +87,14 @@ const KIND_WORDS: Readonly<Record<FoundMatch["kind"], string>> = {
 };
 
 /** Opens match `m` of thread `t`: its thread beside the list, searched
- *  inside for `q` and shown at `m`; an older hub's DM in main, around it. */
-const openMatch = (t: FoundThread, m: FoundMatch, q: string): void => {
-  if (t.target.kind === "thread") return selectThread(t.target.ref, { q, at: m.id });
+ *  inside for `q` and shown at `m`, a room's read around `m` first; an older
+ *  hub's DM in main, around it. */
+const openMatch = async (t: FoundThread, m: FoundMatch, q: string): Promise<void> => {
+  if (t.target.kind === "thread") {
+    const ref = t.target.ref;
+    if (ref.kind === "room") await useDesk.getState().reveal(ref.room, m.id).catch(() => null);
+    return selectThread(ref, { q, at: m.id });
+  }
   const key = agentOf(t.target.hub, t.target.agent);
   stageWanted();
   void useDesk.getState().openRoom(null);
@@ -157,7 +160,7 @@ const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[];
         type="button"
         className={`found-match${on === `${t.key}@${m.id}` ? " on" : ""}`}
         aria-current={on === `${t.key}@${m.id}` ? "true" : undefined}
-        onClick={() => openMatch(t, m, q)}
+        onClick={() => void openMatch(t, m, q)}
       >
         <span className="found-meta faint small">
           {m.who} · {dayClock(m.at, now)} · {KIND_WORDS[m.kind]}
@@ -174,14 +177,15 @@ export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }
   const filters = useThreadFind((s) => s.filters);
   const sources = useThreadFind((s) => s.sources);
   const older = useThreadFind((s) => s.older);
+  const ran = useThreadFind((s) => s.ran);
   const open = useThreads((s) => s.selected);
   const find = useThreads((s) => s.find);
   const now = useMinute();
   const byKey = useMemo(() => new Map(rows.map((r) => [r.key, r])), [rows]);
   const found = useMemo(() => foundOf(sources, byKey, filters), [sources, byKey, filters]);
-  const terms = useMemo(() => termsOf(q), [q]);
+  const terms = useMemo(() => findTerms(q), [q]);
   const on = open && find?.at ? `${refKey(open)}@${find.at}` : null;
-  const searched = Object.keys(sources).length > 0;
+  const searched = ran === q;
   useEffect(() => {
     if (!open && filters.within === "open") setFindFilters({ within: "all" });
   }, [open, filters.within]);
@@ -198,25 +202,32 @@ export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }
       <p className="found-summary faint small" aria-live="polite">
         {!searched || (found.loading && !found.threads.length) ? "Searching…" : found.threads.length ? summaryOf(found.threads, found.more) : null}
       </p>
-      {older.length > 0 && (
+      {searched && older.length > 0 && (
         <p className="found-older faint small" role="status">
-          {older.join(", ")} can’t search inside threads yet, so only {older.length === 1 ? "its" : "their"} DMs are searched.
+          {filters.within === "open"
+            ? `${older.join(", ")} can’t search inside threads yet: search this one with the search button in its header.`
+            : `${older.join(", ")} can’t search inside threads yet, so only ${older.length === 1 ? "its" : "their"} DMs are searched.`}
         </p>
       )}
-      {found.failed.length > 0 && (
+      {searched && found.failed.length > 0 && (
         <p className="threads-note small" role="status">
-          {found.failed.join(", ")} didn’t answer: {found.failed.length === 1 ? "its" : "their"} threads are left out of these results.
+          Left out, as they didn’t answer: {found.failed.join(", ")}.
+        </p>
+      )}
+      {searched && found.stopped.length > 0 && (
+        <p className="threads-note small" role="status">
+          Stopped answering, so no more can be read from: {found.stopped.join(", ")}.
         </p>
       )}
       <div className="threads-scroll found-scroll">
-        {searched && !found.loading && !found.threads.length ? (
+        {searched && found.answered && !found.loading && !found.threads.length ? (
           <p className="threads-empty">No threads match “{q}”. Search what Desk remembers with ⌘K.</p>
-        ) : (
+        ) : searched ? (
           found.threads.map((t) => <FoundGroup key={t.key} t={t} terms={terms} q={q} now={now} on={on} />)
-        )}
-        {found.more && (
-          <button type="button" className="link small found-more" disabled={found.loading} onClick={findMore}>
-            {found.loading ? "Loading…" : "More results"}
+        ) : null}
+        {searched && found.next && (
+          <button type="button" className="link small found-more" disabled={found.paging} onClick={findMore}>
+            {found.paging ? "Loading…" : "More results"}
           </button>
         )}
       </div>
@@ -226,12 +237,14 @@ export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }
 
 const FIND_MARKS = { all: "thread-find", current: "thread-find-current" };
 
-/** The messages of `pane` that hold a word of `terms`, in the order shown. */
-const rowsWith = (pane: HTMLElement, terms: readonly string[]): string[] =>
+/** The messages of `pane` that hold every word of `terms`, and message
+ *  `keep` (a match its hub found by a word's stem), in the order shown. */
+const rowsWith = (pane: HTMLElement, terms: readonly string[], keep: string | null): string[] =>
   terms.length
     ? [...pane.querySelectorAll<HTMLElement>("[data-message-id]")].flatMap((row) => {
+        const id = row.dataset.messageId;
         const said = (row.querySelector(".msg-body") ?? row).textContent?.toLowerCase() ?? "";
-        return terms.some((t) => said.includes(t)) && row.dataset.messageId ? [row.dataset.messageId] : [];
+        return id && (id === keep || terms.every((t) => said.includes(t))) ? [id] : [];
       })
     : [];
 
@@ -245,25 +258,36 @@ const showRow = (pane: HTMLElement, id: string): boolean => {
   return true;
 };
 
+/** Whether the thread open can show more of itself: it is still being
+ *  read, has read an earlier page for a match, or has nothing more. */
+export type Earlier = () => "waiting" | "done";
+
 /** The search inside the thread open: its words, "2 of 4", and ↑ ↓ through
- *  the messages that hold them; a match a search opened at is shown first. */
-export function ThreadFindBar({ find, pane }: { find: ThreadFind; pane: HTMLElement | null }) {
+ *  the messages that hold them. A match a search opened at is shown first,
+ *  its earlier pages read by `earlier` until it is there. */
+export function ThreadFindBar({ find, pane, earlier }: { find: ThreadFind; pane: HTMLElement | null; earlier: Earlier }) {
   const [q, setQ] = useState(find.q);
-  const terms = useMemo(() => termsOf(q), [q]);
+  const terms = useMemo(() => findTerms(q), [q]);
   const changed = usePaneChanges(pane, true);
-  const ids = useMemo(() => (pane ? rowsWith(pane, terms) : []), [pane, terms, changed]);
   const [current, setCurrent] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  const keep = q === find.q ? find.at : null;
+  const ids = useMemo(() => (pane ? rowsWith(pane, terms, keep) : []), [pane, terms, keep, changed]);
   const goTo = useRef(find.at);
   useEffect(() => {
     setQ(find.q);
+    setMissing(false);
     goTo.current = find.at;
   }, [find]);
   useEffect(() => {
     const at = goTo.current;
-    if (!pane || !at || !showRow(pane, at)) return;
-    goTo.current = null;
-    setCurrent(at);
-  }, [pane, changed, find]);
+    if (!pane || !at) return;
+    if (showRow(pane, at)) {
+      goTo.current = null;
+      setMissing(false);
+      setCurrent(at);
+    } else setMissing(earlier() === "done");
+  }, [pane, changed, find, earlier]);
   useSearchMarks(pane, terms, current, ids.length, FIND_MARKS);
   const place = current ? ids.indexOf(current) : -1;
   const step = (by: 1 | -1) => {
@@ -304,7 +328,7 @@ export function ThreadFindBar({ find, pane }: { find: ThreadFind; pane: HTMLElem
           }}
         />
         <span className="thread-find-count faint small" aria-live="polite">
-          {terms.length ? (ids.length ? `${place + 1} of ${ids.length}` : "No matches") : ""}
+          {missing ? "Not in this thread now" : !terms.length ? "" : !ids.length ? "No matches" : place < 0 ? `${ids.length} match${ids.length === 1 ? "" : "es"}` : `${place + 1} of ${ids.length}`}
         </span>
       </label>
       <button type="button" className="threads-icon-btn" aria-label="Earlier match" title="Earlier match" disabled={!ids.length} onClick={() => step(-1)}>

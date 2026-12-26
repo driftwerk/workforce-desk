@@ -59,7 +59,7 @@ Element.prototype.scrollIntoView = () => {};
 const fresh = useThreads.getState();
 beforeEach(() => {
   useThreads.setState({ ...fresh, open: true }, true);
-  useThreadFind.setState({ text: "", filters: NO_FILTERS, sources: {}, older: [], asked: 0 });
+  useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, sources: {}, older: [], asked: 0 });
   useDesk.setState({ hub: null });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
 });
@@ -120,6 +120,19 @@ describe("searching threads", () => {
     expect(screen.getByRole("group", { name: "Your DM with Kestrel" }).textContent).toContain("· message");
   });
 
+  it("names, in one line, a source that didn't answer, and still shows the others", async () => {
+    hub([FEATURES.threads, FEATURES.threadsSearch]);
+    useDesk.setState({ hub: { search: async () => Promise.reject(new Error("down")) } as never });
+    answers.threads = {
+      threads: [{ agent: "kestrel", parent: "p1", name: "Kestrel duplicate alerts", rank: 0.5, matches: [{ id: "r1", who: { kind: "agent", id: "kestrel", name: "Kestrel" }, at: new Date().toISOString(), kind: "reply", excerpt: "rate limit" }] }],
+      more: false,
+    };
+    render(<Dock />);
+    type("rate limit");
+    expect(await screen.findByText("Left out, as they didn’t answer: This computer’s rooms.")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Kestrel duplicate alerts" })).toBeTruthy();
+  });
+
   it("goes back to the list when the field is cleared with Escape", async () => {
     hub([FEATURES.threads, FEATURES.threadsSearch]);
     answers.threads = { threads: [], more: false };
@@ -156,7 +169,7 @@ describe("searching inside a thread", () => {
       ["c", "nothing here"],
       ["d", "no rate limit errors. Closing this."],
     ]);
-    render(<ThreadFindBar find={{ q: "rate limit", at: "d" }} pane={el} />);
+    render(<ThreadFindBar find={{ q: "rate limit", at: "d" }} pane={el} earlier={() => "done"} />);
     await act(async () => undefined);
     expect(screen.getByText("2 of 2")).toBeTruthy();
     expect(el.querySelector("[data-found]")?.getAttribute("data-message-id")).toBe("d");
@@ -166,7 +179,7 @@ describe("searching inside a thread", () => {
     fireEvent.click(screen.getByRole("button", { name: "Earlier match" }));
     expect(screen.getByText("2 of 2"), "it wraps").toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search this thread" }), { target: { value: "sync" } });
-    expect(screen.getByText("0 of 1")).toBeTruthy();
+    expect(screen.getByText("1 match")).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search this thread" }), { key: "Enter" });
     expect(screen.getByText("1 of 1")).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("searchbox", { name: "Search this thread" }), { key: "Escape" });
@@ -177,10 +190,64 @@ describe("searching inside a thread", () => {
 
   it("says when nothing in the thread holds the words", async () => {
     const el = pane([["a", "hello"]]);
-    render(<ThreadFindBar find={{ q: "rate", at: null }} pane={el} />);
+    render(<ThreadFindBar find={{ q: "rate", at: null }} pane={el} earlier={() => "done"} />);
     await act(async () => undefined);
     expect(screen.getByText("No matches")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Later match" }).hasAttribute("disabled")).toBe(true);
     el.remove();
+  });
+
+  it("counts only messages holding every word, unquoted, and the match its hub found by a stem", async () => {
+    const el = pane([
+      ["a", "the rate is fine"],
+      ["b", "it hits the rate limit"],
+      ["c", "the vendor limited us"],
+    ]);
+    render(<ThreadFindBar find={{ q: '"rate limits"', at: "c" }} pane={el} earlier={() => "done"} />);
+    await act(async () => undefined);
+    expect(screen.getByText("2 of 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Earlier match" }));
+    expect(el.querySelector("[data-found]")?.getAttribute("data-message-id")).toBe("b");
+    el.remove();
+  });
+
+  it("reads earlier pages until the match chosen is there, and says when the thread no longer has it", async () => {
+    const el = pane([["a", "newest reply about the rate limit"]]);
+    let pages = 1;
+    const earlier = vi.fn(() => {
+      if (pages === 0) return "done" as const;
+      pages--;
+      queueMicrotask(() => pane([["old", "the first rate limit reply"]]).childNodes.forEach((n) => el.prepend(n)));
+      return "waiting" as const;
+    });
+    render(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} earlier={earlier} />);
+    await act(async () => new Promise((r) => setTimeout(r, 400)));
+    expect(earlier).toHaveBeenCalledTimes(1);
+    expect(el.querySelector("[data-found]")?.getAttribute("data-message-id")).toBe("old");
+    expect(screen.getByText("1 of 2")).toBeTruthy();
+    cleanup();
+    render(<ThreadFindBar find={{ q: "rate limit", at: "gone" }} pane={el} earlier={() => "done"} />);
+    await act(async () => undefined);
+    expect(screen.getByText("Not in this thread now")).toBeTruthy();
+    el.remove();
+  });
+});
+
+describe("a room thread's match", () => {
+  it("is read around before its thread opens at it", async () => {
+    const reveal = vi.fn(async () => ({ thread: "t1" }));
+    useChat.setState({ hubs: [] as never, roster: [] as never, hubFeatures: {} });
+    useDesk.setState({
+      hub: { search: async () => [{ roomId: "r1", message: { id: "m9", roomId: "r1", threadId: "t1", author: "desk", content: "rate limit again", createdAt: new Date().toISOString() }, snippet: "\uE000rate limit\uE001 again" }] } as never,
+      rooms: { r1: { id: "r1", name: "releases" } } as never,
+      reveal,
+    } as never);
+    render(<Dock />);
+    type("rate limit");
+    const group = await screen.findByRole("group", { name: "A thread" });
+    fireEvent.click(within(group).getAllByRole("button")[0]!);
+    await act(async () => undefined);
+    expect(reveal).toHaveBeenCalledWith("r1", "m9");
+    expect(useThreads.getState()).toMatchObject({ selected: { kind: "room", room: "r1", thread: "t1" }, find: { q: "rate limit", at: "m9" } });
   });
 });

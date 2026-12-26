@@ -1,11 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
+import { threadKey } from "../chat/thread";
 import { agentKey } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent } from "../hub/types";
 import { DmThreadBody } from "../rooms/DmThread";
 import { RoomThreadBody } from "../rooms/RoomView";
+import { placeKey } from "../rooms/window";
 import { useMainKey } from "../shell/mainName";
 import { useUi } from "../shell/ui";
 import { useTalks } from "../talks/store";
@@ -57,7 +59,8 @@ import {
   useThreads,
   type Listing,
 } from "./store";
-import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed } from "./SearchResults";
+import { useThreadFind } from "./search";
+import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Earlier } from "./SearchResults";
 import "../styles/threads.css";
 
 // The Threads view (DW-1231): every thread in one list beside main, the one
@@ -345,7 +348,19 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
     setUnreadable(false);
     void showRoomThread(picked.room, picked.thread).then((shown) => setUnreadable(!shown));
   }, [picked, roomReady, connected, tries]);
-  const name = row?.name ?? "Thread";
+  const foundName = useThreadFind((s) => Object.values(s.sources).flatMap((f) => f.threads).find((t) => t.key === refKey(picked))?.name);
+  const name = row?.name ?? foundName ?? "Thread";
+  const earlier = useCallback<Earlier>(() => {
+    if (picked.kind === "room") return useDesk.getState().paging[placeKey(picked.room, picked.thread)] ? "waiting" : "done";
+    if (!agent) return "waiting";
+    const key = threadKey(agentKey(agent), picked.parent);
+    const { histories, loadEarlier } = useChat.getState();
+    const h = histories[key];
+    if (!h || h.state === "loading" || h.earlier === "loading") return "waiting";
+    if (h.state !== "ready" || !h.more || h.earlier === "failed") return "done";
+    void loadEarlier(key);
+    return "waiting";
+  }, [picked, agent]);
   return (
     <section ref={setPaneEl} className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
       <header className="threads-pane-head">
@@ -379,7 +394,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
           </button>
         )}
       </header>
-      {find && <ThreadFindBar find={find} pane={paneEl} />}
+      {find && <ThreadFindBar find={find} pane={paneEl} earlier={earlier} />}
       {picked.kind === "dm" && agent && hub ? (
         <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} />
       ) : picked.kind === "room" && room && roomReady ? (

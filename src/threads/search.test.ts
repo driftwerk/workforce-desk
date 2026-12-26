@@ -6,7 +6,10 @@ import type { RoomMessage, SearchHit } from "../hub/types";
 import type { ThreadRow } from "./list";
 import {
   afterOf,
+  appendPage,
   dmFound,
+  findMore,
+  findTerms,
   foundOf,
   kept,
   mergeFound,
@@ -14,30 +17,35 @@ import {
   parseFound,
   roomFound,
   runFind,
+  setFindText,
   summaryOf,
   useThreadFind,
+  withDeadline,
   withRows,
+  type FoundSource,
   type FoundThread,
 } from "./search";
 
 // Searching every thread: each hub's answer read, rooms' hits grouped, an
 // older hub's DM matches, and all of it merged best match first.
 
-const asked = vi.hoisted(() => ({ urls: [] as string[], body: {} as unknown, dm: [] as { id: string; from: "user" | "agent"; at: string; excerpt: string }[] }));
+type DmMatch = { id: string; from: "user" | "agent"; at: string; excerpt: string };
+const asked = vi.hoisted(() => ({ urls: [] as string[], body: {} as unknown, hang: false, dm: [] as DmMatch[], dmPages: null as null | Record<string, { matches: DmMatch[]; more: boolean }> }));
 vi.mock("../hub/net", async (orig) => ({
   ...(await orig<typeof import("../hub/net")>()),
   pairedHub: () => ({
     fetch: async (_method: string, url: string) => {
       asked.urls.push(url);
+      if (asked.hang) return new Promise<Response>(() => undefined);
       return new Response(JSON.stringify(asked.body), { status: 200 });
     },
   }),
 }));
 vi.mock("../chat/search", async (orig) => ({
   ...(await orig<typeof import("../chat/search")>()),
-  searchDm: async (_hub: unknown, agent: string, q: string) => {
-    asked.urls.push(`dm:${agent}:${q}`);
-    return { matches: asked.dm, more: false };
+  searchDm: async (_hub: unknown, agent: string, q: string, before?: string) => {
+    asked.urls.push(`dm:${agent}:${q}${before ? `<${before}` : ""}`);
+    return asked.dmPages?.[before ?? ""] ?? { matches: asked.dm, more: false };
   },
 }));
 
@@ -61,11 +69,14 @@ const found = (key: string, rank: number | null, at: string, extra: Partial<Foun
   origin: "room",
   where: "Room r",
   mark: null,
+  listed: false,
   rank,
   at,
-  matches: [{ id: `${key}-m`, who: "Desk", at, kind: "reply", excerpt: "x" }],
+  matches: [{ id: `${key}-m`, who: "Desk", mine: false, at, kind: "reply", excerpt: "x" }],
   ...extra,
 });
+
+const source = (kind: FoundSource["kind"], label: string, state: FoundSource["state"], threads: FoundThread[], extra: Partial<FoundSource> = {}): FoundSource => ({ kind, label, state, threads, next: null, capped: false, ...extra });
 
 describe("a hub's answer", () => {
   it("is each thread with its matches, by the agents it knows, and where the next page starts", () => {
@@ -90,12 +101,12 @@ describe("a hub's answer", () => {
       ["h/kestrel#k1", "dm", "Kestrel’s DM", 0.4],
       ["h/main#m3", "main", "Main", null],
     ]);
-    expect(page.threads[0]!.matches.map((m) => [m.id, m.who, m.kind])).toEqual([
-      ["r1", "Desk", "reply"],
-      ["m1", "You", "anchor"],
+    expect(page.threads[0]!.matches.map((m) => [m.id, m.who, m.mine, m.kind])).toEqual([
+      ["r1", "Desk", false, "reply"],
+      ["m1", "You", true, "anchor"],
     ]);
     expect(page.threads[0]!.target).toEqual({ kind: "thread", ref: { kind: "dm", hub: "h", agent: "main", parent: "m1" } });
-    expect(page.threads[2]!.matches).toEqual([{ id: "ok", at: "2026-12-01T00:00:00Z", who: "Desk", kind: "reply", excerpt: "words" }]);
+    expect(page.threads[2]!.matches).toEqual([{ id: "ok", at: "2026-12-01T00:00:00Z", who: "Desk", mine: false, kind: "reply", excerpt: "words" }]);
     expect(parseFound({ threads: [], more: false, next: "ignored" }, "h", owners).next).toBeNull();
     expect(parseFound(null, "h", owners)).toEqual({ threads: [], next: null });
   });
@@ -116,7 +127,7 @@ describe("room hits", () => {
       ["room:r1/t1", "Thread t1", "Room releases", null, ["a", "c"]],
       ["room:r1/t2", "Thread t2", "Room releases", null, ["b"]],
     ]);
-    expect(groups[1]!.matches[0]).toMatchObject({ who: "You", excerpt: "content b" });
+    expect(groups[1]!.matches[0]).toMatchObject({ who: "You", mine: true, excerpt: "content b" });
   });
 });
 
@@ -124,7 +135,7 @@ describe("an older hub's DM matches", () => {
   it("are one group that opens the DM, and none when nothing matched", () => {
     const g = dmFound([{ id: "x", from: "user", at: "2026-12-20T10:00:00Z", excerpt: "rate limit" }], "h", owners.get("kestrel")!);
     expect(g).toMatchObject({ key: "dm:h/kestrel", target: { kind: "dm", hub: "h", agent: "kestrel" }, name: "Your DM with Kestrel", rank: null });
-    expect(g!.matches[0]).toMatchObject({ who: "You", kind: "message" });
+    expect(g!.matches[0]).toMatchObject({ who: "You", mine: true, kind: "message" });
     expect(dmFound([], "h", owners.get("main")!)).toBeNull();
     expect(dmFound([{ id: "y", from: "agent", at: "2026-12-20T10:00:00Z", excerpt: "e" }], "h", owners.get("main")!)?.name).toBe("Main");
   });
@@ -148,18 +159,74 @@ describe("merging every source", () => {
   it("is told by the list each thread's mark, where it lives and its name", () => {
     const row = { key: "a1", mark: "done", origin: "retired", where: "Old channel", name: "Invoice sync" } as ThreadRow;
     const [t] = withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: "A thread" })], new Map([["a1", row]]));
-    expect(t).toMatchObject({ mark: "done", origin: "retired", where: "Old channel", name: "Invoice sync" });
+    expect(t).toMatchObject({ mark: "done", listed: true, origin: "retired", where: "Old channel", name: "Invoice sync" });
   });
 
   it("leaves finished threads out when asked", () => {
     const sources = {
-      s: { kind: "threads" as const, label: "Hub", state: "ready" as const, threads: [found("a", 0.5, "2026-12-01T00:00:00Z", { mark: "done" }), found("b", 0.4, "2026-12-01T00:00:00Z")], next: "c" },
-      f: { kind: "rooms" as const, label: "Laptop", state: "failed" as const, threads: [], next: null },
+      s: source("threads", "Hub", "ready", [found("a", 0.5, "2026-12-01T00:00:00Z", { mark: "done" }), found("b", 0.4, "2026-12-01T00:00:00Z")], { next: "c" }),
+      f: source("rooms", "Laptop", "failed", []),
     };
     const all = foundOf(sources, new Map(), NO_FILTERS);
     expect(all.threads.map((t) => t.key)).toEqual(["a", "b"]);
-    expect(all).toMatchObject({ more: true, loading: false, failed: ["Laptop"] });
+    expect(all).toMatchObject({ more: true, next: true, loading: false, answered: true, failed: ["Laptop’s rooms"], stopped: [] });
     expect(foundOf(sources, new Map(), { ...NO_FILTERS, finished: false }).threads.map((t) => t.key)).toEqual(["b"]);
+  });
+
+  it("names a source that stopped partway apart from one that never answered, and pages on while another reads", () => {
+    const all = foundOf(
+      {
+        a: source("threads", "Team hub", "failed", [found("a", 0.5, "2026-12-01T00:00:00Z")]),
+        b: source("threads", "Old hub", "failed", []),
+        c: source("rooms", "Laptop", "more", [found("c", null, "2026-12-01T00:00:00Z")]),
+        d: source("threads", "Far hub", "ready", [], { next: "n" }),
+      },
+      new Map(),
+      NO_FILTERS,
+    );
+    expect(all).toMatchObject({ failed: ["Old hub"], stopped: ["Team hub"], loading: false, paging: true, next: true });
+    expect(foundOf({ b: source("threads", "Old hub", "failed", []) }, new Map(), NO_FILTERS).answered).toBe(false);
+  });
+
+  it("says there are more where a source held some back it can't page to", () => {
+    const all = foundOf({ r: source("rooms", "Laptop", "ready", [found("r", null, "2026-12-01T00:00:00Z")], { capped: true }) }, new Map(), NO_FILTERS);
+    expect(all).toMatchObject({ more: true, next: false });
+  });
+});
+
+describe("a later page", () => {
+  it("adds its matches to a thread already found, as an older hub's DM is found on every page", () => {
+    const first = found("dm", null, "2026-12-20T00:00:00Z");
+    const again = found("dm", null, "2026-12-01T00:00:00Z", { matches: [{ id: "later", who: "Desk", mine: false, at: "2026-12-01T00:00:00Z", kind: "message", excerpt: "y" }] });
+    const merged = appendPage([first, found("x", null, "2026-12-19T00:00:00Z")], [again, found("y", null, "2026-11-01T00:00:00Z")]);
+    expect(merged.map((t) => [t.key, t.matches.map((m) => m.id)])).toEqual([
+      ["dm", ["dm-m", "later"]],
+      ["x", ["x-m"]],
+      ["y", ["y-m"]],
+    ]);
+  });
+});
+
+describe("the words marked", () => {
+  it("are the words a full-text query reads: phrases unquoted, or and excluded words left out", () => {
+    expect(findTerms('"rate limit" -vendor or 429')).toEqual(["limit", "rate", "429"]);
+    expect(findTerms("Retry-After, please")).toEqual(["please", "retry", "after"]);
+    expect(findTerms("limits limited limiting rates")).toEqual(["limit", "rate"]);
+    expect(findTerms("a")).toEqual([]);
+  });
+});
+
+describe("a deadline", () => {
+  it("refuses once its time passes without an answer, and passes an answer through", async () => {
+    vi.useFakeTimers();
+    try {
+      const late = withDeadline(new Promise(() => undefined), 1000);
+      vi.advanceTimersByTime(1000);
+      await expect(late).rejects.toThrow();
+      await expect(withDeadline(Promise.resolve(3), 1000)).resolves.toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -167,8 +234,8 @@ describe("what a source couldn't filter", () => {
   it("is filtered here: who said it and since when", () => {
     const t = found("t", null, "2026-12-20T00:00:00Z", {
       matches: [
-        { id: "1", who: "You", at: "2026-12-20T00:00:00Z", kind: "reply", excerpt: "" },
-        { id: "2", who: "Desk", at: "2026-12-01T00:00:00Z", kind: "reply", excerpt: "" },
+        { id: "1", who: "You", mine: true, at: "2026-12-20T00:00:00Z", kind: "reply", excerpt: "" },
+        { id: "2", who: "You (Finch)", mine: false, at: "2026-12-01T00:00:00Z", kind: "reply", excerpt: "" },
       ],
     });
     expect(kept([t], { ...NO_FILTERS, from: "you" }, null)[0]!.matches.map((m) => m.id)).toEqual(["1"]);
@@ -181,9 +248,10 @@ describe("what a source couldn't filter", () => {
 });
 
 describe("the summary", () => {
-  it("says matches, threads and how many are finished", () => {
-    const ts = [found("a", 1, "2026-12-01T00:00:00Z", { mark: "done" }), found("b", 1, "2026-12-01T00:00:00Z")];
+  it("says matches, threads and how many are finished, where the list knows every one", () => {
+    const ts = [found("a", 1, "2026-12-01T00:00:00Z", { mark: "done", listed: true }), found("b", 1, "2026-12-01T00:00:00Z", { listed: true })];
     expect(summaryOf(ts, false)).toBe("2 matches in 2 threads · best match first · 1 of them finished");
+    expect(summaryOf([ts[0]!, found("c", 1, "2026-12-01T00:00:00Z")], false)).toBe("2 matches in 2 threads · best match first");
     expect(summaryOf(ts.slice(1), false)).toBe("1 match in 1 thread · best match first");
     expect(summaryOf(ts.slice(1), true)).toBe("1+ matches in 1+ threads · best match first");
   });
@@ -193,9 +261,14 @@ describe("a search", () => {
   beforeEach(() => {
     asked.urls = [];
     asked.dm = [];
-    useThreadFind.setState({ text: "", filters: NO_FILTERS, sources: {}, older: [], asked: 0 });
+    asked.dmPages = null;
+    asked.hang = false;
+    useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, sources: {}, older: [], asked: 0 });
   });
-  afterEach(() => useDesk.setState({ hub: null }));
+  afterEach(() => {
+    useDesk.setState({ hub: null });
+    vi.useRealTimers();
+  });
 
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -257,5 +330,67 @@ describe("a search", () => {
     await settle();
     expect(search).toHaveBeenLastCalledWith({ q: "new", has: [], inThread: true }, 100);
     expect(useThreadFind.getState().sources.rooms!.threads.map((t) => [t.key, t.where])).toEqual([["room:r1/t2", "Room releases"]]);
+  });
+
+  it("reads an older hub's DM a page further, its matches added to the DM's group", async () => {
+    useChat.setState({
+      hubs: [{ id: "old", label: "Old hub", url: "http://old.test", local: false }] as never,
+      roster: [{ hubId: "old", id: "finch", name: "Finch", isDefault: false }] as never,
+      hubFeatures: { old: new Set([FEATURES.search]) },
+    });
+    asked.dmPages = {
+      "": { matches: [{ id: "d2", from: "agent", at: "2026-12-02T00:00:00Z", excerpt: "rate" }], more: true },
+      d2: { matches: [{ id: "d1", from: "user", at: "2026-12-01T00:00:00Z", excerpt: "rate" }], more: false },
+    };
+    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
+    await settle();
+    findMore();
+    await settle();
+    const s = useThreadFind.getState().sources["dm:old/finch"]!;
+    expect(asked.urls).toEqual(["dm:finch:rate", "dm:finch:rate<d2"]);
+    expect(s.threads.map((t) => t.matches.map((m) => m.id))).toEqual([["d2", "d1"]]);
+    expect(s.next).toBeNull();
+  });
+
+  it("says an older hub can't search inside the open thread, and asks it nothing", async () => {
+    useChat.setState({
+      hubs: [{ id: "old", label: "Old hub", url: "http://old.test", local: false }] as never,
+      roster: [{ hubId: "old", id: "finch", name: "Finch", isDefault: false }] as never,
+      hubFeatures: { old: new Set([FEATURES.search]) },
+    });
+    runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "old", agent: "finch", parent: "p" }, now: 0 });
+    await settle();
+    expect(asked.urls).toEqual([]);
+    expect(useThreadFind.getState()).toMatchObject({ ran: "rate", older: ["Old hub"], sources: {} });
+  });
+
+  it("names a hub that doesn't answer in time, or hasn't said what it can do", async () => {
+    vi.useFakeTimers();
+    useChat.setState({
+      hubs: [
+        { id: "slow", label: "Slow hub", url: "http://slow.test", local: false },
+        { id: "quiet", label: "Quiet hub", url: "http://quiet.test", local: false },
+      ] as never,
+      roster: [
+        { hubId: "slow", id: "main", name: "Desk", isDefault: true },
+        { hubId: "quiet", id: "wren", name: "Wren", isDefault: false },
+      ] as never,
+      hubFeatures: { slow: new Set([FEATURES.threadsSearch]) },
+    });
+    asked.hang = true;
+    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useThreadFind.getState().sources["threads:slow"]!.state).toBe("loading");
+    expect(useThreadFind.getState().sources["threads:quiet"]!.state).toBe("failed");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub"] });
+  });
+
+  it("forgets what it found once the words are cleared by hand", () => {
+    useThreadFind.setState({ text: "rate", ran: "rate", sources: { rooms: source("rooms", "Laptop", "ready", []) }, older: ["Old hub"], asked: 4 });
+    setFindText("");
+    expect(useThreadFind.getState()).toMatchObject({ text: "", ran: null, sources: {}, older: [], asked: 5 });
+    setFindText("r");
+    expect(useThreadFind.getState()).toMatchObject({ text: "r", asked: 5 });
   });
 });
