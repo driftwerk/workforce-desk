@@ -41,6 +41,8 @@ const MOST_DOUBLED: u32 = 3;
 /// How long after an answer failed to come the connection may be known to be
 /// gone.
 const GONE_WITHIN: Duration = Duration::from_millis(200);
+/// How soon a computer that is there says what its voices are.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 /// The most letters the computer says at once.
 const MOST_AT_ONCE: usize = 1_000;
 /// Nobody says this many words a second: a sound that would was cut short. A few
@@ -401,7 +403,7 @@ impl Cloud {
     }
 
     async fn makes(
-        &self,
+        self: &Arc<Self>,
         reply: Option<Uuid>,
         voice: &VoiceSpec,
         text: &str,
@@ -461,18 +463,53 @@ impl Cloud {
             }
             Err(Unmade::TooOld) => self.knows(None),
             &Err(Unmade::Lacks(why)) => {
-                {
+                let rests = {
                     let mut inside = self.inside();
                     inside.built_in = reply;
                     inside.rests_after(why);
-                }
-                self.says(Some(Lacks {
+                    inside.rests
+                };
+                let lacks = Lacks {
                     why,
                     provider: Some(voice.provider.name()),
-                }));
+                };
+                match why {
+                    Why::Slow => {
+                        let checks = Arc::clone(self).checks(lacks, rests);
+                        self.runtime.spawn(checks);
+                    }
+                    _ => self.says(Some(lacks)),
+                }
             }
         }
         made
+    }
+
+    /// Tells why a voice that `lacks` didn't come in time, unless it `rests`
+    /// otherwise by then: a computer that says nothing at all may have been
+    /// lost without the phone knowing. Then it is connected to anew, and the
+    /// next reply may have the voice, the first time.
+    async fn checks(self: Arc<Self>, lacks: Lacks, rests: Option<Rests>) {
+        let answers = self.computer.ask("GET", VOICES.to_owned(), None);
+        let is_there = matches!(timeout(ANSWERS_WITHIN, answers).await, Ok(Ok(_)));
+        let why = {
+            let mut inside = self.inside();
+            if inside.rests != rests {
+                return;
+            }
+            match (is_there, inside.fails) {
+                (true, _) => lacks.why,
+                (false, 1) => {
+                    inside.rests = None;
+                    Why::NotConnected
+                }
+                (false, _) => Why::ComputerSilent,
+            }
+        };
+        if !is_there {
+            self.computer.reconnects(true);
+        }
+        self.says(Some(Lacks { why, ..lacks }));
     }
 
     /// All of `text` in one voice, or none of it.
@@ -650,17 +687,20 @@ impl Cloud {
     }
 
     /// The computer is there, and says what its voices are. Where something of
-    /// them changed, what kept the agent's from being had may be mended.
+    /// them changed, the agent's is asked for again at once.
     fn are(&self, said: String, voices: Voices) {
-        let (is_new, is_mended) = {
+        let (is_new, may_be_had) = {
             let mut inside = self.inside();
             let is_new = inside.said.as_ref() != Some(&said);
             let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
-            let is_mended = |rests: &mut Rests| is_changed && *rests == Rests::Unchanged;
-            (is_new, inside.rests.take_if(is_mended).is_some())
+            let may_be_had = is_changed && inside.rests != Some(Rests::Over);
+            if may_be_had {
+                (inside.rests, inside.fails) = (None, 0);
+            }
+            (is_new, may_be_had)
         };
         let was_away = |lacks: Lacks| lacks.why == Why::NotConnected;
-        if is_mended || self.lacks.borrow().is_some_and(was_away) {
+        if may_be_had || self.lacks.borrow().is_some_and(was_away) {
             self.says(None);
         }
         self.knows(Some(voices));

@@ -359,7 +359,6 @@ struct Recorded {
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
     hearing: Mutex<Vec<bool>>,
     turns: Mutex<Vec<TurnTimes>>,
-    /// Who made what began to play.
     /// Who made each thing, and who couldn't before.
     made: Mutex<Vec<Option<(Provider, Option<Provider>)>>>,
     /// What was told of turns and of what is said, in order.

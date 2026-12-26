@@ -498,6 +498,24 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_dialed_in_vain_is_dialed_again_as_the_app_comes_forward() {
+    let phone = Phone::new([paired()].into_iter().chain(away()));
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Asleep).await;
+    // By now it waits for half a minute and more between two tries.
+    sleep(Duration::from_secs(600)).await;
+    let before = phone.desk.dialed();
+    while phone.desk.dialed() == before {
+        sleep(Duration::from_secs(1)).await;
+    }
+    let dialed = phone.desk.dialed();
+    app.computers.came_forward(Some(id));
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
     let phone = Phone::new([]);
     let app = phone.start();

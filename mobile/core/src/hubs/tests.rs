@@ -10,6 +10,7 @@ use tokio::net::TcpListener;
 
 use super::fake::{CODE, FakeHub};
 use super::*;
+use crate::asks::Asks;
 use crate::vault::testing::Keychain;
 use crate::{Computers, Frame, Name, Places, Saved, Sockets, Upload, Why};
 
@@ -1111,7 +1112,7 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
             .is_err()
     );
     assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
-    while places.looks_up.lets() {}
+    while places.pace.lets(Asks::LooksUp) {}
     let looked = places.request(computer, "POST", "/api/desk/voices/lookup", None);
     let looked = looked.await.unwrap();
     assert_eq!(looked.status, 429);

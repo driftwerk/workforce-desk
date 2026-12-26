@@ -104,9 +104,9 @@ impl Kept {
         self.entries
             .iter()
             .flatten()
-            .filter(|entry| Some(entry.record.id) != but)
-            .filter_map(|entry| entry.link.as_ref())
-            .for_each(|link| link.wake());
+            .filter_map(|entry| Some((entry.record.id, entry.link.as_ref()?)))
+            .filter(|(id, link)| Some(*id) != but || matches!(link.state(), State::Down(_)))
+            .for_each(|(_, link)| link.wake());
     }
 
     fn tell(&self) {
@@ -335,7 +335,7 @@ impl Computers {
     }
 
     /// The app came to the front. All are connected to anew but the one `dialed`
-    /// since.
+    /// since, unless that failed.
     pub fn came_forward(self: &Arc<Self>, dialed: Option<Uuid>) {
         self.open();
         let mut kept = self.kept();
