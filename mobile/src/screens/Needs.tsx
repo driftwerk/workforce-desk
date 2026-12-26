@@ -232,8 +232,9 @@ function AsideCard({ waiting, computer: place, now }: CardProps) {
 
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
- *  whole is read there first. */
-export function Card({ waiting, computer: place, now }: CardProps) {
+ *  whole is read there first. `alone`, no heading says that it was put
+ *  off. */
+export function Card({ waiting, computer: place, now, alone = false }: CardProps & { alone?: boolean }) {
   const key = waiting.key;
   const how = useLive((s) => s.answers[`${place.id}/${key}`]);
   const card = useRef<HTMLElement>(null);
@@ -250,11 +251,13 @@ export function Card({ waiting, computer: place, now }: CardProps) {
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
   const putOff = putOffBy(waiting);
+  const back = putOff?.snoozedUntil && backAt(putOff.snoozedUntil);
+  const age = back ? `Back ${back}` : since(waiting.since);
   const words = wordsOf(waiting, waiting.from === "floor" && waiting.command ? [waiting.command] : []);
   return (
     <section ref={card} className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
       <button type="button" className="need-open" onClick={open}>
-        <About waiting={waiting} place={place} when={putOff?.snoozedUntil ? `Back ${backAt(putOff.snoozedUntil)}` : since(waiting.since)}>
+        <About waiting={waiting} place={place} when={putOff && alone ? ["Snoozed", back && `back ${back}`].filter(Boolean).join(" · ") : age}>
           {words && <span className="own-words">{words}</span>}
           {waiting.from === "floor" && waiting.command && <code className={whole ? "command short" : "command one-line"}>{waiting.command}</code>}
           {waiting.from === "floor" && waiting.need.request?.cwd && <span className="muted">In {waiting.need.request.cwd}</span>}

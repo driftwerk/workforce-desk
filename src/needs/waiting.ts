@@ -1,4 +1,4 @@
-import type { Need } from "../hub/types";
+import type { Need, Session } from "../hub/types";
 import type { Need as Item } from "./api";
 
 // What waits on the person on one hub, as Desk and the phone both show it:
@@ -39,6 +39,21 @@ export const answersFor = (item: Item, need: Need): boolean => asksFor(item, nee
 /** Whether `need` has to be decided, here or in its terminal, so is never
  *  set aside. */
 export const toDecide = (need: Pick<Need, "kind" | "answer">): boolean => need.kind === "approval" || need.answer.kind === "decide";
+
+const LINE = "line:";
+
+/** Whether `need` is a question a session asked on its line, which is taken
+ *  up in its terminal. */
+export const isLineNeed = (need: Pick<Need, "id">): boolean => need.id.startsWith(LINE);
+
+/** Where what `need` asks is dismissed, when its session is told so rather
+ *  than it only being set aside: a question on its line, or what `session`,
+ *  whose need it is, ended its turn asking. */
+export const askedIn = (need: Need, session: Session | undefined): { line: string } | { asked: Session } | null => {
+  if (need.who.kind !== "session") return null;
+  if (isLineNeed(need)) return { line: need.id.slice(LINE.length) };
+  return session?.state === "asking" && session.asked ? { asked: session } : null;
+};
 
 /** Whether an item still waits on the person, now or once its snooze is up. */
 export const waits = (item: Item): boolean => item.state === "open" || item.state === "snoozed";

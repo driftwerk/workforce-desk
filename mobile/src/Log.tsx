@@ -7,11 +7,14 @@ import { useFollowLatest } from "../../src/restore/follow";
  *  whenever they write. */
 export function Log({
   label,
+  quiet = false,
   own,
   onEnd,
   children,
 }: {
   label: string;
+  /** Whether VoiceOver isn't to read out what comes by itself. */
+  quiet?: boolean;
   /** The last thing the person wrote that isn't in it yet: a new one is
    *  followed. */
   own?: string;
@@ -33,7 +36,7 @@ export function Log({
     onEnd?.(!away);
   }, [away, onEnd]);
   return (
-    <div ref={pane} className="talk" role="log" aria-label={label} tabIndex={0}>
+    <div ref={pane} className="talk" role="log" aria-live={quiet ? "off" : undefined} aria-label={label} tabIndex={0}>
       <div ref={list} className="talk-list">
         {children}
       </div>

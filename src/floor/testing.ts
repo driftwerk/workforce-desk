@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import type { AsideWhy, FloorView, Need, UsageChecks, UsageView, Who, Work } from "../hub/types";
+import { toDecide } from "../needs/waiting";
 import type { HubFloor } from "./store";
 
 export const NOW = Date.parse("2026-10-29T16:42:00Z");
@@ -144,7 +145,7 @@ export const fakeFetch = (hubs: Record<string, FakeHub>) =>
       h.asides.push(body);
       const outcomeOf = ({ id, revision }: { id: string; revision: string }) => {
         const need = h.floor?.needs.find((n) => n.id === id);
-        return !need ? "gone" : need.answer.kind === "decide" ? "not_offered" : need.revision !== revision ? "changed" : "aside";
+        return !need ? "gone" : toDecide(need) ? "not_offered" : need.revision !== revision ? "changed" : "aside";
       };
       const went = body.needs.map((n) => ({ id: n.id, outcome: outcomeOf(n) }));
       body.needs.forEach((n, i) => went[i]!.outcome === "aside" && h.aside.set(n.id, { revision: n.revision, why: body.why }));

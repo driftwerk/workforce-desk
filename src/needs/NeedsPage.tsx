@@ -114,7 +114,8 @@ interface Said {
 /** A need a session or agent stopped on: it opens where it is, and is
  *  answered from its row, woken by the list's copy that put it off, or
  *  listed again once it was set aside. */
-const useNeedSaid = (need: FloorNeed, { item, snoozed }: Shown, aside: boolean): Said => {
+const useNeedSaid = (need: FloorNeed, shown: Shown, aside: boolean): Said => {
+  const { item, snoozed } = shown;
   const rooms = useDesk((s) => s.rooms);
   const hubs = useChat((s) => s.hubs);
   const name = useWhoName(need);
@@ -122,7 +123,7 @@ const useNeedSaid = (need: FloorNeed, { item, snoozed }: Shown, aside: boolean):
   return {
     from: [sender(name, hubShown(hubs, need.hubId)), snoozed && item?.snoozedUntil ? `until ${backAt(item.snoozedUntil)}` : null].filter(Boolean).join(" · "),
     open: target ? () => openNeedAt(need, target) : item ? () => openNeed(need.hubId, item.id) : undefined,
-    answers: aside ? <AsideAnswers need={need} /> : snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} compact />,
+    answers: aside ? <AsideAnswers need={need} /> : snoozed && item ? <ItemAnswers hubId={need.hubId} need={item} /> : <NeedAnswers need={need} onNotNeeded={() => void setAsideAll([shown])} compact />,
   };
 };
 
@@ -147,13 +148,16 @@ interface LineProps {
   onFocus: () => void;
 }
 
+/** The room of a box, on a line that is never picked. */
+const NoCheck = () => <input type="checkbox" className="need-check need-check-none" tabIndex={-1} aria-hidden="true" disabled />;
+
 /** One row: picked with its box, opened by a click, answered by what shows
  *  on it while it is pointed at or has focus. */
 function Line({ shown, said, at, active, picked, now, onPick, onFocus }: LineProps & { said: Said }) {
   const title = titleOf(shown);
   return (
     <li className={`need-line${picked ? " picked" : ""}`} data-at={at} style={placed(at)} onFocus={onFocus}>
-      {onPick && <input type="checkbox" className="need-check" tabIndex={-1} checked={picked} aria-label={`Pick ${title}`} onChange={onPick} />}
+      {onPick ? <input type="checkbox" className="need-check" tabIndex={-1} checked={picked} aria-label={`Pick ${title}`} onChange={onPick} /> : <NoCheck />}
       <button
         type="button"
         className="need-line-open"
@@ -204,7 +208,7 @@ function Head({
   }, [picked, all]);
   return (
     <li className="need-group-line" data-at={at} style={placed(at)} onFocus={onFocus}>
-      {onPick && (
+      {onPick ? (
         <input
           ref={box}
           type="checkbox"
@@ -214,6 +218,8 @@ function Head({
           aria-label={`Pick all ${all} in ${group.label}`}
           onChange={onPick}
         />
+      ) : (
+        <NoCheck />
       )}
       <button
         type="button"

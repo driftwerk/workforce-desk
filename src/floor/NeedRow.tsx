@@ -10,14 +10,13 @@ import { useLinePanel } from "../line/panel";
 import { plainError } from "../ui/plainError";
 import { unticked } from "../ui/plain";
 import type { FloorNeed } from "./merge";
-import { notNeeded } from "./aside";
 import { FloorRow, useStaleNote, useWhoName } from "./Row";
 import { useFloor } from "./store";
 import { placeLabel, targetOf } from "./target";
 import { dayClock, durationOf } from "./time";
 import { hubFor } from "../hub/store";
 import { sessionKeyOfItem } from "./needs";
-import { toDecide } from "../needs/waiting";
+import { isLineNeed, toDecide } from "../needs/waiting";
 import { usePlans } from "../crew/planStore";
 import { budgetText } from "../crew/plan";
 import type { PlanBudget } from "../hub/types";
@@ -147,10 +146,6 @@ export const goToQuestions = (sessionId: string): void => {
   openTarget({ kind: "session", sessionId }, { beside: true });
 };
 
-/** A question a session asked on its line: Go to session and Dismiss, in
- *  Needs you; it's taken up in the session's terminal. */
-export const isLineNeed = (need: { id: string }): boolean => need.id.startsWith("line:");
-
 /** A session on this computer whose turn ended asking: what Desk read, and
  *  what answers it here. */
 const useAsking = (need: FloorNeed): Session | null =>
@@ -186,10 +181,11 @@ export const openNeedAt = (need: FloorNeed, target: Target): void => {
   openTarget(target, { beside: true, reply: need.answer.kind === "terminal" });
 };
 
-/** What answers `need`, each button naming whose need it answers. `compact`,
- *  in a list whose row opens it: without the buttons and words that only
- *  send you to it. */
-export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compact?: boolean }) {
+/** What answers `need`, each button naming whose need it answers, or takes
+ *  it off the lists (`onNotNeeded`). `compact`, in a list whose row opens
+ *  it: without the buttons and words that only send you to it, and what its
+ *  session asked is dismissed as `onNotNeeded` does, with an Undo there. */
+export function NeedAnswers({ need, onNotNeeded, compact = false }: { need: FloorNeed; onNotNeeded: () => void; compact?: boolean }) {
   const rooms = useDesk((s) => s.rooms);
   const asking = useAsking(need);
   const [acting, setActing] = useState(false);
@@ -276,6 +272,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
             aria-label={`Dismiss “${need.ask}” from ${name}`}
             disabled={need.stale || acting}
             onClick={() => {
+              if (compact) return onNotNeeded();
               setActing(true);
               setRefused(null);
               dismissQuestions([need.id.slice("line:".length)], need.machine)
@@ -313,7 +310,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
         </button>
       )}
       {asking && (
-        <button type="button" className={btn("btn")} aria-label={`Dismiss what ${name} asked`} disabled={need.stale || acting} onClick={act("dismissAsked")}>
+        <button type="button" className={btn("btn")} aria-label={`Dismiss what ${name} asked`} disabled={need.stale || acting} onClick={compact ? onNotNeeded : act("dismissAsked")}>
           Dismiss
         </button>
       )}
@@ -322,8 +319,8 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
           type="button"
           className={btn("btn")}
           aria-label={`Dismiss “${need.ask}” from ${name}: not needed`}
-          title="Set this aside: nothing is sent"
-          onClick={() => notNeeded(need)}
+          title="Take this off your lists, unanswered"
+          onClick={onNotNeeded}
         >
           Not needed
         </button>
@@ -343,7 +340,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
 /** What still needs the person, as a row: it opens where it is (a session
  *  or a DM beside the main view), and is answered here too, each button
  *  naming whose need it answers. */
-export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
+export function NeedRow({ need, now, onNotNeeded }: { need: FloorNeed; now: number; onNotNeeded: () => void }) {
   const rooms = useDesk((s) => s.rooms);
   const asking = useAsking(need);
   const line = isLineNeed(need) && !!sessionKeyOfItem(need);
@@ -382,7 +379,7 @@ export function NeedRow({ need, now }: { need: FloorNeed; now: number }) {
       </FloorRow>
       {handOf(need) && <HeldWords agent={handOf(need)!} asked={`${need.since}·${need.ask}`} />}
       <OptionChips options={need.options} className="floor-need-options" />
-      <NeedAnswers need={need} />
+      <NeedAnswers need={need} onNotNeeded={onNotNeeded} />
     </div>
   );
 }

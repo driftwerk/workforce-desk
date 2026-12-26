@@ -139,7 +139,7 @@ describe("a session that stopped to ask", () => {
     useFloor.setState({ deciding: {}, problems: {} });
     shown(session({ state: "asking", asked: denied }));
     const n = { ...need("question:t1", who("s1", "keychain-check"), { ask: denied.ask }), hubId: "local", local: true, key: "local/question:t1", stale: false };
-    render(<NeedRow need={n} now={Date.now()} />);
+    render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
     expect(screen.getByText(/auto mode refused Bash/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow this command for this session and continue: keychain-check" }));
     expect(hub.allowAsked).toHaveBeenCalledWith("s1");
@@ -213,7 +213,7 @@ describe("a question asked in the terminal", () => {
       key: "local/wait:t1:p1",
       stale: false,
     };
-    render(<NeedRow need={n} now={Date.now()} />);
+    render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
     expect(screen.getByLabelText("Options: At once (Recommended), One after another, Leave it")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Open keychain-check to answer in the terminal" })).toBeTruthy();
   });
