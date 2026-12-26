@@ -8,6 +8,7 @@ description = "The loop of one spoken conversation: what is heard is sent, what 
 
 [dependencies]
 desk-mobile-core = { workspace = true }
+desk-mobile-models = { workspace = true }
 desk-mobile-sound = { workspace = true }
 desk-mobile-talk = { workspace = true }
 desk-voice = { workspace = true }

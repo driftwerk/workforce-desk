@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["audio", "core", "device", "link", "sound", "src-tauri", "talk", "voice"]
+members = ["audio", "core", "device", "link", "models", "sound", "src-tauri", "talk", "voice"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ base64 = "0.23.1"
 bytes = "1.10.0"
 desk-mobile-core = { path = "core" }
 desk-mobile-link = { path = "link" }
+desk-mobile-models = { path = "models" }
 desk-mobile-sound = { path = "sound" }
 desk-mobile-talk = { path = "talk" }
 desk-mobile-voice = { path = "voice" }

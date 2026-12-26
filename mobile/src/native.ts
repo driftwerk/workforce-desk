@@ -163,6 +163,63 @@ export const disconnectWorkspace = (id: string): Promise<void> => invoke("worksp
 
 export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
+/** What the person fetches and removes as one; so far, what any spoken
+ *  conversation needs. */
+export type ModelSet = "talk";
+
+/** What the phone is online over: `limited` is a personal hotspot or a
+ *  network in Low Data Mode. */
+export type NetworkKind = "none" | "free" | "mobile" | "limited";
+
+/** Where the fetching of a set stands. One that is `waiting` goes on by
+ *  itself, one that has `stopped` once the person says so. */
+export type FetchStep =
+  | { type: "missing" }
+  | { type: "fetching" }
+  | { type: "settling" }
+  | { type: "waiting"; why: "offline" | "costly" | "lost" }
+  | { type: "stopped"; why: { type: "full"; more: number } | { type: "damaged" } | { type: "gone" } | { type: "failed" } }
+  | { type: "ready" };
+
+export interface SpeechModel {
+  does: "notices" | "understands" | "speaks";
+  bytes: number;
+  here: boolean;
+}
+
+/** Sizes are in bytes, of what is downloaded. */
+export interface SpeechModels {
+  name: ModelSet;
+  bytes: number;
+  /** How much of it is on this phone. */
+  here: number;
+  parts: SpeechModel[];
+  /** Whether the person chose to fetch it over a network that costs them. */
+  costly: boolean;
+  step: FetchStep;
+}
+
+export interface Speech {
+  sets: SpeechModels[];
+  network: NetworkKind;
+  /** The space they take up, unpacked. */
+  onDisk: number;
+  /** Whether a conversation uses them, so that they can't be removed. */
+  inUse: boolean;
+}
+
+/** The speech models on this phone, now and each time that changes. */
+export const followModels = (heard: (speech: Speech) => void): Promise<void> =>
+  invoke("models_follow", { events: listening(heard) }, { headers: once() });
+
+/** Fetches `set`; `costly`, also over a network that costs the person. */
+export const fetchModels = (set: ModelSet, costly: boolean): Promise<void> => invoke("models_fetch", { set, costly }, { headers: once() });
+
+export const cancelModels = (): Promise<void> => invoke("models_cancel", {}, { headers: once() });
+
+/** Whether `set` is gone: it stays while a conversation uses it. */
+export const removeModels = (set: ModelSet): Promise<boolean> => invoke("models_remove", { set });
+
 /** Which of light and dark the iPhone's own parts take: its status bar and
  *  keyboard. */
 export const setStyle = (style: "light" | "dark" | "system"): Promise<void> => invoke("style_set", { style });

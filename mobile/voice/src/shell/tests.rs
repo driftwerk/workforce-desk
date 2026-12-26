@@ -45,6 +45,8 @@ struct Test {
     place: Arc<Place>,
     lines: mpsc::UnboundedReceiver<Peer>,
     id: Uuid,
+    /// What each voice needs while it is there.
+    models: Arc<()>,
     _folder: tempfile::TempDir,
 }
 
@@ -101,6 +103,7 @@ impl Test {
             place,
             lines,
             id: Uuid::new_v4(),
+            models: Arc::default(),
             _folder: folder,
         }
     }
@@ -114,12 +117,15 @@ impl Test {
         self.phone.is(running());
         let sound: SharedSound = self.phone.clone();
         let (reader, says) = (Arc::clone(&self.reader), says.join("|"));
+        let models = Arc::clone(&self.models);
         self.talks.start(
             start,
             place::way(&self.place),
             || Ok(sound),
             move |events, opens| {
-                loads(&says.split('|').collect::<Vec<_>>(), &reader, events, opens)
+                let says: Vec<_> = says.split('|').collect();
+                let voice = loads(&says, &reader, events, opens)?;
+                Ok(Loaded::new(voice, models))
             },
         )
     }
@@ -494,4 +500,22 @@ async fn lost_mid_answer_the_rest_is_read_out_once_it_is_back() {
     peer.say(frame("turn_snapshot", whole)).await;
     test.reads(&["It is all green.", "Nothing is waiting."])
         .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_models_are_kept_until_its_voice_is_gone() {
+    let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
+    assert_eq!(Arc::strong_count(&test.models), 2);
+    test.talks.end();
+    until("letting go", || {
+        (Arc::strong_count(&test.models) == 1).then_some(())
+    })
+    .await;
+
+    until("being over", || test.starts("scout", Vec::new(), &[]).ok()).await;
+    test.talks.end();
+    until("letting go of what it still loaded", || {
+        (Arc::strong_count(&test.models) == 1).then_some(())
+    })
+    .await;
 }

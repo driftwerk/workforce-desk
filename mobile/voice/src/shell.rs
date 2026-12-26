@@ -15,7 +15,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use uuid::Uuid;
 
 use crate::ear::Ear;
-use crate::engine::Opens;
+use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
 use crate::queue::Say;
@@ -122,7 +122,7 @@ impl Talks {
         start: Start,
         way: Arc<dyn Way>,
         opens: impl FnOnce() -> Result<SharedSound, String>,
-        loads: impl FnOnce(Arc<dyn VoiceEvents>, Opens) -> Result<Cascade> + Send + 'static,
+        loads: impl FnOnce(Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
     ) -> Result<(), String> {
         let Start { place, agent, held } = start;
         let mut open = locked(&self.open);
@@ -275,7 +275,7 @@ struct Shell {
     conversation: Conversation,
     sound: SharedSound,
     ear: Arc<Ear>,
-    voice: Option<Cascade>,
+    voice: Option<Loaded>,
     beats: Arc<Mutex<Beats>>,
     /// The messages that were said aloud here.
     spoken: HashSet<Uuid>,
@@ -291,7 +291,7 @@ impl Shell {
         mut self,
         mut given: mpsc::UnboundedReceiver<Input>,
         mut told: mpsc::UnboundedReceiver<Event>,
-        loading: JoinHandle<Result<Cascade>>,
+        loading: JoinHandle<Result<Loaded>>,
     ) {
         let mut loading = Some(loading);
         let mut state = self.sound.state();
@@ -343,7 +343,7 @@ impl Shell {
         self.closes(given, loading).await;
     }
 
-    fn has(&mut self, voice: Result<Cascade>) -> Input {
+    fn has(&mut self, voice: Result<Loaded>) -> Input {
         match voice {
             Ok(voice) => {
                 self.voice = Some(voice);
@@ -423,7 +423,7 @@ impl Shell {
 
     fn tells_voice(&self, tells: impl FnOnce(&Cascade)) {
         if let Some(voice) = &self.voice {
-            tells(voice);
+            tells(&voice.voice);
         }
     }
 
@@ -458,7 +458,7 @@ impl Shell {
     async fn closes(
         mut self,
         mut given: mpsc::UnboundedReceiver<Input>,
-        loading: Option<JoinHandle<Result<Cascade>>>,
+        loading: Option<JoinHandle<Result<Loaded>>>,
     ) {
         self.sound.end();
         given.close();

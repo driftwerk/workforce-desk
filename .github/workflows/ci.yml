@@ -133,8 +133,8 @@ jobs:
         run: ../scripts/sherpa-onnx.sh prepare
       - run: cargo fmt --all --check
       # The rest is for iOS alone: mobile-ios.yml builds it.
-      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice --all-targets -- -D warnings
-      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice
+      - run: cargo clippy --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice --all-targets -- -D warnings
+      - run: cargo test --locked -p desk-mobile-core -p desk-mobile-link -p desk-mobile-models -p desk-mobile-sound -p desk-mobile-talk -p desk-mobile-voice
       - run: cargo deny --config ../deny.toml check licenses
 
   mac:

@@ -1077,6 +1077,7 @@ dependencies = [
  "bytes",
  "desk-mobile-core",
  "desk-mobile-link",
+ "desk-mobile-models",
  "desk-mobile-talk",
  "desk-mobile-voice",
  "percent-encoding",
@@ -1146,6 +1147,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk-mobile-models"
+version = "0.1.0"
+dependencies = [
+ "desk-voice",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "desk-mobile-sound"
 version = "0.1.0"
 dependencies = [
@@ -1177,6 +1191,7 @@ name = "desk-mobile-voice"
 version = "0.1.0"
 dependencies = [
  "desk-mobile-core",
+ "desk-mobile-models",
  "desk-mobile-sound",
  "desk-mobile-talk",
  "desk-voice",

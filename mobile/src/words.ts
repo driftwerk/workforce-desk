@@ -1,7 +1,7 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
-import type { Computer, ConnectingEnd, LinkState, PairingEnd, Workspace, WorkspaceState } from "./native";
+import type { Computer, ConnectingEnd, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -118,6 +118,88 @@ export const CONNECTING_ENDS: Record<ConnectingEnd, { title: string; text: strin
   expired: { title: "The code has run out", text: "It wasn’t allowed in time. Try again to get a new code.", again: true },
   used: { title: "That code was already used", text: "If that wasn’t you, tell the workspace’s admin. Try again to get a new code.", again: true },
   failed: { title: "Something went wrong", text: "This phone couldn’t keep what it needs to connect. Try again.", again: true },
+};
+
+const MEGABYTE = 1_000_000;
+
+/** A size as the iPhone's own Settings say it, never broken over two lines. */
+export const sizeWords = (bytes: number): string => {
+  const megabytes = bytes / MEGABYTE;
+  return `${megabytes < 10 ? Number(megabytes.toFixed(1)) : Math.round(megabytes)}\u00a0MB`;
+};
+
+/** What a speech model does for the person. */
+export const MODEL_WORDS: Record<SpeechModel["does"], string> = {
+  notices: "Notices when you speak",
+  understands: "Turns what you say into words",
+  speaks: "Speaks the answers",
+};
+
+/** What is still to come of a set. */
+export const toFetch = ({ bytes, here }: Pick<SpeechModels, "bytes" | "here">): string => sizeWords(bytes - here);
+
+export const fetchedWords = ({ bytes, here }: Pick<SpeechModels, "bytes" | "here">): string => `${Math.floor(here / MEGABYTE)} of ${sizeWords(bytes)}`;
+
+const COSTLY = {
+  mobile: "You’re on mobile data.",
+  limited: "You’re on a personal hotspot, or in Low Data Mode.",
+} as const;
+
+/** Why a set isn't being fetched, and whether asking again may help. */
+export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stopped" }>, network: NetworkKind, costly: boolean): { title: string; text: string; again: boolean } => {
+  if (step.type === "waiting")
+    switch (step.why) {
+      case "offline":
+        return { title: "Paused: you’re offline", text: `It goes on by itself once you’re ${costly ? "back online" : "on Wi-Fi"}.`, again: false };
+      case "costly":
+        return network === "limited"
+          ? { title: "Paused: this network may cost you", text: `${COSTLY.limited} It goes on by itself on another Wi-Fi.`, again: false }
+          : { title: "Paused until you’re on Wi-Fi", text: `${COSTLY.mobile} It goes on by itself on Wi-Fi.`, again: false };
+      case "lost":
+        return { title: "Paused: the connection was lost", text: "Desk keeps trying, and goes on from where it stopped.", again: true };
+    }
+  switch (step.why.type) {
+    case "full":
+      return { title: "This phone is too full", text: `Free ${sizeWords(Math.ceil(step.why.more / MEGABYTE) * MEGABYTE)} more, then come back. What is already here stays.`, again: true };
+    case "damaged":
+      return { title: "What came was damaged", text: "Desk threw it away. Try again, on another network if you can.", again: true };
+    case "gone":
+      return { title: "Desk’s voice isn’t where it was", text: "Update this app, then try again.", again: true };
+    case "failed":
+      return { title: "Something went wrong on this phone", text: "What is already here stays. Try again.", again: true };
+  }
+};
+
+/** How a set can be fetched over `network`: what it costs, and what the
+ *  person can choose. */
+export const fetchChoices = (network: NetworkKind): { note: string | null; wait: string; anyway: string | null } => {
+  switch (network) {
+    case "free":
+      return { note: null, wait: "Fetch it", anyway: null };
+    case "none":
+      return { note: "You’re offline.", wait: "Fetch it once I’m on Wi-Fi", anyway: null };
+    case "mobile":
+      return { note: COSTLY.mobile, wait: "Fetch it once I’m on Wi-Fi", anyway: "Use mobile data" };
+    case "limited":
+      return { note: COSTLY.limited, wait: "Wait for another network", anyway: "Fetch it over this one" };
+  }
+};
+
+/** Where a set stands, in a few words beside its name. */
+export const standWords = (set: SpeechModels): string => {
+  switch (set.step.type) {
+    case "missing":
+      return `${toFetch(set)} to fetch`;
+    case "fetching":
+    case "settling":
+      return `Fetching, ${fetchedWords(set)}`;
+    case "waiting":
+      return "Fetching is paused";
+    case "stopped":
+      return "Couldn’t be fetched";
+    case "ready":
+      return "On this phone";
+  }
 };
 
 const messages = (n: number): string => (n === 1 ? "1 message" : `${n} messages`);

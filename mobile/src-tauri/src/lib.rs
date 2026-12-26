@@ -7,6 +7,7 @@
 mod hub;
 mod keychain;
 mod latest;
+mod models;
 mod pairing;
 mod talk;
 mod workspaces;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Sockets};
 use desk_mobile_link::over_the_relay;
+use desk_mobile_models::{Fetches, SETS};
 use desk_mobile_voice::{Talks, log_filter};
 use latest::Latest;
 use pairing::Pairing;
@@ -23,7 +25,7 @@ use tauri::async_runtime::{JoinHandle, block_on, spawn};
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
 use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
-use tauri_plugin_desk_device::{Device, Style};
+use tauri_plugin_desk_device::{Device, Online, Style};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
@@ -34,12 +36,13 @@ use uuid::Uuid;
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
 
-/// The page being told of the computers, of the hubs and of the spoken
-/// conversation.
+/// The page being told of the computers, of the hubs, of the speech models and
+/// of the spoken conversation.
 #[derive(Default)]
 struct Following {
     computers: Latest,
     hubs: Latest,
+    models: Latest,
     talk: Latest,
 }
 
@@ -147,17 +150,24 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let saved = Saved::at(computers_folder.join("saved"));
-    let (computers, hubs, runtime) = block_on(async {
+    let phone = models::IPhone(app.handle().clone());
+    let (computers, hubs, models, runtime) = block_on(async {
         (
             Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
             Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
+            Fetches::new(&voice_folder, SETS, Box::new(phone)),
             Handle::current(),
         )
     });
-    let hears = (Arc::clone(&computers), Arc::clone(&hubs));
-    let network = move |over: Option<String>| {
-        hears.1.network(over.is_some());
-        hears.0.network(over);
+    let hears = (
+        Arc::clone(&computers),
+        Arc::clone(&hubs),
+        Arc::clone(&models),
+    );
+    let network = move |online: Option<Online>| {
+        hears.2.network(models::network_of(online.as_ref()));
+        hears.1.network(online.is_some());
+        hears.0.network(online.map(|online| online.over));
     };
     if let Err(why) = device.follow_network(network) {
         tracing::warn!(error = %why, "the phone's network can't be followed");
@@ -181,11 +191,11 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = device.follow_heat(move |heat| hears.is_heated(talk::heat_of(heat))) {
         tracing::warn!(error = %why, "how hot the phone is can't be followed");
     }
-    app.manage(talk::Models(voice_folder.join("models")));
     app.manage(places);
     app.manage(talks);
     app.manage(computers);
     app.manage(hubs);
+    app.manage(models);
     open_page(app.handle())?;
     Ok(())
 }
@@ -212,9 +222,10 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn on_window(window: &Window<Wry>, event: &WindowEvent) {
-    let (Some(computers), Some(hubs), Some(talks)) = (
+    let (Some(computers), Some(hubs), Some(models), Some(talks)) = (
         window.try_state::<Arc<Computers>>(),
         window.try_state::<Arc<Hubs>>(),
+        window.try_state::<Arc<Fetches>>(),
         window.try_state::<Arc<Talks>>(),
     ) else {
         return;
@@ -229,10 +240,12 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
         WindowEvent::Resumed if talks.went_on() => {
             computers.uncovered();
             hubs.returns();
+            models.returns();
         }
         WindowEvent::Resumed => {
             computers.returns();
             hubs.returns();
+            models.returns();
             spawn(async move {
                 computers.came_forward();
                 hubs.came_forward();
@@ -302,6 +315,10 @@ pub fn run() {
             hub::socket_close,
             hub::socket_send,
             keys_open,
+            models::models_cancel,
+            models::models_fetch,
+            models::models_follow,
+            models::models_remove,
             open_link,
             open_settings,
             pairing::pair_cancel,

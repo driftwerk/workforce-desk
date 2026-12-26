@@ -1,11 +1,9 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use desk_mobile_core::{Hubs, Places};
+use desk_mobile_models::{Fetches, Missing, Name};
 use desk_mobile_talk::{Outgoing, Reached};
-use desk_mobile_voice::{
-    Heat, Listening, Missing, Person, SharedSound, Start, Talks, Times, View, load, missing,
-};
+use desk_mobile_voice::{Heat, Listening, Person, SharedSound, Start, Talks, Times, View, load};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -16,9 +14,6 @@ use uuid::Uuid;
 use super::{Command, Following, follow, said};
 
 pub type Shared<'a> = State<'a, Arc<Talks>>;
-
-/// Where the speech models are.
-pub struct Models(pub PathBuf);
 
 pub fn heat_of(phone: OfPhone) -> Heat {
     match phone {
@@ -43,11 +38,10 @@ pub fn talk_start(
     agent: String,
     held: Vec<Outgoing>,
 ) -> Command<Started> {
-    let folder = app.state::<Models>().0.clone();
-    let missing = missing(&folder);
-    if !missing.is_empty() {
-        return Ok(Started { missing });
-    }
+    let models = match app.state::<Arc<Fetches>>().hold(Name::Talk) {
+        Ok(models) => models,
+        Err(missing) => return Ok(Started { missing }),
+    };
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
     let places = Arc::clone(app.state::<Arc<Places>>().inner());
@@ -57,9 +51,11 @@ pub fn talk_start(
         start,
         Arc::new(Reached { places, id: place }),
         || audio.open().map(|sound| sound as SharedSound).map_err(said),
-        move |events, opens| load(&folder, events, opens),
+        move |events, opens| load(models, events, opens),
     )?;
-    Ok(Started { missing })
+    Ok(Started {
+        missing: Vec::new(),
+    })
 }
 
 #[tauri::command]

@@ -4,15 +4,17 @@
 //! can be replaced under the same name.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
-use eyre::{Context, Result, bail, eyre};
+use eyre::{Context, Report, Result, bail, eyre};
 use sha2::{Digest, Sha256};
+use ureq::{Agent, Body};
 
 pub struct Model {
     pub id: &'static str,
@@ -20,6 +22,13 @@ pub struct Model {
     /// Markers of copies installed from sources no longer used, which hold
     /// the same files and so stay installed.
     pub earlier: &'static [&'static str],
+}
+
+impl Model {
+    /// How much is downloaded for it.
+    pub fn size(&self) -> u64 {
+        self.sources.iter().map(|s| s.size).sum()
+    }
 }
 
 pub struct Source {
@@ -228,13 +237,32 @@ pub fn default_dir(paths: &desk_core::Paths) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct Models {
     root: PathBuf,
+    goes_on: bool,
 }
 
 const MARKER: &str = ".installed";
+/// The sources a staging folder has whole, by SHA-256.
+const FETCHED: &str = ".fetched";
+
+/// How long a phone waits for a server that has gone quiet.
+const QUIET: Duration = Duration::from_secs(10);
 
 impl Models {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            goes_on: false,
+        }
+    }
+
+    /// As [`Models::new`], for a phone: what was fetched of a model stays when
+    /// that is cut short, and [`Models::ensure`] goes on from it. A server that
+    /// goes quiet is given up on, as a phone's connection ends without a word.
+    pub fn going_on(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            goes_on: true,
+        }
     }
 
     pub fn file(&self, model: &Model, name: &str) -> PathBuf {
@@ -260,6 +288,63 @@ impl Models {
             .collect()
     }
 
+    /// How much of what is downloaded for `model` is here.
+    pub fn here(&self, model: &Model) -> u64 {
+        if self.installed(model) {
+            return model.size();
+        }
+        let staging = self.staging(model);
+        let here = |s: &Source| match is_fetched(&staging, s) {
+            true => s.size,
+            false => size_of(&partial(&staging, s)).min(s.size),
+        };
+        model.sources.iter().map(here).sum()
+    }
+
+    /// The free space it takes to fetch what is missing of `wanted`: an archive
+    /// and what is in it are there together for a while.
+    pub fn room_for(&self, wanted: &[&'static Model]) -> u64 {
+        let missing = self.missing(wanted);
+        let left: u64 = missing.iter().map(|m| m.size() - self.here(m)).sum();
+        let unpacked: u64 = missing
+            .iter()
+            .flat_map(|m| m.sources.iter().map(|s| (self.staging(m), s)))
+            .filter(|(staging, s)| matches!(s.files, Files::Archive(_)) && !is_fetched(staging, s))
+            .map(|(_, s)| s.size + s.size / 2)
+            .sum();
+        left + unpacked
+    }
+
+    /// The space all that is in the folder takes up.
+    pub fn on_disk(&self) -> u64 {
+        std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|folder| std::fs::read_dir(folder.path()).ok())
+            .flat_map(|files| files.flatten())
+            .filter_map(|file| file.metadata().ok())
+            .map(|file| file.len())
+            .sum()
+    }
+
+    /// Removes `model`, and what is here of it if it isn't whole.
+    pub fn remove(&self, model: &'static Model) -> Result<()> {
+        self.give_up(model)?;
+        remove(&self.root.join(model.id))
+    }
+
+    /// Removes what is here of `model` if it isn't whole.
+    pub fn give_up(&self, model: &'static Model) -> Result<()> {
+        let lock = installing(model);
+        let _only = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        remove(&self.staging(model))
+    }
+
+    fn staging(&self, model: &Model) -> PathBuf {
+        self.root.join(format!(".{}.partial", model.id))
+    }
+
     /// Downloads whichever of `wanted` is missing, then removes anything in
     /// the folder that no model uses. A model another caller is installing is
     /// waited for, not fetched again beside it.
@@ -272,7 +357,7 @@ impl Models {
         std::fs::create_dir_all(&self.root)
             .with_context(|| format!("creating {}", self.root.display()))?;
         let missing = self.missing(wanted);
-        let total = missing.iter().flat_map(|m| m.sources).map(|s| s.size).sum();
+        let total = missing.iter().map(|m| m.size()).sum();
         let mut done = 0;
         for model in missing {
             let lock = installing(model);
@@ -286,9 +371,9 @@ impl Models {
                     });
                 })?;
             }
-            done += model.sources.iter().map(|s| s.size).sum::<u64>();
+            done += model.size();
         }
-        self.prune()
+        self.keep_only(&ALL)
     }
 
     fn install(
@@ -297,25 +382,40 @@ impl Models {
         cancel: &AtomicBool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<()> {
-        let staging = self.root.join(format!(".{}.partial", model.id));
-        remove(&staging)?;
+        let staging = self.staging(model);
+        if !self.goes_on {
+            remove(&staging)?;
+        }
         std::fs::create_dir_all(&staging)?;
         let mut before = 0;
         for source in model.sources {
-            let download = staging.join(".download");
-            fetch(source.url, &download, source, cancel, &mut |n| {
-                progress(before + n)
-            })
-            .with_context(|| format!("downloading {}", source.url))?;
-            match source.files {
-                Files::Single(name) => std::fs::rename(&download, staging.join(name))?,
-                Files::Archive(members) => {
-                    unpack(&download, members, &staging)
-                        .with_context(|| format!("unpacking {}", source.url))?;
-                    std::fs::remove_file(&download)?;
+            if is_fetched(&staging, source) {
+                progress(before + source.size);
+            } else {
+                let download = partial(&staging, source);
+                fetch(source, &download, self.goes_on, cancel, &mut |n| {
+                    progress(before + n)
+                })
+                .with_context(|| format!("downloading {}", source.url))?;
+                match source.files {
+                    Files::Single(name) => std::fs::rename(&download, staging.join(name))?,
+                    Files::Archive(members) => unpack(&download, members, &staging)
+                        .with_context(|| format!("unpacking {}", source.url))?,
                 }
+                let mut fetched = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(staging.join(FETCHED))?;
+                writeln!(fetched, "{}", source.sha256)?;
+                remove(&download)?;
             }
             before += source.size;
+        }
+        for entry in std::fs::read_dir(&staging)? {
+            let entry = entry?;
+            if !kept_files(model).any(|f| entry.file_name() == f) {
+                remove(&entry.path())?;
+            }
         }
         std::fs::write(staging.join(MARKER), marker(model))?;
         let dir = self.root.join(model.id);
@@ -324,14 +424,15 @@ impl Models {
         Ok(())
     }
 
-    fn prune(&self) -> Result<()> {
+    /// Removes anything in the folder that isn't of `models`.
+    pub fn keep_only(&self, models: &[&Model]) -> Result<()> {
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
             let name = entry.file_name();
             // A known model's staging folder may be another download under
             // way; installing that model again clears a stale one.
             let known = |id: &str| name == id || name.to_str() == Some(&format!(".{id}.partial"));
-            if !ALL.iter().any(|m| known(m.id)) {
+            if !models.iter().any(|m| known(m.id)) {
                 remove(&entry.path())?;
             }
         }
@@ -374,10 +475,30 @@ fn marker(model: &Model) -> String {
 }
 
 fn kept_files(model: &Model) -> impl Iterator<Item = &'static str> {
-    model.sources.iter().flat_map(|s| match s.files {
+    model.sources.iter().flat_map(files_of)
+}
+
+fn files_of(source: &Source) -> Vec<&'static str> {
+    match source.files {
         Files::Single(name) => vec![name],
         Files::Archive(members) => members.to_vec(),
-    })
+    }
+}
+
+/// Where `source` is downloaded to, before it is known to be whole.
+fn partial(staging: &Path, source: &Source) -> PathBuf {
+    staging.join(format!(".{}.download", source.sha256))
+}
+
+/// Whether `staging` has all of `source`, checked and in place.
+fn is_fetched(staging: &Path, source: &Source) -> bool {
+    std::fs::read_to_string(staging.join(FETCHED))
+        .is_ok_and(|fetched| fetched.lines().any(|sha256| sha256 == source.sha256))
+        && files_of(source).iter().all(|f| staging.join(f).is_file())
+}
+
+fn size_of(file: &Path) -> u64 {
+    std::fs::metadata(file).map_or(0, |m| m.len())
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -393,51 +514,198 @@ fn remove(path: &Path) -> Result<()> {
 /// Downloads `source` to `to`, refusing anything but its pinned size and
 /// SHA-256.
 pub fn download(source: &Source, to: &Path, cancel: &AtomicBool) -> Result<()> {
-    fetch(source.url, to, source, cancel, &mut |_| {})
+    fetch(source, to, false, cancel, &mut |_| {})
         .with_context(|| format!("downloading {}", source.url))
 }
 
+/// What was wrong with what came, or that it stopped coming.
+#[derive(Debug)]
+enum Fault {
+    Short { got: u64, expected: u64 },
+    TooLong { expected: u64 },
+    Other { sha256: String, expected: String },
+    Broken(io::Error),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Short { got, expected } => write!(f, "got {got} bytes, expected {expected}"),
+            Self::TooLong { expected } => write!(f, "larger than the expected {expected} bytes"),
+            Self::Other { sha256, expected } => {
+                write!(f, "SHA-256 is {sha256}, expected {expected}")
+            }
+            Self::Broken(why) => why.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Fault {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Broken(why) => why.source(),
+            _ => None,
+        }
+    }
+}
+
+/// Why [`Models::ensure`] failed, as far as it matters to what is done next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The connection, or the server for now: asking again may do.
+    Lost,
+    /// What came isn't what is pinned.
+    Damaged,
+    /// The address has nothing.
+    Gone,
+    /// The disk has no room left.
+    Full,
+    Other,
+}
+
+impl Cause {
+    pub fn of(why: &Report) -> Self {
+        let is_full = |e: &io::Error| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+            )
+        };
+        if let Some(fault) = why.downcast_ref::<Fault>() {
+            return match fault {
+                Fault::Short { .. } | Fault::Broken(_) => Self::Lost,
+                Fault::TooLong { .. } | Fault::Other { .. } => Self::Damaged,
+            };
+        }
+        match why.downcast_ref::<ureq::Error>() {
+            Some(ureq::Error::StatusCode(401 | 404 | 410 | 451)) => Self::Gone,
+            Some(_) => Self::Lost,
+            None if why.downcast_ref::<io::Error>().is_some_and(is_full) => Self::Full,
+            None => Self::Other,
+        }
+    }
+}
+
+/// Downloads `source` to `to`; with `goes_on`, from where `to` ends.
 fn fetch(
-    url: &str,
-    to: &Path,
     source: &Source,
+    to: &Path,
+    goes_on: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<()> {
-    let response = ureq::get(url).call()?;
-    let mut body = response.into_body().into_reader();
-    let mut file = File::create(to)?;
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut n = 0u64;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            bail!("cancelled");
-        }
-        let read = body.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        n += read as u64;
-        if n > source.size {
-            bail!("larger than the expected {} bytes", source.size);
-        }
-        hasher.update(&buf[..read]);
-        file.write_all(&buf[..read])?;
+    let mut n = 0;
+    if goes_on && (1..=source.size).contains(&size_of(to)) {
+        n = hash(to, &mut hasher)?;
         progress(n);
     }
-    file.sync_all()?;
-    verify(n, &hex(&hasher.finalize()), source)
+    if n < source.size {
+        let agent = if goes_on { impatient() } else { ureq::agent() };
+        let (body, from) = ask(&agent, source.url, n)?;
+        if from == 0 {
+            hasher = Sha256::new();
+            n = 0;
+        }
+        let mut body = body.into_reader();
+        let mut file = match from {
+            0 => File::create(to)?,
+            _ => OpenOptions::new().append(true).open(to)?,
+        };
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            let read = body.read(&mut buf).map_err(Fault::Broken)?;
+            if read == 0 {
+                break;
+            }
+            n += read as u64;
+            if n > source.size {
+                break;
+            }
+            hasher.update(&buf[..read]);
+            file.write_all(&buf[..read])?;
+            progress(n);
+        }
+        file.sync_all()?;
+    }
+    let fits = verify(n, &hex(&hasher.finalize()), source);
+    if matches!(fits, Err(Fault::TooLong { .. } | Fault::Other { .. })) {
+        remove(to)?;
+    }
+    Ok(fits?)
 }
 
-fn verify(size: u64, sha256: &str, source: &Source) -> Result<()> {
-    if size != source.size {
-        bail!("got {size} bytes, expected {}", source.size);
+/// Gives `hasher` all of `file`, and says how much that is.
+fn hash(file: &Path, hasher: &mut Sha256) -> io::Result<u64> {
+    let mut file = File::open(file)?;
+    let mut buf = vec![0u8; 1 << 16];
+    let mut n = 0;
+    loop {
+        match file.read(&mut buf)? {
+            0 => return Ok(n),
+            read => {
+                hasher.update(&buf[..read]);
+                n += read as u64;
+            }
+        }
     }
-    if sha256 != source.sha256 {
-        bail!("SHA-256 is {sha256}, expected {}", source.sha256);
+}
+
+fn impatient() -> Agent {
+    Agent::config_builder()
+        .timeout_resolve(Some(QUIET))
+        .timeout_connect(Some(QUIET))
+        .timeout_recv_response(Some(2 * QUIET))
+        .timeout_per_read(Some(QUIET))
+        .timeout_per_write(Some(QUIET))
+        .build()
+        .into()
+}
+
+/// What is at `url` from its byte `from` on, or from its start if the server
+/// can't do that, and which of the two it is.
+fn ask(agent: &Agent, url: &str, from: u64) -> Result<(Body, u64), ureq::Error> {
+    if from > 0 {
+        let asked = agent
+            .get(url)
+            .header("Range", format!("bytes={from}-"))
+            .header("Accept-Encoding", "identity")
+            .call();
+        match asked {
+            Ok(answer) if answer.status() != 206 => return Ok((answer.into_body(), 0)),
+            Ok(answer) if starts_at(&answer, from) => return Ok((answer.into_body(), from)),
+            Ok(_) | Err(ureq::Error::StatusCode(416)) => {}
+            Err(why) => return Err(why),
+        }
     }
-    Ok(())
+    Ok((agent.get(url).call()?.into_body(), 0))
+}
+
+fn starts_at(answer: &ureq::http::Response<Body>, from: u64) -> bool {
+    answer
+        .headers()
+        .get("Content-Range")
+        .and_then(|range| range.to_str().ok())
+        .is_some_and(|range| range.starts_with(&format!("bytes {from}-")))
+}
+
+fn verify(size: u64, sha256: &str, source: &Source) -> Result<(), Fault> {
+    let expected = source.size;
+    match size {
+        _ if size < expected => Err(Fault::Short {
+            got: size,
+            expected,
+        }),
+        _ if size > expected => Err(Fault::TooLong { expected }),
+        _ if sha256 != source.sha256 => Err(Fault::Other {
+            sha256: sha256.into(),
+            expected: source.sha256.into(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -470,6 +738,7 @@ fn unpack(archive: &Path, members: &[&str], into: &Path) -> Result<()> {
         };
         let mut out = File::create(into.join(name))?;
         std::io::copy(&mut entry, &mut out)?;
+        out.sync_all()?;
         found.push(*name);
     }
     match members.iter().find(|m| !found.contains(m)) {
@@ -480,6 +749,8 @@ fn unpack(archive: &Path, members: &[&str], into: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, channel};
+
     use super::*;
 
     #[test]
@@ -573,7 +844,7 @@ mod tests {
         std::fs::write(dir.path().join(".stale.partial"), "").unwrap();
         let fetching = format!(".{}.partial", ASR_MULTI.id);
         std::fs::create_dir_all(dir.path().join(&fetching)).unwrap();
-        models.prune().unwrap();
+        models.keep_only(&ALL).unwrap();
         assert!(dir.path().join(&fetching).exists());
         assert!(dir.path().join(VAD.id).exists());
         assert!(dir.path().join(ASR_MULTI.id).exists());
@@ -581,38 +852,261 @@ mod tests {
         assert!(!dir.path().join(".stale.partial").exists());
     }
 
-    /// What the address answers each caller in turn: all of the body it
-    /// declared, or only its start before hanging up.
-    fn serving(answers: &'static [(&str, usize)]) -> &'static str {
+    /// An address that answers each caller in turn with what is written here,
+    /// and hangs up; and what each asked.
+    fn scripted(answers: Vec<String>) -> (&'static str, Receiver<String>) {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}/model", server.local_addr().unwrap());
+        let (tell, asked) = channel();
         std::thread::spawn(move || {
-            for (body, declared) in answers {
+            for answer in answers {
                 let (mut caller, _) = server.accept().unwrap();
-                let _ = caller.read(&mut [0; 1024]);
-                let _ = write!(
-                    caller,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n{body}"
-                );
+                let mut request = [0; 1024];
+                let n = caller.read(&mut request).unwrap();
+                let _ = tell.send(String::from_utf8_lossy(&request[..n]).to_lowercase());
+                let _ = caller.write_all(answer.as_bytes());
             }
         });
-        at.leak()
+        (at.leak(), asked)
+    }
+
+    fn answer(status: &str, body: &str, declared: usize) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n{body}"
+        )
+    }
+
+    /// What the address answers each caller in turn: all of the body it
+    /// declared, or only its start before hanging up.
+    fn serving(answers: &[(&str, usize)]) -> &'static str {
+        let answers = answers
+            .iter()
+            .map(|(body, declared)| answer("200 OK", body, *declared));
+        scripted(answers.collect()).0
+    }
+
+    /// What is after the first byte of `abc`, with where the server says it is.
+    fn rest(range: &str) -> String {
+        answer(
+            &format!("206 Partial Content\r\nContent-Range: bytes {range}"),
+            "bc",
+            2,
+        )
+    }
+
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    fn abc(url: &'static str, files: Files) -> Source {
+        Source {
+            url,
+            sha256: ABC,
+            size: 3,
+            files,
+        }
+    }
+
+    fn made_of(sources: Vec<Source>) -> &'static Model {
+        Box::leak(Box::new(Model {
+            id: VAD.id,
+            sources: sources.leak(),
+            earlier: &[],
+        }))
+    }
+
+    fn ensure(models: &Models, model: &'static Model) -> Result<(), Cause> {
+        models
+            .ensure(&[model], &AtomicBool::new(false), &mut |_| {})
+            .map_err(|why| Cause::of(&why))
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_phone_goes_on_from_where_it_was_cut_off() {
+        let (url, asked) = scripted(vec![
+            answer("200 OK", "abc", 3),
+            answer("200 OK", "a", 3),
+            rest("1-2/3"),
+        ]);
+        let model = made_of(vec![
+            abc(url, Files::Single("one")),
+            abc(url, Files::Single("two")),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            ensure(&Models::going_on(dir.path()), model),
+            Err(Cause::Lost)
+        );
+        let models = Models::going_on(dir.path());
+        assert!(!models.installed(model));
+        assert_eq!((models.here(model), model.size()), (4, 6));
+        assert_eq!(models.on_disk(), 4 + ABC.len() as u64 + 1);
+        assert_eq!(models.room_for(&[model]), 2);
+        let mut said = Vec::new();
+        models
+            .ensure(&[model], &AtomicBool::new(false), &mut |p| {
+                said.push(p.done)
+            })
+            .unwrap();
+        assert_eq!(said, [3, 4, 6]);
+        let ranges: Vec<bool> = asked
+            .iter()
+            .map(|a| a.contains("range: bytes=1-"))
+            .collect();
+        assert_eq!(ranges, [false, false, true]);
+        assert!(models.installed(model));
+        assert_eq!(names(dir.path()), [model.id]);
+        assert_eq!(names(&dir.path().join(model.id)), [MARKER, "one", "two"]);
+        assert_eq!(std::fs::read(models.file(model, "two")).unwrap(), b"abc");
+        assert_eq!((models.here(model), models.room_for(&[model])), (6, 0));
+    }
+
+    #[test]
+    fn a_redirect_is_asked_for_the_rest_too() {
+        let (url, asked) = scripted(vec![rest("1-2/3")]);
+        let moved = answer(&format!("302 Found\r\nLocation: {url}"), "", 0);
+        let (first, _) = scripted(vec![answer("200 OK", "a", 3), moved]);
+        let model = made_of(vec![abc(first, Files::Single("one"))]);
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::going_on(dir.path());
+        assert_eq!(ensure(&models, model), Err(Cause::Lost));
+        ensure(&models, model).unwrap();
+        assert!(asked.recv().unwrap().contains("range: bytes=1-"));
+    }
+
+    #[test]
+    fn a_server_that_cannot_go_on_is_asked_from_the_start() {
+        let whole = answer("200 OK", "abc", 3);
+        for refusal in [
+            vec![],
+            vec![answer("416 Range Not Satisfiable", "", 0)],
+            vec![rest("0-1/3")],
+            vec![answer("206 Partial Content", "bc", 2)],
+        ] {
+            let mut answers = vec![answer("200 OK", "x", 3)];
+            answers.extend(refusal);
+            answers.push(whole.clone());
+            let model = made_of(vec![abc(scripted(answers).0, Files::Single("one"))]);
+            let dir = tempfile::tempdir().unwrap();
+            let models = Models::going_on(dir.path());
+            assert_eq!(ensure(&models, model), Err(Cause::Lost));
+            ensure(&models, model).unwrap();
+            assert_eq!(std::fs::read(models.file(model, "one")).unwrap(), b"abc");
+        }
+    }
+
+    #[test]
+    fn what_came_wrong_is_not_gone_on_from() {
+        for (wrong, declared) in [("abd", 3), ("abcd", 4)] {
+            let (url, asked) = scripted(vec![
+                answer("200 OK", wrong, declared),
+                answer("200 OK", "abc", 3),
+            ]);
+            let model = made_of(vec![abc(url, Files::Single("one"))]);
+            let dir = tempfile::tempdir().unwrap();
+            let models = Models::going_on(dir.path());
+            assert_eq!(ensure(&models, model), Err(Cause::Damaged));
+            assert_eq!((models.here(model), models.installed(model)), (0, false));
+            ensure(&models, model).unwrap();
+            assert!(!asked.iter().any(|a| a.contains("range:")));
+        }
+    }
+
+    #[test]
+    fn a_file_all_here_is_checked_and_not_asked_for() {
+        let model = made_of(vec![abc("http://127.0.0.1:1/none", Files::Single("one"))]);
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::going_on(dir.path());
+        let staging = models.staging(model);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(partial(&staging, &model.sources[0]), "abc").unwrap();
+        ensure(&models, model).unwrap();
+        assert!(models.installed(model));
+    }
+
+    #[test]
+    fn what_was_begun_for_another_file_is_left_out() {
+        let old = Source {
+            sha256: "old",
+            ..abc("", Files::Single("one"))
+        };
+        let model = made_of(vec![abc(serving(&[("abc", 3)]), Files::Single("one"))]);
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::going_on(dir.path());
+        let staging = models.staging(model);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("one"), "old").unwrap();
+        std::fs::write(staging.join(FETCHED), "old\n").unwrap();
+        std::fs::write(partial(&staging, &old), "ol").unwrap();
+        assert_eq!(models.here(model), 0);
+        ensure(&models, model).unwrap();
+        assert_eq!(names(&dir.path().join(model.id)), [MARKER, "one"]);
+        assert_eq!(std::fs::read(models.file(model, "one")).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn an_archive_needs_room_for_what_is_in_it_too() {
+        let model = made_of(vec![
+            abc("", Files::Archive(&["one"])),
+            Source {
+                sha256: "two",
+                size: 10,
+                ..abc("", Files::Single("two"))
+            },
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Models::going_on(dir.path()).room_for(&[model]), 3 + 4 + 10);
+    }
+
+    #[test]
+    fn a_model_is_removed_with_what_was_begun_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::going_on(dir.path());
+        let whole = made_of(vec![abc(serving(&[("abc", 3)]), Files::Single("one"))]);
+        ensure(&models, whole).unwrap();
+        std::fs::create_dir_all(models.staging(whole)).unwrap();
+        models.give_up(whole).unwrap();
+        assert_eq!(names(dir.path()), [whole.id]);
+        std::fs::create_dir_all(models.staging(whole)).unwrap();
+        models.remove(whole).unwrap();
+        assert!(names(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn why_nothing_came_is_told_apart() {
+        for (status, cause) in [
+            ("404 Not Found", Cause::Gone),
+            ("403 Forbidden", Cause::Lost),
+            ("503 Service Unavailable", Cause::Lost),
+        ] {
+            let url = scripted(vec![answer(status, "", 0)]).0;
+            let model = made_of(vec![abc(url, Files::Single("one"))]);
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(ensure(&Models::going_on(dir.path()), model), Err(cause));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_told_apart() {
+        let source = abc(serving(&[("abc", 3)]), Files::Single("one"));
+        let full = Path::new("/dev/full");
+        let why = fetch(&source, full, true, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        assert_eq!(Cause::of(&why.wrap_err("downloading")), Cause::Full);
     }
 
     #[test]
     fn an_interrupted_download_is_made_again() {
         let url = serving(&[("abc", 3), ("a", 3), ("abc", 3), ("abc", 3)]);
-        let source = |name| Source {
-            url,
-            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-            size: 3,
-            files: Files::Single(name),
-        };
-        let model: &'static Model = Box::leak(Box::new(Model {
-            id: VAD.id,
-            sources: vec![source("one"), source("two")].leak(),
-            earlier: &[],
-        }));
+        let source = |name| abc(url, Files::Single(name));
+        let model = made_of(vec![source("one"), source("two")]);
         let dir = tempfile::tempdir().unwrap();
         let models = Models::new(dir.path());
         let ensure = || models.ensure(&[model], &AtomicBool::new(false), &mut |_| {});
