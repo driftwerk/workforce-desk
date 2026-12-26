@@ -16,7 +16,9 @@ export interface Tagged {
   stale: boolean;
 }
 
-export type FloorNeed = Need & Tagged;
+/** `askedAt` is its `since` as its hub has it: with its id, that names it,
+ *  while the time in this computer's changes with each reading of the clocks. */
+export type FloorNeed = Need & Tagged & { askedAt: string };
 export type FloorWentAhead = WentAhead & Tagged;
 type FloorWork = Work & Tagged;
 type FloorLane = Lane & Tagged;
@@ -74,7 +76,7 @@ const ZERO: Merged = {
 /** The `needs` a hub's floor holds, as they are listed across hubs: in this
  *  computer's time, and each `tag`ged with its hub. */
 export const needsOn = (needs: readonly Need[], offset: number, tag: Omit<Tagged, "key">): FloorNeed[] =>
-  needs.map((n) => ({ ...n, since: shift(n.since, offset), ...tag, key: `${tag.hubId}/${n.id}` }));
+  needs.map((n) => ({ ...n, askedAt: n.since, since: shift(n.since, offset), ...tag, key: `${tag.hubId}/${n.id}` }));
 
 /** Every hub's floor as one, in this computer's time; hubs that have none (yet,
  *  or at all) add nothing, and one that couldn't be reached last time adds
