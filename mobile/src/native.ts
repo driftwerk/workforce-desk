@@ -326,16 +326,20 @@ export const endTalk = (): Promise<void> => invoke("talk_end");
 /** Stops what is being said, and the agent. */
 export const interruptTalk = (): Promise<void> => invoke("talk_interrupt", {}, { headers: once() });
 
-export const muteTalk = (on: boolean): Promise<void> => invoke("talk_mute", { on });
+/** Changes how the person is heard. Each is sent at once, never after the
+ *  answer to the one before. */
+const hears = (cmd: "talk_mute" | "talk_hold" | "talk_listen", args: Record<string, unknown>): Promise<void> => invoke(cmd, args, { headers: once() });
+
+export const muteTalk = (on: boolean): Promise<void> => hears("talk_mute", { on });
 
 /** The person taps for a paused conversation to go on. */
 export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 
 /** The person presses to talk, or lets go. */
-export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { on }, { headers: once() });
+export const holdToTalk = (on: boolean): Promise<void> => hears("talk_hold", { on });
 
 /** Whether they are listened to all the while, or only as they press. */
-export const listenAs = (how: TalkListening): Promise<void> => invoke("talk_listen", { how });
+export const listenAs = (how: TalkListening): Promise<void> => hears("talk_listen", { how });
 
 /** Sends what the person typed, in turn with what they say. */
 export const typeInTalk = (message: Outgoing): Promise<void> => invoke("talk_typed", { message }, { headers: once() });

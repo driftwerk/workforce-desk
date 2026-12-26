@@ -401,7 +401,7 @@ function Controls({ at, view, goes, isEnding }: { at: string; view: TalkView | n
   return (
     <div className="talk-controls">
       <Control icon="chat" label="Chat" onPress={() => toChat(at)} />
-      {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes} /> : <Mute isMuted={isMuted} disabled={!goes} />}
+      {view?.listens === "held" && !isMuted ? <Hold isHeld={view.isHeld} disabled={!goes || view.microphone !== "on"} /> : <Mute isMuted={isMuted} disabled={!goes} />}
       <Control icon="close" label="End" kind="end" disabled={isEnding} onPress={view ? end : callOff} />
     </div>
   );

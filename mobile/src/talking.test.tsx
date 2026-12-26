@@ -832,6 +832,20 @@ describe("holding to talk", () => {
     expect(holds()).toEqual(["talk_hold true", "talk_hold false"]);
   });
 
+  it("can’t be pressed until Desk can hear it", async () => {
+    await held();
+    const isOffered = () => !(button("Hold to talk") as HTMLButtonElement).disabled;
+    expect(isOffered()).toBe(true);
+    for (const phase of ["starting", "thinking", "speaking", "listening"] as const) {
+      await goesOn({ phase, microphone: "off" });
+      expect(isOffered()).toBe(false);
+    }
+    await goesOn({ phase: "starting", microphone: "on" });
+    expect(isOffered()).toBe(false);
+    await goesOn({ phase: "speaking", microphone: "on" });
+    expect(isOffered()).toBe(true);
+  });
+
   it("shows what the native side has, not the finger", async () => {
     const el = await held();
     fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
