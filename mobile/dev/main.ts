@@ -21,7 +21,7 @@ import { TALKS, TIMES } from "./talks";
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
 // `?session=working`, or another of SESSIONS, opens a session that stands so,
 // and with `&asks=1` what it asks; `&dialog=one`, or another of DIALOG, has the
-// `terminal` one answered here.
+// `terminal` one, or the `held` one, answered here.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
 // agent, or be in its conversation; `?attach=sheet` asks where from.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.

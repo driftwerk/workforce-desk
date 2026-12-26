@@ -26,6 +26,10 @@ export const SESSIONS: Record<string, { is: Partial<Session>; person?: Partial<P
     is: now({ state: "blocked", pending: { ...PENDING, answerable: false } }),
     person: { needs: [asks("wait:t:q1", { options: SHOPS, answer: { kind: "terminal" } })] },
   },
+  held: {
+    is: now({ state: "blocked", pending: { ...PENDING, answerable: true } }),
+    person: { needs: [asks("wait:t:q1", { options: SHOPS, answer: { kind: "decide", at: { kind: "session", sessionId: ID, approvalId: PENDING.id } } })] },
+  },
 };
 
 /** What the terminal of the session that asks there shows, whole. */
