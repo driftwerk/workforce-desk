@@ -772,8 +772,10 @@ let tookEnd = (): void => undefined;
 
 /** Ends the spoken conversation. Resolves once the native side took that. */
 export const endTalking = async (): Promise<void> => {
+  // Another may have begun by the time it's answered.
+  const took = tookEnd;
   await endTalk();
-  tookEnd();
+  took();
 };
 
 /** Resolves once `start` is answered, or the conversation with `key` is heard

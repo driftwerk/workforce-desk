@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
@@ -15,6 +16,10 @@ import { allOn, answerTo, askedBy, askedOf, cameFrom, fieldsOf, kindOf, mayAskMo
 /** What its page shows of what it asks, as it is. */
 const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.request?.fields.map((f) => f.value) ?? (w.command ? [w.command] : [])));
 
+/** What each thing asked when the person first saw its card, or last opened
+ *  it, while the app runs. */
+export const useSawAsking = create<Record<string, string>>(() => ({}));
+
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
  *  again as it is. */
@@ -29,6 +34,10 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
+  const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
+  useEffect(() => {
+    if (at && asks) useSawAsking.setState({ [at]: asks });
+  }, [at, asks]);
   if (!place) return null;
   const name = nameAmong(place, places);
   if (!shown || (!now && how?.state !== "sending"))

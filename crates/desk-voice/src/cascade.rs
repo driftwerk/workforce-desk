@@ -229,6 +229,17 @@ impl Cascade {
         !self.threads.iter().any(JoinHandle::is_finished)
     }
 
+    /// Ends it once it did all it was given; whether it could, with no fault.
+    pub fn finish(mut self) -> bool {
+        self.shuts_down()
+    }
+
+    fn shuts_down(&mut self) -> bool {
+        self.send(Input::Shutdown);
+        let ends: Vec<_> = self.threads.drain(..).map(JoinHandle::join).collect();
+        ends.iter().all(Result::is_ok)
+    }
+
     /// What the conversation holding the microphone hears in.
     pub fn set_claim_hearing(&self, hearing: Hearing) {
         self.send(Input::ClaimHearing(hearing));
@@ -290,10 +301,7 @@ impl VoiceEngine for Cascade {
 
 impl Drop for Cascade {
     fn drop(&mut self) {
-        self.send(Input::Shutdown);
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
+        self.shuts_down();
     }
 }
 

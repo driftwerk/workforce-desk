@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { LicencesOf } from "./licences";
 
 export type Tab = "needs" | "sessions" | "chat";
 
@@ -12,6 +13,7 @@ export type Page =
   | { page: "voice" }
   | { page: "myVoice" }
   | { page: "licences" }
+  | { page: "licence"; of: LicencesOf }
   | { page: "pair" }
   | { page: "workspace" };
 

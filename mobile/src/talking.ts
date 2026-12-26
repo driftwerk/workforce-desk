@@ -70,8 +70,9 @@ interface Talking {
   attempt: { key: string; step: Step } | null;
   /** The person is still to be told how the last conversation ended. */
   isUntold: boolean;
-  /** One goes on that they asked to end. */
-  didntEnd: boolean;
+  /** They asked to end one that goes on: a moment ago, or so long that they
+   *  are told it didn't. */
+  ending: "asked" | "late" | null;
   /** How the person wants to be listened to. */
   listens: TalkListening;
 }
@@ -84,10 +85,10 @@ const UNTOLD = "talk-untold";
 /** How long the last conversation is given to close. */
 const CLOSES_MS = 8_000;
 const AGAIN_MS = 400;
-/** How long ending may take to be answered. */
+/** How long ending may take to be heard of. */
 const ENDS_MS = 5_000;
 
-export const useTalking = create<Talking>(() => ({ attempt: null, isUntold: localStorage.getItem(UNTOLD) !== null, didntEnd: false, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
+export const useTalking = create<Talking>(() => ({ attempt: null, isUntold: localStorage.getItem(UNTOLD) !== null, ending: null, listens: localStorage.getItem(LISTENS) === "held" ? "held" : "open" }));
 
 const steps = (key: string, step: Step): void => useTalking.setState({ attempt: { key, step } });
 
@@ -167,13 +168,16 @@ const begin = async (key: string, knows: boolean, go: Go): Promise<void> => {
 /** The go under way, if any, and when the last is over. */
 let now: Go | null = null;
 let over: Promise<void> = Promise.resolve();
+/** The end asked for last, until the next beginning. */
+let lastEnd: object | null = null;
 
 /** Begins to talk with the agent at `key`, once however often it is asked;
  *  `knows`, what the microphone is for. */
 export const start = (key: string, knows = false): void => {
   if (now && !now.isCalledOff) return;
   const go: Go = { isCalledOff: false };
-  useTalking.setState({ didntEnd: false });
+  lastEnd = null;
+  useTalking.setState({ ending: null });
   now = go;
   over = over
     .then(() => begin(key, knows, go))
@@ -187,14 +191,11 @@ export const start = (key: string, knows = false): void => {
 };
 
 const ends = async (): Promise<void> => {
-  useTalking.setState({ didntEnd: false });
-  const late = sleep(ENDS_MS).then(() => Promise.reject(new Error("nothing was heard of it")));
-  try {
-    await Promise.race([endTalking(), late]);
-  } catch (e) {
-    console.warn("the spoken conversation didn’t end:", e);
-    useTalking.setState({ didntEnd: running() !== null });
-  }
+  const own = (lastEnd = {});
+  useTalking.setState({ ending: "asked" });
+  asks(endTalking());
+  const isHeard = await comesTo(() => running() === null || isEnd(useSpoken.getState().view?.why ?? null), ENDS_MS);
+  if (lastEnd === own) useTalking.setState({ ending: isHeard ? null : "late" });
 };
 
 export const end = (): void => {
@@ -272,7 +273,7 @@ const notes = (view: TalkView | null): void => {
   if (view.microphone === "on") localStorage.setItem(KNOWN, "1");
   if (view.phase !== "ended") return isToTell(true);
   if (view.why === "asked" || view.why === "removed") seen();
-  useTalking.setState({ didntEnd: false });
+  useTalking.setState({ ending: null });
 };
 
 /** Takes the person back to a conversation that goes on as the app opens, once

@@ -6,6 +6,7 @@ import { heardNews, useLive } from "./live";
 import { show, useNav, type Page, type Tab } from "./nav";
 import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
+import { Licence } from "./screens/Licence";
 import { Licences } from "./screens/Licences";
 import { MyVoice } from "./screens/MyVoice";
 import { NeedPage } from "./screens/Need";
@@ -50,6 +51,8 @@ const Over = ({ page }: { page: Page }) => {
       return <MyVoice />;
     case "licences":
       return <Licences />;
+    case "licence":
+      return <Licence of={page.of} />;
     case "pair":
       return <Pair />;
     case "workspace":

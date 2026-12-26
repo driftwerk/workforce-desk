@@ -7,9 +7,12 @@
 
 use desk_core::backend::{Backend, Connection};
 use desk_core::host::Host;
-use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account};
+use desk_core::{LOCAL_HUB_ID, Paths, Secrets, device_token_account, device_token_address_account};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HubRecord {
@@ -32,6 +35,10 @@ pub struct HubAccount {
     /// Changes whenever the token does, so the page can tell a hub paired
     /// again (or a renewed token) from the one it had; see [`revision`].
     pub revision: String,
+    /// The address Desk signed in at, when it isn't `url`: then `token` is
+    /// empty.
+    #[serde(rename = "movedFrom", skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     #[serde(skip)]
     pub token: String,
 }
@@ -45,7 +52,16 @@ impl HubAccount {
             url,
             local,
             machine: None,
+            moved_from: None,
             token,
+        }
+    }
+
+    /// As its record says, signed in at `address`.
+    fn moved(record: HubRecord, address: String) -> Self {
+        Self {
+            moved_from: Some(address),
+            ..Self::new(record.id, record.label, record.url, false, String::new())
         }
     }
 }
@@ -104,12 +120,15 @@ pub fn revision(token: &str) -> String {
     digest[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The hubs of other workspaces; the local hub is never one of them.
 pub fn read_records(paths: &Paths) -> Result<Vec<HubRecord>> {
-    match std::fs::read_to_string(paths.hubs()) {
-        Ok(s) => Ok(serde_json::from_str(&s)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
-        Err(e) => Err(e.into()),
-    }
+    let mut records: Vec<HubRecord> = match std::fs::read_to_string(paths.hubs()) {
+        Ok(s) => serde_json::from_str(&s)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(e.into()),
+    };
+    records.retain(|r| r.id != LOCAL_HUB_ID);
+    Ok(records)
 }
 
 /// Whether hub `id` is still paired, from a read of the records: only a
@@ -167,10 +186,52 @@ fn accounts_with(
     let mut out: Vec<HubAccount> = local.and_then(local_account).into_iter().collect();
     for r in read_records(paths)? {
         if let Some(token) = secrets.get_account(&device_token_account(&r.id))? {
-            out.push(HubAccount::new(r.id, r.label, r.url, false, token));
+            let address = signed_in_at(paths, secrets, &r)?;
+            out.push(match same_place(&address, &r.url) {
+                true => HubAccount::new(r.id, r.label, r.url, false, token),
+                false => HubAccount::moved(r, address),
+            });
         }
     }
     Ok(out)
+}
+
+/// The addresses the store wouldn't keep, for as long as Desk runs, by the
+/// list of hubs and the hub's id: it is asked once a start.
+type Unkept = BTreeMap<(PathBuf, String), String>;
+
+fn unkept() -> MutexGuard<'static, Unkept> {
+    static UNKEPT: Mutex<Unkept> = Mutex::new(BTreeMap::new());
+    UNKEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The address kept with hub `id`'s token.
+fn kept_address(paths: &Paths, secrets: &Secrets, id: &str) -> Result<Option<String>> {
+    if let Some(address) = unkept().get(&(paths.hubs(), id.to_string())) {
+        return Ok(Some(address.clone()));
+    }
+    secrets.get_account(&device_token_address_account(id))
+}
+
+/// The address `record`'s token is for: the record's, kept, on an install
+/// from before it was.
+fn signed_in_at(paths: &Paths, secrets: &Secrets, record: &HubRecord) -> Result<String> {
+    if let Some(address) = kept_address(paths, secrets, &record.id)? {
+        return Ok(address);
+    }
+    if let Err(e) = secrets.set_account(&device_token_address_account(&record.id), &record.url) {
+        tracing::warn!(hub = %record.id, error = %e, "a workspace's address wasn't kept yet");
+        unkept().insert((paths.hubs(), record.id.clone()), record.url.clone());
+    }
+    Ok(record.url.clone())
+}
+
+/// Whether Desk is signed in at `url`.
+pub fn is_signed_in_at(paths: &Paths, secrets: &Secrets, url: &str) -> Result<bool> {
+    let hubs = accounts_with(paths, None, secrets)?;
+    Ok(hubs
+        .iter()
+        .any(|h| h.moved_from.is_none() && same_place(&h.url, url)))
 }
 
 /// The local hub's account, from its connection, once Desk is paired with it.
@@ -237,9 +298,15 @@ pub(crate) fn save_with(
             kept.url
         );
     }
-    secrets.set_account(&device_token_account(&record.id), token)?;
+    let token_account = device_token_account(&record.id);
+    if kept_address(paths, secrets, &record.id)?.is_some_and(|at| !same_place(&at, &record.url)) {
+        secrets.delete_account(&token_account)?;
+    }
+    secrets.set_account(&device_token_address_account(&record.id), &record.url)?;
+    unkept().remove(&(paths.hubs(), record.id.clone()));
+    secrets.set_account(&token_account, token)?;
     match records.iter_mut().find(|r| r.id == record.id) {
-        Some(kept) => *kept = record.clone(),
+        Some(listed) => *listed = record.clone(),
         None => records.push(record.clone()),
     }
     write_records(paths, &records)?;
@@ -278,7 +345,10 @@ pub fn remove(paths: &Paths, id: &str) -> Result<()> {
         .filter(|r| r.id != id)
         .collect();
     write_records(paths, &records)?;
-    app_secrets(paths)?.delete_account(&device_token_account(id))
+    let secrets = app_secrets(paths)?;
+    secrets.delete_account(&device_token_account(id))?;
+    unkept().remove(&(paths.hubs(), id.to_string()));
+    secrets.delete_account(&device_token_address_account(id))
 }
 
 #[cfg(test)]
@@ -290,6 +360,7 @@ mod tests {
     struct Counted {
         items: std::sync::Mutex<std::collections::HashMap<String, String>>,
         calls: std::sync::atomic::AtomicUsize,
+        refuses: std::sync::atomic::AtomicBool,
     }
 
     impl desk_core::vault::Items for Counted {
@@ -299,6 +370,9 @@ mod tests {
         }
         fn set(&self, account: &str, value: &str) -> Result<()> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+                eyre::bail!("refused");
+            }
             self.items
                 .lock()
                 .unwrap()
@@ -475,6 +549,133 @@ mod tests {
         assert!(read_records(&paths).unwrap().is_empty());
         let kept = save_with(&secrets, &paths, "Dev", "http://127.0.0.1:8080/", "t").unwrap();
         assert_eq!(kept.url, "http://127.0.0.1:8080");
+    }
+
+    fn file_secrets() -> (tempfile::TempDir, Paths, Secrets) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let secrets = Secrets::of(&paths, desk_core::KeyStore::File);
+        (dir, paths, secrets)
+    }
+
+    fn record(id: &str, url: &str) -> HubRecord {
+        HubRecord {
+            id: id.into(),
+            label: "Acme".into(),
+            url: url.into(),
+        }
+    }
+
+    #[test]
+    fn a_workspaces_address() {
+        let (_dir, paths, secrets) = file_secrets();
+        save_with(&secrets, &paths, "Acme", "https://a.b-c.example", "tok").unwrap();
+        let tokens = || -> Vec<String> {
+            let all = accounts_with(&paths, None, &secrets).unwrap();
+            all.into_iter().map(|h| h.token).collect()
+        };
+        assert_eq!(tokens(), ["tok"]);
+        for elsewhere in [
+            "https://a-b.c.example",
+            "https://a.b-c.example:8443",
+            "http://127.0.0.1:9",
+        ] {
+            write_records(&paths, &[record("a-b-c-example", elsewhere)]).unwrap();
+            assert_eq!(tokens(), [""], "{elsewhere}");
+        }
+        write_records(&paths, &[record("a-b-c-example", "https://A.b-c.example/")]).unwrap();
+        assert_eq!(tokens(), ["tok"], "the same place, however it is written");
+    }
+
+    #[test]
+    fn an_earlier_installs_workspaces() {
+        let (_dir, paths, secrets) = file_secrets();
+        let id = "a-example-com";
+        secrets
+            .set_account(&device_token_account(id), "tok")
+            .unwrap();
+        write_records(&paths, &[record(id, "https://a.example.com")]).unwrap();
+        let token = || {
+            accounts_with(&paths, None, &secrets).unwrap()[0]
+                .token
+                .clone()
+        };
+        assert_eq!(token(), "tok");
+        write_records(&paths, &[record(id, "https://elsewhere.example")]).unwrap();
+        assert_eq!(token(), "");
+    }
+
+    #[test]
+    fn a_store_that_refuses_writes() {
+        use desk_core::vault::{KeyOwner, Vault};
+        use std::sync::atomic::Ordering;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let store = std::sync::Arc::new(Counted::default());
+        let hosts = ["a.example.com", "b.example.com", "c.example.com"];
+        let records = hosts.map(|host| {
+            let url = format!("https://{host}");
+            let record = record(&id_for(&url).unwrap(), &url);
+            let account = device_token_account(&record.id);
+            store.items.lock().unwrap().insert(account, "tok".into());
+            record
+        });
+        write_records(&paths, &records).unwrap();
+        store.refuses.store(true, Ordering::SeqCst);
+        let secrets = Secrets::Keyring(desk_core::Keyring::with(std::sync::Arc::new(
+            Vault::new_as(dir.path(), store.clone(), KeyOwner::App),
+        )));
+        let tokens = || -> Vec<String> {
+            let all = accounts_with(&paths, None, &secrets).unwrap();
+            all.into_iter().map(|h| h.token).collect()
+        };
+        assert_eq!(tokens(), ["tok"; 3]);
+        let first = store.calls.load(Ordering::SeqCst);
+        assert_eq!(tokens(), ["tok"; 3]);
+        assert_eq!(store.calls.load(Ordering::SeqCst), first);
+
+        let [mut a, b, c] = records;
+        a.url = "https://elsewhere.example".into();
+        write_records(&paths, &[a, b, c]).unwrap();
+        assert_eq!(tokens(), ["", "tok", "tok"]);
+
+        store.refuses.store(false, Ordering::SeqCst);
+        write_records(&paths, &[]).unwrap();
+        save_with(
+            &secrets,
+            &paths,
+            "Acme",
+            "https://a.example.com:8443",
+            "new",
+        )
+        .unwrap();
+        assert_eq!(tokens(), ["new"]);
+    }
+
+    #[test]
+    fn signing_in_again_at_a_new_address() {
+        let (_dir, paths, secrets) = file_secrets();
+        let at = "https://a.b-c.example";
+        save_with(&secrets, &paths, "Acme", at, "tok").unwrap();
+        write_records(&paths, &[record("a-b-c-example", "https://a-b.c.example")]).unwrap();
+        assert!(!is_signed_in_at(&paths, &secrets, "https://a-b.c.example").unwrap());
+        write_records(&paths, &[]).unwrap();
+        save_with(&secrets, &paths, "Acme", "https://a-b.c.example", "new").unwrap();
+        assert!(is_signed_in_at(&paths, &secrets, "https://a-b.c.example").unwrap());
+        assert!(!is_signed_in_at(&paths, &secrets, at).unwrap());
+        let hubs = accounts_with(&paths, None, &secrets).unwrap();
+        assert_eq!((hubs.len(), hubs[0].token.as_str()), (1, "new"));
+    }
+
+    #[test]
+    fn the_local_hub_is_not_a_record() {
+        let (_dir, paths, secrets) = file_secrets();
+        secrets
+            .set_account(&device_token_account(LOCAL_HUB_ID), "local-device")
+            .unwrap();
+        write_records(&paths, &[record(LOCAL_HUB_ID, "https://elsewhere.example")]).unwrap();
+        assert!(read_records(&paths).unwrap().is_empty());
+        assert!(accounts_with(&paths, None, &secrets).unwrap().is_empty());
     }
 
     #[test]

@@ -30,6 +30,12 @@ impl Loaded {
             _needs: Box::new(needs),
         }
     }
+
+    /// Lets go of it once it made out all it heard. `tells` whether it could,
+    /// before what it needed goes too.
+    pub fn finish(self, tells: impl FnOnce(bool)) {
+        tells(self.voice.finish());
+    }
 }
 
 /// Loads the voice from `held`, which takes seconds, and with it what tells the

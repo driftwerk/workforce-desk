@@ -1098,6 +1098,78 @@ fn only_their_own_letting_go_sends_what_they_held() {
 }
 
 #[test]
+fn what_is_dropped_as_it_ends_is_the_last_that_was_held() {
+    let said = |text: &str| Voice::Said(Uuid::new_v4(), text.into(), None);
+    let left = |text: &str| Act::Leave(text.into());
+    let (sends, drops) = (Person::Hold(false), Person::LetGo);
+    let room = || said("What the room said.");
+    for (goes, heard, becomes) in [
+        (
+            vec![drops.clone()],
+            vec![said("Fix the tests."), room()],
+            vec![left("Fix the tests.")],
+        ),
+        (vec![drops.clone()], vec![Voice::Nothing, room()], vec![]),
+        (vec![drops.clone()], vec![Voice::Unclear, room()], vec![]),
+        (vec![drops.clone()], vec![said("Stop."), room()], vec![]),
+        // Letting go of the last one too said nothing.
+        (
+            vec![drops.clone()],
+            vec![said("Fix the tests."), Voice::Nothing],
+            vec![left("Fix the tests.")],
+        ),
+        (
+            vec![drops.clone()],
+            vec![said("Fix the tests."), Voice::Unclear],
+            vec![left("Fix the tests.")],
+        ),
+        // What was said before the holds is made out too.
+        (
+            vec![drops.clone()],
+            vec![said("Deploy it."), said("Fix the tests."), room()],
+            vec![left("Deploy it."), left("Fix the tests.")],
+        ),
+        // The press that is dropped came too late to be one.
+        (
+            vec![sends, Person::Hold(true), drops],
+            vec![said("Fix the tests."), said("Deploy it.")],
+            vec![left("Fix the tests."), left("Deploy it.")],
+        ),
+    ] {
+        let mut test = Test::that(false);
+        test.asks(Person::Listen(Listening::Held));
+        test.asks(Person::Hold(true));
+        test.asks(Person::Hold(false));
+        test.asks(Person::Hold(true));
+        test.asks(Person::End);
+        let why = format!("{goes:?} {heard:?}");
+        for person in goes {
+            assert_eq!(test.asks(person), [], "{why}");
+        }
+        let mut acts: Vec<_> = heard.into_iter().flat_map(|v| test.hears(v)).collect();
+        acts.extend(test.takes(Input::HeardOut));
+        assert_eq!(acts, becomes, "{why}");
+    }
+}
+
+#[test]
+fn where_what_was_dropped_is_never_made_out_the_message_before_it_is_left() {
+    for (last, is_left) in [(Input::HeardOut, false), (Input::Gone, true)] {
+        let mut test = Test::that(false);
+        test.asks(Person::Hold(true));
+        test.asks(Person::Hold(false));
+        test.asks(Person::Hold(true));
+        test.asks(Person::End);
+        test.asks(Person::LetGo);
+        let text = "Fix the tests.".to_owned();
+        let said = Voice::Said(Uuid::new_v4(), text.clone(), None);
+        assert_eq!(test.hears(said), []);
+        let left = is_left.then_some(Act::Leave(text));
+        assert_eq!(test.takes(last), Vec::from_iter(left));
+    }
+}
+
+#[test]
 fn a_connection_is_lost_once_there_was_one_or_it_was_said_not_to_be() {
     let mut test = Test::that(false);
     assert_eq!(test.rules.view().connection, Connection::There);

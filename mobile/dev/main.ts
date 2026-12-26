@@ -1,4 +1,5 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
+import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, Everyone, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
 import { computer, nobody, priya, sam, speech, withMine, workspace } from "./data";
 import { SharedHub } from "./hub";
@@ -15,7 +16,8 @@ import { TALKS, TIMES } from "./talks";
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
-// of Desk's voice. `?talk=speaking`, or another of TALKS, talks with the
+// of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
+// `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
 // `?mine=results`, or another of MINE, opens the page of the person's voice, and
 // with `?talk=` that is what talking knows of it; `?everyone=tooHot` is why it
@@ -145,3 +147,5 @@ if (mine && !talk && !voice) {
   if (mine.fails) void teach("quiet-far");
 }
 if (asked.has("licences")) push({ page: "licences" });
+const licence = asked.get("licence") as LicencesOf | null;
+if (licence) push({ page: "licence", of: licence });

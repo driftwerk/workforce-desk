@@ -8,12 +8,12 @@ import { Button } from "./ui";
 function StillTalking() {
   const isRunning = useSpoken((s) => runningIn(s) !== null);
   const view = useSpoken((s) => s.view);
-  const didntEnd = useTalking((s) => s.didntEnd);
+  const ending = useTalking((s) => s.ending);
   if (!isRunning) return null;
   return (
     <>
-      <p role="status">{didntEnd ? DIDNT_END : `You’re still talking with an agent. ${microphoneWords(view, true)}.`}</p>
-      <Button onPress={end}>End the conversation</Button>
+      <p role="status">{ending === "late" ? DIDNT_END : `${ending ? "Ending…" : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
+      <Button busy={ending === "asked"} onPress={end}>End the conversation</Button>
     </>
   );
 }

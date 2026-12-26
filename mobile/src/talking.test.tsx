@@ -90,10 +90,12 @@ beforeEach(async () => {
   native.speech = speech(3, { type: "ready" });
   hub = new SharedHub({ sam: { ...nobody(), bosses: [boss(), boss({ agent: "juno", name: "Juno", scope: { kind: "group", group: "web" } as never })] } });
   native.add(computer("mac"), hub.as("sam"));
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
 });
 afterEach(() => {
   cleanup();
   stop();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -618,12 +620,52 @@ describe("what the native side doesn’t say", () => {
     expect(started()).toBe(1);
   });
 
+  it("says that it is ending until the native side does, and nothing of the microphone but what that says", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", listens: "held", isHeld: true });
+    let isLost = true;
+    answers("talk_end", (really) => (isLost ? never : really()));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    press("End");
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(label()).toBe("Ending…");
+    expect(microphone()).toBe("Microphone on");
+    expect(button("End").hasAttribute("disabled")).toBe(true);
+    expect(native.talkHears).toEqual([]);
+    press("Chat");
+    expect(bar()!.textContent).toContain("Microphone on · Ending…");
+    isLost = false;
+    await act(() => vi.advanceTimersByTimeAsync(1_100));
+    expect(bar()).toBeNull();
+  });
+
+  it("doesn’t take an end that is only settled by the next beginning for the end of that", async () => {
+    await open();
+    await toChat();
+    let begins = 0;
+    answers("talk_start", (really) => (++begins === 1 ? never : really().then(() => never)));
+    answers("talk_end", () => never);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    press("Talk with Desk");
+    await waitFor(() => expect(begins).toBe(1));
+    press("End");
+    await act(() => vi.advanceTimersByTimeAsync(10_500));
+    const follows = vi.fn();
+    answers("talk_follow", (really) => (follows(), really()));
+    press("Talk with Desk");
+    await waitFor(() => expect(begins).toBe(2));
+    await later();
+    expect(follows).not.toHaveBeenCalled();
+  });
+
   it("says that it didn’t end, there and in the bar, and ends it when asked again", async () => {
     await open();
     await talks();
     let fails = true;
     answers("talk_end", (really) => (fails ? Promise.reject(new Error("no")) : really()));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     press("End");
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(await over().findByText("It didn’t end. Try again.")).toBeDefined();
     expect(microphone()).toBe("Microphone on");
     press("Chat");
@@ -733,11 +775,11 @@ describe("while they talk", () => {
   it("is stopped by one button, which says what it stops, and is never said to hear them while muted", async () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "Two things." });
-    expect(stage().textContent).toContain("Talk over it, or tap to stop it");
+    expect(over().getByText("Talk over it, or tap to stop it")).toBeDefined();
     await goesOn({ microphone: "muted" });
-    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to stop");
+    expect(document.querySelector(".talk-cut[data-tap]")!.textContent).toBe("Tap to stop");
     await goesOn({ microphone: "on", interrupts: "byTap" });
-    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to stop");
+    expect(document.querySelector(".talk-cut[data-tap]")!.textContent).toBe("Tap to stop");
     press("Desk is speaking. Stop it, and what it’s doing.");
     await waitFor(() => expect(native.talkAsked).toEqual(["talk_interrupt"]));
   });
@@ -848,16 +890,26 @@ describe("what the agent asks for", () => {
     ["Allow once", "allow"],
     ["Don’t allow", "deny"],
   ])("is answered with the button %s", async (name, choice) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const at: DecideRef = { kind: "batch", batch: "b1", requestIds: ["r"] };
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at } })];
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
     const button = await over().findByRole("button", { name });
-    await act(() => new Promise((still) => setTimeout(still, 650)));
+    await act(() => vi.advanceTimersByTimeAsync(700));
     fireEvent.click(button);
     await waitFor(() => expect(label()).toBe("Desk is thinking"));
     const given = native.asked.filter((r) => r.method === "POST" && r.path === "/api/desk/needs/decide");
     expect(given.map((r) => r.body)).toEqual([expect.objectContaining({ at, choice })]);
+  });
+
+  it("stands over all that changes as Desk speaks", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", notice: "The phone is getting hot.", connection: "lost", asks: [...approval] });
+    const card = await over().findByRole("region", { name: "Wants to archive 12 emails" });
+    const changing = [over().getByText("I need your approval."), over().getByText("The phone is getting hot."), over().getByText(/^Can’t reach/), over().getByRole("button", { name: /Stop it/ })];
+    changing.forEach((el) => expect(card.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
   });
 
   it("has room while Desk still speaks, until it is answered", async () => {
@@ -890,6 +942,7 @@ describe("what the agent asks for", () => {
   });
 
   it("is still waited for when they put it off, and can be brought back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at: { kind: "batch", batch: "b1", requestIds: ["r"] } } })];
     await open();
     await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
@@ -904,7 +957,7 @@ describe("what the agent asks for", () => {
     expect(await over().findByText(/^Snoozed · back \S/)).toBeDefined();
     expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
     expect(label()).toBe("Desk is waiting for you");
-    await act(() => new Promise((still) => setTimeout(still, 650)));
+    await act(() => vi.advanceTimersByTimeAsync(700));
     fireEvent.click(wake);
     expect(await over().findByRole("button", { name: "Allow once" })).toBeDefined();
   });

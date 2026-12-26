@@ -140,6 +140,9 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .notices > [data-kind] { padding: 0 4px; }
 .notices > h2 { margin-top: 10px; font-family: var(--font-display); font-size: 1.12rem; }
 .notices a { color: var(--signal-text); }
+.licence { padding: 0 4px; content-visibility: auto; contain-intrinsic-size: auto 600px; }
+.licence h2 { font-size: 1rem; line-height: 1.35; }
+.licence pre { margin-top: 8px; font-family: inherit; font-size: .88rem; line-height: 1.5; white-space: pre-wrap; }
 .empty { padding: 28px 16px; text-align: center; }
 .talk-list > .empty { margin: auto; }
 .empty h2 { font-size: 1.05rem; }
@@ -154,7 +157,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .with-talk { display: flex; align-items: center; padding-right: 10px; }
 .row-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .row-top, .need-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.need-top time { white-space: normal; text-align: right; }
+.need-top time { white-space: normal; text-wrap: balance; text-align: right; }
 .row-top b { flex: 1; font-weight: 600; }
 .state::first-letter, .bar-words p::first-letter { text-transform: uppercase; }
 .state { display: block; font-size: .86rem; font-weight: 500; color: var(--muted); overflow-wrap: anywhere; }
@@ -329,7 +332,14 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 @keyframes talk-calm { 0%, 100% { transform: scaleY(.55); } 50% { transform: none; } }
 @keyframes talk-fade { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .talk-stage[data-stand] .talk-bars i { animation: none; } }
-.talk-cut { margin-top: 8px; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--raised); color: var(--text); font-size: min(1rem, 24px); font-weight: 600; text-align: center; text-wrap: balance; }
+.talk-said { display: flex; flex-direction: column; gap: 16px; }
+.talk-said:empty { display: none; }
+.talk-said > * { flex: none; }
+/* What is asked never moves for what is said under it. */
+.talk-body[data-asks] > :first-child { margin-top: 0; }
+.talk-body[data-asks] > :last-child { margin-bottom: 0; }
+.talk-body[data-asks] > .talk-said { position: relative; display: flex; flex: 1 0 10rem; overflow-y: auto; }
+.talk-cut { align-self: center; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--raised); color: var(--text); font-size: min(1rem, 24px); font-weight: 600; text-align: center; text-wrap: balance; }
 .talk-cut[data-tap] { background: var(--signal); color: var(--on-signal); }
 .talk-words { display: flex; flex-direction: column; gap: 12px; padding: 0 8px; text-align: center; overflow-wrap: anywhere; }
 .talk-now { margin: 0; font-size: 1.3rem; line-height: 1.38; }
@@ -360,6 +370,10 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .talk-body[data-full] .mark.large > span { width: 54px; height: 54px; border-radius: 16px; font-size: 24px; }
 .talk-body[data-full] .talk-bars { height: 32px; margin: 0; }
 .talk-body[data-full] .talk-now { font-size: 1.08rem; }
+@container talk (max-height: 31rem) {
+  .talk-body[data-asks] :is(.mark.large, .talk-bars) { display: none; }
+  .talk-body[data-asks] > .card { margin: -6px 0; }
+}
 @container talk (max-height: 28rem) {
   .mark.large { border-radius: 22px; }
   .mark.large > span { width: 62px; height: 62px; border-radius: 18px; font-size: 26px; }

@@ -9,8 +9,15 @@ import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer, ConnectingStep, Speech } from "./native";
 
-// Tapped here as fast as a test can; needs.test.tsx has when an answer takes it.
-vi.mock("./Still", () => ({ Still: ({ className, children }: { className: string; children: ReactNode }) => <div className={className}>{children}</div> }));
+// Tapped here as fast as a test can, but where a test says how long it waits.
+const waits = vi.hoisted(() => ({ forStill: false }));
+vi.mock("./Still", async (original) => {
+  const { Still } = await original<typeof import("./Still")>();
+  return {
+    Still: (props: { asks: string; className: string; children: ReactNode }) =>
+      waits.forStill ? <Still {...props} /> : <div className={props.className}>{props.children}</div>,
+  };
+});
 
 let native: StubNative;
 let stop: () => void;
@@ -64,6 +71,7 @@ afterEach(() => {
   stop?.();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  waits.forStill = false;
 });
 
 describe("a phone with no computer", () => {
@@ -1243,6 +1251,31 @@ describe("a card in a chat", () => {
     expect(acts().map((a) => a.body)).toEqual([{ answer: "Yearly", revision: "r2" }]);
   });
 
+  it("takes no tap until it has stood still, nor one meant for what it asked before", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    waits.forStill = true;
+    const stamps = vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const asked = (title: string, revision: string) => item("i", { title, what: title, revision, choices: YES_NO });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked("Which plan?", "r1")] });
+    const tapped = async (name: RegExp | string): Promise<number> => {
+      fireEvent.click(await log().findByRole("button", { name }));
+      await pass(100);
+      return acts().length;
+    };
+    expect(await tapped(/Yearly/)).toBe(0);
+    await pass(700);
+    act(() => hub.change("sam", () => ({ items: [asked("Cancel which plan?", "r2")] })));
+    await log().findByRole("button", { name: "Show it as it is now" });
+    await pass(700);
+    await tapped("Show it as it is now");
+    expect(await tapped(/Yearly/)).toBe(0);
+    await pass(700);
+    expect(await tapped(/Yearly/)).toBe(1);
+    expect(acts()[0]!.body).toEqual({ answer: "Yearly", revision: "r2" });
+    stamps.mockRestore();
+  });
+
   it("is answered only where it was asked last", async () => {
     const again = says("**Still waiting on you.** Which plan?", asks(), { id: "card-2" });
     await chat({ messages: [says("**Needs you.** Which plan?", asks()), again], items: [item("i", { title: "Which plan?", choices: YES_NO })] });
@@ -2416,6 +2449,31 @@ describe("Desk’s voice", () => {
     fireEvent.click(over().getByRole("link", { name: "https://github.com/k2-fsa/sherpa-onnx" }));
     fireEvent.click(await screen.findByRole("button", { name: "Open in the browser" }));
     await waitFor(() => expect(native.opened).toEqual(["https://github.com/k2-fsa/sherpa-onnx"]));
+    fireEvent.click(over().getByRole("button", { name: /^The speech models/ }));
+    expect(await screen.findByRole("heading", { name: "Kokoro-82M" })).toBeDefined();
+    expect(over().getByText(/Apache License\s+Version 2\.0, January 2004/)).toBeDefined();
+  });
+
+  it("has licences that say they’re being opened, whose they are, and when they can’t be", async () => {
+    let answer = (_: Response): void => undefined;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = resolve)));
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    await screen.findByRole("heading", { name: "This app" });
+    press("Licences");
+    fireEvent.click(await screen.findByRole("button", { name: /^The pages’ libraries/ }));
+    expect(await screen.findByText("Opening the licences…")).toBeDefined();
+    await act(async () => answer(Response.json([{ of: ["one 1.0.0", "two 2.0.0", "three 3.0.0"], licence: "MIT", note: "No copyright line published; author: Sam", text: "Permission is granted" }])));
+    expect(over().getByRole("heading", { name: "one 1.0.0 and 2 more" })).toBeDefined();
+    expect(over().getByText("one 1.0.0, two 2.0.0, three 3.0.0")).toBeDefined();
+    expect(over().getByText("No copyright line published; author: Sam")).toBeDefined();
+    expect(over().queryByText("Opening the licences…")).toBeNull();
+
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+    press("Back");
+    fireEvent.click(await screen.findByRole("button", { name: /^The pages’ libraries/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Desk couldn’t open these licences. Go back and try again.");
+    vi.unstubAllGlobals();
   });
 
   it("is fetched only once the person has seen its size and asked for it", async () => {

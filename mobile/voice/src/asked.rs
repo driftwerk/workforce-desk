@@ -1,4 +1,5 @@
 use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::rules::{Listening, Person};
@@ -39,6 +40,35 @@ impl From<What> for Person {
             } => Self::LetGo,
             What::Hold { on, .. } => Self::Hold(on),
             What::Listen { how } => Self::Listen(how),
+        }
+    }
+}
+
+/// When a page did something: it had asked for `at` things by then.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct When {
+    pub page: Uuid,
+    pub at: u64,
+}
+
+/// That a page ends the conversation, and what it asked for that wasn't
+/// answered yet. Whatever of it can't be read is left out, as the conversation
+/// must end all the same.
+#[derive(Debug, Default)]
+pub struct Ending {
+    pub when: Option<When>,
+    pub asks: Vec<Asked>,
+}
+
+impl From<&Value> for Ending {
+    fn from(said: &Value) -> Self {
+        let asks = said.get("asks").and_then(Value::as_array);
+        let asks = asks.into_iter().flatten();
+        Self {
+            when: When::deserialize(said).ok(),
+            asks: asks
+                .filter_map(|ask| Asked::deserialize(ask).ok())
+                .collect(),
         }
     }
 }
@@ -126,6 +156,33 @@ mod tests {
         }
         let how = json!([{ "at": 1, "what": "listen", "how": "held" }]);
         assert_eq!(done(&[how]), [Person::Listen(Listening::Held)]);
+    }
+
+    #[test]
+    fn an_end_is_one_whatever_of_it_cant_be_read() {
+        let drops = json!({ "at": 3, "what": "hold", "on": false, "drops": true });
+        let page = Uuid::new_v4();
+        for (said, is_known, asks) in [
+            (json!({ "page": page, "at": 4, "asks": [drops] }), true, 1),
+            (
+                json!({ "page": page, "at": 4, "asks": [{ "at": 2 }, 7, drops] }),
+                true,
+                1,
+            ),
+            (json!({ "page": page, "at": 4, "asks": "none" }), true, 0),
+            (
+                json!({ "page": "here", "at": 4, "asks": [drops] }),
+                false,
+                1,
+            ),
+            (json!({ "page": page, "at": -1 }), false, 0),
+            (json!({}), false, 0),
+            (Value::Null, false, 0),
+        ] {
+            let ending = Ending::from(&said);
+            assert_eq!(ending.when.is_some(), is_known, "{said}");
+            assert_eq!(ending.asks.len(), asks, "{said}");
+        }
     }
 
     #[test]

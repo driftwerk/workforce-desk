@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use desk_core::backend::{Backend, read_end};
 use desk_core::host::Host;
-use desk_core::{Paths, device_token_account};
+use desk_core::{Paths, device_token_account, device_token_address_account};
 use eyre::{Context, Result};
 
 use crate::helper::Login;
@@ -39,12 +39,12 @@ const TAIL: u64 = 4 * 1024 * 1024;
 /// waiting for good.
 const REMOVE_WAIT: Duration = Duration::from_secs(5 * 60);
 
-/// The device tokens for remote hubs: the app's own secrets.
-fn remote_accounts(paths: &Paths) -> Vec<String> {
+/// The remote hubs, whose device tokens are the app's own secrets.
+fn remote_ids(paths: &Paths) -> Vec<String> {
     crate::hubs::read_records(paths)
         .unwrap_or_default()
-        .iter()
-        .map(|r| device_token_account(&r.id))
+        .into_iter()
+        .map(|r| r.id)
         .collect()
 }
 
@@ -61,9 +61,14 @@ pub fn known_secrets(paths: &Paths, backend: Option<&Backend>) -> Vec<String> {
         .flatten();
     let remote = app_secrets(paths)
         .map(|secrets| {
-            remote_accounts(paths)
+            remote_ids(paths)
                 .iter()
-                .filter_map(|a| secrets.get_account(a).ok().flatten())
+                .filter_map(|id| {
+                    secrets
+                        .get_account(&device_token_account(id))
+                        .ok()
+                        .flatten()
+                })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -200,7 +205,10 @@ pub fn remove(paths: &Paths, backend: Option<&Backend>, everything: bool) -> Res
         return Ok(());
     }
     // Read before the backend's half: natively it shares the app's folder.
-    let remote = remote_accounts(paths);
+    let remote: Vec<String> = remote_ids(paths)
+        .iter()
+        .flat_map(|id| [device_token_account(id), device_token_address_account(id)])
+        .collect();
     if let Some(backend) = backend {
         wait_stopped(backend, Duration::from_secs(40))?;
         remove_backend(backend)?;

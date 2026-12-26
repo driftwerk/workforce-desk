@@ -232,25 +232,30 @@ interface Going {
 
 function Conversation({ at, name, place, view, isAsked }: Going & { place: Place | undefined }) {
   const approvals = useApprovals(view);
-  const stand = standOf(view, approvals.isAnswered);
+  const ending = useTalking((s) => s.ending);
+  const has = standOf(view, approvals.isAnswered);
+  const stand = ending === "asked" ? "ending" : has;
   const placeName = place ? nameOf(place) : "its computer";
-  const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
-  const didntEnd = useTalking((s) => s.didntEnd);
+  // Until it's known to end they can still mute it, and what they hold is kept.
+  const goes = has !== "starting" && has !== "ending" && has !== "paused";
   const isLeft = useLeft(at).length > 0;
-  const hasMore = isLeft || waitsForThem(view, approvals.isAnswered);
+  const asksThem = waitsForThem(view, approvals.isAnswered);
   return (
     <>
-      <div className="talk-body" data-full={hasMore || undefined}>
+      <div className="talk-body" data-full={isLeft || asksThem || undefined} data-asks={asksThem || undefined}>
         <Stage name={name} view={view} stand={stand} isAsked={isAsked} />
-        {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
         {stand === "paused" && <Paused at={at} view={view!} />}
-        <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
-        {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         {view && place && <Asks view={view} approvals={approvals} place={place} name={name} />}
+        <div className="talk-said">
+          {stand === "speaking" && <Cut name={name} view={view} />}
+          {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
+          <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
+          {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
+        </div>
         {place && <Left at={at} place={place} />}
       </div>
       <footer className="talk-foot">
-        {didntEnd && stand !== "ending" && (
+        {ending === "late" && stand !== "ending" && (
           <p className="problem" role="status">
             {DIDNT_END}
           </p>
@@ -269,7 +274,6 @@ const BARS = [16, 39, 59, 66, 51, 19, 52, 81, 86, 64, 22, 54, 82, 84, 61, 24, 43
 
 /** Who the person talks with and what goes on, at a glance. */
 function Stage({ name, view, stand, isAsked }: { name: string; view: TalkView | null; stand: Stand; isAsked: boolean }) {
-  const isByTap = view?.interrupts === "byTap" || view?.microphone !== "on";
   const doing = stand === "thinking" && view?.doing ? thinkingLine(view.doing) : null;
   return (
     <div className="talk-stage" data-stand={stand}>
@@ -281,12 +285,17 @@ function Stage({ name, view, stand, isAsked }: { name: string; view: TalkView | 
       </span>
       <span className="talk-stand">{doing ? `${name} is ${doing}` : standWords(stand, view, name)}</span>
       <span className="talk-microphone muted">{microphoneMeans(view, stand, isAsked)}</span>
-      {stand === "speaking" && (
-        <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={`${standWords(stand, view, name)}. Stop it, and what it’s doing.`} onClick={() => asks(interruptTalk())}>
-          {isByTap ? "Tap to stop" : "Talk over it, or tap to stop it"}
-        </button>
-      )}
     </div>
+  );
+}
+
+/** Stops what Desk says, and what it is doing. */
+function Cut({ name, view }: { name: string; view: TalkView | null }) {
+  const isByTap = view?.interrupts === "byTap" || view?.microphone !== "on";
+  return (
+    <button type="button" className="talk-cut" data-tap={isByTap || undefined} aria-label={`${standWords("speaking", view, name)}. Stop it, and what it’s doing.`} onClick={() => asks(interruptTalk())}>
+      {isByTap ? "Tap to stop" : "Talk over it, or tap to stop it"}
+    </button>
   );
 }
 

@@ -39,13 +39,13 @@ const Strip = ({ at, isOn = false, title, line, isNews = false, children }: { at
 
 function Going({ at, view }: { at: string; view: TalkView | null }) {
   const name = useAgentName(at);
-  const didntEnd = useTalking((s) => s.didntEnd);
+  const ending = useTalking((s) => s.ending);
   const { isAnswered } = useApprovals(view);
-  const stand = standOf(view, isAnswered);
+  const stand = ending === "asked" ? "ending" : standOf(view, isAnswered);
   const isTold = stand === "paused" || stand === "starting" || stand === "ending";
-  const line = waitsForThem(view, isAnswered) ? "Needs you" : isTold ? standWords(stand, view, name) : null;
+  const line = stand !== "ending" && waitsForThem(view, isAnswered) ? "Needs you" : isTold ? standWords(stand, view, name) : null;
   const isOn = !view || view.microphone === "on";
-  const isStuck = didntEnd && stand !== "ending";
+  const isStuck = ending === "late" && stand !== "ending";
   return (
     <Strip at={at} isOn={isOn} title={`Talking with ${name}`} line={[isStuck && DIDNT_END, microphoneWords(view, true), line].filter(Boolean).join(" · ")} isNews={isStuck}>
       <button type="button" className="talk-end" disabled={stand === "ending"} onClick={end}>
