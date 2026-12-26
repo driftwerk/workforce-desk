@@ -216,6 +216,7 @@ describe("the words marked", () => {
     expect(findTerms("string speed status process access proceed errors").sort()).toEqual(["access", "error", "proceed", "process", "speed", "status", "string"]);
     expect(findTerms("the rate limit is this")).toEqual(["limit", "rate"]);
     expect(findTerms("why did ci fail")).toEqual(["fail", "ci"]);
+    expect(findTerms("down")).toEqual(["down"]);
     expect(findTerms("a")).toEqual([]);
     expect([anyOf("rate or limit"), anyOf("rate limit"), anyOf('"this or that" rate')]).toEqual([true, false, false]);
   });
@@ -370,27 +371,32 @@ describe("a search", () => {
     expect(useThreadFind.getState()).toMatchObject({ ran: "rate", older: ["Old hub"], sources: {} });
   });
 
-  it("names a hub that doesn't answer in time, or hasn't said what it can do", async () => {
+  it("names a hub that doesn't answer in time, hasn't said what it can do, or whose agents can't be read", async () => {
     vi.useFakeTimers();
     useChat.setState({
       hubs: [
         { id: "slow", label: "Slow hub", url: "http://slow.test", local: false },
         { id: "quiet", label: "Quiet hub", url: "http://quiet.test", local: false },
+        { id: "down", label: "Down hub", url: "http://down.test", local: false },
+        { id: "flaky", label: "Flaky hub", url: "http://flaky.test", local: false },
       ] as never,
       roster: [
         { hubId: "slow", id: "main", name: "Desk", isDefault: true },
         { hubId: "quiet", id: "wren", name: "Wren", isDefault: false },
+        { hubId: "flaky", id: "kite", name: "Kite", isDefault: false },
       ] as never,
-      hubFeatures: { slow: new Set([FEATURES.threadsSearch]) },
+      hubFeatures: { slow: new Set([FEATURES.threadsSearch]), down: new Set([FEATURES.threadsSearch]), flaky: new Set([FEATURES.threadsSearch]) },
+      rosterErrors: { down: "unreachable", flaky: "unreachable" },
     });
-    useChat.setState((s) => ({ hubs: [...s.hubs, { id: "down", label: "Down hub", url: "http://down.test", local: false }] as never, rosterErrors: { down: "unreachable" } }));
     asked.hang = true;
     runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
     await vi.advanceTimersByTimeAsync(0);
     expect(useThreadFind.getState().sources["threads:slow"]!.state).toBe("loading");
     expect(useThreadFind.getState().sources["threads:quiet"]!.state).toBe("failed");
+    expect(useThreadFind.getState().sources["threads:down"]!.state).toBe("failed");
+    expect(useThreadFind.getState().sources["threads:flaky"]!.state).toBe("loading");
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub", "Down hub"] });
+    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub", "Down hub", "Flaky hub"] });
   });
 
   it("forgets what it found once the words are cleared by hand", () => {

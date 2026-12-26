@@ -371,11 +371,18 @@
 }
 .thread-find .threads-search {
   flex: 1;
+  min-width: 0;
   height: 32px;
   margin: 0;
 }
-.thread-find-count {
+.thread-find .threads-icon-btn {
   flex: none;
+}
+.thread-find-count {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

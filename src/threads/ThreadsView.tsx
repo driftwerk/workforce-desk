@@ -348,9 +348,9 @@ export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): 
       return [state, JSON.stringify(w ?? null)];
     }),
   );
-  const [said, mark] = picked.kind === "dm" ? dm : room;
+  const [said, at] = picked.kind === "dm" ? dm : room;
+  const mark = `${key} ${at}`;
   const [readAt, setReadAt] = useState<string | null>(null);
-  useEffect(() => setReadAt(null), [key]);
   const read = useCallback(() => {
     if (!key) return;
     setReadAt(mark);

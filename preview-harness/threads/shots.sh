@@ -47,14 +47,17 @@ W=1440 node shoot.mjs "$out" \
   search-older-hub-day-1440 "theme=day&hub=old&open=1&find=rate%20limit" "" \
   search-rooms-down-1440 "down=1&open=1&find=rate%20limit" "" \
   search-in-thread-1440 "open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" "" \
-  search-in-thread-day-1440 "theme=day&open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" ""
+  search-in-thread-day-1440 "theme=day&open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" "" \
+  search-gone-1440 "open=1&pick=t-desk-0&in=CI&at=gone" ""
+for w in 1440 1100; do
+  W=$w node shoot.mjs "$out" "search-unreadable-$w" "earlier=fail&open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 3000));'
+done
 # A match many pages back in a thread far down the list, a hub that never
 # answers, an older hub paged and asked inside a thread, and a word matched
 # by its stem.
 within='const s = document.querySelector("select[aria-label=In]"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "open"); s.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 1500));'
 more='document.querySelector(".found-more").click(); await new Promise(r => setTimeout(r, 1500));'
 W=1440 node shoot.mjs "$out" \
-  search-long-thread-1440 "open=1&find=quokka" "$jump await new Promise(r => setTimeout(r, 2500));" \
   search-hang-1440 "hang=1&open=1&find=rate%20limit" 'await new Promise(r => setTimeout(r, 16000));' \
   search-older-more-1440 "hub=old&page=3&open=1&find=rate%20limit" "$more" \
   search-older-in-thread-1440 "hub=old&open=1&pick=t-desk-0&find=rate%20limit" "$within" \

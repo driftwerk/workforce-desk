@@ -21,7 +21,8 @@ import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidI
 // session open on the right), down=1 (this computer's rooms don't answer),
 // find=<words> (typed into the search), in=<words> (searched inside the
 // thread open, at=<message id> its match), hang=1 (the hub's thread search
-// never answers), page=<n> (an older hub's DM search answers n at a time).
+// never answers), page=<n> (an older hub's DM search answers n at a time),
+// earlier=fail (a thread's earlier pages can't be read).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -30,6 +31,7 @@ const DOWN = q.get("down") === "1";
 const SEARCHED = q.has("find") || q.get("pick") === LONG.parent;
 const HANG = q.get("hang") === "1";
 const DM_PAGE = Number(q.get("page") ?? 50);
+const EARLIER_FAILS = q.get("earlier") === "fail";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
 const FEATURES = OLD ? BASE : [...BASE, "desk.threads", "desk.threads_search"];
 const HUB = "dw";
@@ -62,6 +64,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const t = all[i];
       const said = t ? (SEARCHED ? saidIn(t, i).map((r) => ({ id: r.id, from: r.you ? "user" : "agent", text: r.text, at: r.at })).reverse() : repliesOf(t)) : [];
       const before = url.searchParams.get("before");
+      if (before && EARLIER_FAILS) return new Response("down", { status: 503 });
       const end = before ? said.findIndex((r) => r.id === before) : said.length;
       const limit = Number(url.searchParams.get("limit") ?? 200);
       return json({ messages: said.slice(Math.max(0, end - limit), end), more: end > limit });

@@ -231,7 +231,7 @@ describe("searching inside a thread", () => {
     cleanup();
     render(<ThreadFindBar find={{ q: "rate limit", at: "gone" }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
-    expect(screen.getByText("Not in this thread now")).toBeTruthy();
+    expect(screen.getByText("No longer here")).toBeTruthy();
     el.remove();
   });
 
@@ -249,7 +249,11 @@ describe("searching inside a thread", () => {
     const el = pane([["a", "hello"]]);
     render(<ThreadFindBar find={{ q: "quokka", at: null }} pane={el} unloaded={{ state: "failed", read: () => undefined }} />);
     await act(async () => undefined);
-    expect(screen.getByText("Couldn’t read the rest of this thread")).toBeTruthy();
+    expect(screen.getByText("Couldn’t read it all")).toBeTruthy();
+    cleanup();
+    render(<ThreadFindBar find={{ q: "", at: null }} pane={el} unloaded={{ state: "failed", read: () => undefined }} />);
+    await act(async () => undefined);
+    expect(screen.queryByText("Couldn’t read it all")).toBeNull();
     el.remove();
   });
 

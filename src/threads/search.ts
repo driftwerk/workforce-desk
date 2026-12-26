@@ -333,16 +333,15 @@ const stemOf = (word: string): string =>
 /** The words of query `q` as a hub's full-text search reads them: phrases
  *  unquoted, the `-words` it excludes and stop words left out, each cut to
  *  its stem, so what the hub matched by a stem is marked; longest first. */
-export const findTerms = (q: string): string[] =>
-  termsOf(
-    q
-      .replace(/(^|\s)-("[^"]*"?|\S+)/g, " ")
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w && !STOP_WORDS.has(w))
-      .map(stemOf)
-      .join(" "),
-  );
+export const findTerms = (q: string): string[] => {
+  const words = q
+    .replace(/(^|\s)-("[^"]*"?|\S+)/g, " ")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  const kept = words.filter((w) => !STOP_WORDS.has(w));
+  return termsOf((kept.length ? kept : words).map(stemOf).join(" "));
+};
 
 /** Whether query `q` asks for any of its words (`or` between them) rather
  *  than every one. */

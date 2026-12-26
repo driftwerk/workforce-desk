@@ -270,6 +270,16 @@ const showRow = (pane: HTMLElement, id: string): boolean => {
   return true;
 };
 
+/** What the search inside a thread says of its matches: `found` of them,
+ *  the `place`th shown, `plus` while more of the thread is to be read. */
+const countOf = ({ missing, failed, terms, found, place, plus }: { missing: boolean; failed: boolean; terms: number; found: number; place: number; plus: string }): string => {
+  if (missing) return "No longer here";
+  if (failed) return "Couldn’t read it all";
+  if (!terms) return "";
+  if (!found) return plus ? "Looking…" : "No matches";
+  return place < 0 ? `${found}${plus} match${found === 1 && !plus ? "" : "es"}` : `${place + 1} of ${found}${plus}`;
+};
+
 /** What of the thread open is yet to be read: some is being read, more
  *  can be (by `read`), all of it is, or the rest couldn't be read. */
 export interface Unloaded {
@@ -345,19 +355,7 @@ export function ThreadFindBar({ find, pane, unloaded }: { find: ThreadFind; pane
           }}
         />
         <span className="thread-find-count faint small" aria-live="polite">
-          {missing
-            ? "Not in this thread now"
-            : state === "failed" && (!ids.length || (!!wanted && reading))
-              ? "Couldn’t read the rest of this thread"
-              : !terms.length
-              ? ""
-              : !ids.length
-                ? plus
-                  ? "Looking…"
-                  : "No matches"
-                : place < 0
-                  ? `${ids.length}${plus} match${ids.length === 1 && !plus ? "" : "es"}`
-                  : `${place + 1} of ${ids.length}${plus}`}
+          {countOf({ missing, failed: state === "failed" && reading && (!ids.length || !!wanted), terms: terms.length, found: ids.length, place, plus })}
         </span>
       </label>
       <button type="button" className="threads-icon-btn" aria-label="Earlier match" title="Earlier match" disabled={!ids.length} onClick={() => step(-1)}>
