@@ -12,7 +12,7 @@ import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unan
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import type { Computer, Workspace } from "./native";
-import { aged, changed, isCopy, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
+import { aged, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
 import { restore, save, saveSoon } from "./saved";
@@ -185,7 +185,7 @@ export const follow = (key: string): (() => void) => holdLine(key, (onlyReads) =
 const minded = new Map<string, () => void>();
 
 const mind = (key: string): void => {
-  const isWaiting = isOnWorkspace(key) && waitingFor(key).some((m) => m.state !== "kept" && !isTheirs(m));
+  const isWaiting = isOnWorkspace(key) && waitingFor(key).some((m) => !isOver(m) && !isTheirs(m));
   if (isWaiting && !minded.has(key)) minded.set(key, follow(key));
   if (isWaiting) return;
   minded.get(key)?.();
@@ -354,7 +354,8 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     showNoMore(key, over);
     const unsettled = (): number => waitingFor(key).filter(isTheirs).length;
     const were = unsettled();
-    await patchOutbox(key, (box) => settled(box, page.messages.map((m) => m.clientId), kept));
+    const last = shownIn(page.messages).at(-1)?.id ?? null;
+    await patchOutbox(key, (box) => settled(isWorkspace(place) ? box : following(box, page.messages, last), page.messages.map((m) => m.clientId), kept));
     if (unsettled() < were) void sendWaiting(key);
     void lookForGivenUp(key);
     return null;
@@ -425,7 +426,11 @@ const sendToComputer = async (key: string, computer: Computer, message: Outgoing
   await now({ state: "sending", tried: true, why: undefined });
   try {
     const body = { id: message.id, text: message.text };
-    const { kept, paused } = await hubCall<{ kept: boolean; paused?: string }>(hubOf(computer), "POST", dm(key, "say"), body);
+    const { kept, stopped, paused } = await hubCall<{ kept: boolean; stopped?: boolean; paused?: string }>(hubOf(computer), "POST", dm(key, "say"), body);
+    if (stopped) {
+      await now({ state: "stopped" });
+      return "next";
+    }
     if (!kept) {
       await now({ state: "held" });
       return HELD_MS;
@@ -610,10 +615,17 @@ export const fill = (key: string, form: string, values: Filled): void => {
   if (isOpen(partsOf(key).place)) useChats.setState(({ filled }) => ({ filled: { ...filled, [key]: { ...filled[key], [form]: values } } }));
 };
 
+/** A message the person writes now, after what they see of the conversation. */
+const written = (key: string, id: string, text: string): Outgoing => {
+  const message = outgoing(partsOf(key).id, text, id, new Date().toISOString());
+  const { read } = chatOf(key);
+  return isOnWorkspace(key) || !read ? message : { ...message, after: shownIn(read.messages).at(-1)?.id ?? null };
+};
+
 const send = async (key: string, id: string, text: string): Promise<void> => {
   choose(key);
   clearProblem(key, true);
-  await patchOutbox(key, (box) => [...box, outgoing(partsOf(key).id, text, id, new Date().toISOString())]);
+  await patchOutbox(key, (box) => [...box, written(key, id, text)]);
   await sendWaiting(key);
 };
 
@@ -625,14 +637,14 @@ export const say = async (key: string): Promise<void> => {
 };
 
 /** Resolves once the message is the person's to change no more: true when
- *  the computer has it, false when they took it back. */
+ *  the computer has it, false when they took it back or stopped it. */
 const arrived = (key: string, id: string): Promise<boolean> =>
   new Promise((resolve) => {
     const check = (): void => {
       const left = waitingFor(key).find((m) => m.id === id);
-      if (left && left.state !== "kept") return;
+      if (left && !isOver(left)) return;
       stop();
-      resolve(!!left || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
+      resolve(left?.state === "kept" || readOf(key).messages.some((m) => isCopy(m.clientId, id)));
     };
     const stop = useChats.subscribe(check);
     check();
@@ -655,6 +667,7 @@ export const sendAgain = async (key: string, message: string): Promise<void> => 
   clearProblem(key, true);
   await patchOutbox(key, (box) => {
     const m = box.find((o) => o.id === message);
+    if (m?.state === "stopped") return [...without(box, message), written(key, crypto.randomUUID(), m.text)];
     if (!m || !isTheirs(m)) return box;
     if (!isOnWorkspace(key)) return changed(box, message, { state: "waiting", why: undefined });
     // How long it waits counts from now, and a command is sent blindly.

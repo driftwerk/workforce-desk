@@ -93,6 +93,7 @@ impl App {
         let outbox = r#"[
             {"state":"waiting"},
             {"state":"kept"},
+            {"state":"stopped","tried":true},
             {"state":"waiting","tried":true},
             {"state":"held","tried":true,"why":"Busy"}
         ]"#;
@@ -174,7 +175,7 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     let states = outbox.iter().map(|m| m["state"].as_str().unwrap());
     assert_eq!(
         states.collect::<Vec<_>>(),
-        ["waiting", "kept", "unsure", "unsure"]
+        ["waiting", "kept", "stopped", "unsure", "unsure"]
     );
     assert!(outbox.iter().all(|m| m.get("why").is_none()));
     assert!(!app.has(again, Name::Chat));

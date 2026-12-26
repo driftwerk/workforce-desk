@@ -197,6 +197,7 @@ mod asking {
         );
         assert_eq!(socket.next().await.unwrap().unwrap(), large);
         assert_eq!(link.socket("/ws/no", 1).await.err(), Some(Failed::Refused));
+        assert_eq!(link.socket("/ws/busy", 1).await.err(), Some(Failed::Lost));
     }
 
     #[tokio::test]

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { fromHub, type HubMessage } from "../../src/chat/history";
 import type { ChatMessage, ServerMessage } from "../../src/chat/types";
-import { confirms, hasGoneOn, heardOn, isToRead, linePath, liveIn, lostLine, mayBeCommand, overIn, settledLine, SILENT, unansweredIn, wordOf, type Line } from "./line";
+import cases from "./line.cases.json";
+import { begunOn, confirms, hasGoneOn, heardOn, isIdle, isToRead, lastUnanswered, linePath, liveIn, lostLine, mayBeCommand, overIn, sentAs, settledLine, SILENT, unansweredIn, withoutTurns, wordOf, type Asked, type Heard, type Line, type Word } from "./line";
 
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 const hears = (line: Line, ...said: Partial<ServerMessage>[]): Line => said.reduce<Line>((l, m) => heardOn(l, { session_id: "s", ...m } as ServerMessage, 0), line);
@@ -8,34 +10,73 @@ const CONNECTED = hears(SILENT, { type: "connected", features: FEATURES });
 const ID = "3f0c1e2a-0000-4000-8000-000000000001";
 const row = (over: Partial<ChatMessage>): ChatMessage => ({ id: "r", role: "user", content: "Hi", at: "", status: "complete", tools: [], clientId: ID, ...over });
 
+type State = Heard["state"];
+/** What a case has happen to a line, and what is then to be so of it. */
+interface Step {
+  said?: ServerMessage;
+  does?: string;
+  line?: { session?: string; confirms?: boolean; isSettled?: boolean; isIdle?: boolean; turns?: Record<string, [State, boolean]>; asked?: Asked | null };
+  counts?: boolean;
+  reads?: boolean;
+}
+const LINES = cases.lines as unknown as { name: string; steps: Step[] }[];
+const UNANSWERED = cases.unanswered as unknown as { name: string; is: string | null; rows: HubMessage[] }[];
+const WORDS = cases.words as unknown as [ServerMessage, Word["type"] | null, string | null][];
+
+const done = (line: Line, does: string): Line => {
+  if (does === "lost") return lostLine(line);
+  if (does === "settled") return settledLine(line);
+  const [what, ref] = does.split(" ") as [string, string];
+  return what === "begun" ? begunOn(line, ref, 0) : withoutTurns(line, [ref]);
+};
+
+const shown = (line: Line): Required<NonNullable<Step["line"]>> => ({
+  session: line.session!,
+  confirms: confirms(line),
+  isSettled: line.isSettled,
+  isIdle: isIdle(line),
+  turns: Object.fromEntries(Object.entries(line.turns).map(([ref, t]) => [ref, [t.state, t.isBegun]])),
+  asked: line.asked,
+});
+
+// The phone's spoken conversation has these rules in Rust too (`mobile/talk`),
+// held to the same cases.
+describe("the cases shared with the spoken conversation", () => {
+  it.each(LINES.map((c) => [c.name, c.steps] as const))("%s", (_, steps) => {
+    steps.reduce((was, { said, does, line: expected, counts, reads }, at) => {
+      const line = said ? heardOn(was, said, 0) : done(was, does!);
+      const which = `step ${at + 1}`;
+      if (counts !== undefined) expect(line !== was, `counts, ${which}`).toBe(counts);
+      if (reads !== undefined) expect(isToRead(was, line, said!), `reads, ${which}`).toBe(reads);
+      if (expected) expect(shown(line), which).toMatchObject(expected);
+      if (expected?.turns) expect(shown(line).turns, which).toEqual(expected.turns);
+      return line;
+    }, SILENT);
+  });
+
+  it.each(WORDS)("takes %o for what it means for a message: %s", (said, type, why) => {
+    const word = wordOf(said, "");
+    expect([word?.type ?? null, word?.type === "refused" ? word.why : null]).toEqual([type, why]);
+  });
+
+  it.each(UNANSWERED.map((c) => [c.name, c] as const))("knows what nobody answered: %s", (_, { is, rows }) =>
+    expect(lastUnanswered(rows.map(fromHub))?.message.id ?? null).toBe(is),
+  );
+
+  it("opens a line and sends a message", () => {
+    expect(linePath(cases.path.agent)).toBe(cases.path.path);
+    const { agent, session, frame, ...message } = cases.sent;
+    expect(sentAs({ ...SILENT, session }, agent, message)).toEqual(frame);
+  });
+});
+
 describe("a line to a workspace", () => {
   it("asks for no card, no channels and no charts, and names no token", () => {
     const query = new URL(linePath("a/b"), "https://hub.example.com").searchParams;
     expect([...query.keys()].sort()).toEqual(["accept", "agent_id", "channel", "desk", "resync", "rich"]);
-    expect(query.get("agent_id")).toBe("a/b");
   });
 
-  it.each(FEATURES)("can’t say what became of a message without %s", (missing) => {
-    expect(confirms(CONNECTED)).toBe(true);
-    expect(confirms(hears(SILENT, { type: "connected", features: FEATURES.filter((f) => f !== missing) }))).toBe(false);
-  });
-
-  it.each([
-    [{ type: "typing" }, null],
-    [{ type: "stream_start" }, "begun"],
-    [{ type: "error", content: "busy" }, "busy"],
-    [{ type: "error", content: "a turn for this conversation is still running — cancel it or wait for it to finish" }, "busy"],
-    [{ type: "error", content: "Server is shutting down — please reconnect" }, "lost"],
-    [{ type: "error", content: "Failed to process message: a turn for this conversation is still running — cancel it or wait for it to finish (frees within ~840s)" }, "busy"],
-    [{ type: "error", content: "Failed to process message: hub is shutting down — turn not started" }, "lost"],
-    [{ type: "error", content: "hub is shutting down — turn not started" }, "lost"],
-    [{ type: "error", content: "Failed to process message: the model said no" }, "refused"],
-    [{ type: "error", content: "no" }, "refused"],
-    [{ type: "turn_end" }, "ended"],
-    [{ type: "turn_end", command: true }, "command"],
-  ])("takes %o for what it means for a message", (said, word) => expect(wordOf(said, "")?.type ?? null).toBe(word));
-
-  it("doesn’t know whether a turn runs once its connection is lost, until it says so or would have", () => {
+  it("has what a turn wrote for as long as it can be told", () => {
     const at = hears(CONNECTED, { type: "stream_start", turn_ref: "a" }, { type: "stream_delta", content: "Half", turn_ref: "a" });
     expect(liveIn(at).map((t) => t.text)).toEqual(["Half"]);
     const lost = lostLine(at);
@@ -43,24 +84,7 @@ describe("a line to a workspace", () => {
     expect(overIn(lost)).toEqual([]);
     expect(overIn(settledLine(lost))).toEqual(["a"]);
     expect(liveIn(hears(lost, { type: "turn_snapshot", text: "Half of it", turn_ref: "a" })).map((t) => t.text)).toEqual(["Half of it"]);
-    expect(liveIn(hears(at, { type: "resync" }))).toEqual([]);
   });
-
-  it.each([
-    ["another", ["typing", "turn_alive", "tool_start", "tool_end", "stream_start", "stream_delta", "stream_end", "message", "turn_snapshot", "compact_start", "rate_limited", "permission_prompt"]],
-    [undefined, ["typing", "turn_alive", "tool_start", "tool_end", "stream_start", "stream_delta", "permission_prompt"]],
-  ])("is another with each frame that shows a turn alive, so its silence begins anew: %s", (turn_ref, types) => {
-    const at = hears(CONNECTED, { type: "turn_alive", turn_ref }, { type: "tool_start", content: "exec", turn_ref });
-    for (const type of types) {
-      const said = hears(at, { type, turn_ref });
-      expect(said, type).not.toBe(at);
-      expect(liveIn(said), type).toHaveLength(1);
-    }
-    expect(heardOn(at, { type: "pong" }, 0)).toBe(at);
-  });
-
-  it("takes nothing for its own that names neither a turn nor a conversation", () =>
-    expect(heardOn(CONNECTED, { type: "stream_start" }, 0)).toBe(CONNECTED));
 
   it("follows what an agent does by itself, turn after turn", () => {
     const said = hears(CONNECTED, { type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "One" });
@@ -68,21 +92,6 @@ describe("a line to a workspace", () => {
     const over = hears(said, { type: "stream_end" });
     expect(liveIn(over)).toEqual([]);
     expect(liveIn(hears(over, { type: "stream_start" }, { type: "stream_delta", content: "Two" })).map((t) => t.text)).toEqual(["Two"]);
-  });
-
-  it("has the conversation read when a turn gets to work and when it’s over, not for each word", () => {
-    const reads = (was: Line, said: Partial<ServerMessage>): boolean => isToRead(was, hears(was, said), { session_id: "s", ...said } as ServerMessage);
-    const asked = hears(CONNECTED, { type: "typing", turn_ref: "a" });
-    expect(reads(CONNECTED, { type: "typing", turn_ref: "a" })).toBe(false);
-    expect(reads(asked, { type: "tool_start", turn_ref: "a" })).toBe(true);
-    const at = hears(asked, { type: "tool_start", turn_ref: "a" });
-    expect(reads(at, { type: "stream_delta", content: "x", turn_ref: "a" })).toBe(false);
-    expect(reads(at, { type: "turn_end", turn_ref: "a" })).toBe(true);
-    expect(reads(at, { type: "message", content: "x" })).toBe(true);
-    expect(reads(at, { type: "turn_end", turn_ref: "b" })).toBe(true);
-    expect(reads(at, { type: "turn_end", turn_ref: "b", session_id: undefined })).toBe(false);
-    expect(reads(at, { type: "error", content: "busy", turn_ref: "b" })).toBe(false);
-    expect(isToRead(at, at, { type: "error", content: "of nobody" })).toBe(false);
   });
 });
 

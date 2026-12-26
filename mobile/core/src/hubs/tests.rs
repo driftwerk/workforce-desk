@@ -11,7 +11,7 @@ use tokio::net::TcpListener;
 use super::fake::{CODE, FakeHub};
 use super::*;
 use crate::vault::testing::Keychain;
-use crate::{Computers, Frame, Name, Places, Saved, Sockets};
+use crate::{Computers, Frame, Name, Places, Saved, Sockets, Why};
 
 const REQUEST: &str = "POST /api/pair/device/request";
 const STATUS: &str = "GET /api/pair/device/status/";
@@ -1078,6 +1078,7 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
         ("GET", "/api/desk/conversations/..%2F..%2Fpair"),
         ("POST", "/api/desk/dm/scout/say"),
         ("POST", "/api/desk/dm/scout/stop"),
+        ("POST", "/api/desk/dm/scout/stop/1"),
         ("GET", "/api/desk/floor"),
         ("DELETE", "/api/desk/conversations/scout/messages/1"),
         ("GET", "/ws?agent_id=scout&token=stolen"),
@@ -1154,6 +1155,45 @@ async fn a_hubs_socket_is_opened_with_the_token_beside_its_address() {
     assert!(closes.contains(r#""type":"close""#), "{closes}");
     sockets.send(other, Frame::Binary(vec![3])).await;
     assert_eq!(others.recv().await, Some(Frame::Binary(vec![3])));
+}
+
+#[tokio::test]
+async fn a_place_is_reached_without_a_page_and_says_why_it_isnt() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let saved = Saved::at(phone.folder.path().join("saved"));
+    let desk = Desk::new([]);
+    let computers = Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial());
+    let computer = computers.pair(&desk.code(), "Phone", |_| {}).await.unwrap();
+    let places = Places::new(Arc::clone(&computers), Arc::clone(&app.hubs));
+    assert!(places.is_hub(id) && !places.is_hub(computer));
+    let why = async |id, target: &str| places.connect(id, target).await.err().map(|e| e.why);
+
+    let mut wire = places.connect(id, "/ws?agent_id=a").await.unwrap();
+    wire.says.send("hello".into()).await.unwrap();
+    assert_eq!(wire.hears.recv().await.as_deref(), Some("hello"));
+    let asked = hub.inside().asked.last().unwrap().clone();
+    assert_eq!(asked.token.as_deref(), Some("secret-token-1"));
+
+    assert_eq!(why(id, "/ws?token=stolen").await, Some(Why::Unsendable));
+    assert_eq!(why(Uuid::new_v4(), "/ws/desk").await, Some(Why::Refused));
+    assert_eq!(why(computer, "/ws/desk").await, Some(Why::Refused));
+    let answers = |status| {
+        let said = (status, String::new());
+        hub.inside().instead.insert("/ws", said);
+    };
+    for status in [429, 503] {
+        answers(status);
+        assert_eq!(why(id, "/ws").await, Some(Why::Unknown));
+    }
+    let looked = hub.times(ME);
+    answers(401);
+    assert_eq!(why(id, "/ws").await, Some(Why::Refused));
+    hub.until_asked(ME, looked + 1).await;
+
+    app.hubs.disconnect(id).await.unwrap();
+    assert_eq!(wire.hears.recv().await, None);
 }
 
 #[tokio::test]

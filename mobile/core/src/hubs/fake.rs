@@ -252,7 +252,19 @@ async fn echo(stream: TcpStream, inside: Arc<Mutex<Inside>>) {
                 .map(str::to_owned),
             body: Value::Null,
         });
-        Ok(response)
+        let instead = inside
+            .lock()
+            .unwrap()
+            .instead
+            .get(request.uri().path())
+            .cloned();
+        match instead {
+            Some((status, body)) => {
+                let refusal = Response::builder().status(status).body(Some(body)).unwrap();
+                Err(refusal)
+            }
+            None => Ok(response),
+        }
     };
     let Ok(mut socket) = tokio_tungstenite::accept_hdr_async(stream, hears).await else {
         return;

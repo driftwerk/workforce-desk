@@ -14,6 +14,7 @@ desk-chrome-host = { path = "crates/desk-chrome-host" }
 desk-core = { path = "crates/desk-core" }
 desk-machine = { path = "crates/desk-machine" }
 desk-net = { path = "crates/desk-net" }
+desk-words = { path = "crates/desk-words" }
 desk-wsl = { path = "crates/desk-wsl" }
 dirs = "7.0.0"
 eyre = "0.6.14"

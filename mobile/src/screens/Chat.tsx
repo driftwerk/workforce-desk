@@ -185,6 +185,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const agentId = partsOf(at).id;
   const box = outbox.filter((m) => m.agent === agentId);
+  const [stopped, left] = [box.filter(isPlaced), box.filter((m) => !isPlaced(m))];
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
@@ -253,11 +254,13 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
         {messages.length === 0 && box.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
         <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />
+        <Unsent place={place} box={stopped.filter((m) => m.after === null || !ids.has(m.after!))} />
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
             <Message at={at} place={place} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
             <Asides at={at} asides={chat.asides.filter((a) => a.after === m.id)} />
+            <Unsent place={place} box={stopped.filter((o) => o.after === m.id)} />
           </Fragment>
         ))}
         {unanswered && (
@@ -274,7 +277,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
             )}
           </div>
         )}
-        <Unsent place={place} box={box} />
+        <Unsent place={place} box={left} />
         <Written at={at} shown={ids} />
         {shows === "thinking" && <Thinking name={name} step={step} />}
         {shows === "unsure" && (
@@ -451,7 +454,12 @@ const STANDS: Record<Outgoing["state"], string> = {
   kept: "Sent",
   refused: "Not sent",
   unsure: "May already have been sent",
+  stopped: "Stopped",
 };
+
+/** Whether it stays where it was written in the conversation, which goes on
+ *  past it. */
+const isPlaced = (m: Outgoing): boolean => m.state === "stopped" && m.after !== undefined;
 
 /** One that a workspace wouldn't take yet, so this phone has it still. */
 const NOT_YET = "Waiting to send: it’s still busy";
@@ -484,14 +492,14 @@ function Waiting({ place, message: m, named, behind }: { place: Place; message: 
         {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}
         {m.why && !behind && `: ${m.why}`}
       </p>
-      {isTheirs(m) && (
+      {(isTheirs(m) || m.state === "stopped") && (
         <button type="button" className="link" onClick={() => void sendAgain(key, m.id)}>
-          {m.state === "unsure" ? "Send again" : "Try again"}
+          {m.state === "refused" ? "Try again" : "Send again"}
         </button>
       )}
       {canTakeBack(m) && (
         <button type="button" className="link" onClick={() => void takeBack(key, m.id)}>
-          {m.state === "unsure" ? "Leave it" : "Don’t send"}
+          {m.state === "unsure" || m.state === "stopped" ? "Leave it" : "Don’t send"}
         </button>
       )}
     </div>
