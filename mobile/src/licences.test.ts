@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { build } from "vite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { packageLicences } from "../scripts/licence-plugin.mjs";
 import { saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
 import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
+/** What is in the app, as text. */
+let shipped = "";
 const all = {} as Record<LicencesOf, Licence[]>;
 const names = (of: LicencesOf) => all[of].flatMap((l) => l.of.map((name) => name.replace(/ [\d(].*$/, "")));
 const words = (of: LicencesOf, name: string) => all[of].filter((l) => l.of.some((n) => n.startsWith(name))).map((l) => `${l.note ?? ""}\n${l.text}`).join("\n");
@@ -11,6 +14,7 @@ const words = (of: LicencesOf, name: string) => all[of].filter((l) => l.of.some(
 beforeAll(async () => {
   const built = await build({ configFile: "mobile/vite.config.ts", logLevel: "error", build: { write: false } });
   const { output } = built as Extract<typeof built, { output: unknown }>;
+  shipped = output.map((o) => (o.type === "chunk" ? o.code : String(o.source))).join("\n");
   const packages = output.find((o) => o.fileName === "licences/packages.json");
   vi.stubGlobal("fetch", async (url: string) => {
     expect(url).toBe(packages?.fileName);
@@ -83,6 +87,30 @@ describe("the licences in the app", () => {
   it("are of what the page is built with, its fonts and its grammars", () => {
     expect(names("packages")).toEqual(expect.arrayContaining(["react", "echarts", "@workforce/rich", "@fontsource-variable/figtree", "The grammar of toml", "The grammar of rust"]));
     expect(names("packages")).not.toContain("The grammar of ada");
+  });
+
+  it("leave out the grammars whose licence isn’t on the allowed list, and keep those that use them", () => {
+    for (const name of ["nginx", "glsl"]) {
+      expect(names("packages")).not.toContain(`The grammar of ${name}`);
+      expect(shipped).not.toMatch(new RegExp(`(keyword|storage|support)[\\w.-]*\\.${name}\\b`));
+    }
+    for (const name of ["cpp", "ruby"]) expect(shipped).toMatch(new RegExp(`keyword[\\w.-]*\\.${name}\\b`));
+    expect(words("packages", "The grammar of yaml")).toContain("Permission to copy, use, modify, sell and distribute");
+  });
+
+  it("stop a build that ships a grammar whose licence isn’t allowed, or isn’t known", async () => {
+    const shipping = (name: string) =>
+      build({
+        configFile: false,
+        logLevel: "silent",
+        build: { write: false, rolldownOptions: { input: `/@shikijs/langs/dist/${name}.mjs` } },
+        plugins: [{ name: "grammar", resolveId: (id) => id, load: () => "export default []" }, packageLicences()],
+      });
+    await expect(shipping("rust")).resolves.toBeDefined();
+    await expect(shipping("yaml")).resolves.toBeDefined();
+    await expect(shipping("ada")).rejects.toThrow("ada (GPL-3.0)");
+    await expect(shipping("erb")).rejects.toThrow("erb (TextMate bundle licence)");
+    await expect(shipping("brand-new")).rejects.toThrow("brand-new (not known)");
   });
 
   it("are the whole of the models’ and of Desk’s", () => {

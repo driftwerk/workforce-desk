@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
 
 const desk = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../.."));
 const read = (path) => readFileSync(path, "utf8");
@@ -25,37 +25,59 @@ const authorOf = ({ author, repository, name }) => {
 const licencesOf = (made) => {
   const { folder, name, version, license = "Not said" } = made;
   const own = licencesIn(folder);
-  // The renderers are under the licence of the repository they are in.
-  const files = own.length > 0 || name !== "@workforce/rich" ? own : [join(folder, "../../LICENSE")];
+  // The renderers are under the licence of the repository they are in; their
+  // build may have in it that of others' work they were built with.
+  const files = own.length > 0 || name !== "@workforce/rich" ? own : [join(folder, "../../LICENSE"), ...licencesIn(join(folder, "dist"))];
   const parts = files.map((file) => ({
     of: `${name} ${version}`,
-    licence: /^notice/i.test(basename(file)) ? "Notice" : license,
+    licence: /^(notice|license-grammars)/i.test(basename(file)) ? "Notice" : license,
     // Vite's goes on with those of what builds the page, which isn't in it.
     text: read(file).split("\n# Licenses of bundled dependencies")[0],
   }));
   return withWhose(parts.length > 0 ? parts : [{ of: `${name} ${version}`, licence: license, text: `${name} is published without the text of its licence, ${license}.` }], authorOf(made));
 };
 
-/** The syntax colours' grammars are by others than the package they are in. */
-const grammarsOf = (files) => {
-  const kept = JSON.parse(read(join(desk, "mobile/licences/grammars.json"))).flatMap(({ of, ...licence }) => of.map((name) => [name, licence]));
-  const licences = new Map(kept);
-  const unknown = { licence: "Not said", text: "This Desk has no licence text for this grammar. It is from https://github.com/shikijs/textmate-grammars-themes" };
-  return [...files]
-    .flatMap((f) => /@shikijs\/langs\/dist\/[^/]+\.mjs$/.exec(f) ?? [])
-    .map((path) => basename(path, ".mjs"))
-    .map((name) => ({ of: `The grammar of ${name}`, ...(licences.get(name) ?? unknown) }));
+/** Grammars Desk may not ship by their licence, with the scope others know them
+ *  by: C++ colours GLSL within its strings. In their place is one without rules,
+ *  so that what is in them is plain text. */
+const LEFT_OUT = { nginx: "source.nginx", glsl: "source.glsl" };
+
+/** Grammars under a licence that isn't on the allowed list, but was read: this
+ *  one lets anybody copy, change, sell and pass on the work, on no condition. */
+const READ = { toml: "TextMate bundle licence", yaml: "TextMate bundle licence" };
+
+/** The syntax colours' grammar that `id` is the module of, if it is. */
+const grammarOf = (id) => /@shikijs\/langs\/dist\/([^/]+)\.mjs$/.exec(id)?.[1];
+
+/** The licences of the grammars `names`, which are by others than the package
+ *  they are in; or `refuse`s those that Desk may not ship. */
+const grammarsOf = (names, refuse) => {
+  const kept = new Map(JSON.parse(read(join(desk, "mobile/licences/grammars.json"))).flatMap(({ of, ...licence }) => of.map((name) => [name, licence])));
+  const may = allowed();
+  const licenceOf = (name) => kept.get(name)?.licence ?? "not known";
+  const not = names.filter((name) => !may.includes(licenceOf(name)) && READ[name] !== licenceOf(name));
+  if (not.length > 0)
+    refuse(
+      `The page would ship grammars whose licence isn't on deny.toml's list: ${not.map((name) => `${name} (${licenceOf(name)})`).join(", ")}. Leave them out, in LEFT_OUT of mobile/scripts/licence-plugin.mjs; or if one isn't known, have licences.mjs fetch the tm-grammars it is in, and run mobile/scripts/licences.mjs fetched.`,
+    );
+  return names.map((name) => ({ of: `The grammar of ${name}`, ...kept.get(name) }));
 };
 
 /** Puts the licences of what a build takes into the page beside it, in
- *  licences/packages.json. */
+ *  licences/packages.json, and leaves out the grammars Desk may not ship. */
 export const packageLicences = () => ({
   name: "package-licences",
   apply: "build",
+  enforce: "pre",
+  load(id) {
+    const name = grammarOf(id);
+    return LEFT_OUT[name] ? `export default ${JSON.stringify([{ name, scopeName: LEFT_OUT[name], patterns: [], repository: {} }])}` : null;
+  },
   generateBundle() {
+    const ids = [...this.getModuleIds()].map((id) => id.replace(/^\0/, "").replace(/\?.*$/, ""));
+    const grammars = ids.map(grammarOf).filter((name) => name && !LEFT_OUT[name]);
     const files = new Set(
-      [...this.getModuleIds()]
-        .map((id) => id.replace(/^\0/, "").replace(/\?.*$/, ""))
+      ids
         .filter((id) => id.startsWith("/") && existsSync(id))
         .map((id) => realpathSync(id)),
     );
@@ -65,7 +87,7 @@ export const packageLicences = () => ({
     this.emitFile({
       type: "asset",
       fileName: "licences/packages.json",
-      source: JSON.stringify(byText([...packages.values()].flatMap(licencesOf).concat(grammarsOf(files)).map((l) => ({ ...l, text: tidy(l.text) })))),
+      source: JSON.stringify(byText([...packages.values()].flatMap(licencesOf).concat(grammarsOf(grammars, (why) => this.error(why))).map((l) => ({ ...l, text: tidy(l.text) })))),
     });
   },
 });

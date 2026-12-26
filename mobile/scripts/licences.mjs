@@ -23,7 +23,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
 
 const desk = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const kept = join(desk, "mobile/licences");
@@ -103,11 +103,10 @@ const besideDesk = ({ name, license, manifest_path }) => {
 };
 
 const crates = () => {
-  const allow = /^allow = \[([^\]]*)\]/m.exec(read(join(desk, "deny.toml")))[1];
   const config = join(scratch, "about.toml");
   writeFileSync(
     config,
-    `accepted = [${allow}]\ntargets = ["aarch64-apple-ios"]\nignore-build-dependencies = true\nignore-dev-dependencies = true\nprivate = { ignore = true }\n`,
+    `accepted = ${JSON.stringify(allowed())}\ntargets = ["aarch64-apple-ios"]\nignore-build-dependencies = true\nignore-dev-dependencies = true\nprivate = { ignore = true }\n`,
   );
   const { licenses } = JSON.parse(run("cargo", ["about", "generate", "--fail", "--locked", "--workspace", "--format", "json", "--config", config, ...manifest]));
   const used = new Map();
@@ -271,16 +270,27 @@ const unlicensed = (name, source) => {
   return { of: [name], licence: text ? "TextMate bundle licence" : "Not said", text: tidy(text ?? `tm-grammars, which has this grammar, gives no licence for it. It is from ${source}`) };
 };
 
+/** The licence a text names, where tm-grammars doesn't. */
+const namedIn = (text) => [["Apache-2.0", /Licensed under the Apache License, Version 2\.0/], ["MIT", /^(The )?MIT License/m]].find(([, words]) => words.test(text))?.[0];
+
 const grammars = () => {
   const folder = unpacked("tm-grammars", GRAMMARS, GRAMMARS_SUM);
   const [, ...parts] = read(join(folder, "NOTICE")).split(/^={50,}\n(?=Files: )/m);
   const licensed = parts.map((part) => {
     const [, files, from, licence, text] = /^Files: +(.*)\nLicense: +(.*)\n(?:SPDX: +(.*)\n)?-{50,}\n([\s\S]*)$/.exec(part);
-    return { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: !licence || licence === "NOASSERTION" ? from : licence, text: tidy(text) };
+    return { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: licence && licence !== "NOASSERTION" ? licence : (namedIn(text) ?? from), text: tidy(text) };
   });
   const has = new Set(licensed.flatMap((l) => l.of));
-  const others = read(join(folder, "index.js")).split(/^ {2}\{$/m).map((says) => ["name", "source"].map((what) => new RegExp(`^ {4}${what}: '([^']+)'`, "m").exec(says)?.[1])).filter(([name]) => name && !has.has(name));
-  keep("grammars", [...licensed, ...others.map(([name, source]) => unlicensed(name, source ?? "https://github.com/shikijs/textmate-grammars-themes"))]);
+  const sources = new Map(
+    read(join(folder, "index.js"))
+      .split(/^ {2}\{$/m)
+      .map((says) => ["name", "source"].map((what) => new RegExp(`^ {4}${what}: '([^']+)'`, "m").exec(says)?.[1]))
+      .filter(([name]) => name)
+      .map(([name, source]) => [name, source ?? "https://github.com/shikijs/textmate-grammars-themes"]),
+  );
+  // The MPL wants it said where the source is.
+  const said = licensed.flatMap((l) => (l.licence === "MPL-2.0" ? l.of.map((name) => ({ ...l, of: [name], note: `Its source: ${sources.get(name)}` })) : [l]));
+  keep("grammars", [...said, ...[...sources].filter(([name]) => !has.has(name)).map(([name, source]) => unlicensed(name, source))]);
 };
 
 const fetched = () => {

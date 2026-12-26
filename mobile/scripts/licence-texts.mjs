@@ -1,7 +1,14 @@
 // What licences.mjs, which writes mobile/licences, and licence-plugin.mjs, for
 // the page's packages, both do with a licence.
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The licences Desk may ship work under, as deny.toml lists them. */
+export const allowed = () => {
+  const deny = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../deny.toml"), "utf8");
+  return [.../^allow = \[([^\]]*)\]/m.exec(deny)[1].matchAll(/^ *"([^"]+)"/gm)].map(([, licence]) => licence);
+};
 
 export const tidy = (text) => text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/[ \t\f]+$/gm, "").replace(/^\n+|\n+$/g, "");
 
