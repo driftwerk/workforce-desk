@@ -22,7 +22,8 @@ import { TALKS, TIMES } from "./talks";
 // `?session=working`, or another of SESSIONS, opens a session that stands so,
 // and with `&asks=1` what it asks.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
-// agent, or be in its conversation; `?attach=sheet` asks where from.
+// agent, or be in its conversation; `?attach=sheet` asks where from, and
+// `?attach=old` has a computer that takes none.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
@@ -33,6 +34,7 @@ const me = stands ? standsAt(sam(), stands) : needs === "many" ? many() : needs 
 if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
 if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
 const hub = new SharedHub({ sam: me, priya: priya() });
+if (asked.get("attach") === "old") hub.features.delete("desk.phone_files");
 if (needs === "unread") hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "It’s restarting." } });
 hub.needFaceId.add("push");
 const look = BUILTIN.find((t) => t.id === asked.get("look"));

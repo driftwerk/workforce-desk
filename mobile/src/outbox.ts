@@ -1,7 +1,10 @@
 import type { Attachment } from "../../src/chat/types";
 
 /** A file a message carries, which its place has already. */
-export type Carried = Attachment;
+export interface Carried extends Attachment {
+  /** What this phone gave its place the file as, which a computer goes by. */
+  id?: string;
+}
 
 /** A message to an agent, or to a session, that the conversation doesn't show
  *  yet. */

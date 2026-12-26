@@ -273,11 +273,14 @@ export const keepOnlyFiles = (place: string, files: string[]): Promise<void> => 
 
 /** What came of giving a place a file: `gone`, the phone has it no more;
  *  `later`, it may be asked again, as a place shows a file nowhere until a
- *  message has it, and whether the place `answered`. */
-export type Upload = { type: "done"; file: Carried } | { type: "refused"; status: number; words: string | null } | { type: "tooOld" | "gone" } | { type: "later"; answered: boolean };
+ *  message has it, whether the place `answered`, in `words` for the
+ *  person, and whether it `moved`: it has more of the file than before. */
+export type Upload = { type: "done"; file: Carried } | { type: "refused"; status: number; words: string | null } | { type: "tooOld" | "gone" } | { type: "later"; answered: boolean; moved: boolean; words: string | null };
 
 export const uploadFile = (place: string, agent: string, { id, name, type }: Attached): Promise<Upload> =>
   invoke("file_upload", { place, agent, file: id, name, kind: type }, { headers: once() });
+
+export const takeBackFiles = (place: string, agent: string, files: string[]): Promise<void> => invoke("files_take_back", { place, agent, files });
 
 /** Shows the person what they attached, until they close it. */
 export const showAttached = (place: string, { id, name }: Attached): Promise<void> => invoke("file_show", { place, file: id, name }, { headers: once() });
@@ -286,9 +289,12 @@ export const showAttached = (place: string, { id, name }: Attached): Promise<voi
 export const readFile = async (place: string, agent: string, artifact: string, most: number): Promise<Response> =>
   unframe(await invoke("file_read", { place, agent, artifact, most }));
 
-/** Shows the person a file of a conversation, until they close it. */
-export const openFile = (place: string, agent: string, { artifact_id: artifact, filename: name }: Carried): Promise<void> =>
-  invoke("file_open", { place, agent, artifact, name }, { headers: once() });
+/** Shows the person a file of a conversation, until they close it; nothing, if
+ *  they don't wait for it ({@link stopOpening}). */
+export const openFile = (place: string, agent: string, { artifact_id: artifact, filename: name }: Carried, opening: string): Promise<void> =>
+  invoke("file_open", { place, agent, artifact, name, opening }, { headers: once() });
+
+export const stopOpening = (opening: string): Promise<void> => invoke("file_open_stop", { opening });
 
 /** Why a spoken conversation is paused. */
 export type TalkPause =

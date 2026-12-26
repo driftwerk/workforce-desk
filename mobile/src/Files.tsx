@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { describe, kindOf } from "../../src/attachments/kinds";
 import { partsOf } from "./keys";
-import { openFile } from "./native";
+import { openFile, stopOpening } from "./native";
 import type { Carried } from "./outbox";
 import { atHand, isLight, isPicture, picture } from "./pictures";
 
@@ -20,31 +20,33 @@ export const FileFace = ({ name, type, about }: { name: string; type: string; ab
   </>
 );
 
-/** Opens a file in the iPhone's own viewer; whether it's on its way there, and
- *  whether it couldn't be. */
+/** Opens a file in the iPhone's own viewer, or no longer, if it's on its way
+ *  there; whether it is, and whether it couldn't be opened. */
 const useOpening = (at: string, file: Carried): { isOpening: boolean; failed: boolean; open: () => void } => {
-  const [isOpening, setOpening] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const open = (): void => {
-    if (isOpening) return;
+    if (opening !== null) return void stopOpening(opening).catch((e: unknown) => console.warn("a file is still being opened:", e));
     const { place, id: agent } = partsOf(at);
-    setOpening(true);
+    const id = crypto.randomUUID();
+    setOpening(id);
     setFailed(false);
-    openFile(place, agent, file)
+    openFile(place, agent, file, id)
       .catch((e: unknown) => {
         console.warn("a file couldn’t be opened:", e);
         setFailed(true);
       })
-      .finally(() => setOpening(false));
+      .finally(() => setOpening(null));
   };
-  return { isOpening, failed, open };
+  return { isOpening: opening !== null, failed, open };
 };
 
+const OPENING = "Opening… Tap to stop.";
 const NOT_OPENED = "It couldn’t be opened. Tap to try again.";
 
 function FileCard({ at, file }: { at: string; file: Carried }) {
   const { isOpening, failed, open } = useOpening(at, file);
-  const about = isOpening ? "Opening…" : failed ? NOT_OPENED : describe(kindOf(file.media_type, file.filename), file.size, file.duration);
+  const about = isOpening ? OPENING : failed ? NOT_OPENED : describe(kindOf(file.media_type, file.filename), file.size, file.duration);
   return (
     <button type="button" className="file" aria-busy={isOpening} onClick={open}>
       <FileFace name={nameOf(file)} type={file.media_type} about={about} />
@@ -93,7 +95,7 @@ function Picture({ at, file, online }: { at: string; file: Carried; online: bool
       <button type="button" aria-label={`Picture, ${nameOf(file)}`} aria-busy={isOpening} onClick={open} style={width && height ? { aspectRatio: `${width} / ${height}` } : undefined}>
         {shown ? <img src={shown} alt="" /> : <span className="muted">{online ? "Getting the picture…" : nameOf(file)}</span>}
       </button>
-      {notOpened && <p className="muted">{NOT_OPENED}</p>}
+      {(isOpening || notOpened) && <p className="muted">{isOpening ? OPENING : NOT_OPENED}</p>}
     </div>
   );
 }

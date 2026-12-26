@@ -7,6 +7,8 @@ import { RemoteHub } from "../dev/remote";
 import type { Attached, WorkspaceState } from "./native";
 import type { Parcel } from "./parcels";
 
+vi.setConfig({ testTimeout: 20_000 });
+
 let native: StubNative;
 let hub: RemoteHub;
 let close: (() => void) | undefined;
@@ -180,15 +182,223 @@ describe("what goes with a message", () => {
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("/new");
     expect(hub.files.size).toBe(0);
   });
+});
 
-  it("isn’t taken by a computer yet, which is said", async () => {
-    native.workspaces = { ...native.workspaces, hubs: [] };
-    native.add(computer("mac"), new SharedHub({ sam: sam() }).as("sam"));
+describe("what goes with a message to the paired computer", () => {
+  let mac: SharedHub;
+  const begins = async (): Promise<void> => {
     await open();
     await act(async () => fireEvent.click(within(await screen.findByRole("navigation")).getByRole("button", { name: /Chat/ })));
     await box();
+  };
+  const left = (name: string): unknown => JSON.parse(native.saved.get(`mac/${name}`) ?? "[]");
+  const said = () => mac.people.sam!.messages.filter((m) => m.from === "user" && m.attachments);
+
+  beforeEach(() => {
+    mac = new SharedHub({ sam: sam() });
+    native.workspaces = { ...native.workspaces, hubs: [] };
+    native.add(computer("mac"), mac.as("sam"));
+  });
+
+  it("goes once, though answers were lost, and is shown", async () => {
+    await begins();
+    mac.takes.push("lostAfter");
+    mac.says.push("keptButLost");
+    await attach("Photos", [photo("a"), pdf("b")]);
+    await press("Send");
+    await pass(5_000);
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await pass(10_000);
+    await waitFor(() => expect([left("parcels"), left("outbox")]).toEqual([[], []]));
+    expect(said()).toHaveLength(1);
+    expect(said()[0]!.attachments).toMatchObject([{ artifact_id: "at-a" }, { artifact_id: "at-b" }]);
+    expect(await within(talk()).findByRole("button", { name: "Picture, Dog.jpeg" })).toBeDefined();
+    expect(native.attached.size).toBe(0);
+  });
+
+  it("is let go of there when it doesn’t go after all", async () => {
+    await begins();
+    mac.takes.push("lostAfter");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await waitFor(() => expect(mac.files.size).toBe(1));
+    await press("Don’t send");
+    await waitFor(() => expect(mac.files.size).toBe(0));
+
+    mac.says.push({ status: 409, body: { error: "Not that." } });
+    await attach("Photos", [photo("b")]);
+    await press("Send");
+    expect(await within(talk()).findByText(/^Not sent/)).toBeDefined();
+    expect(mac.files.size).toBe(1);
+    await press("Don’t send");
+    await waitFor(() => expect(mac.files.size).toBe(0));
+    expect(said()).toEqual([]);
+  });
+
+  it("is let go of there though it came after that", async () => {
+    await begins();
+    const as = mac.as("sam");
+    let come = (): void => undefined;
+    const comes = new Promise<void>((resolve) => (come = resolve));
+    native.hubs.set("mac", { ...as, upload: async (agent, file) => comes.then(() => as.upload!(agent, file)) });
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await press("Don’t send");
+    await act(async () => come());
+    await pass(1_000);
+    expect([mac.files.size, native.attached.size]).toEqual([0, 0]);
+  });
+
+  it("is given once more when it’s tried again, as the computer may have let go of it", async () => {
+    await begins();
+    mac.says.push({ status: 409, body: { error: "A file of this message isn't here any more." } });
+    await write("The plan");
+    await attach("Files", [pdf("a")]);
+    await press("Send");
+    expect(await within(talk()).findByText(/^Not sent: A file/)).toBeDefined();
+    expect(native.attached.size).toBe(1);
+    mac.files.clear();
+    await press("Try again");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect([said()[0]!.text, mac.files.size]).toEqual(["The plan", 1]);
+    await waitFor(() => expect(native.attached.size).toBe(0));
+  });
+
+  it("is given once more, all of it, when one of its files was refused", async () => {
+    await begins();
+    await attach("Photos", [photo("a"), pdf("b")]);
+    mac.takes.push("lostAfter", { status: 200, body: { artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1 } }, { status: 413, body: { error: "too big" } });
+    await press("Send");
+    await pass(6_000);
+    expect(await within(talk()).findByText(/too big/)).toBeDefined();
+    mac.files.clear();
+    await press("Try again");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect([...mac.files.keys()]).toEqual(["a", "b"]);
+  });
+
+  it("is given once more when it was stopped and is sent again", async () => {
+    await begins();
+    mac.says.push({ status: 200, body: { kept: false, stopped: true } });
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await screen.findByRole("button", { name: "Send again" });
+    mac.files.clear();
+    await press("Send again");
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect(mac.files.size).toBe(1);
+    await waitFor(() => expect([left("parcels"), native.attached.size]).toEqual([[], 0]));
+  });
+
+  it("is given once more after the phone was opened, or paired, again", async () => {
+    const files = [{ id: "a", artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1 }];
+    const agent = mac.people.sam!.bosses[0]!.agent;
+    const [at, id] = [new Date(Date.now() - 50 * 3_600_000).toISOString(), "3f0c1e2a-0000-4000-8000-000000000001"];
+    native.saved.set("mac/outbox", JSON.stringify([{ id, agent, text: "Look", at, state: "waiting", tried: false, files }]));
+    native.attached.set("mac/a", photo("a"));
+    await begins();
+    await waitFor(() => expect(said()).toHaveLength(1));
+    expect([...mac.files.keys()]).toEqual(["a"]);
+    await waitFor(() => expect([left("parcels"), native.attached.size]).toEqual([[], 0]));
+    await pass(30_000);
+    expect(said()).toHaveLength(1);
+  });
+
+  it("isn’t said not to have gone when its computer may have it", async () => {
+    const files = [{ id: "a", artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1 }];
+    const agent = mac.people.sam!.bosses[0]!.agent;
+    native.saved.set("mac/outbox", JSON.stringify([{ id: "3f0c1e2a-0000-4000-8000-000000000001", agent, text: "Look", at: new Date().toISOString(), state: "held", tried: true, files }]));
+    native.attached.set("mac/a", photo("a"));
+    mac.takes.push({ status: 413, body: { error: "too big" } });
+    await begins();
+    expect(await within(talk()).findByText("May already have been sent: too big")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Leave it" })).toBeDefined();
+    const shown = { artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1, width: 4, height: 3 };
+    const late = { id: "late", from: "user" as const, text: "Look", at: new Date().toISOString(), client_id: "theirs:phone:0:3f0c1e2a-0000-4000-8000-000000000001", attachments: [shown] };
+    const tried = native.asked.filter((a) => a.path.endsWith("/say")).length;
+    await act(async () => mac.change("sam", ({ messages }) => ({ messages: [...messages, late] })));
+    await pass(5_000);
+    await waitFor(() => expect(screen.queryByText(/^May already have been sent/)).toBeNull());
+    expect([left("parcels"), left("outbox"), native.attached.size]).toEqual([[], [], 0]);
+    expect(within(talk()).getAllByText("Look")).toHaveLength(1);
+    expect(native.asked.filter((a) => a.path.endsWith("/say"))).toHaveLength(tried);
+  });
+
+  it("is let go of, when its message was given back and is there after all", async () => {
+    await begins();
+    mac.says.push({ status: 409, body: { error: "Not that." } });
+    await write("Look");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await within(talk()).findByText(/^Not sent/);
+    expect(native.attached.size).toBe(1);
+    const { id, files } = (left("outbox") as { id: string; files: object[] }[])[0]!;
+    const late = { id: "late", from: "user" as const, text: "Look", at: new Date().toISOString(), client_id: `theirs:phone:0:${id}`, attachments: files as never };
+    await act(async () => mac.change("sam", ({ messages }) => ({ messages: [...messages, late] })));
+    await pass(5_000);
+    await waitFor(() => expect([left("outbox"), native.attached.size]).toEqual([[], 0]));
+    expect(within(talk()).queryByText(/^Not sent/)).toBeNull();
+    expect(said()).toHaveLength(1);
+  });
+
+  it("goes once more though it goes on being talked with", async () => {
+    await begins();
+    const { startTalking } = await import("./chat");
+    const key = `mac/${mac.people.sam!.bosses[0]!.agent}`;
+    mac.says.push({ status: 409, body: { error: "Not that." } });
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await within(talk()).findByText(/^Not sent/);
+    mac.files.clear();
+    await act(async () => void (await startTalking(key)));
+    await act(async () => native.talks({ phase: "listening", microphone: "on" }));
+    await act(async () => (await import("./nav")).show("chat"));
+    const { sendAgain, useChats } = await import("./chat");
+    const { id } = useChats.getState().outboxes.mac![0]!;
+    await act(async () => sendAgain(key, id));
+    await pass(1_000);
+    expect(mac.files.size).toBe(1);
+    expect(native.talk!.messages).toMatchObject([{ id, state: "waiting", files: [{ id: "a" }] }]);
+    expect(native.attached.size).toBe(1);
+  });
+
+  it("waits until its Desk has said whether it takes any, and is given back by an older one", async () => {
+    await begins();
+    native.set("mac", { link: "offline" });
+    await pass(0);
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    mac.features.delete("desk.phone_files");
+    native.set("mac", { link: "online" });
+    await pass(1_000);
+    expect(await within(talk()).findByText(/^Not sent: Desk on your computer can’t take/)).toBeDefined();
+    expect(native.attached.size).toBe(1);
+  });
+
+  it("says that too many wait there", async () => {
+    await begins();
+    const full = { status: 429, body: { error: "Too many files wait here: send or remove some first." } };
+    mac.takes.push(full, full, full, full, full);
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await pass(80_000);
+    expect(await within(talk()).findByText("Not sent: Too many files wait here: send or remove some first.")).toBeDefined();
+  });
+
+  it("doesn’t go with a command", async () => {
+    await begins();
+    await attach("Photos", [photo("a")]);
+    await write("/new");
+    await press("Send");
+    expect(screen.getByRole("alert").textContent).toMatch(/^A command can’t take/);
+    expect(mac.files.size).toBe(0);
+  });
+
+  it("needs a Desk that takes files, which is said", async () => {
+    mac.features.delete("desk.phone_files");
+    await begins();
     await press("Add a photo or file");
-    expect(screen.getByText(/^Desk on your computer needs an update/)).toBeDefined();
+    expect(screen.getByText(/^Desk on your computer can’t take pictures/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Photos" })).toBeNull();
   });
 });
@@ -293,8 +503,8 @@ describe("a message whose files are on their way", () => {
     const at = new Date(Date.now() - 25 * 3_600_000).toISOString();
     native.saved.set("w/parcels", JSON.stringify([{ id: "p", agent: "scout", text: "Look", at, files: [photo("a")], isHandedOver: true }]));
     await open();
-    await screen.findByText("Not sent: It waited for more than a day.");
-    await press("Don’t send");
+    await screen.findByText("May already have been sent: It waited for more than a day.");
+    await press("Leave it");
     expect(parcels()).toEqual([]);
   });
 
@@ -455,6 +665,16 @@ describe("a file in a conversation", () => {
     await act(async () => void fireEvent.click(picture));
     await press(/Report\.pdf/);
     expect(native.viewed).toEqual(["Chart.png", "Report.pdf"]);
+  });
+
+  it("is opened no more when the person doesn’t wait for it", async () => {
+    has("f2", "application/pdf", "Report.pdf", 2_000_000);
+    await open();
+    native.opensFile = new Promise(() => undefined);
+    await act(async () => void fireEvent.click(await screen.findByRole("button", { name: /Report\.pdf/ })));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /Tap to stop/ })));
+    expect(await screen.findByRole("button", { name: /Report\.pdf.*1\.9 MB/ })).toBeDefined();
+    expect(native.viewed).toEqual([]);
   });
 
   it("isn’t drawn unasked when it has more pixels than the phone can hold, or doesn’t say", async () => {

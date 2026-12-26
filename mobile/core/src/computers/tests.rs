@@ -150,6 +150,20 @@ async fn a_paired_computer_is_there_when_the_app_starts_again() {
 }
 
 #[tokio::test]
+async fn pairing_it_again_keeps_the_files_of_what_is_to_be_sent() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    let before = app.pair(&phone).await;
+    let photo = Uuid::from_u128(1);
+    app.computers.save(before, Name::Outbox, "[]").unwrap();
+    let (saved, key) = app.computers.keeps(before).unwrap();
+    saved.write_file(before, photo, &key, vec![1, 2]).unwrap();
+    let again = app.pair(&phone).await;
+    let moved = app.computers.read_file(again, photo).unwrap();
+    assert_eq!(moved, Some(vec![1, 2]));
+}
+
+#[tokio::test]
 async fn the_persons_own_name_for_it_wins_and_lasts() {
     let phone = Phone::new([]);
     let app = phone.start();

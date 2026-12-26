@@ -2,8 +2,9 @@ import type { BossView, DecideRef, FloorView, LineMessage, Need, Session, Work }
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
+import type { Carried } from "../src/outbox";
 import { tells } from "./data";
-import type { Reply, Say, StubHub } from "./native";
+import type { Reply, Say, StubFile, StubHub } from "./native";
 
 /** What a computer's hub holds for one person. */
 export interface Person {
@@ -45,7 +46,7 @@ export class SharedHub {
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
   /** What it says it can do. */
-  readonly features = new Set(["desk.conversation", "desk.appearance"]);
+  readonly features = new Set(["desk.conversation", "desk.appearance", "desk.phone_files"]);
   /** What it answers a session's conversation with, in place of it. */
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
@@ -55,6 +56,10 @@ export class SharedHub {
   /** How often it said what time it is: the way there takes longer or shorter
    *  each time. */
   private read = 0;
+  /** The files it has, by the ids phones gave them, and what it does with the
+   *  next ones. */
+  readonly files = new Map<string, StubFile & { shown: Carried }>();
+  readonly takes: (Reply | "lost" | "lostAfter")[] = [];
   private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
@@ -70,6 +75,16 @@ export class SharedHub {
         await this.holds.get(route);
         return said;
       },
+      upload: (_agent, { id, name, type, size, preview }) => {
+        if (!this.features.has("desk.phone_files")) return { status: 403, body: { error: "A phone can't do that. Do it in Desk on your computer.", code: "phone_not_allowed" } };
+        const does = this.takes.shift();
+        if (does && does !== "lostAfter") return does;
+        const shown = { artifact_id: `at-${id}`, media_type: type, filename: name, size, width: 4, height: 3 };
+        this.files.set(id, { type, data: preview ?? "words", shown });
+        return does ? "lost" : ok(shown);
+      },
+      takeBack: (ids) => ids.forEach((id) => this.files.delete(id)),
+      file: (artifact) => [...this.files.values()].find((f) => f.shown.artifact_id === artifact) ?? null,
       socket: (path, say) => {
         const heard = this.listeners.get(person) ?? new Set();
         this.listeners.set(person, heard);
@@ -118,15 +133,17 @@ export class SharedHub {
     return dms[agent] ?? (agent === bosses[0]?.agent ? messages : []);
   }
 
-  private say(person: string, agent: string, { id, text }: { id: string; text: string }): Reply {
+  private say(person: string, agent: string, { id, text, files = [] }: { id: string; text: string; files?: string[] }): Reply {
     const next = this.says.shift();
     if (next === "lost") throw "The connection was lost.";
     if (next && next !== "keptButLost") return next;
+    const attachments = files.flatMap((f) => this.files.get(f)?.shown ?? []);
+    if (attachments.length < files.length) return refused(409, "A file of this message isn't here any more. Attach it again.");
     const client_id = `theirs:phone:0:${id}`;
     const was = this.saidWith(person, agent);
     const said = was.some((m) => m.client_id === client_id)
       ? was
-      : [...was, { id: `${agent}-row-${was.length}`, from: "user", text, at: new Date().toISOString(), client_id }];
+      : [...was, { id: `${agent}-row-${was.length}`, from: "user", text, at: new Date().toISOString(), client_id, ...(files.length > 0 && { attachments }) }];
     this.change(person, ({ bosses, dms }) => (agent === bosses[0]?.agent && !dms[agent] ? { messages: said } : { dms: { ...dms, [agent]: said } }));
     if (next === "keptButLost") throw "The connection was lost.";
     return ok({ kept: true });

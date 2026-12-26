@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fromHub, type HubMessage } from "../../src/chat/history";
 import type { ChatMessage, ServerMessage } from "../../src/chat/types";
 import cases from "./line.cases.json";
-import { begunOn, confirms, hasGoneOn, heardOn, isIdle, isToRead, lastUnanswered, linePath, liveIn, lostLine, mayBeCommand, overIn, sentAs, settledLine, SILENT, unansweredIn, withoutTurns, wordOf, type Asked, type Heard, type Line, type Word } from "./line";
+import { begunOn, confirms, hasGoneOn, heardOn, isIdle, isToRead, lastUnanswered, linePath, liveIn, lostLine, mayBeCommand, overIn, readsAsCommand, sentAs, settledLine, SILENT, unansweredIn, withoutTurns, wordOf, type Asked, type Heard, type Line, type Word } from "./line";
 
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 const hears = (line: Line, ...said: Partial<ServerMessage>[]): Line => said.reduce<Line>((l, m) => heardOn(l, { session_id: "s", ...m } as ServerMessage, 0), line);
@@ -97,6 +97,8 @@ describe("a line to a workspace", () => {
 
 describe("what may be a command", () => {
   it.each(["/new", " /status", "cmd: status", "CMD:help"])("is: %s", (text) => expect(mayBeCommand(text)).toBe(true));
+  it.each(["/new", " /model gpt/5", "cmd: status"])("reads as one: %s", (text) => expect(readsAsCommand(text)).toBe(true));
+  it.each(["/etc/hosts looks wrong", "/ is full", "/tmp/", "and/or"])("doesn’t read as one: %s", (text) => expect(readsAsCommand(text)).toBe(false));
   it.each(["and/or", "What does cmd: do?", "1/2"])("isn’t: %s", (text) => expect(mayBeCommand(text)).toBe(false));
 });
 

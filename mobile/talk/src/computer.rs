@@ -1053,6 +1053,15 @@ impl Computer {
         if message.is_spoken {
             body["spoken"] = true.into();
         }
+        let files: Vec<Uuid> = message
+            .out
+            .files
+            .iter()
+            .filter_map(|file| file.id)
+            .collect();
+        if !files.is_empty() {
+            body["files"] = json!(files);
+        }
         let takes = Act::Ask {
             ask: Ask::Say(message.id()),
             method: "POST",
