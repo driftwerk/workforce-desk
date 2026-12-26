@@ -46,9 +46,9 @@ const LINE = "line:";
  *  up in its terminal. */
 export const isLineNeed = (need: Pick<Need, "id">): boolean => need.id.startsWith(LINE);
 
-/** Where what a need asks is dismissed, when its session is told so rather
- *  than it only being set aside: a question on its line, or what the session
- *  ended its turn asking. */
+/** Where what a need asks is dismissed in its session, rather than only set
+ *  aside: a question on its line, or what the session ended its turn
+ *  asking. */
 export type AskedIn = { line: string } | { asked: Session };
 
 /** Where what `need`, of `session`, asks is dismissed, if it is. */
