@@ -1,4 +1,4 @@
-import type { Need, Session } from "../../src/hub/types";
+import type { DialogQuestion, Need, Session } from "../../src/hub/types";
 import { need, says, session, tells } from "./data";
 import type { Person } from "./hub";
 
@@ -26,6 +26,26 @@ export const SESSIONS: Record<string, { is: Partial<Session>; person?: Partial<P
     is: now({ state: "blocked", pending: { ...PENDING, answerable: false } }),
     person: { needs: [asks("wait:t:q1", { options: SHOPS, answer: { kind: "terminal" } })] },
   },
+};
+
+/** What the terminal of the session that asks there shows, whole. */
+export const DIALOG: Record<string, readonly DialogQuestion[]> = {
+  one: [
+    {
+      question: "Which shops should search cover first?",
+      options: [
+        { label: SHOPS[0]!, description: "The smallest, so it’s quick to look at." },
+        { label: SHOPS[1]!, description: "All of them, in about a day." },
+        { label: SHOPS[2]! },
+      ],
+      many: false,
+      other: true,
+    },
+  ],
+  several: [
+    { question: "Which shops should search cover first?", options: SHOPS.slice(0, 2).map((label) => ({ label })), many: false, other: true },
+    { question: "What should it find?", options: [{ label: "Products" }, { label: "Orders", description: "For the people who work there." }], many: true, other: false },
+  ],
 };
 
 /** Has `person`'s session stand as `state` says. */

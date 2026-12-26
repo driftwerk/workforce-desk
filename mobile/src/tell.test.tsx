@@ -145,6 +145,46 @@ describe("writing to a session", () => {
     expect(posts(LINE)).toHaveLength(1);
   });
 
+  describe("where its computer keeps a message’s id", () => {
+    const inNamed = async (): Promise<SharedHub> => {
+      const hub = hubOf({ sessions: [session("one")] });
+      hub.features.add("desk.line.ids");
+      await open();
+      fireEvent.click(await screen.findByText("one"));
+      await pass(50);
+      return hub;
+    };
+    const ids = () => posts(LINE).map((b) => (b as { id?: string }).id);
+
+    it.each(["lost", "keptButLost"] as const)("sends one again by itself, and has it there once (%s)", async (how) => {
+      const hub = await inNamed();
+      hub.tells.push(how);
+      await send("Go on");
+      await pass(6_000);
+      expect(rows(hub)).toEqual(["Go on"]);
+      expect(new Set(ids()).size).toBe(1);
+      expect(told()).toEqual(["Go on|Waiting to go in"]);
+    });
+
+    it("isn’t fooled by the same words from elsewhere", async () => {
+      const hub = await inNamed();
+      hub.tells.push("lost");
+      await send("Go on");
+      act(() => void hub.tellLine("sam", "one", tells("mac", "one", "Go on")));
+      await pass(6_000);
+      expect(rows(hub)).toEqual(["Go on", "Go on"]);
+    });
+
+    it("sends one that was turned away as another", async () => {
+      const hub = await inNamed();
+      hub.tells.push({ status: 409, body: { error: "You took this message back." } });
+      await send("Go on");
+      await does("Try again");
+      expect(new Set(ids()).size).toBe(2);
+      expect(rows(hub)).toEqual(["Go on"]);
+    });
+  });
+
   it("leaves one that was lost to the person", async () => {
     const hub = await inSession();
     hub.tells.push("lost");
@@ -611,6 +651,72 @@ describe("answering what a session asks", () => {
     await toNeed();
     await send("Try the other one");
     expect(rows(hub)).toEqual(["Try the other one"]);
+  });
+
+  describe("what its terminal shows, where its computer has that answered", () => {
+    const pending = { id: "p", tool: "Question", detail: "Which one?", since: "", answerable: true };
+    const shown = asks("wait:t:p", { options: ["A", "B"], answer: { kind: "decide", at: { kind: "session", sessionId: "one", approvalId: "p" } } });
+    const DIALOG = "/api/desk/sessions/one/questions/p";
+    const ONE = { question: "Which one?", options: [{ label: "A", description: "The first" }, { label: "B" }], many: false, other: true };
+    const TOO = { question: "Where to?", options: [{ label: "Here" }, { label: "There" }], many: true, other: true };
+    const opened = async (asked: readonly (typeof ONE | typeof TOO)[], on: Partial<Computer> = {}): Promise<SharedHub> => {
+      const hub = hubOf({ sessions: [session("one", { state: "blocked", pending })], needs: [shown] }, on);
+      hub.features.add("desk.questions");
+      if (asked.length) hub.dialogs.set("p", asked);
+      await open();
+      await toNeed();
+      return hub;
+    };
+
+    it("takes an option of a single question in one tap", async () => {
+      const hub = await opened([ONE]);
+      expect(page().getByText("The first")).toBeTruthy();
+      press("B");
+      await pass(20);
+      expect(posts(DIALOG)).toEqual([]);
+      await answer("B");
+      expect(posts(DIALOG)).toEqual([{ answers: [{ options: [1], text: "" }] }]);
+      expect(hub.people.sam!.needs).toEqual([]);
+    });
+
+    it("takes the person’s own words on their Send alone", async () => {
+      await opened([ONE]);
+      await send("Neither");
+      expect(posts(DIALOG)).toEqual([{ answers: [{ options: [], text: "Neither" }] }]);
+    });
+
+    it("takes the answers of several together, once each has one", async () => {
+      await opened([ONE, TOO]);
+      expect(page().getByRole("button", { name: "Send" })).toHaveProperty("disabled", true);
+      await answer(/^A/);
+      await answer("There");
+      await answer("Here");
+      fireEvent.change(page().getAllByRole("textbox")[1]!, { target: { value: "and elsewhere" } });
+      expect(posts(DIALOG)).toEqual([]);
+      await answer("Send");
+      expect(posts(DIALOG)).toEqual([{ answers: [{ options: [0], text: "" }, { options: [0, 1], text: "and elsewhere" }] }]);
+    });
+
+    it("takes options alone where the phone may not run things", async () => {
+      await opened([ONE], { mayRun: false });
+      expect(page().queryByRole("textbox")).toBeNull();
+      await answer(/^A/);
+      expect(posts(DIALOG)).toHaveLength(1);
+    });
+
+    it("is answered from the session where the computer can’t", async () => {
+      await opened([]);
+      expect(page().getByText("It asks this in its terminal.")).toBeTruthy();
+      expect(page().getByText("Stop it, then answer in your own words.")).toBeTruthy();
+      expect(page().getByRole("button", { name: "Go to the session" })).toBeTruthy();
+    });
+
+    it("is said to be answered where it was, meanwhile", async () => {
+      const hub = await opened([ONE]);
+      hub.tells.push({ status: 409, body: { error: "Already answered." } });
+      await answer(/^A/);
+      expect(screen.getByText("That was already answered.")).toBeTruthy();
+    });
   });
 
   describe("what it asked", () => {

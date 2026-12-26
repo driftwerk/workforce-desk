@@ -4,9 +4,8 @@ import { Composer } from "./Composer";
 import { mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { TakesComputer, type Giving } from "./ItemAnswers";
-import { answerDialog, deskAt } from "./live";
+import { answerDialog, readDialog } from "./live";
 import type { Computer } from "./native";
-import { hubOf } from "./places";
 import { Still } from "./Still";
 import { mayNotRun } from "./tell";
 import { Button, Foot } from "./ui";
@@ -56,12 +55,10 @@ export function Questions({
   useEffect(() => {
     if (away) return;
     let isOver = false;
-    deskAt(hubOf(computer))
-      .questions(session, approval)
-      .then(
-        (questions) => !isOver && setAsked(questions),
-        (e: unknown) => !isOver && setAsked((was) => (was && !("why" in was) ? was : { why: said(e), retry: unanswered(e) })),
-      );
+    readDialog(computer, session, approval).then(
+      (questions) => !isOver && setAsked(questions),
+      (e: unknown) => !isOver && setAsked((was) => (was && !("why" in was) ? was : { why: said(e), retry: unanswered(e) })),
+    );
     return () => {
       isOver = true;
     };

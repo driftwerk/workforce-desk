@@ -4,7 +4,7 @@ import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, DialogAnswer, FloorView, Need, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, DialogAnswer, DialogQuestion, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
@@ -548,10 +548,16 @@ export const useDialogOf = (computer: string, need: Need | undefined): string | 
     return pending && fresh[computer]?.questions && asksInTerminal(need, pending) ? pending.id : null;
   });
 
-/** Answers all that the dialog `approval` of `session` asks: that one alone,
- *  so that it may be given again. */
+const dialogOf = (session: string, approval: string): string => `/api/desk/sessions/${encodeURIComponent(session)}/questions/${encodeURIComponent(approval)}`;
+
+/** All that the dialog `approval` of `session` asks. */
+export const readDialog = async (computer: Computer, session: string, approval: string): Promise<DialogQuestion[]> =>
+  (await hubCall<{ questions: DialogQuestion[] }>(hubOf(computer), "GET", dialogOf(session, approval))).questions;
+
+/** Answers all that the dialog `approval` of `session` asks, in its order:
+ *  that one alone, so that it may be given again. */
 export const answerDialog = (id: string, key: string, session: string, approval: string, answers: readonly DialogAnswer[]): Promise<boolean> =>
-  giving(id, key, (c) => deskAt(hubOf(c)).answerQuestions(session, approval, answers));
+  giving(id, key, (c) => hubCall(hubOf(c), "POST", dialogOf(session, approval), { answers }));
 
 /** Leaves unanswered what a session asked on its line, or as its turn ended:
  *  what is dismissed there by the session alone is looked at first, as it may
