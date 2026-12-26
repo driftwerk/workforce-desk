@@ -68,6 +68,11 @@ const ZERO: Merged = {
   summaries: [],
 };
 
+/** The `needs` a hub's floor holds, as they are listed across hubs: in this
+ *  computer's time, and each `tag`ged with its hub. */
+export const needsOn = (needs: readonly Need[], offset: number, tag: Omit<Tagged, "key">): FloorNeed[] =>
+  needs.map((n) => ({ ...n, since: shift(n.since, offset), ...tag, key: `${tag.hubId}/${n.id}` }));
+
 /** Every hub's floor as one, in this computer's time; hubs that have none (yet,
  *  or at all) add nothing, and one that couldn't be reached last time adds
  *  what it said before. */
@@ -78,7 +83,7 @@ export const merged = (hubs: Readonly<Record<string, HubFloor>>, hubList: readon
     if (!f || !view) return m;
     const tag = { hubId: hub.id, local: hub.local, ...(hub.machine ? { machine: hub.machine } : {}), stale: f.stale };
     return {
-      needs: [...m.needs, ...view.needs.map((n) => ({ ...n, since: shift(n.since, f.offset), ...tag, key: `${hub.id}/${n.id}` }))],
+      needs: [...m.needs, ...needsOn(view.needs, f.offset, tag)],
       wentAhead: [
         ...m.wentAhead,
         ...(view.wentAhead ?? []).map((w) => ({

@@ -45,6 +45,8 @@ export class SharedHub {
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
   settles: Partial<Item> | null = null;
+  /** How far its clock is ahead of the phone's. */
+  ahead = 0;
   private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
@@ -91,7 +93,7 @@ export class SharedHub {
 
   private floor({ needs, bosses, working }: Person): FloorView {
     return {
-      asOf: new Date().toISOString(),
+      asOf: new Date(Date.now() + this.ahead).toISOString(),
       needs,
       bosses,
       working,
@@ -173,12 +175,13 @@ export class SharedHub {
       if (revision && revision !== item.revision) return refused(409, "This changed since you read it: read it again, then answer.", "item_reworded");
       if (act[2] === "answer" && this.needFaceId.has(id) && !/^(no|deny|keep|don't)/i.test(answer ?? ""))
         return refused(403, "Approving this can't be done from a phone yet. Approve it in Desk on your computer.", "phone_needs_face_id");
-      const { settles } = this;
+      const settles = act[2] === "wake" ? { state: "open" as const } : this.settles;
       this.change(person, ({ items }) => ({ items: items.flatMap((i) => (i !== item ? [i] : settles ? [{ ...i, ...settles }] : [])) }));
       return ok({ item });
     }
     const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
     if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
+    if (route === "GET /api/desk/sessions") return ok(mine.sessions);
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
     if (route === "GET /api/agents") return ok({ agents: mine.agents });
     if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FloorNeed } from "../floor/merge";
 import type { Need } from "./api";
 import { canSetAside, canSnooze, DAY_MS, entriesOf, groupsOf, titleOf } from "./page";
-import type { Shown } from "./shown";
+import type { Shown } from "./list";
 
 const NOW = Date.parse("2026-12-22T09:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
