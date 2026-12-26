@@ -14,18 +14,26 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, threadsOf } from "./data";
+import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
-// session open on the right), down=1 (this computer's rooms don't answer).
+// session open on the right), down=1 (this computer's rooms don't answer),
+// find=<words> (typed into the search), in=<words> (searched inside the
+// thread open, at=<message id> its match), hang=1 (the hub's thread search
+// never answers), page=<n> (an older hub's DM search answers n at a time),
+// earlier=fail (a thread's earlier pages can't be read).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
 const N = Number(q.get("n") ?? 300);
 const DOWN = q.get("down") === "1";
+const SEARCHED = q.has("find") || q.get("pick") === LONG.parent;
+const HANG = q.get("hang") === "1";
+const DM_PAGE = Number(q.get("page") ?? 50);
+const EARLIER_FAILS = q.get("earlier") === "fail";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
-const FEATURES = OLD ? BASE : [...BASE, "desk.threads"];
+const FEATURES = OLD ? BASE : [...BASE, "desk.threads", "desk.threads_search"];
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -36,6 +44,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
+  if (path === "/api/desk/threads/search") return HANG ? new Promise<Response>(() => undefined) : json(searchThreads(lists, url.searchParams));
+  const dmSearch = /^\/api\/desk\/conversations\/([^/]+)\/search$/.exec(path);
+  if (dmSearch) return json(searchDms(dmSearch[1]!, url.searchParams.get("q") ?? "", url.searchParams.get("before"), DM_PAGE));
   const m = /^\/api\/desk\/conversations\/([^/]+)(\/threads)?$/.exec(path);
   if (m && m[2]) {
     const all = lists[m[1]!] ?? [];
@@ -48,8 +59,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const channel = url.searchParams.get("channel");
     const around = url.searchParams.get("around");
     if (channel?.startsWith("desk:thread:")) {
-      const t = (lists[m[1]!] ?? []).find((x) => x.parent === channel.slice("desk:thread:".length));
-      return json({ messages: t ? repliesOf(t) : [], more: false });
+      const all = lists[m[1]!] ?? [];
+      const i = all.findIndex((x) => x.parent === channel.slice("desk:thread:".length));
+      const t = all[i];
+      const said = t ? (SEARCHED ? saidIn(t, i).map((r) => ({ id: r.id, from: r.you ? "user" : "agent", text: r.text, at: r.at })).reverse() : repliesOf(t)) : [];
+      const before = url.searchParams.get("before");
+      if (before && EARLIER_FAILS) return new Response("down", { status: 503 });
+      const end = before ? said.findIndex((r) => r.id === before) : said.length;
+      const limit = Number(url.searchParams.get("limit") ?? 200);
+      return json({ messages: said.slice(Math.max(0, end - limit), end), more: end > limit });
     }
     if (around) {
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
@@ -109,8 +127,13 @@ applyTheme(resolveTheme(q.get("theme") ?? "night", [], true));
 const rooms = roomThreads(N);
 const answer = <T,>(value: T): Promise<T> => (DOWN ? Promise.reject(new Error("down")) : Promise.resolve(value));
 const localHub = {
-  search: (f: { before?: string }) =>
-    answer(rooms.map((r) => ({ roomId: r.reply.roomId, message: r.reply, snippet: r.reply.content })).filter((h) => !f.before || h.message.createdAt < f.before)),
+  search: (f: { q?: string; before?: string }) =>
+    answer(
+      rooms
+        .filter((r) => !f.q || f.q.toLowerCase().split(/\s+/).every((w) => r.reply.content.toLowerCase().includes(w)))
+        .map((r) => ({ roomId: r.reply.roomId, message: r.reply, snippet: f.q ? r.reply.content.replace(new RegExp(`(${f.q.split(/\s+/).join("|")})`, "gi"), "\uE000$1\uE001") : r.reply.content }))
+        .filter((h) => !f.before || h.message.createdAt < f.before),
+    ),
   roomMessage: (roomId: string, id: string) => answer(rooms.find((r) => r.parent.id === id && r.parent.roomId === roomId)!.parent),
   roomMessages: async (roomId: string, p: { thread?: string }) => (p.thread ? rooms.filter((r) => r.parent.id === p.thread).map((r) => r.reply) : rooms.filter((r) => r.parent.roomId === roomId).map((r) => r.parent)),
   unread: async () => ({ rooms: [], sessions: [] }),
@@ -139,7 +162,10 @@ useThreads.setState({
   open: q.get("open") === "1",
   selected: pick ? (pick.startsWith("rp-") ? { kind: "room", room: rooms.find((r) => r.parent.id === pick)!.parent.roomId, thread: pick } : { kind: "dm", hub: HUB, agent: pick.split("-")[1]!, parent: pick }) : null,
   filters: { tab: (q.get("tab") as never) ?? "all", where: "all", unreadOnly: q.get("unreadOnly") === "1" },
+  find: q.get("in") !== null ? { q: q.get("in")!, at: q.get("at") } : null,
 });
+const { setFindText } = await import("../../src/threads/search");
+if (q.get("find")) setFindText(q.get("find")!);
 
 const noop = () => undefined;
 const panels =

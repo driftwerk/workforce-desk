@@ -182,16 +182,13 @@ export function SearchResults({ s, name, onPick }: { s: DmSearchState; name: str
 
 const HIGHLIGHTS = "CSS" in globalThis && "highlights" in CSS;
 
-/** Marks the words of `terms` in `pane`'s messages, and those in message
- *  `current` as the one chosen, with the CSS Custom Highlight API (an
- *  engine without it marks nothing). Cleared when the search closes. */
-export function useSearchMarks(pane: HTMLElement | null, terms: string[], current: string | null, version: unknown): void {
-  const key = terms.join("\u0000");
-  // Edits, deletes, a reply growing and markdown rendered late all change the
-  // text under the marks, which `version` alone doesn't see.
+/** Counts each settled change to what `pane` shows while `watching`:
+ *  edits, deletes, a reply growing and markdown rendered late, which no
+ *  state alone sees. */
+export function usePaneChanges(pane: HTMLElement | null, watching: boolean): number {
   const [changed, setChanged] = useState(0);
   useEffect(() => {
-    if (!pane || !terms.length || typeof MutationObserver === "undefined") return;
+    if (!pane || !watching || typeof MutationObserver === "undefined") return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new MutationObserver(() => {
       // Settled, not per token of an answer streaming in.
@@ -203,8 +200,25 @@ export function useSearchMarks(pane: HTMLElement | null, terms: string[], curren
       clearTimeout(timer);
       seen.disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane, key]);
+  }, [pane, watching]);
+  return changed;
+}
+
+/** The marks a search's words get, and those of the match chosen. */
+export interface MarkNames {
+  all: string;
+  current: string;
+}
+
+const DM_MARKS: MarkNames = { all: "dm-search", current: "dm-search-current" };
+
+/** Marks the words of `terms` in `pane`'s messages, and those in message
+ *  `current` as the one chosen, with the CSS Custom Highlight API (an
+ *  engine without it marks nothing), under `names`. Cleared when the search
+ *  closes. */
+export function useSearchMarks(pane: HTMLElement | null, terms: string[], current: string | null, version: unknown, names: MarkNames = DM_MARKS): void {
+  const key = terms.join("\u0000");
+  const changed = usePaneChanges(pane, terms.length > 0);
   useEffect(() => {
     if (!HIGHLIGHTS || !pane) return;
     const all: Range[] = [];
@@ -234,13 +248,13 @@ export function useSearchMarks(pane: HTMLElement | null, terms: string[], curren
       for (const r of all) (h as unknown as { add: (r: Range) => void }).add(r);
       return h;
     };
-    reg.set("dm-search", add(all));
-    reg.set("dm-search-current", add(cur));
+    reg.set(names.all, add(all));
+    reg.set(names.current, add(cur));
     return () => {
-      reg.delete("dm-search");
-      reg.delete("dm-search-current");
+      reg.delete(names.all);
+      reg.delete(names.current);
     };
     // `terms` is read through `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane, key, current, version, changed]);
+  }, [pane, key, current, version, changed, names.all, names.current]);
 }

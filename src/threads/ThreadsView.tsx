@@ -1,11 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
-import { agentKey } from "../chat/types";
+import { threadKey } from "../chat/thread";
+import { agentKey, type Agent } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent } from "../hub/types";
 import { DmThreadBody } from "../rooms/DmThread";
 import { RoomThreadBody } from "../rooms/RoomView";
+import { placeKey } from "../rooms/window";
 import { useMainKey } from "../shell/mainName";
 import { useUi } from "../shell/ui";
 import { useTalks } from "../talks/store";
@@ -49,6 +52,7 @@ import {
   selectThread,
   setFilters,
   setSort,
+  setThreadFind,
   setThreadsOpen,
   showRoomThread,
   toggleThreads,
@@ -56,6 +60,8 @@ import {
   useThreads,
   type Listing,
 } from "./store";
+import { cursorIn } from "../chat/history";
+import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Unloaded } from "./SearchResults";
 import "../styles/threads.css";
 
 // The Threads view (DW-1231): every thread in one list beside main, the one
@@ -216,6 +222,27 @@ const threadCount = (n: number, complete: boolean) => `${n}${complete ? "" : "+"
 
 /** The list: tabs, filters, and the rows under their days. */
 function ThreadList({ listing, width }: { listing: Listing; width: number | null }) {
+  const q = useFindFeed();
+  return (
+    <section className="threads-list" aria-label="Threads" style={width ? { width } : undefined}>
+      <header className="threads-head">
+        <h1 className="display">{q ? `Results for “${q}”` : "Threads"}</h1>
+        <button type="button" className="threads-close" aria-label="Close Threads" title="Close Threads" onClick={() => setThreadsOpen(false)}>
+          <Icon>
+            <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6" />
+          </Icon>
+          Close
+        </button>
+      </header>
+      <ThreadSearchField />
+      {q ? <FoundList q={q} rows={listing.rows} /> : <ListBody listing={listing} />}
+    </section>
+  );
+}
+
+/** The list while nothing is searched for: tabs, filters, and the rows
+ *  under their days, read further as it scrolls. */
+function ListBody({ listing }: { listing: Listing }) {
   const filters = useThreads((s) => s.filters);
   const sort = useThreads((s) => s.sort);
   const selected = useThreads((s) => s.selected);
@@ -237,16 +264,7 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
     return () => o.disconnect();
   }, [listing.complete, listing.cursor]);
   return (
-    <section className="threads-list" aria-label="Threads" style={width ? { width } : undefined}>
-      <header className="threads-head">
-        <h1 className="display">Threads</h1>
-        <button type="button" className="threads-close" aria-label="Close Threads" title="Close Threads" onClick={() => setThreadsOpen(false)}>
-          <Icon>
-            <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6" />
-          </Icon>
-          Close
-        </button>
-      </header>
+    <>
       <div role="tablist" aria-label="Which threads" className="threads-tabs">
         {tabs.map((t) => (
           <button key={t.tab} type="button" role="tab" className={`threads-tab-${t.tab}`} aria-selected={filters.tab === t.tab} onClick={() => setFilters({ tab: t.tab })}>
@@ -289,7 +307,7 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
           </div>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -310,6 +328,43 @@ const stateLine = (row: ThreadRow): ReactNode => {
   );
 };
 
+/** What of thread `picked` is yet to be read: a DM thread's earlier pages,
+ *  or a room thread's replies before and after what it shows. A read that
+ *  moves nothing ends it, as the hub has no more to give. */
+export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): Unloaded {
+  const key = picked.kind === "dm" ? (agent ? threadKey(agentKey(agent), picked.parent) : null) : placeKey(picked.room, picked.thread);
+  const dm = useChat(
+    useShallow((s): [Unloaded["state"], string] => {
+      const h = picked.kind === "dm" && key ? s.histories[key] : undefined;
+      const state = !h || h.state === "loading" || h.earlier === "loading" ? "reading" : h.state === "failed" || h.earlier === "failed" ? "failed" : h.more ? "more" : "done";
+      return [state, (h && cursorIn(h.messages, "first")) ?? ""];
+    }),
+  );
+  const room = useDesk(
+    useShallow((s): [Unloaded["state"], string] => {
+      const w = picked.kind === "room" && key ? s.windows[key] : undefined;
+      const paging = key ? s.paging[key] : undefined;
+      const state = paging === "loading" ? "reading" : paging === "failed" ? "failed" : w && (w.older.kind !== "start" || w.newer.kind !== "end") ? "more" : "done";
+      return [state, JSON.stringify(w ?? null)];
+    }),
+  );
+  const [said, at] = picked.kind === "dm" ? dm : room;
+  const mark = `${key} ${at}`;
+  const [readAt, setReadAt] = useState<string | null>(null);
+  const read = useCallback(() => {
+    if (!key) return;
+    setReadAt(mark);
+    if (picked.kind === "dm") return void useChat.getState().loadEarlier(key);
+    const w = useDesk.getState().windows[key];
+    void useDesk
+      .getState()
+      .page(picked.room, picked.thread, w?.older.kind !== "start" ? "older" : "newer")
+      .catch(() => undefined);
+  }, [key, picked, mark]);
+  const state = said === "more" && mark === readAt ? "done" : said;
+  return useMemo(() => ({ state, read }), [state, read]);
+}
+
 /** The thread picked: its name and state, then the thread itself. */
 function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean; width: number | null }) {
   const agent = useChat((s) => (picked.kind === "dm" ? s.roster.find((a) => agentKey(a) === `${picked.hub}/${picked.agent}`) : undefined));
@@ -321,6 +376,8 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
   const connected = useDesk((s) => s.connected);
   const [tries, setTries] = useState(0);
   const [unreadable, setUnreadable] = useState(false);
+  const find = useThreads((s) => s.find);
+  const [paneEl, setPaneEl] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (picked.kind === "dm" && !loadedFirst) void readOpened(picked);
   }, [picked, loadedFirst]);
@@ -329,9 +386,11 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
     setUnreadable(false);
     void showRoomThread(picked.room, picked.thread).then((shown) => setUnreadable(!shown));
   }, [picked, roomReady, connected, tries]);
-  const name = row?.name ?? "Thread";
+  const named = useThreads((s) => s.named);
+  const name = row?.name ?? named ?? "Thread";
+  const unloaded = useThreadUnloaded(picked, agent);
   return (
-    <section className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
+    <section ref={setPaneEl} className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
       <header className="threads-pane-head">
         {alone && (
           <button type="button" className="threads-back" onClick={() => selectThread(null)}>
@@ -342,6 +401,19 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
           <h2 className="display">{name}</h2>
           {row && <p className="threads-pane-state small">{stateLine(row)}</p>}
         </div>
+        <button
+          type="button"
+          className="threads-icon-btn"
+          aria-label="Search this thread"
+          title="Search this thread"
+          aria-pressed={!!find}
+          onClick={() => setThreadFind(find ? null : { q: "", at: null })}
+        >
+          <Icon size={13}>
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-4-4" />
+          </Icon>
+        </button>
         {!alone && (
           <button type="button" className="threads-icon-btn" aria-label="Close thread" title="Close thread" onClick={() => selectThread(null)}>
             <Icon size={13}>
@@ -350,6 +422,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
           </button>
         )}
       </header>
+      {find && <ThreadFindBar find={find} pane={paneEl} unloaded={unloaded} />}
       {picked.kind === "dm" && agent && hub ? (
         <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} />
       ) : picked.kind === "room" && room && roomReady ? (
@@ -444,10 +517,11 @@ export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
     if (layout.kind === "alone") setThreadsOpen(false);
     else selectThread(null);
   }, [mainKey, columns, asks, covered, layout.kind]);
+  const named = useThreads((s) => s.named);
   const agentsKnown = rosterRead && !(selected?.kind === "dm" && rosterErrors[selected.hub] !== undefined);
   const gone =
     !!selected &&
-    goneFrom(selected, { dms, rooms }, { agents: agentsKnown ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows);
+    goneFrom(selected, { dms, rooms }, { agents: agentsKnown ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows, named !== null);
   useEffect(() => {
     if (gone && selected) forgetThread(selected);
   }, [gone, selected]);
