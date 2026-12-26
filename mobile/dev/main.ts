@@ -1,6 +1,6 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, WorkspaceState } from "../src/native";
+import type { ConnectingEnd, ConnectingStep, LinkState, Offer, Pairing, Passage, Speech, Stopped, WorkspaceState } from "../src/native";
 import { computer, nobody, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
@@ -13,7 +13,8 @@ import { RemoteHub } from "./remote";
 // `?locked=1`, `?unsure=1`, `?workspace=connected`, `?workspace=signedOut`,
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
-// `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
+// `?connect=expired`, `?through=choose`, `asking`, `mixed`, `connected` or why
+// it stopped, and `?voice=missing`, or another of SPEECH, for the page
 // of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
 
 const asked = new URLSearchParams(location.search);
@@ -60,6 +61,21 @@ native.locked = asked.has("locked");
 native.workspacesLocked = asked.has("unread");
 if (asked.has("unsure"))
   native.saved.set("mac/outbox", JSON.stringify([{ id: "o1", agent: "desk", text: "Tidy up the setup guide next", at: "", state: "unsure", tried: true }]));
+const passes = asked.get("through");
+const theirs = (id: string, name: string, connected = false): Offer => ({ id, name, address: `https://${id}.example.com`, connected });
+const OFFERS = [theirs("acme", "Acme"), theirs("globex", "Globex Engineering"), theirs("works", "Example Works", true)];
+const PASSAGES: Record<string, Passage["workspaces"]> = {
+  mixed: [
+    { ...OFFERS[0]!, fate: "connected" },
+    { ...OFFERS[1]!, fate: "signInThere" },
+    { ...theirs("initech", "Initech"), fate: "adminsOnly" },
+    { ...theirs("hooli", "Hooli"), fate: "deskCantReach" },
+  ],
+  connected: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "connected" })),
+  joining: OFFERS.slice(0, 2).map((o, i) => ({ ...o, fate: i ? "waiting" : "connected" })),
+  asking: OFFERS.slice(0, 2).map((o) => ({ ...o, fate: "waiting" })),
+};
+if (passes) native.offers = passes in PASSAGES || passes === "choose" ? OFFERS : (passes as Stopped);
 const link = asked.get("link") as LinkState | null;
 const change = () => native.set("mac", { link: link ?? "online", unsent: Number(asked.get("unsent") ?? 0), seenAt: new Date(Date.now() - 26 * 60_000).toISOString() });
 if (link) setTimeout(change, 600);
@@ -92,6 +108,8 @@ native.speech = SPEECH[voice ?? "missing"] ?? SPEECH.missing!;
 Object.assign(window, { native, hub });
 await import("../src/main");
 const { push } = await import("../src/nav");
+if (passes) push({ page: "through" });
+if (passes && passes in PASSAGES) native.setPassage({ way: { type: passes === "asking" || passes === "joining" ? passes : "over" }, workspaces: PASSAGES[passes]! });
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
 const licence = asked.get("licence") as LicencesOf | null;

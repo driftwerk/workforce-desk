@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { normaliseHubUrl } from "../../../src/hubs/address";
 import { useChange } from "../change";
+import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
 import { push } from "../nav";
@@ -9,6 +10,7 @@ import { usePhoneName } from "../phone";
 import { ConnectAgain } from "../Place";
 import { nameAmong, usePlaces, workspaceName } from "../places";
 import { NO_MESSAGES, useChats } from "../chat";
+import { openThrough } from "../through";
 import { Button, Connected, Ended, IconButton, NameField, Problem, Sheet, useStepRead } from "../ui";
 import { CONNECTING_ENDS, lostWords, personWords, WORKSPACE_STATES, workspaceTrouble } from "../words";
 import { askWhereItStands, connect, leaveConnecting, stop, useWorkspaces } from "../workspaces";
@@ -20,6 +22,7 @@ export function WorkspaceList() {
   const [open, setOpen] = useState<string | null>(null);
   const hubs = all?.hubs ?? [];
   const places = usePlaces();
+  const hasComputer = useComputers((s) => paired(s.list).length > 0);
   const chosen = hubs.find((w) => w.id === open);
   if (locked)
     return (
@@ -64,7 +67,7 @@ export function WorkspaceList() {
           ))}
         </ul>
       )}
-      <Button onPress={() => push({ page: "workspace" })}>{hubs.length > 0 ? "Connect another workspace" : "Connect a workspace"}</Button>
+      <Button onPress={hasComputer ? openThrough : () => push({ page: "workspace" })}>{hubs.length > 0 ? "Connect another workspace" : "Connect a workspace"}</Button>
       {chosen && <WorkspaceSheet key={chosen.id} workspace={chosen} onClose={() => setOpen(null)} />}
     </section>
   );

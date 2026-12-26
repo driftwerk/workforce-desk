@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Hubs, Shown};
+use desk_mobile_core::{Hubs, Offer, Passage, Shown, Stopped, Through};
 use desk_mobile_link::shown_name;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -32,6 +32,42 @@ pub fn workspace_connect(hubs: Shared<'_>, address: String, name: String) -> Com
 #[tauri::command]
 pub fn workspace_connect_stop(hubs: Shared<'_>) {
     hubs.stop_connecting();
+}
+
+type Passes<'a> = State<'a, Arc<Through>>;
+
+/// How being let in to a computer's workspaces goes.
+#[tauri::command]
+pub fn through_follow(
+    through: Passes<'_>,
+    following: State<'_, Following>,
+    events: Channel<Option<Passage>>,
+) {
+    following.through.replace(follow(through.shown(), events));
+}
+
+/// The workspaces of a computer that this phone may be let in to.
+#[tauri::command]
+pub async fn through_offers(through: Passes<'_>, computer: Uuid) -> Result<Vec<Offer>, Stopped> {
+    through.offers(computer).await
+}
+
+/// Asks to be let in to those in `which`, or to all.
+#[tauri::command]
+pub fn through_connect(
+    through: Passes<'_>,
+    computer: Uuid,
+    which: Option<Vec<String>>,
+    name: String,
+) -> Command {
+    let phone = shown_name(&name).map_err(|_| "That can't be a phone's name.")?;
+    through.connect(computer, which, phone);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn through_leave(through: Passes<'_>) {
+    through.leave();
 }
 
 /// Opens the page the phone is approved on, in the browser, where the person

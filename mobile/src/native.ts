@@ -163,6 +163,67 @@ export const disconnectWorkspace = (id: string): Promise<void> => invoke("worksp
 
 export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
+/** A workspace that a computer of the person's is connected to. */
+export interface Offer {
+  /** What the computer knows it by. */
+  id: string;
+  name: string;
+  address: string;
+  /** Whether this phone is connected to it already. */
+  connected: boolean;
+}
+
+/** Why none of a computer's workspaces was connected. */
+export type Stopped = "deskOld" | "deskClosed" | "unreachable" | "declined" | "busy" | "late" | "failed";
+
+/** What came of one workspace. */
+export type Fate =
+  | "waiting"
+  | "connected"
+  | "signInThere"
+  | "adminsOnly"
+  | "suspended"
+  | "deskSignedOut"
+  | "changed"
+  | "limited"
+  | "deskCantReach"
+  | "unreachable"
+  | "late"
+  | "failed";
+
+export interface Passing extends Omit<Offer, "connected"> {
+  fate: Fate;
+}
+
+/** How a computer letting this phone in to its workspaces goes. */
+export interface Passage {
+  computer: string;
+  way:
+    /** The computer is asked which there are. */
+    | { type: "reading" }
+    /** The person is asked, on the computer. */
+    | { type: "asking" }
+    | { type: "joining" }
+    | { type: "over" }
+    | { type: "ended"; why: Stopped };
+  workspaces: Passing[];
+}
+
+/** How it goes, now and each time that changes; null while it isn't. */
+export const followThrough = (heard: (passage: Passage | null) => void): Promise<void> =>
+  invoke("through_follow", { events: listening(heard) }, { headers: once() });
+
+/** The workspaces of `computer`; fails with a `Stopped`. */
+export const offersOf = (computer: string): Promise<Offer[]> => invoke("through_offers", { computer });
+
+/** Has `computer` let this phone, called `name`, in to its workspaces
+ *  `which`; to all of them for null. */
+export const connectThrough = (computer: string, which: string[] | null, name: string): Promise<void> =>
+  invoke("through_connect", { computer, which, name }, { headers: once() });
+
+/** Puts away how it went, and gives up what wasn't allowed yet. */
+export const leaveThrough = (): Promise<void> => invoke("through_leave", {}, { headers: once() });
+
 /** What the person fetches and removes as one; so far, what any spoken
  *  conversation needs. */
 export type ModelSet = "talk";

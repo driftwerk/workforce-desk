@@ -13,7 +13,8 @@ export type Page =
   | { page: "licences" }
   | { page: "licence"; of: LicencesOf }
   | { page: "pair" }
-  | { page: "workspace" };
+  | { page: "workspace" }
+  | { page: "through" };
 
 interface Nav {
   /** None until the person chose one. */

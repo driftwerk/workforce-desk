@@ -15,6 +15,7 @@ import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
+import { ConnectThrough } from "./screens/Through";
 import { Voice } from "./screens/Voice";
 import { ConnectWorkspace } from "./screens/Workspaces";
 import { usePaintedTheme } from "./theme";
@@ -50,6 +51,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Pair />;
     case "workspace":
       return <ConnectWorkspace />;
+    case "through":
+      return <ConnectThrough />;
   }
 };
 
@@ -77,6 +80,7 @@ export function App() {
   const removed = list.find((c) => c.link === "removed");
   if (over?.page === "pair") return <Pair />;
   if (over?.page === "workspace") return <ConnectWorkspace />;
+  if (over?.page === "through") return <ConnectThrough />;
   if (removed) return <Removed computer={removed} />;
   if (paired(list).length === 0 && !workspaces.all?.hubs.length) return workspaces.all || workspaces.locked ? <Welcome /> : null;
   return (

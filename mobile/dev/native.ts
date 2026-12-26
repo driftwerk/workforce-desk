@@ -1,4 +1,4 @@
-import type { Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkListening, TalkRefusal, TalkView, Workspace, Workspaces } from "../src/native";
+import type { Computer, ConnectingStep, FetchOver, MissingModel, Offer, Pairing, Passage, Speech, SpeechModels, Stopped, TalkListening, TalkRefusal, TalkView, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -57,6 +57,11 @@ export class StubNative {
   /** What asking a workspace to let the phone in comes to, step by step. */
   connecting: ConnectingStep[] = [];
   workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
+  /** The workspaces of its computers, or why they can't be told. */
+  offers: Offer[] | Stopped = "deskOld";
+  passage: Passage | null = null;
+  /** The workspaces it asked a computer to let it in to. */
+  readonly through: { computer: string; which: string[] | null }[] = [];
   /** Whether it is kept from those of its workspaces alone. */
   workspacesLocked = false;
   speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false };
@@ -102,6 +107,7 @@ export class StubNative {
   private follower: ((said: unknown) => void) | null = null;
   private workspacesFollower: ((said: unknown) => void) | null = null;
   private talkFollower: ((said: unknown) => void) | null = null;
+  private passageFollower: ((said: unknown) => void) | null = null;
   private speechFollower: ((said: unknown) => void) | null = null;
   private next = 1;
 
@@ -156,6 +162,11 @@ export class StubNative {
   setWorkspaces(change: Partial<Workspaces>): void {
     this.workspaces = { ...this.workspaces, ...change };
     this.tell();
+  }
+
+  setPassage(change: Partial<Passage> | null): void {
+    this.passage = change && { computer: "mac", way: { type: "reading" }, workspaces: [], ...this.passage, ...change };
+    this.passageFollower?.(this.passage);
   }
 
   /** Changes what is told of the speech models, and of the set to talk with. */
@@ -326,6 +337,23 @@ export class StubNative {
       case "workspaces_follow":
         this.workspacesFollower = this.channel(args.events);
         return this.tell();
+      case "through_follow":
+        this.passageFollower = this.channel(args.events);
+        return this.passageFollower(this.passage);
+      case "through_offers":
+        if (typeof this.offers === "string") throw this.offers;
+        return this.offers;
+      case "through_connect": {
+        const [computer, which] = [args.computer as string, args.which as string[] | null];
+        this.phone = args.name as string;
+        this.through.push({ computer, which });
+        if (typeof this.offers === "string") return this.setPassage({ computer, way: { type: "ended", why: this.offers } });
+        const wanted = this.offers.filter((o) => !o.connected && (which?.includes(o.id) ?? true));
+        const workspaces = wanted.map(({ id, name, address }) => ({ id, name, address, fate: "waiting" as const }));
+        return this.setPassage({ computer, way: { type: wanted.length ? "asking" : "over" }, workspaces });
+      }
+      case "through_leave":
+        return this.setPassage(null);
       case "workspace_connect":
         this.phone = args.name as string;
         return this.connects(args.address as string);

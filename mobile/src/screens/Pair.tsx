@@ -4,9 +4,11 @@ import { Icon } from "../icons";
 import { cancelPairing, openSettings, scanAndPair, type Pairing } from "../native";
 import { back, push, show } from "../nav";
 import { usePhoneName, usePhoneNames } from "../phone";
+import { through, useThrough } from "../through";
 import { Button, Connected, Ended, IconButton, Sheet, useStepRead } from "../ui";
 import { useWorkspaces } from "../workspaces";
 import { PAIRING_ENDS } from "../words";
+import { Passes } from "./Through";
 import { WorkspaceList } from "./Workspaces";
 
 export function Welcome() {
@@ -97,7 +99,7 @@ export function Pair() {
         {naming && name !== null && <NamePhone name={name} shownOn="on your computer" onClose={() => setNaming(false)} />}
       </main>
     );
-  if (step.type === "paired") return <Paired id={step.computer} />;
+  if (step.type === "paired") return <Paired id={step.computer} phone={name!} />;
   if (step.type === "ended") return step.why === "cancelled" ? null : <NotPaired why={step.why} onScan={scan} />;
   return (
     <main className="screen plain">
@@ -129,10 +131,16 @@ export function Pair() {
   );
 }
 
-function Paired({ id }: { id: string }) {
+/** Once connected, the computer is asked to let this phone in to its
+ *  workspaces too, while the person is there. */
+function Paired({ id, phone }: { id: string; phone: string }) {
   const computer = useComputer(id);
+  const passage = useThrough();
+  useEffect(() => through(id, null, phone), [id, phone]);
+  const opens = () => show("sessions");
+  if (passage?.computer === id && passage.workspaces.length > 0 && passage.way.type !== "ended") return <Passes passage={passage} skip="Skip this" onDone={opens} />;
   return (
-    <Connected to={computer?.name ?? "your computer"} action="Open Desk" onPress={() => show("sessions")}>
+    <Connected to={computer?.name ?? "your computer"} action="Open Desk" onPress={opens}>
       Its sessions, its boss and what needs you are here now. This phone reconnects by itself.
     </Connected>
   );

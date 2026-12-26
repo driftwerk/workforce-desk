@@ -1,4 +1,5 @@
 pub(crate) mod door;
+mod invited;
 mod joining;
 mod record;
 
@@ -17,6 +18,7 @@ use uuid::Uuid;
 
 pub(crate) use door::Door;
 use door::{ANSWER_WITHIN, Look, Reach, Renewal, Revoked, Token};
+pub(crate) use invited::{Guest, Secret};
 pub use joining::{End, Joining, Step};
 use joining::{Given, address, given};
 use record::{Access, Record, shown_address};
@@ -1095,6 +1097,6 @@ async fn comes_back(in_front: &mut watch::Receiver<bool>) {
 }
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
