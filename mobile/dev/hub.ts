@@ -158,6 +158,18 @@ export class SharedHub {
     return ok({ needs: went });
   }
 
+  /** A session's question, on its line or as its turn ended, left
+   *  unanswered. */
+  private dismiss(person: string, { line, session }: { line?: string; session?: string }): Reply {
+    const isIt = (n: Need) => (line ? n.id === `line:${line}` : n.id.startsWith("question:") && n.who.id === session);
+    if (!this.people[person]!.needs.some(isIt)) return refused(404, "That is gone.");
+    this.change(person, ({ needs, sessions }) => ({
+      needs: needs.filter((n) => !isIt(n)),
+      sessions: sessions.map((s) => (s.id === session ? { ...s, state: "idle" as const, asked: null } : s)),
+    }));
+    return ok({});
+  }
+
   private putBack(person: string, ids: string[]): Reply {
     const isBack = (n: Need) => ids.includes(n.id);
     this.change(person, ({ needs, setAside = [] }) => ({ needs: [...needs, ...setAside.filter(isBack)], setAside: setAside.filter((n) => !isBack(n)) }));
@@ -202,6 +214,8 @@ export class SharedHub {
     }
     const talk = /^GET \/api\/desk\/sessions\/([^/]+)\/conversation$/.exec(route);
     if (talk) return this.talk(person, decodeURIComponent(talk[1]!), searchParams);
+    const [, line, session] = /^POST \/api\/desk\/(?:line\/([^/]+)|sessions\/([^/]+)\/asked)\/dismiss$/.exec(route) ?? [];
+    if (line || session) return this.dismiss(person, { line, session });
     if (route === "GET /api/desk/sessions") return ok(mine.sessions);
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
     if (route === "GET /api/agents") return ok({ agents: mine.agents });

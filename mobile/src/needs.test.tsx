@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { computer, item, need, nobody, request, workspace } from "../dev/data";
+import { computer, item, need, nobody, request, session, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
@@ -275,12 +275,47 @@ describe("what isn’t needed", () => {
     await inCard("Which shops?", "Not needed");
     expect(within(await card("Which shop first?")).getByRole("alert").textContent).toBe("This changed since you first saw it.");
     expect(hub.people.sam!.setAside).toBeUndefined();
-    expect(hub.people.sam!.items).toEqual([copy]);
+    expect(hub.people.sam!.items).toEqual([]);
     hub.fails.set(`POST ${ASIDE}`, { status: 500, body: { error: "It couldn’t be kept." } });
     await still();
     await inCard("Which shop first?", "Not needed");
     expect(await screen.findByText(/couldn’t be kept/)).toBeDefined();
     expect(sent(ASIDE)).toBe(2);
+  });
+
+  it("stays, saying why, while its copy on the list couldn’t be settled", async () => {
+    const who = { kind: "session" as const, id: "s1", name: "s1", engine: "claude" as const };
+    const hub = adds(hubOf({ needs: [question("Which shops", { who })], items: [item("copy", { session: "s1", title: "Which shops?" })] }));
+    hub.fails.set("POST /api/desk/needs-you/copy/dismiss", { status: 500, body: { error: "It couldn’t be settled." } });
+    await open();
+    await card("Which shops?");
+    await still();
+    await inCard("Which shops?", "Not needed");
+    expect(await screen.findByText(/couldn’t be settled/)).toBeDefined();
+    expect([cards(), sent(ASIDE)]).toEqual([["Which shops?"], 0]);
+  });
+
+  it("is dismissed in the session that asked it, with its copy on the list, whatever its computer keeps", async () => {
+    const who = (id: string) => ({ who: { kind: "session" as const, id, name: id, engine: "claude" as const } });
+    const asked = { why: "It asks something.", ask: "Which port?", options: null, denied: null };
+    const hub = adds(
+      hubOf({
+        sessions: [session("s1"), session("s2", { state: "asking", asked })],
+        needs: [need("line:q1", { kind: "question", ask: "Which shops?", answer: { kind: "reply" }, ...who("s1") }), need("question:t2", { kind: "question", ask: "Which port?", answer: { kind: "reply" }, ...who("s2") })],
+        items: [item("copy", { session: "s1", title: "Which shops?" })],
+      }),
+    );
+    hub.features.delete("desk.needs.aside");
+    await open();
+    await card("Which shops?");
+    await still();
+    expect(screen.queryByRole("button", { name: "Not needed" })).toBeNull();
+    await inCard("Which shops?", "Dismiss");
+    await screen.findByText("1 waiting");
+    await still();
+    await inCard("Which port?", "Dismiss");
+    await screen.findByText("Nothing needs you");
+    expect([sent("/api/desk/line/q1/dismiss"), sent("/api/desk/sessions/s2/asked/dismiss"), sent(ASIDE), hub.people.sam!.items]).toEqual([1, 1, 0, []]);
   });
 
   it("is read in a workspace, and undone in Desk", async () => {

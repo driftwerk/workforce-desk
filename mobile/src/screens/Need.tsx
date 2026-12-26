@@ -4,7 +4,8 @@ import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
 import { canSetAside } from "../../../src/needs/page";
 import { backAt } from "../../../src/needs/words";
-import { decide, setAside, useLive, type Answered } from "../live";
+import { askedIn } from "../../../src/needs/waiting";
+import { decide, dismissAsked, setAside, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
 import { Still } from "../Still";
@@ -186,18 +187,24 @@ export const onlyThere = (need: Need, name: string, how: Answered | undefined): 
   return phoneMayAllow(need, need.answer.at) ? null : `Allowing this takes your computer. ${there}`;
 };
 
-/** Sets `waiting` aside, off every Desk and phone of the person's, where its
- *  computer keeps that: nothing is sent to who asks. */
+/** Takes `waiting` off every Desk and phone of the person's, unanswered: what
+ *  a session asked is dismissed in it, and the rest is set aside where its
+ *  computer keeps that. A boss that listed it is told it was
+ *  dropped. */
 export function NotNeeded({ computer: { id }, waiting: { shown }, at, giving: { busy, away, settle }, inline = false }: { computer: Computer; waiting: Waiting; at: string; giving: Giving; inline?: boolean }) {
   const isKept = useLive((s) => !!s.fresh[id]?.keepsAside);
+  const session = useLive((s) => s.desks[id]?.sessions?.[shown.need?.who.id ?? ""]);
   const { need, item } = shown;
-  if (!isKept || !need?.revision || !canSetAside(shown)) return null;
+  if (!need || !canSetAside(shown)) return null;
   const { revision } = need;
+  const asked = askedIn(need, session);
+  const drop = asked ? () => dismissAsked(id, at, asked, item) : isKept && revision ? () => setAside(id, at, { id: need.id, revision }, item) : null;
+  if (!drop) return null;
   const Last = inline ? Beside : Foot;
   return (
     <Last>
-      <Button busy={busy} disabled={away} onPress={() => settle(setAside(id, at, { need: { ...need, revision }, item }))}>
-        Not needed
+      <Button busy={busy} disabled={away} onPress={() => settle(drop())}>
+        {asked ? "Dismiss" : "Not needed"}
       </Button>
     </Last>
   );
