@@ -320,14 +320,15 @@ jobs:
           - "debian:12"
           - "rockylinux/rockylinux:9"
           - "amazonlinux:2023"
-          - "fedora:42"
+          - "fedora/fedora:42"
     runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
-    # Not from Docker Hub, which turns away runners' anonymous pulls: the same
-    # images from AWS's mirror of Docker's official ones, Rocky's from its own.
+    # Not from Docker Hub or AWS's public registry, which turn away runners'
+    # anonymous pulls: a name with its publisher from Quay, a bare one from
+    # Google's mirror of Docker's official images.
     # With an init that reaps what the helper leaves, so a PTY holder that
     # was ended isn't still seen as a zombie.
     container:
-      image: ${{ startsWith(matrix.distro, 'rockylinux/') && format('quay.io/{0}', matrix.distro) || format('public.ecr.aws/docker/library/{0}', matrix.distro) }}
+      image: ${{ contains(matrix.distro, '/') && format('quay.io/{0}', matrix.distro) || format('mirror.gcr.io/library/{0}', matrix.distro) }}
       options: --init
     timeout-minutes: 30
     steps:

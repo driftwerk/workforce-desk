@@ -10,6 +10,12 @@
   <false/>
   <key>NSCameraUsageDescription</key>
   <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Desk uses the microphone while you talk with an agent, until you end the conversation. Your voice is turned into words on this iPhone.</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+  </array>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Desk looks on your network only for a relay or a workspace you run yourself, to connect to it.</string>
 </dict>

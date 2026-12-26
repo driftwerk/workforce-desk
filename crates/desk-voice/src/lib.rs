@@ -4,7 +4,13 @@
 //! was said to an agent is the app's job.
 
 pub mod address;
+#[cfg(not(target_os = "ios"))]
 pub mod audio;
+/// On an iPhone the app opens the microphone and the speaker itself.
+#[cfg(target_os = "ios")]
+pub mod audio {
+    pub mod prefs;
+}
 pub mod barge;
 pub mod cascade;
 pub mod conversation;
