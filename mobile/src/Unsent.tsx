@@ -1,6 +1,7 @@
 import { formAnswerParts } from "../../src/chat/forms";
 import { agentOn } from "./agents";
 import { canLetGo, sendAgain, takeBack, useChats } from "./chat";
+import { Files } from "./Files";
 import { keyOf } from "./keys";
 import { useLive } from "./live";
 import { isBehind, isTheirs, type Outbox, type Outgoing } from "./outbox";
@@ -46,7 +47,8 @@ function Waiting({ place, message: m, named, quiet, behind }: { place: Place; me
   const isAgain = !!m.again && (m.state === "waiting" || m.state === "held");
   return (
     <div className="outgoing">
-      {!isAgain && <p className="bubble">{asRead(m.text)}</p>}
+      {!isAgain && m.files && <Files at={key} files={m.files} online={isReached(place)} />}
+      {!isAgain && m.text !== "" && <p className="bubble">{asRead(m.text)}</p>}
       <p className={isTheirs(m) ? "problem" : "muted"} role={quiet ? undefined : "status"}>
         {named && `To ${to.name ?? (to.reach === "gone" ? "an agent that’s gone" : "an agent")} · `}
         {behind ? "Waiting for the one above" : isAgain ? `Seeing whether ${to.name ?? "the agent"} is still working on it…` : m.state === "held" && !m.tried ? NOT_YET : STANDS[m.state]}

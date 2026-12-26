@@ -136,7 +136,7 @@ impl Conversation {
     }
 
     fn has(&self, message: Outgoing, is_spoken: bool) {
-        if message.agent == self.agent && !message.text.trim().is_empty() {
+        if message.agent == self.agent && message.is_something() {
             let _ = self.commands.send(Command::Say { message, is_spoken });
         }
     }

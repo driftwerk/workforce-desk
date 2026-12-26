@@ -1,6 +1,7 @@
 import { BUSY, foldTurn, newTurn, RICH_KINDS, type Turn } from "../../src/chat/conversation";
 import { DESK_DM, FEATURES, type ChatMessage, type DeskTurn, type ServerMessage } from "../../src/chat/types";
 import { without } from "./keys";
+import type { Carried } from "./outbox";
 
 // What is said over a conversation's own connection to a workspace: the
 // rules alone, which hold no connection and no screen.
@@ -58,9 +59,10 @@ export const linePath = (agent: string): string =>
 
 /** The message `id` as it goes to a workspace, to wait for a turn that runs
  *  rather than join it. Its frames come back under `ref`. */
-export const sentAs = (line: Line, agent: string, { id, text, ref }: { id: string; text: string; ref: string }): object => {
+export const sentAs = (line: Line, agent: string, { id, text, files = [], ref }: { id: string; text: string; files?: readonly Carried[]; ref: string }): object => {
   const desk: DeskTurn = { place: { kind: "dm" }, speaker: { kind: "person" }, hop: 0, context: [], message: id, spoken: false };
-  return { type: "chat", content: text, session_id: line.session, channel: DESK_DM, agent_id: agent, desk, turn_ref: ref, mode: "queue" };
+  const attachments = files.map((f) => ({ filename: f.filename, mime_type: f.media_type, artifact_id: f.artifact_id }));
+  return { type: "chat", content: text, session_id: line.session, channel: DESK_DM, agent_id: agent, desk, turn_ref: ref, mode: "queue", ...(attachments.length > 0 && { attachments }) };
 };
 
 const NEEDED = [FEATURES.place, FEATURES.stream, FEATURES.queue, FEATURES.clientIds];
@@ -224,7 +226,7 @@ export const isIdle = (line: Line): boolean => confirms(line) && line.isSettled 
 export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | null => {
   const at = messages.findLastIndex((m) => m.role === "user");
   const message = messages[at];
-  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
+  if (!message?.clientId || !IS_ID.test(message.clientId) || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
   return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };
