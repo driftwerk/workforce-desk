@@ -413,16 +413,6 @@ describe("what the native side doesn’t say", () => {
 });
 
 describe("while they talk", () => {
-  it("makes room for an approval while Desk still speaks, until it is answered", async () => {
-    await open();
-    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", asks: [{ what: "approval", words: "archive 12 emails" }] });
-    await over().findByText("Wants to archive 12 emails");
-    const body = document.querySelector(".talk-body")!;
-    expect(body.hasAttribute("data-full")).toBe(true);
-    press("Approve all 12");
-    await waitFor(() => expect(body.hasAttribute("data-full")).toBe(false));
-  });
-
   it("keeps who is heard, and the way to change that, off what scrolls", async () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "Word. ".repeat(400) });
@@ -585,6 +575,19 @@ describe("what the agent asks for", () => {
     expect(label()).toBe("Desk is thinking");
     press("Chat");
     expect(within(bar()!).queryByText(/Needs you/)).toBeNull();
+  });
+
+  it("has room while Desk still speaks, until it is answered", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", asks: [...approval] });
+    await over().findByText("Wants to archive 12 emails");
+    const isFull = () => document.querySelector(".talk-body")!.hasAttribute("data-full");
+    expect(isFull()).toBe(true);
+    hub.people.sam!.needs = [];
+    const { readNeeds } = await import("./live");
+    await act(() => readNeeds("mac"));
+    await waitFor(() => expect(isFull()).toBe(false));
   });
 
   it("is said in words where there is no card of it", async () => {
