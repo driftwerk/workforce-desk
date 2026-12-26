@@ -43,11 +43,10 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
 }
 
 fn is_voice_session(path: &str) -> bool {
-    let parts = path.split('/').filter(|part| !part.is_empty());
-    let parts: Vec<_> = parts
-        .map(|part| percent_decode_str(part).decode_utf8_lossy().to_lowercase())
-        .collect();
-    parts == ["api", "desk", "voice", "session"]
+    let path = percent_decode_str(path).decode_utf8_lossy().to_lowercase();
+    path.split('/')
+        .filter(|part| !part.is_empty())
+        .eq(["api", "desk", "voice", "session"])
 }
 
 /// Whether `part` of a path could lead out of where it is.
@@ -114,6 +113,7 @@ mod tests {
             "/api/desk/voice/session",
             "/api/desk/voice/%73ession?x=1",
             "/api/desk/Voice/session/",
+            "/api/desk/voice%2Fsession",
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");

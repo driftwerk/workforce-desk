@@ -383,6 +383,13 @@ describe("Connect a workspace", () => {
     expect(deskState.get("hubs.untold")).toEqual([]);
   });
 
+  it("shows a workspace connected again after a disconnect", async () => {
+    deskState.set("hubs.untold", [{ label: "Acme", url: "https://HUB.example.com/" }]);
+    render(<Hubs />);
+    expect(screen.getByText("Acme may still list this computer’s earlier connection. An admin can remove it there: Pairing, then Devices.")).toBeTruthy();
+    expect(screen.queryByText(/disconnected here/)).toBeNull();
+  });
+
   it("disconnects from a workspace this computer was signed out of", async () => {
     hubsAnswer({ "/api/pair/device/revoke-self": () => new Response(null, { status: 401 }) });
     vi.mocked(hubAccounts).mockResolvedValue([thisComputer]);

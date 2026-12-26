@@ -746,7 +746,7 @@ const KNOWS_SLOW: std::time::Duration = std::time::Duration::from_secs(3);
 /// What the native side alone asks of a paired hub: pairing but for the
 /// page unpairing Desk, signing in, board sync, Desk work, a boss link, a
 /// voice session. Matched on decoded path segments, any case, whatever the
-/// query.
+/// query, an encoded slash read as part of its segment and as a slash.
 fn page_refused(method: &str, target: &str) -> bool {
     let (path, _) = split(target);
     let parts: Option<Vec<String>> = path
@@ -761,9 +761,18 @@ fn page_refused(method: &str, target: &str) -> bool {
         .collect();
     // What can't be read can't be checked: refused.
     let Some(parts) = parts else { return true };
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let whole: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let split_again: Vec<&str> = parts
+        .iter()
+        .flat_map(|p| p.split('/'))
+        .filter(|p| !p.is_empty())
+        .collect();
     let method = method.to_ascii_uppercase();
-    let asked = (method.as_str(), parts.as_slice());
+    natives_alone(&method, &whole) || natives_alone(&method, &split_again)
+}
+
+fn natives_alone(method: &str, parts: &[&str]) -> bool {
+    let asked = (method, parts);
     if let (_, ["api", "pair", ..]) = asked {
         return asked != ("POST", &["api", "pair", "device", "revoke-self"]);
     }
@@ -1491,6 +1500,11 @@ pub(crate) mod tests {
             ("POST", "/api/pair/device/rotate"),
             ("post", "/api/pair/device/rotate?x=1"),
             ("POST", "//api/Pair/device/%72otate/"),
+            ("POST", "/api%2Fpair/device/rotate"),
+            ("POST", "/api/pair%2Fdevice/rotate"),
+            ("POST", "/api/pair/device%2frotate"),
+            ("POST", "/%2Fapi/pair/device/rotate"),
+            ("PUT", "/api/desk/knows-links/a%2Fb/c"),
             ("POST", "/api/pair/devices/d1/rotate"),
             ("POST", "/api/pair/device/request"),
             ("GET", "/api/pair/device/status/K7Q2XM"),

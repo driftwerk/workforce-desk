@@ -34,6 +34,14 @@ type Untold = Pick<HubAccount, "label" | "url">;
 
 const UNTOLD = "hubs.untold";
 
+const samePlace = (a: string, b: string): boolean => {
+  try {
+    return normaliseHubUrl(a) === normaliseHubUrl(b);
+  } catch {
+    return a === b;
+  }
+};
+
 const readUntold = (): Untold[] => {
   const kept = deskState.get(UNTOLD);
   return Array.isArray(kept) ? kept.filter((u: Partial<Untold> | null) => typeof u?.label === "string" && typeof u.url === "string") : [];
@@ -98,7 +106,9 @@ export function Hubs() {
         <ProblemNote
           key={gone.url}
           problem={{
-            plain: `${gone.label} may still list this computer. It’s disconnected here, but ${host(gone.url)} couldn’t be told. An admin can remove it there: Pairing, then Devices.`,
+            plain: remote.some((h) => !h.movedFrom && samePlace(h.url, gone.url))
+              ? `${gone.label} may still list this computer’s earlier connection. An admin can remove it there: Pairing, then Devices.`
+              : `${gone.label} may still list this computer. It’s disconnected here, but ${host(gone.url)} couldn’t be told. An admin can remove it there: Pairing, then Devices.`,
           }}
           onDone={() => keepUntold(others(gone))}
         />
@@ -187,14 +197,7 @@ export function Hubs() {
           again={connecting.again && { url: connecting.again.url, label: connecting.again.label }}
           onClose={() => setConnecting(null)}
           onAsYou={(paired) => {
-            const same = (a: string) => {
-              try {
-                return normaliseHubUrl(a) === normaliseHubUrl(paired.url);
-              } catch {
-                return a === paired.url;
-              }
-            };
-            const hub = useChat.getState().hubs.find((x) => same(x.url));
+            const hub = useChat.getState().hubs.find((x) => samePlace(x.url, paired.url));
             setConnecting(hub ? { again: hub } : null);
           }}
         />

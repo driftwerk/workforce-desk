@@ -95,7 +95,7 @@ impl<R: tauri::Runtime> desk_machine::admit::Confirm for NativeConfirm<R> {
 }
 
 /// Whether Desk is signed in at an address already.
-type SignedInAt = Box<dyn Fn(&str) -> eyre::Result<bool> + Send + Sync>;
+type SignedInAt = Arc<dyn Fn(&str) -> eyre::Result<bool> + Send + Sync>;
 
 pub struct PairGate {
     signed_in_at: SignedInAt,
@@ -140,7 +140,7 @@ fn place(url: &str) -> Result<(String, String), String> {
 impl PairGate {
     pub fn new(paths: Paths, confirm: Arc<dyn Confirm>) -> Self {
         Self::with_timing(
-            Box::new(move |url| {
+            Arc::new(move |url| {
                 crate::hubs::is_signed_in_at(&paths, &crate::hubs::app_secrets(&paths)?, url)
             }),
             confirm,
@@ -202,6 +202,14 @@ impl PairGate {
         }
     }
 
+    async fn is_signed_in_at(&self, key: &str) -> Result<bool, String> {
+        let (signed_in_at, key) = (Arc::clone(&self.signed_in_at), key.to_string());
+        tauri::async_runtime::spawn_blocking(move || signed_in_at(&key))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())
+    }
+
     fn is_confirmed(&self, key: &str) -> bool {
         let mut confirmed = self.confirmed.lock().unwrap_or_else(|e| e.into_inner());
         confirmed.retain(|_, at| at.elapsed() < self.ttl);
@@ -214,7 +222,7 @@ impl PairGate {
     /// this returns.
     pub async fn allow(&self, url: &str) -> Result<(), String> {
         let (key, host) = place(url)?;
-        if (self.signed_in_at)(&key).map_err(|e| e.to_string())? || self.is_confirmed(&key) {
+        if self.is_signed_in_at(&key).await? || self.is_confirmed(&key) {
             return Ok(());
         }
         let open = self.open_question()?;
@@ -300,7 +308,7 @@ pub mod tests {
     fn signed_in_at(dir: &tempfile::TempDir) -> SignedInAt {
         let paths = Paths::at(dir.path());
         let secrets = desk_core::Secrets::of(&paths, desk_core::KeyStore::File);
-        Box::new(move |url| crate::hubs::is_signed_in_at(&paths, &secrets, url))
+        Arc::new(move |url| crate::hubs::is_signed_in_at(&paths, &secrets, url))
     }
 
     pub fn gate(agree: bool) -> (PairGate, Arc<Mock>, tempfile::TempDir) {
