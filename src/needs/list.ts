@@ -16,11 +16,16 @@ export interface Shown {
   hubId: string;
   need: FloorNeed | null;
   item: Need | null;
+  /** The floor's need that `item`, listed in its place, answers. */
+  standsFor?: FloorNeed;
   /** Work waits on it. */
   blocking: boolean;
   snoozed: boolean;
   since: string;
 }
+
+/** The floor's need `s` settles, shown or stood for. */
+export const needOf = (s: Shown): FloorNeed | null => s.need ?? s.standsFor ?? null;
 
 /** A floor's need that was set aside: nothing waits on it. */
 export const asideShown = (need: FloorNeed): Shown => ({ key: `aside:${need.key}`, hubId: need.hubId, need, item: null, blocking: false, snoozed: false, since: need.since });
@@ -54,6 +59,7 @@ export const shownOf = (
         hubId,
         need: t.need,
         item: t.item,
+        ...(t.standsFor ? { standsFor: t.standsFor } : {}),
         blocking: t.need ? true : t.item.blocking,
         snoozed: snoozed(t),
         since: t.need?.since ?? t.item!.since,

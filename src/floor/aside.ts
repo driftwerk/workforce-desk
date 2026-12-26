@@ -2,7 +2,7 @@ import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { floorOf } from "../hub/floor";
 import { useDesk } from "../hub/store";
-import type { AsideOutcome, AsideWhy } from "../hub/types";
+import type { AsideOutcome, AsideWhy, Need } from "../hub/types";
 import { plainError } from "../ui/plainError";
 import { answeredInRoom, dismissNeeds, keepNeeds, useNeedsDismissed, yourPosts } from "../unread/needsSeen";
 import { merged, type FloorNeed } from "./merge";
@@ -49,18 +49,25 @@ const moved = (needs: readonly FloorNeed[], to: To): void => {
 };
 
 /** Whether a hub's last read of its floor went through, or it is gone. */
-const isRead = (floor: HubFloor | undefined): boolean => !floor || (!floor.stale && (floor.state === "ready" || floor.state === "unsupported"));
+export const isRead = (floor: HubFloor | undefined): boolean => !floor || (!floor.stale && (floor.state === "ready" || floor.state === "unsupported"));
+
+/** Calls `then` at `hubId`'s next read that goes through, or once it is
+ *  gone. */
+const atNextRead = (hubId: string, then: () => void): void => {
+  const stop = useFloor.subscribe(({ hubs }, prev) => {
+    if (hubs[hubId] === prev.hubs[hubId] || !isRead(hubs[hubId])) return;
+    stop();
+    then();
+  });
+};
 
 /** Those of `needs` are where they were sent once their hub's floor has been
  *  read since: one that couldn't be read is waited for. */
 const movedOnceRead = async (hubId: string, needs: readonly FloorNeed[], to: To): Promise<void> => {
   await useFloor.getState().load(hubId);
-  if (isRead(useFloor.getState().hubs[hubId])) return moved(needs, to);
-  const stop = useFloor.subscribe(({ hubs }, prev) => {
-    if (hubs[hubId] === prev.hubs[hubId] || !isRead(hubs[hubId])) return;
-    stop();
-    moved(needs, to);
-  });
+  const now = () => moved(needs, to);
+  if (isRead(useFloor.getState().hubs[hubId])) now();
+  else atNextRead(hubId, now);
 };
 
 /** Takes `needs` out of Desk's own marks. */
@@ -132,6 +139,18 @@ export const showNeeds = (needs: readonly FloorNeed[]): void => {
   unmark(needs);
 };
 
+/** The session of the hidden `need` was told: it is where its floor says from
+ *  its hub's next read on. */
+export const needTold = (need: FloorNeed): void => void movedOnceRead(need.hubId, [need], "aside");
+
+/** Whether `need`, asking what it did, is still aside as its floor was last
+ *  read: with its hub, or with Desk where its hub keeps none. */
+export const isAside = (need: FloorNeed): boolean => {
+  const floor = useFloor.getState().hubs[need.hubId]?.floor;
+  const isIt = (n: Need) => n.id === need.id && n.revision === need.revision;
+  return !!floor && (!!floor.setAside?.some(isIt) || (useNeedsDismissed.getState().gone.has(need.key) && floor.needs.some(isIt)));
+};
+
 /** Sets `needs` aside as not needed: those refused are listed again. */
 export const setNeedsAside = (needs: readonly FloorNeed[]): Promise<Refused[]> => {
   hideNeeds(needs);
@@ -145,6 +164,13 @@ export const listNeedsAgain = (needs: readonly FloorNeed[]): Promise<Refused[]> 
     await hub.putBack(theirs.map((n) => n.id));
     return [];
   });
+};
+
+/** Lists `needs` again: tried again at its next read of each hub that couldn't
+ *  be asked. */
+export const surelyListAgain = async (needs: readonly FloorNeed[]): Promise<void> => {
+  const refused = await listNeedsAgain(needs);
+  byHub(refused.map((r) => r.need)).forEach(([hubId, left]) => atNextRead(hubId, () => void surelyListAgain(left)));
 };
 
 /** Does `act` with a need, from its own row, which says why it wasn't

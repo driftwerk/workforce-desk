@@ -1,22 +1,23 @@
 import { create } from "zustand";
-import { fromRow, hideNeeds, listNeedsAgain, setNeedsAside, showNeeds, type Refused } from "../floor/aside";
+import { fromRow, hideNeeds, isAside, isRead, listNeedsAgain, needTold, setNeedsAside, showNeeds, surelyListAgain, type Refused } from "../floor/aside";
 import type { FloorNeed } from "../floor/merge";
 import { sessionKeyOfItem } from "../floor/needs";
-import { ask as readFloor } from "../floor/store";
+import { ask as readFloor, useFloor } from "../floor/store";
+import { HubError } from "../hub/client";
 import { hubFor, useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
 import { dismissQuestions } from "../line/LinePanel";
 import { plainError } from "../ui/plainError";
 import type { NeedAct, Snooze } from "./api";
-import { asideShown, heldKeyOf, type Shown } from "./list";
+import { asideShown, heldKeyOf, needOf, type Shown } from "./list";
 import { canSetAside, canSnooze } from "./page";
-import { answersFor, askedIn } from "./waiting";
+import { askedIn } from "./waiting";
 import { actOnNeed, UNDO_MS, useNeedsYou, type Held } from "./store";
 
 // What is done to many of Needs you's rows at once, from its page: set
 // aside as not needed, or snoozed; said once, with one Undo for all of it.
 // A session is told what was set aside of its own only once Undo is gone,
-// so Undo takes back all it says it does.
+// so Undo takes back all it says it does. One row's Dismiss tells it at once.
 
 /** Telling a session what of its own was set aside, and the floor's need
  *  that tells it of. */
@@ -71,27 +72,54 @@ const refusedOf = (count: number, what: string, why: string | undefined): string
 /** Why the first of those that failed did, in words. */
 const whyOf = (failed: readonly Failed<unknown>[], refused: readonly Refused[] = []): string | undefined => (failed[0] ? plainError(failed[0].why) : refused[0]?.why);
 
-/** Those taken back while Undo was offered, whose sessions are never told. */
-const takenBack = new WeakSet<Bulk>();
+/** What was done whose sessions are to be told once its Undo is gone. */
+const toTell = new Set<Bulk>();
 
-/** Tells the sessions of `bulk` what was set aside of their own; what
- *  couldn't be told waits on you again, and is said. */
+/** `tell`, taken as done where nothing waited on it any more: the hub had
+ *  dismissed it with its copy, or it was answered meanwhile. */
+const told = (tell: Tell["tell"]): Promise<unknown> =>
+  tell().catch((e: unknown) => {
+    if (!(e instanceof HubError && e.status === 409)) throw e;
+  });
+
+/** Tells the sessions of `bulk` what is still aside of their own, as their
+ *  hubs' floors say now: what was listed again since, anywhere, or asks
+ *  something else is let be. What couldn't be told waits on you again, and is
+ *  said. */
 const tellAll = async (bulk: Bulk): Promise<void> => {
-  const failed = await inTurns(bulk.tells, ({ tell }) => tell());
-  const untold = new Set(failed.map((f) => f.of));
-  readFloor([...new Set(bulk.tells.filter((t) => !untold.has(t)).map((t) => t.need.hubId))]);
+  const { load } = useFloor.getState();
+  const hubIds = [...new Set(bulk.tells.map((t) => t.need.hubId))];
+  await Promise.all(hubIds.map(load));
+  const failed = await inTurns(bulk.tells, async ({ need, tell }) => {
+    if (!isRead(useFloor.getState().hubs[need.hubId])) throw new Error("Its workspace couldn’t be reached.");
+    if (isAside(need)) await told(tell);
+  });
+  readFloor(hubIds);
   if (!failed.length) return;
-  void listNeedsAgain(failed.map((f) => f.of.need));
+  void surelyListAgain(failed.map((f) => f.of.need));
   offer({ said: "Not every session could be told", items: [], back: bulk.back, needs: [], tells: [], refused: refusedOf(failed.length, "told", whyOf(failed)) });
+};
+
+/** Desk, or this window of it, is going: the sessions whose Undo is still
+ *  offered are told now. */
+const tellOnLeave = (): void => {
+  const { moving } = useFloor.getState();
+  const tells = [...toTell].flatMap((b) => b.tells).filter(({ need }) => isAside(need) || moving[need.key] === "aside");
+  toTell.clear();
+  tells.forEach(({ tell }) => void told(tell).catch((e: unknown) => console.warn("couldn’t tell a session as Desk left:", e)));
 };
 
 /** Offers `bulk`, with Undo, for `UNDO_MS`; then tells its sessions, unless
  *  it was taken back. */
 const offer = (bulk: Bulk): void => {
   useBulk.setState({ last: bulk });
+  if (bulk.tells.length) {
+    toTell.add(bulk);
+    window.addEventListener("pagehide", tellOnLeave);
+  }
   setTimeout(() => {
     useBulk.setState((s) => (s.last === bulk ? { last: null } : s));
-    if (bulk.tells.length && !takenBack.has(bulk)) void tellAll(bulk);
+    if (toTell.delete(bulk)) void tellAll(bulk);
   }, UNDO_MS);
 };
 
@@ -144,33 +172,80 @@ const asideOf = (need: FloorNeed, sessions: Readonly<Record<string, Session>>): 
   return key ? askedIn(need, sessions[key]) : null;
 };
 
+/** What tells the session `need` is from that it is dismissed, when it is its
+ *  own to be told. */
+const tellOf = (need: FloorNeed): Tell["tell"] | null => {
+  const how = asideOf(need, useDesk.getState().sessions);
+  if (!how) return null;
+  if ("line" in how) return () => dismissQuestions([how.line], need.machine);
+  return async () => {
+    const hub = hubFor(how.asked);
+    if (!hub) throw new Error("Desk isn’t connected to its computer just now.");
+    await hub.dismissAsked(how.asked.id);
+  };
+};
+
+/** `s` as the row of the need it settles, a copy listed in its place too. */
+const asNeed = (s: Shown): Shown => {
+  const need = needOf(s);
+  return need ? { ...s, need, key: need.key } : s;
+};
+
 /** Sets those of `rows` that may be set aside as not needed: the rest are
  *  left as they are. */
 export const setAsideAll = (rows: readonly Shown[]): Promise<Refused[]> => {
-  const picked = rows.filter(canSetAside);
-  const sessions = useDesk.getState().sessions;
-  const needs = picked.flatMap((s) => (s.need ? [{ need: s.need, how: asideOf(s.need, sessions) }] : []));
-  const tells = needs.flatMap(({ need, how }): Tell[] =>
-    !how
-      ? []
-      : [{ need, tell: "line" in how ? () => dismissQuestions([how.line], need.machine) : () => hubFor(how.asked)?.dismissAsked(how.asked.id) ?? Promise.resolve() }],
-  );
-  const aside = needs.map((n) => n.need);
+  const picked = rows.filter(canSetAside).map(asNeed);
+  const aside = picked.flatMap((s) => s.need ?? []);
+  const tells = aside.flatMap((need): Tell[] => {
+    const tell = tellOf(need);
+    return tell ? [{ need, tell }] : [];
+  });
   return actOnAll(picked, { act: "dismiss" }, { act: "undo" }, { aside, tells }, (n) => `${n} set aside as not needed`);
 };
 
-/** `need` as Needs you's `rows` list it, whose copy on the list goes with
- *  it, even where that copy is what is listed. */
-const rowOf = (need: FloorNeed, rows: readonly Shown[]): Shown =>
-  rows.find((s) => s.need?.key === need.key) ?? {
-    ...asideShown(need),
-    key: need.key,
-    item: rows.find((s) => !s.need && s.hubId === need.hubId && answersFor(s.item!, need))?.item ?? null,
-  };
+/** Leaves `need` unanswered, now: its session is told where it is its own,
+ *  else it is set aside. */
+export const leaveNeed = async (need: FloorNeed): Promise<Refused[]> => {
+  const tell = tellOf(need);
+  if (!tell) return setNeedsAside([need]);
+  hideNeeds([need]);
+  try {
+    await told(tell);
+    needTold(need);
+    return [];
+  } catch (e) {
+    showNeeds([need]);
+    return [{ need, why: plainError(e) }];
+  }
+};
 
-/** Sets `need` aside as not needed from its own row elsewhere, given what
- *  Needs you lists. */
-export const notNeeded = (need: FloorNeed, rows: readonly Shown[]): void => fromRow(() => setAsideAll([rowOf(need, rows)]))(need);
+/** Dismisses the session's own question of `row`, now, its copy on the list
+ *  first. */
+const dismissRow = async ({ hubId, item }: Shown, need: FloorNeed): Promise<Refused[]> => {
+  try {
+    if (item) await actOnNeed(hubId, item.id, { act: "dismiss", ...(item.revision ? { revision: item.revision } : {}) });
+  } catch (e) {
+    const now = useNeedsYou.getState().items[hubId]?.find((x) => x.id === item?.id);
+    if (now?.state === "open") return [{ need, why: plainError(e) }];
+  }
+  return leaveNeed(need);
+};
+
+/** Takes `row` of Needs you off the lists, from its own button: what a session
+ *  asked is dismissed at once, and the rest set aside, with Undo. */
+export const dropRow = (row: Shown): void => {
+  const need = needOf(row);
+  if (need && tellOf(need)) fromRow(() => dismissRow(row, need))(need);
+  else void setAsideAll([row]);
+};
+
+/** Takes `need` off the lists from its own row elsewhere, which says why it
+ *  wasn't taken; its copy among Needs you's `rows` goes with it. */
+export const dropNeed = (need: FloorNeed, rows: readonly Shown[]): void => {
+  const row = asNeed(rows.find((s) => needOf(s)?.key === need.key) ?? { ...asideShown(need), key: need.key });
+  if (tellOf(need)) dropRow(row);
+  else fromRow(() => setAsideAll([row]))(need);
+};
 
 /** Snoozes those of `rows` that may be snoozed until `until`. */
 export const snoozeAll = (rows: readonly Shown[], until: Snooze): Promise<Refused[]> =>
@@ -181,7 +256,7 @@ export const snoozeAll = (rows: readonly Shown[], until: Snooze): Promise<Refuse
 export const undoBulk = async (): Promise<void> => {
   const last = useBulk.getState().last;
   if (!last) return;
-  takenBack.add(last);
+  toTell.delete(last);
   useBulk.setState({ last: null });
   const refused = await listNeedsAgain(last.needs);
   const failed = await inTurns(last.items, ({ hubId, need }) => actOnNeed(hubId, need.id, last.back));

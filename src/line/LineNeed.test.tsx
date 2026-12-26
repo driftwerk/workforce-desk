@@ -6,6 +6,7 @@ import { useFloor } from "../floor/store";
 import { hub as account, need, session as who } from "../floor/testing";
 import { WentAheadRow } from "../floor/WentAheadRow";
 import { useDesk } from "../hub/store";
+import { dropNeed } from "../needs/bulk";
 import { openTarget } from "../shell/navigate";
 import { useLinePanel } from "./panel";
 import { useLine } from "./store";
@@ -32,7 +33,7 @@ const tagged = { hubId: "local", local: true, stale: false };
 describe("a session's question in Needs you", () => {
   it("offers Go to session and Dismiss, not an answer", async () => {
     const n = { ...need("line:q1", who("s1", "acme-web"), { ask: "May I push to main?" }), ...tagged, key: "local/line:q1" };
-    render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
+    render(<NeedRow need={n} now={Date.now()} onDrop={() => dropNeed(n, [])} />);
     expect(screen.getByText(/it’s paused until you answer/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Reply/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open acme-web" })).toBeNull();
@@ -73,7 +74,7 @@ describe("a session's question in Needs you", () => {
       ...tagged,
       key: "local/line:w7",
     };
-    const { container } = render(<NeedRow need={n} now={Date.now()} onNotNeeded={() => {}} />);
+    const { container } = render(<NeedRow need={n} now={Date.now()} onDrop={() => dropNeed(n, [])} />);
     expect(container.textContent).toContain("Should PR 2 include the stub service?");
     expect(container.textContent).toContain("It chose: include it, as the design says");
     expect(container.querySelector("details")).toBeNull();
