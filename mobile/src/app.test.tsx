@@ -9,8 +9,15 @@ import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer, ConnectingStep, Speech } from "./native";
 
-// Tapped here as fast as a test can; needs.test.tsx has when an answer takes it.
-vi.mock("./Still", () => ({ Still: ({ className, children }: { className: string; children: ReactNode }) => <div className={className}>{children}</div> }));
+// Tapped here as fast as a test can, but where a test says how long it waits.
+const waits = vi.hoisted(() => ({ forStill: false }));
+vi.mock("./Still", async (original) => {
+  const { Still } = await original<typeof import("./Still")>();
+  return {
+    Still: (props: { asks: string; className: string; children: ReactNode }) =>
+      waits.forStill ? <Still {...props} /> : <div className={props.className}>{props.children}</div>,
+  };
+});
 
 let native: StubNative;
 let stop: () => void;
@@ -64,6 +71,7 @@ afterEach(() => {
   stop?.();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  waits.forStill = false;
 });
 
 describe("a phone with no computer", () => {
@@ -1241,6 +1249,31 @@ describe("a card in a chat", () => {
     fireEvent.click(await log().findByRole("button", { name: "Show it as it is now" }));
     expect(log().getByText("Cancel both plans?")).toBeDefined();
     expect(acts().map((a) => a.body)).toEqual([{ answer: "Yearly", revision: "r2" }]);
+  });
+
+  it("takes no tap until it has stood still, nor one meant for what it asked before", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    waits.forStill = true;
+    const stamps = vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now());
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const asked = (title: string, revision: string) => item("i", { title, what: title, revision, choices: YES_NO });
+    const hub = await chat({ messages: [says("**Needs you.** Which plan?", asks())], items: [asked("Which plan?", "r1")] });
+    const tapped = async (name: RegExp | string): Promise<number> => {
+      fireEvent.click(await log().findByRole("button", { name }));
+      await pass(100);
+      return acts().length;
+    };
+    expect(await tapped(/Yearly/)).toBe(0);
+    await pass(700);
+    act(() => hub.change("sam", () => ({ items: [asked("Cancel which plan?", "r2")] })));
+    await log().findByRole("button", { name: "Show it as it is now" });
+    await pass(700);
+    await tapped("Show it as it is now");
+    expect(await tapped(/Yearly/)).toBe(0);
+    await pass(700);
+    expect(await tapped(/Yearly/)).toBe(1);
+    expect(acts()[0]!.body).toEqual({ answer: "Yearly", revision: "r2" });
+    stamps.mockRestore();
   });
 
   it("is answered only where it was asked last", async () => {

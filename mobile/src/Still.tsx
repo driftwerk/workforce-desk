@@ -1,20 +1,5 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
-
-/** How long a button has to have stood still to take a tap: longer than the
- *  second tap of two comes after the first. */
-const STILL_MS = 600;
-
-/** How far a tap's own time may be from the page's clock to be believed: a
- *  phone that slept can leave the two apart for good. */
-const APART_MS = 5_000;
-
-interface Stood {
-  /** What it asked, and where it was. */
-  at: string;
-  /** How far its page could scroll. */
-  end: number;
-  since: number;
-}
+import { isMeant, stands, watch, type Stood } from "./finger";
 
 /** What scrolls `el`. */
 const scrollerOf = (el: Element): Element => {
@@ -33,7 +18,7 @@ export function Still({ asks, className, children }: { asks: string; className: 
   latest.current = asks;
 
   const look = useRef((): void => {
-    const [answers, now] = [box.current!, performance.now()];
+    const answers = box.current!;
     const page = scrollerOf(answers);
     const end = page.scrollHeight - page.clientHeight;
     const isCovered = !!answers.closest("[inert]");
@@ -45,21 +30,26 @@ export function Still({ asks, className, children }: { asks: string; className: 
       const was = stood.current.get(button);
       // What grows or shrinks around a page at its end moves all of it.
       const isAtEnd = !!was && was.end !== end && page.scrollTop >= Math.min(was.end, end) - 1;
-      const isStill = !!was && was.at === at && !isAtEnd;
-      stood.current.set(button, { at, end, since: isStill ? was.since : now });
+      if (was?.at === at && !isAtEnd) was.end = end;
+      else stood.current.set(button, stands(at, end));
     });
   }).current;
 
   useLayoutEffect(look);
   useLayoutEffect(() => {
-    const page = scrollerOf(box.current!);
+    const answers = box.current!;
+    const page = scrollerOf(answers);
+    watch(answers, (button) => {
+      look();
+      return stood.current.get(button);
+    });
     const sizes = new ResizeObserver(look);
-    const watch = () => [page, ...page.children].forEach((el) => sizes.observe(el));
+    const measure = () => [page, ...page.children].forEach((el) => sizes.observe(el));
     const parts = new MutationObserver(() => {
-      watch();
+      measure();
       look();
     });
-    watch();
+    measure();
     parts.observe(page, { childList: true });
     return () => {
       sizes.disconnect();
@@ -71,10 +61,7 @@ export function Still({ asks, className, children }: { asks: string; className: 
     const button = (e.target as Element).closest("button");
     if (!button) return;
     look();
-    const now = performance.now();
-    // A tap that waited for a busy page was made when the finger was there.
-    const tapped = Math.abs(now - e.timeStamp) < APART_MS ? Math.min(e.timeStamp, now) : now;
-    if (tapped - stood.current.get(button)!.since >= STILL_MS) return;
+    if (isMeant(e.nativeEvent, stood.current.get(button)!)) return;
     e.stopPropagation();
     e.preventDefault();
   };
