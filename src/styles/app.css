@@ -4850,8 +4850,56 @@ button.activity-open:hover .activity-more {
   color: var(--muted);
   text-align: left;
 }
+/* A page's head, as Notifications' and Needs you's: its title, and the
+   chip of how many wait. */
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.page-head h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+}
+.page-head .chip.sig,
+.notices .chip.sig {
+  border-color: transparent;
+  background: var(--signal-soft);
+  color: var(--signal-soft-text);
+}
+.page-head .chip.warn,
+.notices .chip.warn {
+  border-color: transparent;
+  background: var(--blocked-soft);
+  color: var(--blocked);
+}
+/* Unread, Notifications and Needs you: one group of rows, each its icon,
+   its name and its count. */
+.side-views {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-views > .side-unread {
+  margin-top: 0;
+}
 .side-unread > .gi-name {
   flex: 1;
+}
+.side-row-icon {
+  flex: none;
+  color: var(--muted);
+}
+/* A hub Needs you couldn't check: a quiet ring, said in full on hover. */
+.side-needs-unread {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--faint);
+  border-radius: 50%;
 }
 .side-unread:hover,
 .side-unread.on {

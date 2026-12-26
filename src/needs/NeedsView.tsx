@@ -11,10 +11,11 @@ import { DmThreadBody } from "../rooms/DmThread";
 import { openTarget } from "../shell/navigate";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import type { Need, NeedAct, Snooze } from "./api";
-import { NeedsList } from "./NeedsSection";
-import { actOnNeed, needsHubs, pickedNeed, READ_EVERY_MS, useNeedsYou, type Held } from "./store";
-import { backAt, KIND_LABEL } from "./words";
+import type { Need, NeedAct } from "./api";
+import { NeedsPage } from "./NeedsPage";
+import { needTitle } from "./title";
+import { actOnNeed, heldKeyOf, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
+import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
 import "../styles/needs.css";
@@ -23,12 +24,6 @@ import "../styles/needs.css";
 // (what it is, why it needs you, what each answer does, and the form to
 // settle it), under it its chat with Desk, the thread on its card in your
 // DM, to talk it through.
-
-const SNOOZES: { until: Snooze; label: string }[] = [
-  { until: "hour", label: "1 hour" },
-  { until: "tomorrow", label: "Until tomorrow" },
-  { until: "week", label: "Next week" },
-];
 
 /** The answer the form gives: what you wrote, else the choice you picked. */
 export const answerOf = (picked: string | null, typed: string): string | null => typed.trim() || picked;
@@ -84,7 +79,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
           ✓
         </span>
         <span className="need-result">
-          <b>{need.title}</b> {need.result}
+          <b>{needTitle(need.title, need.kind === "approval")}</b> {need.result}
         </span>
         {need.undo && (
           <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void run({ act: "undo" })}>
@@ -109,7 +104,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
             {need.holdingUp && <> · {need.holdingUp}</>}
           </span>
         </div>
-        <h1 className="need-title display-md">{need.title}</h1>
+        <h1 className="need-title display-md">{needTitle(need.title, need.kind === "approval")}</h1>
         <div className="need-cols">
           <div>
             <div className="sec-label">What it is</div>
@@ -155,7 +150,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
               )}
               {!need.forYou && !decidedOnly && (
                 <input
-                  className="need-other"
+                  className="need-other field-text"
                   placeholder={need.choices.length ? "Or say something else…" : "Your answer…"}
                   aria-label="Your own answer"
                   value={typed}
@@ -222,6 +217,9 @@ function Item({ held, agent, hub }: { held: Held; agent: Agent | undefined; hub:
   const card = <DecisionCard key={`${need.id}:${need.state}`} hubId={hubId} need={need} />;
   const head = (
     <header className="channel-head need-head">
+      <button type="button" className="crumb need-back" onClick={openNeedsPage}>
+        ← Everything that needs you
+      </button>
       <div className="channel-title-row">
         <span className="channel-hash" aria-hidden="true">
           #
@@ -263,12 +261,7 @@ export function NeedsView() {
   useEffect(() => {
     if (gone) useNeedsYou.setState({ picked: null });
   }, [gone]);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), READ_EVERY_MS);
-    return () => clearInterval(t);
-  }, []);
-  if (held) return <Item held={held} agent={agent} hub={hub} />;
+  if (held) return <Item key={heldKeyOf(held.hubId, held.need.id)} held={held} agent={agent} hub={hub} />;
   if (chosen && looking)
     return (
       <main className="room needs-view needs-empty" aria-label="Needs you">
@@ -277,13 +270,5 @@ export function NeedsView() {
         </p>
       </main>
     );
-  return (
-    <main className="room needs-view needs-page" aria-label="Needs you">
-      <h1 className="display-lg">Needs you</h1>
-      <p className="muted">What Desk and your sessions wait on you for, each answered here in one click.</p>
-      <div className="needs-page-list">
-        <NeedsList now={now} />
-      </div>
-    </main>
-  );
+  return <NeedsPage />;
 }

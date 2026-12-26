@@ -52,7 +52,7 @@ const { NEEDS_FEATURE, NEEDS_SOURCES_FEATURE } = await import("./api");
 const { needsMoved, resetNeeds, useNeedsYou } = await import("./store");
 const { NeedsYou, namesOf } = await import("../settings/NeedsYou");
 const { NeedsRoundup, readRoundup } = await import("./NeedsRoundup");
-const { NeedsSection } = await import("./NeedsSection");
+const { NeedsPage } = await import("./NeedsPage");
 const { OverseerBody, overseerShown } = await import("../rooms/Overseer");
 
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -192,10 +192,10 @@ describe("the morning roundup", () => {
 describe("the snoozed fold", () => {
   it("wakes an item in place", async () => {
     hub.items = [need("a"), need("c", { state: "snoozed", snoozedUntil: "2026-12-23T09:00:00Z", title: "Rename the service" })];
-    render(<NeedsSection />);
+    render(<NeedsPage />);
     await needsMoved(dw);
     await settled();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 snoozed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Snoozed (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "Wake Rename the service" }));
     await settled();
     expect(hub.calls.at(-1)).toEqual({ method: "POST", path: "/api/desk/needs-you/c/wake", body: {} });

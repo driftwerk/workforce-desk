@@ -63,12 +63,22 @@ export const NEEDS_DISMISSED_KEY = "unread.needs.dismissed";
 /** The needs set aside as not needed, by need key. */
 export const useNeedsDismissed = create<{ gone: ReadonlySet<string> }>(() => ({ gone: new Set() }));
 
-/** Sets `key` aside: it waits on no badge, Needs you row or Unread row. */
-export function dismissNeed(key: string): void {
-  const gone = new Set(useNeedsDismissed.getState().gone).add(key);
+const keepDismissed = (gone: ReadonlySet<string>): void => {
   useNeedsDismissed.setState({ gone });
   deskState.set(NEEDS_DISMISSED_KEY, [...gone]);
-}
+};
+
+/** Sets `keys` aside: they wait on no badge, Needs you row or Unread row. */
+export const dismissNeeds = (keys: readonly string[]): void => keepDismissed(new Set([...useNeedsDismissed.getState().gone, ...keys]));
+
+/** Sets `key` aside. */
+export const dismissNeed = (key: string): void => dismissNeeds([key]);
+
+/** Takes back setting `keys` aside: they wait on you again. */
+export const keepNeeds = (keys: readonly string[]): void => {
+  const back = new Set(keys);
+  keepDismissed(new Set([...useNeedsDismissed.getState().gone].filter((k) => !back.has(k))));
+};
 
 /** Dismissed needs a hub that answered no longer lists are let go. Says
  *  whether anything changed. */

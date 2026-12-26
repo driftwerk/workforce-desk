@@ -66,6 +66,30 @@ const stopRetrying = (hubId: string) => {
   retries.delete(hubId);
 };
 
+/** How long after its notices move a hub's Needs you list is read again:
+ *  however many move in that while, as when many are set aside at once, it
+ *  is read once. */
+const NEEDS_SETTLE_MS = 400;
+
+/** Needs you reads waiting for a hub's notices to settle, by hub. */
+const needsAfter = new Map<string, ReturnType<typeof setTimeout>>();
+
+const needsSettled = (hub: HubAccount) => {
+  if (needsAfter.has(hub.id)) return;
+  needsAfter.set(
+    hub.id,
+    setTimeout(() => {
+      needsAfter.delete(hub.id);
+      void needsMoved(hub);
+    }, NEEDS_SETTLE_MS),
+  );
+};
+
+const needsUnsettled = (hubId: string) => {
+  clearTimeout(needsAfter.get(hubId));
+  needsAfter.delete(hubId);
+};
+
 /** Drains whatever changed on `hub` since Desk last looked; tried again
  *  later, for as long as its link stays, until all of it is placed. */
 async function catchUp(hub: HubAccount, link: HubLink, wait = CATCH_UP_RETRY_MS) {
@@ -227,7 +251,7 @@ function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
     }
   } else if (what === "notices") {
     noticesMoved(hub);
-    void needsMoved(hub);
+    needsSettled(hub);
   } else if (what === "calendars") {
     void calendarsMoved(hub);
     void readMoved(hub.id, what);
@@ -253,6 +277,7 @@ const unfollow = (id: string) => {
   links.get(id)?.close();
   links.delete(id);
   stopRetrying(id);
+  needsUnsettled(id);
   libraryGone(id);
   feedsGone(id);
   shownGone(id);
