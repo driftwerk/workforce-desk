@@ -1,0 +1,131 @@
+.mk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.mk-reply {
+  max-width: calc(100% - 46px);
+  margin-top: 6px;
+  padding: 5px 10px 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+  text-align: left;
+}
+.mk-reply[aria-current="true"] {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+.mk-reply-said {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mk-reply-blocked {
+  border-color: var(--blocked);
+  background: var(--blocked-soft);
+}
+.mk-reply-blocked .mk-reply-said {
+  color: var(--blocked);
+  font-weight: 600;
+}
+.mk-fact {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 18px;
+}
+.mk-board {
+  flex-basis: 272px;
+}
+.mk-row {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.mk-row-facts {
+  grid-column: 2 / 4;
+  display: flex;
+  gap: 4px;
+  margin-top: 3px;
+}
+.mk-line-needs {
+  color: var(--blocked);
+}
+.mk-badge-needs {
+  background: var(--blocked);
+  color: var(--on-blocked);
+}
+.mk-foot {
+  padding: 10px 10px 0;
+}
+.mk-strip {
+  margin: 0 28px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+.mk-strip-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.mk-strip-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+.mk-strip-chev {
+  margin-left: auto;
+}
+.mk-strip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 12px 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.mk-thread {
+  flex: 0 0 400px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: var(--title-h);
+  border-left: 1px solid var(--border);
+}
+.mk-thread-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 18px 20px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.mk-thread-scroll {
+  padding: 14px 18px;
+  gap: 16px;
+}
+.mk-sessions {
+  display: flex;
+  gap: 6px;
+  margin-left: 46px;
+}
+.mk-reply .thread-count {
+  flex: none;
+  white-space: nowrap;
+}
+.mk-sessions {
+  flex-wrap: wrap;
+}
