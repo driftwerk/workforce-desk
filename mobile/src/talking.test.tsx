@@ -858,6 +858,16 @@ describe("while they talk", () => {
     await waitFor(() => expect(isolates()).toBeNull());
   });
 
+  it("leaves the room of all but who is heard to what they are asked", async () => {
+    await open();
+    await talks({ phase: "thinking", microphone: "on", everyone: "notTested", mode: "standard" });
+    const names = () => within(document.querySelector<HTMLElement>(".talk-how")!).getAllByRole("button").map((b) => b.textContent);
+    expect(names()).toEqual(["Hold to talk instead", "Only my voice", "Turn on Voice Isolation"]);
+    await goesOn({ asks: [{ what: "signIn", words: "" }] });
+    expect(names()).toEqual(["Hold to talk instead"]);
+    expect(screen.getByText(/^Desk hears everyone nearby, not only you\./)).toBeDefined();
+  });
+
   it("says that only what got there is in the chat, once the app itself failed", async () => {
     await open();
     await talks();

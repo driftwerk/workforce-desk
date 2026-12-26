@@ -265,7 +265,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
             {DIDNT_END}
           </p>
         )}
-        {goes && <How view={view!} />}
+        {goes && <How view={view!} asksThem={asksThem} />}
         <Controls at={at} view={view} goes={goes} isEnding={stand === "ending"} stops={asksThem ? { name, isIdle: stand !== "speaking" } : undefined} />
       </footer>
       <p className="heard" role="status">
@@ -411,8 +411,9 @@ const Ask = ({ tag, title, words, children }: { tag: string; title: string; word
   </section>
 );
 
-/** Whom Desk hears, and the other way of being heard. */
-function How({ view: { listens, microphone, everyone, mode } }: { view: TalkView }) {
+/** Whom Desk hears, and the other way of being heard. While they are asked
+ *  something, what they answer has the room of the rest. */
+function How({ view: { listens, microphone, everyone, mode }, asksThem }: { view: TalkView; asksThem: boolean }) {
   const mine = useMyVoice((s) => s.mine);
   const [moving, setMoving] = useState(false);
   const isHeld = listens === "held";
@@ -422,16 +423,17 @@ function How({ view: { listens, microphone, everyone, mode } }: { view: TalkView
       <button type="button" className="link" onClick={() => listen(isHeld ? "open" : "held")}>
         {isHeld ? "Listen all the time" : "Hold to talk instead"}
       </button>
-      {mine?.isWanted && everyone !== "notTaught" && everyone !== "noModels" ? (
-        <button type="button" className="link" onClick={() => setMoving(true)}>
-          The phone is {setupWords({ spot: mine.spot, route: "phone" })}
-        </button>
-      ) : (
-        <button type="button" className="link" onClick={() => push({ page: "myVoice" })}>
-          Only my voice
-        </button>
-      )}
-      {microphone === "on" && everyone && mayIsolate(mode) && (
+      {!asksThem &&
+        (mine?.isWanted && everyone !== "notTaught" && everyone !== "noModels" ? (
+          <button type="button" className="link" onClick={() => setMoving(true)}>
+            The phone is {setupWords({ spot: mine.spot, route: "phone" })}
+          </button>
+        ) : (
+          <button type="button" className="link" onClick={() => push({ page: "myVoice" })}>
+            Only my voice
+          </button>
+        ))}
+      {!asksThem && microphone === "on" && everyone && mayIsolate(mode) && (
         <button type="button" className="link" onClick={() => void chooseTalkMode().catch((e: unknown) => console.warn("the microphone modes didn’t show:", e))}>
           Turn on Voice Isolation
         </button>

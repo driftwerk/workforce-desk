@@ -51,7 +51,7 @@ fn both_number_events_routes_and_modes_alike() {
 fn a_headsets_own_microphone_is_never_asked_for() {
     assert!(MICROPHONE.contains(".defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers"));
     assert_eq!(MICROPHONE.matches("allowBluetooth").count(), 1);
-    let modes = MICROPHONE.matches("mode: ").count();
+    let modes = MICROPHONE.matches("mode: .").count();
     assert_eq!(modes, MICROPHONE.matches("mode: .default").count());
     assert_eq!(MICROPHONE.matches("setCategory(").count(), modes);
 }
