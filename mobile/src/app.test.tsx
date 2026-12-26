@@ -2417,6 +2417,28 @@ describe("Desk’s voice", () => {
     expect(over().getByText(/Apache License\s+Version 2\.0, January 2004/)).toBeDefined();
   });
 
+  it("has licences that say they’re being opened, whose they are, and when they can’t be", async () => {
+    let answer = (_: Response): void => undefined;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => (answer = resolve)));
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    await screen.findByRole("heading", { name: "This app" });
+    press("Licences");
+    fireEvent.click(await screen.findByRole("button", { name: /^The pages’ libraries/ }));
+    expect(await screen.findByText("Opening the licences…")).toBeDefined();
+    await act(async () => answer(Response.json([{ of: ["one 1.0.0", "two 2.0.0", "three 3.0.0"], licence: "MIT", note: "No copyright line published; author: Sam", text: "Permission is granted" }])));
+    expect(over().getByRole("heading", { name: "one 1.0.0 and 2 more" })).toBeDefined();
+    expect(over().getByText("one 1.0.0, two 2.0.0, three 3.0.0")).toBeDefined();
+    expect(over().getByText("No copyright line published; author: Sam")).toBeDefined();
+    expect(over().queryByText("Opening the licences…")).toBeNull();
+
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+    press("Back");
+    fireEvent.click(await screen.findByRole("button", { name: /^The pages’ libraries/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Desk couldn’t open these licences. Go back and try again.");
+    vi.unstubAllGlobals();
+  });
+
   it("is fetched only once the person has seen its size and asked for it", async () => {
     await openVoice(missing);
     expect(await screen.findByRole("heading", { name: /^Desk needs to fetch its voice first: 257\sMB$/ })).toBeDefined();

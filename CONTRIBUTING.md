@@ -27,6 +27,26 @@ Desk needs the Workforce hub beside it: clone
 repository (the rich renderers come from its `packages/rich`). The
 [README](README.md) has the build and run steps.
 
+### The licences in the phone app
+
+The iPhone app shows the licences of all that is in it. The build of its page
+(`npm run phone:build`) finds those of the npm packages and fonts by itself.
+Those of the Rust crates and of the speech library are kept in
+`mobile/licences`. When a change, or an update, brings a crate the app didn't
+have, CI's "Phone — lint and tests" fails and names it. Then run
+
+```sh
+mobile/scripts/licences.mjs crates
+```
+
+and commit `mobile/licences`. It wants the network,
+[cargo-about](https://github.com/EmbarkStudios/cargo-about)
+(`cargo install cargo-about@0.9.3 --locked`), and the hub beside this
+repository in `workforce-public-desk`, at the commit `hub.ref` names. To build
+the page as well, run `npm ci && npm run build` in the hub's `packages/rich`,
+then `npm ci` here. After changing the speech library's version, run
+`mobile/scripts/licences.mjs fetched`; without a word, the script writes them all.
+
 ## Pull requests
 
 - Keep each pull request to one change, with tests for what it changes.

@@ -1,34 +1,93 @@
-import { describe, expect, it } from "vitest";
-import { LICENCES, type LicencesOf } from "./licences";
+// @vitest-environment node
+import { build } from "vite";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
+import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
-const all = async (of: LicencesOf) => {
-  const licences = await LICENCES[of].load();
-  return { names: licences.flatMap((l) => l.of.map((name) => name.split(" ")[0])), texts: licences.map((l) => l.text).join("\n") };
-};
+const all = {} as Record<LicencesOf, Licence[]>;
+const names = (of: LicencesOf) => all[of].flatMap((l) => l.of.map((name) => name.replace(/ [\d(].*$/, "")));
+const words = (of: LicencesOf, name: string) => all[of].filter((l) => l.of.some((n) => n.startsWith(name))).map((l) => `${l.note ?? ""}\n${l.text}`).join("\n");
+
+beforeAll(async () => {
+  const built = await build({ configFile: "mobile/vite.config.ts", logLevel: "error", build: { write: false } });
+  const { output } = built as Extract<typeof built, { output: unknown }>;
+  const packages = output.find((o) => o.fileName === "licences/packages.json");
+  vi.stubGlobal("fetch", async (url: string) => {
+    expect(url).toBe(packages?.fileName);
+    return new Response(packages?.type === "asset" ? (packages.source as string) : null);
+  });
+  for (const of of Object.keys(LICENCES) as LicencesOf[]) all[of] = await LICENCES[of].load();
+}, 60_000);
 
 describe("the licences in the app", () => {
-  it("each have their words", async () => {
-    for (const { load } of Object.values(LICENCES)) {
-      const licences = await load();
+  it("each have a name and their words", () => {
+    for (const licences of Object.values(all)) {
       expect(licences.length).toBeGreaterThan(0);
-      expect(licences.filter((l) => l.text.trim() === "")).toEqual([]);
+      expect(licences.filter((l) => l.text.trim() === "" || l.of.length === 0 || l.of.some((name) => name.trim() === ""))).toEqual([]);
     }
   });
 
-  it("say whose they are where a template was left unfilled", async () => {
-    const texts = (await Promise.all(Object.values(LICENCES).map(({ load }) => load()))).flat().map((l) => l.text);
-    expect(texts.filter((text) => /<(year|owner|copyright holders?)>/i.test(text) && !/copyright \(c\) \d{4}/i.test(text))).toEqual([]);
+  it("say whose each work is, or that nobody did", () => {
+    for (const [of, licences] of Object.entries(all)) {
+      const said = new Set(licences.filter((l) => l.note || saysWhose(l.text)).flatMap((l) => l.of));
+      expect([of, licences.filter((l) => wantsWhose(l.licence)).flatMap((l) => l.of).filter((name) => !said.has(name))]).toEqual([of, []]);
+      expect(licences.filter((l) => /<(year|owner|copyright holders?)>/i.test(l.text)).flatMap((l) => l.of)).toEqual([]);
+    }
   });
 
-  it("are of all that the app has in it", async () => {
-    const speech = ["ONNX", "eigen", "hclust-cpp", "json", "kaldi-decoder", "kaldi-native-fbank", "kaldifst", "kissfft", "openfst", "sherpa-onnx", "simple-sentencepiece", "utf8proc"];
-    expect((await all("speech")).names.sort()).toEqual(speech);
-    expect((await all("onnxruntime")).texts).toContain("protocolbuffers/protobuf");
-    expect((await all("crates")).names).toEqual(expect.arrayContaining(["The", "tauri", "ureq", "rustls", "tokio"]));
-    expect((await all("packages")).names).toEqual(expect.arrayContaining(["react", "echarts", "@workforce/rich", "@fontsource-variable/figtree"]));
-    const models = (await all("models")).texts;
-    expect(models).toContain("Permission is hereby granted, free of charge");
-    expect(models).toContain("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION");
-    expect((await all("desk")).texts).toContain("PolyForm Shield License");
+  it("tell a line that says whose it is from a licence’s own talk of copyright", () => {
+    for (const line of ["Copyright (c) 2016 Dropbox, Inc.", "Copyright © 2004-2017 by René Nyffenegger", "Copyright Amazon.com, Inc.", "(MIT) Copyright (c) Titus Wormer <t@example.com>"]) expect([line, saysWhose(line)]).toEqual([line, true]);
+    expect(["MIT", "ISC AND (Apache-2.0 OR ISC)", "Apache-2.0 AND MIT"].filter((l) => !wantsWhose(l))).toEqual([]);
+    expect(["Apache-2.0", "MIT OR Apache-2.0", "MIT/Apache-2.0", "MPL-2.0"].filter(wantsWhose)).toEqual([]);
+    for (const line of ["The above copyright notice shall be included", "THE COPYRIGHT HOLDERS BE LIABLE", "Copyright (c) <year> <owner>", "Copyright [yyyy] [name of copyright owner]", "retain the above copyright", ""])
+      expect([line, saysWhose(line)]).toEqual([line, false]);
+  });
+
+  it("are of the speech library and all that is copied into it", () => {
+    expect(names("speech").sort()).toEqual([
+      "CATT, in sherpa-onnx",
+      "Hoehrmann’s UTF-8 decoder, Loitsch’s Grisu2, Hedley and Abseil, in json",
+      "ONNX Runtime",
+      "Supertonic, in sherpa-onnx",
+      "ThreadPool, in simple-sentencepiece",
+      "Whisper, in sherpa-onnx",
+      "cpp-base64, in sherpa-onnx",
+      "darts-clone, in simple-sentencepiece",
+      "eigen",
+      "hclust-cpp",
+      "json",
+      "kaldi-decoder",
+      "kaldi-native-fbank",
+      "kaldifst",
+      "kissfft",
+      "libc++’s basic_filebuf, in kaldifst",
+      "openfst",
+      "sherpa-onnx",
+      "simple-sentencepiece",
+      "utf8proc",
+      "whisper.cpp, in sherpa-onnx and kaldi-native-fbank",
+    ]);
+    expect(words("speech", "darts-clone")).toContain("Copyright (c) 2008-2014, Susumu Yata");
+    expect(words("speech", "Supertonic")).toContain("Copyright (c) 2025 Supertone Inc.");
+    expect(words("speech", "ThreadPool")).toContain("Copyright (c) 2012 Jakob Progsch");
+    expect(names("onnxruntime")).toEqual(expect.arrayContaining(["protocolbuffers/protobuf", "google/pthreadpool", "Maratyszcza/FP16", "Maratyszcza/FXdiv", "Maratyszcza/psimd"]));
+  });
+
+  it("are of the crates, Rust and the hub’s own library", () => {
+    expect(names("crates")).toEqual(expect.arrayContaining(["tauri", "ureq", "rustls", "tokio"]));
+    expect(words("crates", "workforce-phone-link")).toContain("Elastic License 2.0");
+    for (const name of ["objc2", "block2", "objc2-encode", "objc2-foundation"]) expect(words("crates", `${name} `)).toContain("No copyright line published; author: Mads Marquart");
+    expect(names("rust").join()).toMatch(/gimli.*hashbrown.*rustc-demangle/);
+  });
+
+  it("are of what the page is built with, its fonts and its grammars", () => {
+    expect(names("packages")).toEqual(expect.arrayContaining(["react", "echarts", "@workforce/rich", "@fontsource-variable/figtree", "The grammar of toml", "The grammar of rust"]));
+    expect(names("packages")).not.toContain("The grammar of ada");
+  });
+
+  it("are the whole of the models’ and of Desk’s", () => {
+    expect(words("models", "Silero")).toContain("Permission is hereby granted, free of charge");
+    expect(words("models", "Kokoro")).toContain("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION");
+    expect(words("desk", "Desk")).toContain("PolyForm Shield License");
   });
 });

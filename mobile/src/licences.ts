@@ -3,10 +3,12 @@ export interface Licence {
   of: string[];
   /** Its short name, as its makers give it. */
   licence: string;
+  /** What is true of it that its words don't say. */
+  note?: string;
   text: string;
 }
 
-export type LicencesOf = "desk" | "speech" | "onnxruntime" | "crates" | "packages" | "models";
+export type LicencesOf = "desk" | "speech" | "onnxruntime" | "crates" | "rust" | "packages" | "models";
 
 interface Kept {
   title: string;
@@ -15,7 +17,8 @@ interface Kept {
   load: () => Promise<Licence[]>;
 }
 
-/** Written by scripts/licences.mjs, but for Desk's own. */
+/** The build puts the packages' beside the page (scripts/licence-plugin.mjs);
+ *  the others, but for Desk's own, are written by scripts/licences.mjs. */
 export const LICENCES: Record<LicencesOf, Kept> = {
   desk: {
     title: "Desk",
@@ -29,18 +32,27 @@ export const LICENCES: Record<LicencesOf, Kept> = {
   },
   onnxruntime: {
     title: "In ONNX Runtime",
-    about: "Microsoft’s notices for the parts of it",
+    about: "The notices of all its parts",
     load: () => import("../licences/onnxruntime.json").then((m) => m.default),
   },
   crates: {
     title: "The app’s libraries",
-    about: "Written in Rust, with Rust’s own",
-    load: () => Promise.all([import("../licences/rust.json"), import("../licences/crates.json")]).then((all) => all.flatMap((m) => m.default)),
+    about: "Written in Rust",
+    load: () => import("../licences/crates.json").then((m) => m.default),
+  },
+  rust: {
+    title: "Rust",
+    about: "Its standard library, and what is in it",
+    load: () => import("../licences/rust.json").then((m) => m.default),
   },
   packages: {
     title: "The pages’ libraries and fonts",
     about: "What the screens are made with",
-    load: () => import("../licences/packages.json").then((m) => m.default),
+    load: async () => {
+      const res = await fetch("licences/packages.json");
+      if (!res.ok) throw new Error(`licences/packages.json: ${res.status}`);
+      return (await res.json()) as Licence[];
+    },
   },
   models: {
     title: "The speech models",

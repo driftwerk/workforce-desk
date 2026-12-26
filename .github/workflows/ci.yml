@@ -114,7 +114,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2
         with:
-          tool: cargo-deny@0.20.2,cargo-about@0.9.3
+          tool: cargo-deny@0.20.2
       - run: cargo fmt --all --check
       # What Desk's voice is built with on Linux.
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
@@ -124,8 +124,8 @@ jobs:
       - run: cargo deny --config ../deny.toml check licenses
       - name: The licences the phone shows of its Rust and its speech library
         run: |
-          node scripts/licences.mjs crates --check
-          node scripts/licences.mjs fetched --check
+          cargo fetch --locked
+          node scripts/licences.mjs --check
 
   mac:
     name: Does this need a Mac
@@ -240,10 +240,6 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: desk
         run: npm run phone:build
-      - name: The licences the phone shows of its page
-        if: runner.os == 'Linux'
-        working-directory: desk
-        run: node mobile/scripts/licences.mjs packages --check
       - name: macOS app icon
         if: runner.os == 'macOS'
         run: desk/scripts/mac-icon.sh check

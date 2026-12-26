@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { packageLicences } from "./scripts/licence-plugin.mjs";
 
 const here = (path: string): string => decodeURIComponent(new URL(path, import.meta.url).pathname);
 
@@ -16,7 +17,7 @@ const withoutPreview: Plugin = {
 
 export default defineConfig(({ mode }) => ({
   root: here("."),
-  plugins: [react(), withoutPreview],
+  plugins: [react(), withoutPreview, packageLicences()],
   clearScreen: false,
   cacheDir: here("../.vite/mobile"),
   resolve: { dedupe: ["react", "react-dom"] },

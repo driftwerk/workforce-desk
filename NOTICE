@@ -6,8 +6,9 @@ Licensed under the PolyForm Shield License 1.0.0
 
 Desk has in it the @workforce/rich renderer from the Workforce hub's repository
 (https://github.com/driftwerk/workforce), Copyright (c) 2026 Kingsley
-Hendrickse, licensed under the Elastic License 2.0; on computers, Desk ships
-with the hub too, under the same licence. Its terms are at
+Hendrickse, licensed under the Elastic License 2.0. Under the same licence, and
+from the same repository, on computers Desk ships with the hub, and on the
+iPhone it has in it the hub's workforce-phone-link library. Its terms are at
 https://github.com/driftwerk/workforce/blob/main/LICENSE.
 
 Models Desk downloads
