@@ -25,6 +25,7 @@ import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
+import { forgetVoices, hearVoices, MAKES_VOICES, readVoices, restoreVoices, sendChoices, useVoices } from "./voices";
 import { askId, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
@@ -259,6 +260,8 @@ const hearComputer = (computer: Computer): (() => void) => {
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
     resumeTells(computer.id);
+    void sendChoices(computer.id);
+    if (useVoices.getState().unread[computer.id]) void readVoices(computer.id);
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };
@@ -274,10 +277,15 @@ const hearComputer = (computer: Computer): (() => void) => {
     {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        hearVoices(computer.id, features.has(MAKES_VOICES));
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
-      changed: (what) => (what === "appearance" ? void readAppearance(computer.id) : moved()),
+      changed: (what) => {
+        if (what === "appearance") void readAppearance(computer.id);
+        else if (what === "voices") void readVoices(computer.id);
+        else moved();
+      },
       delivered: moved,
       closed: () => undefined,
       unavailable: () => undefined,
@@ -406,7 +414,7 @@ const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
     desks: kept || isWorkspace ? { ...desks, [id]: { ...kept, ...desks[id], ...(isWorkspace ? { isWorkspace } : {}) } } : desks,
     restored: { ...restored, [id]: true },
   }));
-  await Promise.all([restoreChat(id, kept), restoreTells(id)]);
+  await Promise.all([restoreChat(id, kept), restoreTells(id), isWorkspace ? undefined : restoreVoices(id)]);
   resumeChats(id);
   resumeTells(id);
 };
@@ -428,6 +436,7 @@ const forget = (id: string): void => {
   forgetChats(id);
   forgetTalks(id);
   forgetTells(id);
+  forgetVoices(id);
   leaveComputer(id);
   useLive.setState(({ desks, restored, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),

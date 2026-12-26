@@ -30,6 +30,7 @@ const NO_PLACE: &str = "That isn’t connected to this phone any more.";
 
 // It isn't async: iOS lets the microphone be turned on only while the app is
 // in front, and by the time another thread gets to it that may be over.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn talk_start(
     app: AppHandle,
@@ -37,6 +38,7 @@ pub fn talk_start(
     agent: String,
     held: Vec<Outgoing>,
     listens: Option<Listening>,
+    speaker: Option<Uuid>,
     page: Uuid,
     at: u64,
 ) -> Result<(), Refusal> {
@@ -48,7 +50,7 @@ pub fn talk_start(
     let models = models.map_err(Refusal::missing)?;
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
-    let speaker = places.speaker(place).map(|speaker| {
+    let speaker = places.speaker(place, speaker).map(|speaker| {
         let at = speaker.place.clone();
         (Arc::new(speaker) as Arc<dyn Computer>, at)
     });

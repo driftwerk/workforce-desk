@@ -1112,14 +1112,19 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     );
     assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
 
-    let speaks = |id| {
+    let speaks = |id, chosen| {
         places
-            .speaker(id)
+            .speaker(id, chosen)
             .map(|speaker| (speaker.id, speaker.place))
     };
-    assert_eq!(speaks(computer), Some((computer, "computer".to_owned())));
+    assert_eq!(
+        speaks(computer, Some(id)),
+        Some((computer, "computer".to_owned()))
+    );
     let address = app.now().hubs[0].address.clone();
-    assert_eq!(speaks(id), Some((computer, address)));
+    for chosen in [None, Some(computer), Some(Uuid::nil())] {
+        assert_eq!(speaks(id, chosen), Some((computer, address.clone())));
+    }
 
     app.hubs.disconnect(id).await.unwrap();
     drop(places);
@@ -1131,7 +1136,7 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     let id = app.connect(&hub).await;
     again.remove(computer).unwrap();
     let places = Places::new(again, Arc::clone(&app.hubs));
-    assert!(places.speaker(id).is_none());
+    assert!(places.speaker(id, Some(computer)).is_none());
     assert_eq!(phone.token(id), hub.inside().token.clone().unwrap());
     assert!(!phone.kept().contains(&format!("computer-{computer}")));
 }

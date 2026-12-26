@@ -1,5 +1,6 @@
 import type { Attached, AttachFrom, Chosen, Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkAsk, TalkListening, TalkRefusal, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
+import { silence } from "./voices";
 
 // The app's native side, stood in for: the same commands, answered by
 // computers held in the page. The dev page and the tests run the app on it.
@@ -10,6 +11,8 @@ export interface Reply {
   body?: unknown;
   /** The web page it answers with in place of a `body`. */
   page?: string;
+  /** The sound it answers with in place of one. */
+  sound?: Uint8Array;
 }
 
 /** A file as a place gives it: a picture as a `data:` address, else words. */
@@ -32,11 +35,17 @@ export interface StubHub {
   socket: (path: string, say: Say) => (() => void) | { closes: () => void; hears: (frame: unknown) => void };
 }
 
+const HERE = [
+  { id: "af_heart", name: "Heart", description: "Warm American woman" },
+  { id: "am_michael", name: "Michael", description: "American man" },
+  { id: "bf_emma", name: "Emma", description: "British woman" },
+];
+
 type Args = Record<string, unknown>;
 type Raw = { id: number };
 
-const frame = ({ status, body, page }: Reply): ArrayBuffer =>
-  framed({ status, contentType: page ? "text/html" : body === undefined ? null : "application/json" }, new TextEncoder().encode(page ?? (body === undefined ? "" : JSON.stringify(body))));
+const frame = ({ status, body, page, sound }: Reply): ArrayBuffer =>
+  sound ? framed({ status, contentType: "audio/wav" }, sound) : framed({ status, contentType: page ? "text/html" : body === undefined ? null : "application/json" }, new TextEncoder().encode(page ?? (body === undefined ? "" : JSON.stringify(body))));
 
 const framed = (meta: { status: number; contentType: string | null }, rest: Uint8Array): ArrayBuffer => {
   const head = new TextEncoder().encode(JSON.stringify(meta));
@@ -116,6 +125,13 @@ export class StubNative {
   /** What one that was ended waits for before it is over. */
   closesTalk: Promise<void> = Promise.resolve();
   times: TalkTimes[] = [];
+  /** The voices it was asked to have heard: those it has itself by their
+   *  name alone. */
+  readonly sampled: string[] = [];
+  /** What a sample waits for. */
+  opensSample: Promise<void> = Promise.resolve();
+  /** The computer that was asked for to speak in the last conversation. */
+  speaker: string | undefined;
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
@@ -495,6 +511,7 @@ export class StubNative {
         return this.talkFollower(this.talk);
       case "talk_start":
         this.talksStarted++;
+        this.speaker = args.speaker as string | undefined;
         return this.begins(args.place as string, args.agent as string, args.held as Outbox, (args.listens ?? "open") as TalkListening);
       case "talk_typed":
         return this.typed(args.message as Outgoing);
@@ -517,6 +534,18 @@ export class StubNative {
         return this.hears(args.page as string, args.asks as (TalkAsk & { at: number })[]);
       case "talk_interrupt":
         return this.does(cmd, { phase: "listening", saying: null });
+      case "voices_here":
+        return HERE;
+      case "voice_sample": {
+        this.sampled.push(args.voice as string);
+        const hub = this.online(args.computer as string);
+        await this.opensSample;
+        return frame(await hub.fetch("POST", "/api/desk/voices/sample", JSON.parse(args.voice as string)));
+      }
+      case "voice_sample_here":
+        this.sampled.push(args.voice as string);
+        await this.opensSample;
+        return frame({ status: 200, sound: silence() });
       case "hub_fetch": {
         const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];
         const body = parsed(raw);

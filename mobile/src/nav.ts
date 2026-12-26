@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { partsOf } from "./keys";
 import type { LicencesOf } from "./licences";
 
 export type Tab = "needs" | "sessions" | "chat";
@@ -11,6 +12,10 @@ export type Page =
   | { page: "agents" }
   | { page: "settings" }
   | { page: "voice" }
+  | { page: "sounds"; at: string }
+  | { page: "defaultVoice"; computer: string }
+  /** `for` an agent, the default, or nobody yet. */
+  | { page: "addVoice"; computer: string; for: string | null }
   | { page: "licences" }
   | { page: "licence"; of: LicencesOf }
   | { page: "pair" }
@@ -50,4 +55,4 @@ export const leaveNeed = (computer: string, key: string): void => {
 };
 
 export const leaveComputer = (computer: string): void =>
-  useNav.setState(({ over }) => ({ over: over.filter((p) => !("computer" in p && p.computer === computer)) }));
+  useNav.setState(({ over }) => ({ over: over.filter((p) => !("computer" in p && p.computer === computer) && !(p.page === "sounds" && partsOf(p.at).place === computer)) }));

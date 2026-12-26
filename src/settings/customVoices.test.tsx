@@ -5,7 +5,8 @@ import { VoiceDialog } from "../crew/VoiceDialog";
 import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { invoke, loadSettings, saveSettings, type Settings } from "../platform";
-import { AddVoiceById, linkWithoutId, voiceIdFrom } from "./AddVoiceById";
+import { linkWithoutId, voiceIdFrom } from "../voice/voiceId";
+import { AddVoiceById } from "./AddVoiceById";
 import { addCustomVoice, removeCustomVoice, repairVoice, useSettings } from "./store";
 import { providerById, withCustom, type VoiceLookup } from "./voiceCatalog";
 

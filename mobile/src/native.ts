@@ -54,7 +54,7 @@ export type Pairing =
 
 /** What is kept of a place, a computer or a workspace, encrypted, on the
  *  native side. */
-export type SavedName = "desk" | "chat" | "outbox" | "line" | "drafts" | "parcels";
+export type SavedName = "desk" | "chat" | "outbox" | "line" | "drafts" | "parcels" | "voices" | "voiceChoices";
 
 const listening = <T>(heard: (said: T) => void): Channel<T> => new Channel<T>(heard);
 
@@ -448,9 +448,9 @@ export interface TalkRefusal {
 /** Begins to talk with `agent`, handing over the messages `held` for them.
  *  Listens all the while, unless it is said how. Rejects with a
  *  {@link TalkRefusal}. */
-export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening): Promise<void> => {
+export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening, speaker?: string): Promise<void> => {
   forgetsAsked();
-  return invoke("talk_start", { place, agent, held, listens, page: PAGE, at: count });
+  return invoke("talk_start", { place, agent, held, listens, speaker, page: PAGE, at: count });
 };
 
 /** Ends the conversation begun last, and never one begun after this. What they
@@ -494,5 +494,21 @@ export interface TalkTimes {
   made: number | null;
   isInterrupted: boolean;
 }
+
+/** One of the phone's own voices, which needs no computer. */
+export interface VoiceHere {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export const voicesHere = (): Promise<VoiceHere[]> => invoke("voices_here");
+
+/** How `voice` sounds, which `computer` has its provider make. */
+export const sampleVoice = async (computer: string, voice: { provider: string; model?: string; voice?: string; speed: number }): Promise<Response> =>
+  unframe(await invoke("voice_sample", { computer, voice: JSON.stringify(voice) }, { headers: once() }));
+
+/** How one of the phone's own voices sounds. */
+export const sampleVoiceHere = async (voice: string, speed: number): Promise<Response> => unframe(await invoke("voice_sample_here", { voice, speed }));
 
 export const talkTimes = (): Promise<TalkTimes[]> => invoke("talk_times");

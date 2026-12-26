@@ -78,13 +78,12 @@ pub fn decode(bytes: Vec<u8>, content_type: Option<&str>) -> Result<Audio> {
     Ok(Audio { samples, rate })
 }
 
-/// A 16-bit PCM WAV file, as a provider would send it.
-#[cfg(test)]
-pub(crate) fn wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
+/// A 16-bit PCM WAV file with `samples` in each of its `channels`.
+pub fn wav(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
     let data: Vec<u8> = samples
         .iter()
         .flat_map(|s| std::iter::repeat_n(*s, channels as usize))
-        .flat_map(|s| ((s * f32::from(i16::MAX)) as i16).to_le_bytes())
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16).to_le_bytes())
         .collect();
     let mut out = Vec::new();
     out.extend(b"RIFF");
@@ -112,6 +111,15 @@ mod tests {
         (0..(rate as f32 * seconds) as usize)
             .map(|i| (2.0 * PI * 440.0 * i as f32 / rate as f32).sin() * 0.5)
             .collect()
+    }
+
+    #[test]
+    fn a_wav_is_in_16_bits_and_too_loud_is_as_loud_as_it_goes() {
+        let file = wav(&[0.0, 1.0, -2.0], 16_000, 1);
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(file.len(), 44 + 6);
+        let at = |i| i16::from_le_bytes([file[i], file[i + 1]]);
+        assert_eq!([at(44), at(46), at(48)], [0, i16::MAX, -i16::MAX]);
     }
 
     #[test]

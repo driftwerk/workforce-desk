@@ -104,6 +104,7 @@ impl App {
             (Name::Outbox, outbox),
             (Name::Line, outbox),
             (Name::Drafts, "{}"),
+            (Name::VoiceChoices, "{}"),
         ] {
             self.computers.save(id, name, value).unwrap();
         }
@@ -190,7 +191,9 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
         assert!(outbox.iter().all(|m| m.get("why").is_none()));
         assert!(!app.has(before, name));
     }
-    assert!(app.has(again, Name::Drafts) && !app.has(before, Name::Drafts));
+    for name in [Name::Drafts, Name::VoiceChoices] {
+        assert!(app.has(again, name) && !app.has(before, name));
+    }
     assert!(app.has(again, Name::Parcels));
     let moved = app.computers.read_file(again, photo).unwrap();
     assert_eq!(moved, Some(vec![1, 2]));
@@ -257,6 +260,7 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
         Name::Line,
         Name::Drafts,
         Name::Parcels,
+        Name::VoiceChoices,
     ] {
         assert!(!app.has(id, name), "{name:?}");
     }
