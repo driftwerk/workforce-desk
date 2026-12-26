@@ -160,7 +160,7 @@ export const readDm = (key: string, older = false): Promise<void> =>
       putDm(key, (f) => {
         const fresh = new Set(page.map((t) => t.parent));
         const threads = [...page, ...(f?.threads ?? []).filter((t) => !fresh.has(t.parent))];
-        const more = paged ? (older || !f || f.oldest === null ? page.length >= PAGE : f.more) : false;
+        const more = paged ? (older || !f?.paged || f.oldest === null ? page.length >= PAGE : f.more) : false;
         return { hub: at.agent.hubId, agent: at.agent.id, threads, more, oldest: oldestOf(threads.map((t) => t.lastAt)), state: "ready", paged };
       });
       if (!paged) void readAnchors(key, page);

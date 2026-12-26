@@ -228,7 +228,7 @@ describe("filters, sorts and counts", () => {
 describe("days", () => {
   const now = Date.parse("2026-12-26T12:00:00Z");
   const date = (iso: string, year = false) => new Intl.DateTimeFormat([], { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) }).format(new Date(iso));
-  const time = (iso: string, timeZone: string) => new Intl.DateTimeFormat([], { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+  const time = (iso: string, timeZone: string) => new Intl.DateTimeFormat([], { timeZone, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
   it("groups rows under Today, Yesterday and dates, in their order", () => {
     const groups = groupByDay(
       [row("a", { lastAt: "2026-12-26T09:00:00Z" }), row("b", { lastAt: "2026-12-25T23:00:00Z" }), row("c", { lastAt: "2026-12-22T08:00:00Z" }), row("d", { lastAt: "2025-12-22T08:00:00Z" })],

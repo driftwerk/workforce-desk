@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
+import { threadKey } from "../chat/thread";
 import { FEATURES } from "../chat/types";
+import { useDesk } from "../hub/store";
 import type { ListedThread } from "./list";
 import { useThreads } from "./store";
 import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
@@ -54,6 +56,8 @@ function Dock() {
   return <ThreadsDock layout={useThreadsLayout()} />;
 }
 
+Element.prototype.scrollIntoView = () => {};
+
 const fresh = useThreads.getState();
 beforeEach(() => {
   useThreads.setState(fresh, true);
@@ -97,5 +101,30 @@ describe("ThreadsDock", () => {
     expect(within(tabs).queryByRole("tab", { name: /Needs you/ })).toBeNull();
     expect(within(tabs).queryByRole("tab", { name: /Mine/ })).toBeNull();
     expect(screen.getAllByText("A thread")).toHaveLength(2);
+  });
+
+  it("sends a reply from the open thread into that thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    const send = vi.fn(() => true);
+    useChat.setState({ send, connected: true, watchDm: () => undefined, release: () => undefined } as never);
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock />);
+    const box = await screen.findByPlaceholderText("Reply in thread");
+    fireEvent.change(box, { target: { value: "go ahead" } });
+    fireEvent.submit(box.closest("form")!);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(threadKey("h/kestrel", "a"), "go ahead"));
+  });
+
+  it("gives main back when something else is picked while it's covered", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => useDesk.setState({ view: "board" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
   });
 });

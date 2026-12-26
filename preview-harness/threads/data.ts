@@ -68,7 +68,7 @@ export const threadsOf = (agent: string, n: number) => {
     const who = k % 5 === 3 ? "user" : k % 7 === 2 ? `${NAMES[k % NAMES.length]!.split(" ")[0]} helper` : "agent";
     return {
       parent: `t-${agent}-${i}`,
-      replies: 1 + ((k * 7) % 23),
+      replies: agent === "desk" && i === 0 ? 4 : 1 + ((k * 7) % 23),
       last_at: at,
       authors: ["user", "agent"],
       working: mark === "running",
@@ -78,7 +78,7 @@ export const threadsOf = (agent: string, n: number) => {
       helper: mark ? { conversation: `c-${agent}-${i}`, state: mark, said: mark === "stopped" ? "Its turns failed twice: permission denied" : null, sessions: mark === "running" ? [{ id: "s1" }, { id: "s2" }].slice(0, 1 + (k % 2)) : [], pr: null } : null,
       origin,
       unread: i < 9 && k % 2 === 0 ? { count: 2, for_you: 1 + (k % 3), first: null, last: { at, message_id: `r-${agent}-${i}` }, capped: false } : { count: 0, for_you: 0, first: null, last: null, capped: false },
-      anchor: { who: k % 4 === 1 ? "agent" : "user", text: ASKS[k % ASKS.length]!, at: ago(i * 97 + 300) },
+      anchor: { who: k % 4 === 1 ? "agent" : "user", text: agent === "desk" && i === 0 ? ASKS[0]! : `${NAMES[k % NAMES.length]}: can you take this on?`, at: ago(i * 97 + 300) },
     };
   });
 };
@@ -94,8 +94,21 @@ const ASKS = [
 /** What an older hub's `/threads` said: no names, marks or unread. */
 export const older = (t: ReturnType<typeof threadsOf>[number]) => ({ parent: t.parent, replies: t.replies, last_at: t.last_at, authors: t.authors, working: t.working });
 
-/** The thread open in the shots: the helper's replies to the person's ask. */
-export const repliesOf = (parent: string) => [
+const STEPS = ["Looking into it now.", "Found where it starts; checking one more thing.", "ok, go ahead", "Done the first part, the rest is under way."];
+
+/** A thread's replies: as many as its row says, its newest the snippet. */
+export const repliesOf = (t: ReturnType<typeof threadsOf>[number]) =>
+  t.parent === "t-desk-0"
+    ? FIRST(t.parent)
+    : Array.from({ length: t.replies }, (_, k) => ({
+        id: `${t.parent}-${k}`,
+        from: k === t.replies - 1 ? (t.snippet.who === "user" ? "user" : "agent") : STEPS[k % STEPS.length] === "ok, go ahead" ? "user" : "agent",
+        text: k === t.replies - 1 ? t.snippet.text : STEPS[k % STEPS.length]!,
+        at: new Date(Date.parse(t.last_at) - (t.replies - 1 - k) * 7 * 60_000).toISOString(),
+      }));
+
+/** The thread open in most shots: the helper's replies to the person's ask. */
+const FIRST = (parent: string) => [
   { id: `${parent}-a`, from: "agent", text: "Four open. *Retry on 429* and *Bump the parser* were green, merged both. *Split config loader* conflicts with main, a session is rebasing it. *Drop old flags* still has a review open, left alone.", at: ago(43) },
   { id: `${parent}-b`, from: "user", text: "go ahead on drop old flags, just squash it", at: ago(32) },
   { id: `${parent}-c`, from: "agent", text: "OK. It needs a rebase as well, so a second session is on it. I'll squash once CI is green.", at: ago(30) },

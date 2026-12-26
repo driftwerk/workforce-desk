@@ -13,9 +13,12 @@ for theme in night day; do
   W=800 node shoot.mjs "$out" "narrow-thread-$theme-800" "theme=$theme&open=1&pick=t-desk-0" "" "narrow-list-$theme-800" "theme=$theme&open=1" "" "closed-$theme-800" "theme=$theme" ""
 done
 W=1440 node shoot.mjs "$out" \
-  cycle-1-open "open=1" "" \
-  cycle-2-closed "open=1" "$open_close" \
-  cycle-3-reopened "open=1" "$reopen" \
+  cycle-1-open "open=1&pick=t-desk-0" "" \
+  cycle-2-closed "open=1&pick=t-desk-0" "$open_close" \
+  cycle-3-reopened "open=1&pick=t-desk-0" "$reopen" \
+  session-open-list-1440 "open=1&panel=1" "" \
+  session-open-thread-1440 "open=1&panel=1&pick=t-desk-0" "" \
+  old-thread-unloaded-1440 "open=1&pick=t-desk-40" "" \
   room-thread-1440 "open=1&pick=rp-0" "" \
   long-name-1440 "open=1&pick=t-desk-15" "" \
   needs-tab-1440 "open=1&tab=needs" "" \

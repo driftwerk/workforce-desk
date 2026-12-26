@@ -770,7 +770,11 @@ button.card-icon:hover:not(:disabled) {
 
 .agent-tabs {
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .agent-tabs button {
   padding: 6px 16px;

@@ -54,13 +54,14 @@ import "../styles/threads.css";
 // The Threads view (DW-1231): every thread in one list beside main, the one
 // picked open beside it, folded to a slim bar of its own when closed.
 
-/** Where the view sits now, from the window, the sidebar and what's open. */
-export const useThreadsLayout = (): ThreadsLayout => {
+/** Where the view sits now, from the window, the sidebar, what's open, and
+ *  the `columns` open on the stage's right. */
+export const useThreadsLayout = (columns = 0): ThreadsLayout => {
   const open = useThreads((s) => s.open);
   const picked = useThreads((s) => s.selected !== null);
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
-  return layoutOf({ open, picked, window, side });
+  return layoutOf({ open, picked, window, side, columns });
 };
 
 /** Keeps the list read, every source on start and as the roster and hubs
@@ -213,7 +214,7 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
       </header>
       <div role="tablist" aria-label="Which threads" className="threads-tabs">
         {tabs.map((t) => (
-          <button key={t.tab} type="button" role="tab" aria-selected={filters.tab === t.tab} onClick={() => setFilters({ tab: t.tab })}>
+          <button key={t.tab} type="button" role="tab" className={`threads-tab-${t.tab}`} aria-selected={filters.tab === t.tab} onClick={() => setFilters({ tab: t.tab })}>
             {t.label}
             {t.tab !== "finished" && <span className="threads-tab-count">{counts[t.tab]}{listing.complete ? "" : "+"}</span>}
           </button>
@@ -327,6 +328,7 @@ function ThreadsBar({ listing }: { listing: Listing }) {
   const unread = unreadThreads(listing.shown);
   const needs = listing.shown.filter((r) => inTab(r, "needs")).length;
   const running = listing.shown.filter((r) => inTab(r, "running")).length;
+  const more = listing.complete ? "" : "+";
   const last = useThreads((s) => s.selected);
   const lastName = listing.rows.find((r) => sameRef(r.ref, last))?.name;
   const keys = useSettings((s) => s.keys.toggleThreads);
@@ -341,16 +343,18 @@ function ThreadsBar({ listing }: { listing: Listing }) {
       </button>
       {(needs > 0 || running > 0) && <span className="threads-bar-rule" aria-hidden="true" />}
       {needs > 0 && (
-        <span className="threads-bar-count tone-blocked" title={`${needs} need you`}>
+        <span className="threads-bar-count tone-blocked" title={`${needs}${more} need you`}>
           <span className="status-dot" aria-hidden="true" />
           {needs}
+          {more}
           <span className="sr-only"> need you</span>
         </span>
       )}
       {running > 0 && (
-        <span className="threads-bar-count tone-working" title={`${running} running`}>
+        <span className="threads-bar-count tone-working" title={`${running}${more} running`}>
           <span className="status-dot" aria-hidden="true" />
           {running}
+          {more}
           <span className="sr-only"> running</span>
         </span>
       )}

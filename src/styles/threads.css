@@ -149,12 +149,15 @@
   font-size: 12px;
   color: var(--faint);
 }
-@container threads-list (max-width: 430px) {
+@container threads-list (max-width: 460px) {
   .threads-total {
     display: none;
   }
   .threads-tabs {
     gap: 11px;
+  }
+  .threads-tab-mine .threads-tab-count {
+    display: none;
   }
 }
 .threads-note {

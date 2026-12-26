@@ -386,7 +386,6 @@ export function App() {
     useDesk.getState().setView("board");
   }, true, { fromFields: false });
 
-  const threadsLayout = useThreadsLayout();
   const sessionName = useSessionName(open?.id, open?.name ?? "");
   const inView = useThreads((s) => (s.open ? s.selected : null));
   const roomThread = useOpenThread();
@@ -489,6 +488,7 @@ export function App() {
       ),
     });
   }
+  const threadsLayout = useThreadsLayout(panels.length);
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { GUTTER, HANDLE, MAIN_MIN as COLUMNS_MAIN_MIN, MIN_WIDTH } from "../panels/layout";
 
 // Where the Threads view sits between Desk's sidebar and main: folded to a
 // slim bar, or open as a list with the thread picked beside it, main
@@ -26,14 +27,20 @@ export type ThreadsLayout =
 
 const clamp = (px: number): number => Math.max(LIST_MIN, Math.min(LIST_MAX, px));
 
-/** The view's layout in a `window` px wide window whose sidebar takes `side`. */
-export const layoutOf = ({ open, picked, window, side }: { open: boolean; picked: boolean; window: number; side: number }): ThreadsLayout => {
+/** The least the stage takes beside the view: main alone, or main with
+ *  `columns` open on the right, each at its least width. */
+export const stageMin = (columns: number): number => (columns ? COLUMNS_MAIN_MIN + columns * (MIN_WIDTH + HANDLE) + GUTTER : MAIN_MIN);
+
+/** The view's layout in a `window` px wide window whose sidebar takes
+ *  `side`, with `columns` open on the stage's right. */
+export const layoutOf = ({ open, picked, window, side, columns = 0 }: { open: boolean; picked: boolean; window: number; side: number; columns?: number }): ThreadsLayout => {
   if (!open) return { kind: "closed" };
   if (window < NARROW_PX) return { kind: "alone", pane: picked };
   const space = window - side;
-  if (!picked) return { kind: "beside", list: clamp(space - MAIN_MIN), pane: false };
-  if (space >= LIST_MIN + PANE_PX + MAIN_MIN) return { kind: "beside", list: clamp(space - PANE_PX - MAIN_MIN), pane: true };
-  return { kind: "over", list: clamp(space - MAIN_MIN) };
+  const stage = stageMin(columns);
+  if (!picked) return space - stage >= LIST_MIN ? { kind: "beside", list: clamp(space - stage), pane: false } : { kind: "alone", pane: false };
+  if (space >= LIST_MIN + PANE_PX + stage) return { kind: "beside", list: clamp(space - PANE_PX - stage), pane: true };
+  return space - MAIN_MIN >= LIST_MIN ? { kind: "over", list: clamp(space - MAIN_MIN) } : { kind: "alone", pane: true };
 };
 
 /** Whether main is out of sight behind the view. */

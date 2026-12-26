@@ -121,6 +121,18 @@ describe("readDm", () => {
     expect(history.calls).toBe(1);
   });
 
+  it("pages once its hub starts to, after reading it whole", async () => {
+    hubWith([]);
+    pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => thread(i));
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false, paged: false });
+    hubWith([FEATURES.threads]);
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: true, paged: true });
+    await readOlder();
+    expect(pages.calls.at(-1)).toMatchObject({ before: expect.any(String) });
+  });
+
   it("reads nothing for an agent no longer listed", async () => {
     hubWith([FEATURES.threads]);
     await readDm("h/gone");

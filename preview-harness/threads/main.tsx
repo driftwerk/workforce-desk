@@ -17,7 +17,8 @@ import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, older, repliesOf, ROOMS, roomThreads, threadsOf } from "./data";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
-// n=<threads>, open=1, pick=<thread id>, unreadOnly=1.
+// n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
+// session open on the right).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -45,7 +46,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (m) {
     const channel = url.searchParams.get("channel");
     const around = url.searchParams.get("around");
-    if (channel?.startsWith("desk:thread:")) return json({ messages: repliesOf(channel.slice("desk:thread:".length)), more: false });
+    if (channel?.startsWith("desk:thread:")) {
+      const t = (lists[m[1]!] ?? []).find((x) => x.parent === channel.slice("desk:thread:".length));
+      return json({ messages: t ? repliesOf(t) : [], more: false });
+    }
     if (around) {
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
       return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
@@ -94,7 +98,7 @@ const { useReads } = await import("../../src/unread/reads");
 const { useSettings } = await import("../../src/settings/store");
 const { Sidebar } = await import("../../src/shell/Sidebar");
 const { Rooms } = await import("../../src/rooms/Rooms");
-const { Stage } = await import("../../src/panels/Stage");
+const { SidePanel, Stage } = await import("../../src/panels/Stage");
 const { useMainKey } = await import("../../src/shell/mainName");
 const { ThreadsDock, useThreadsLayout } = await import("../../src/threads/ThreadsView");
 const { coversMain } = await import("../../src/threads/layout");
@@ -135,15 +139,29 @@ useThreads.setState({
 });
 
 const noop = () => undefined;
+const panels =
+  q.get("panel") === "1"
+    ? [
+        {
+          kind: "session" as const,
+          label: "acme-web",
+          element: (
+            <SidePanel label="Session acme-web" noun="this session" title="acme-web" onClose={noop}>
+              <p style={{ padding: 16 }}>Upgrading the date picker: waiting on npm install.</p>
+            </SidePanel>
+          ),
+        },
+      ]
+    : [];
 function Shell() {
-  const layout = useThreadsLayout();
+  const layout = useThreadsLayout(panels.length);
   const mainKey = useMainKey();
   return (
     <div className="app">
       <div className="titlebar" />
       <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={noop} />
       <ThreadsDock layout={layout} />
-      <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={[]} main={<Rooms />} />
+      <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={panels} main={<Rooms />} />
     </div>
   );
 }

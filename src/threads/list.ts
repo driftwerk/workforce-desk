@@ -326,7 +326,7 @@ export const groupByDay = (rows: readonly ThreadRow[], now: number, timeZone?: s
   }, []);
 
 /** "14:52", in `timeZone`, as this computer writes the time. */
-export const clockOf = (iso: string, timeZone?: string): string => (iso ? new Intl.DateTimeFormat([], { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(iso)) : "");
+export const clockOf = (iso: string, timeZone?: string): string => (iso ? new Intl.DateTimeFormat([], { timeZone, hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : "");
 
 export const MARK_WORDS: Readonly<Record<Mark, string>> = { needs: "Needs you", running: "Running", stopped: "Stopped", done: "Done" };
 export const MARK_TONES: Readonly<Record<Mark, string>> = { needs: "blocked", running: "working", stopped: "idle", done: "done" };

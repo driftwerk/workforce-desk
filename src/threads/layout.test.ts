@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coversMain, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, PANE_PX } from "./layout";
+import { coversMain, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, PANE_PX, stageMin } from "./layout";
 
 // Where the view sits: folded, beside main, or in main's place.
 
@@ -28,11 +28,22 @@ describe("layoutOf", () => {
     expect(at(800, false)).toEqual({ kind: "alone", pane: false });
   });
 
-  it("never narrows the list below its least width", () => {
-    expect(layoutOf({ open: true, picked: false, window: 1100, side: 600 })).toEqual({ kind: "beside", list: LIST_MIN, pane: false });
+  it("never narrows the list below its least width, taking main's place instead", () => {
+    expect(layoutOf({ open: true, picked: false, window: 1100, side: 400 })).toEqual({ kind: "beside", list: LIST_MIN, pane: false });
+    expect(layoutOf({ open: true, picked: false, window: 1100, side: 600 })).toEqual({ kind: "alone", pane: false });
+    expect(layoutOf({ open: true, picked: true, window: 1100, side: 600 })).toEqual({ kind: "alone", pane: true });
   });
 
   it("says when main is out of sight", () => {
     expect([at(1440, false), at(1300, true), at(800, false), at(1440, true, false)].map(coversMain)).toEqual([false, true, true, false]);
+  });
+
+  it("leaves the columns open on the right their least width, else covers them", () => {
+    const open = (picked: boolean, window: number) => layoutOf({ open: true, picked, window, side: 280, columns: 1 });
+    expect(open(false, 1440)).toEqual({ kind: "beside", list: 1440 - 280 - stageMin(1), pane: false });
+    expect(open(true, 1440)).toEqual({ kind: "over", list: LIST_MAX });
+    expect(open(true, 280 + LIST_MIN + PANE_PX + stageMin(1))).toEqual({ kind: "beside", list: LIST_MIN, pane: true });
+    expect(layoutOf({ open: true, picked: false, window: 1100, side: 280, columns: 2 })).toEqual({ kind: "alone", pane: false });
+    expect(stageMin(0)).toBe(MAIN_MIN);
   });
 });
