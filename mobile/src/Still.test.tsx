@@ -120,6 +120,19 @@ const jumpAhead = (): void => {
   tapGap(800);
   show("lint");
 };
+/** The clock is `by` off, as taps show in time, before the button comes. */
+const knownBy = (by: number): void => {
+  show("lint", false);
+  off = by;
+  [0, 1].forEach(() => (tapGap(), pass(700)));
+  show("lint");
+};
+/** The clock is a little ahead, as shows once one tap was heard late. */
+const knownLittleAhead = (): void => {
+  off = 40;
+  tapGap(200);
+  knownBy(40);
+};
 /** By a clock that is ahead, a tap may be a second older than it says. */
 const later = (give: () => void) => (): void => {
   pass(1_000);
@@ -176,12 +189,7 @@ const ways: [way: string, isAnswer: boolean, happens: () => void, again?: () => 
   ["a second finger down meanwhile", false, () => (pass(700), down(), send("pointerDown", at("allow"), 0, false), up())],
   ...[-60_000, -4_000, 4_000, 60_000].flatMap((by): typeof ways => {
     const [wait, again] = by > 0 ? [1_700, later] : [700, (give: () => void) => give];
-    const known = (): void => {
-      show("lint", false);
-      off = by;
-      [0, 1].forEach(() => (tapGap(), pass(700)));
-      show("lint");
-    };
+    const known = (): void => knownBy(by);
     return [
       [`a tap once it stood still, by a clock known to be ${by} ms off`, true, () => (known(), pass(wait), tap())],
       [`a tap once it stood still, by a clock known to be ${by} ms off, after a press by one that isn’t`, true, () => {
@@ -225,6 +233,12 @@ const ways: [way: string, isAnswer: boolean, happens: () => void, again?: () => 
     later(tap),
   ],
   ["a first tap heard long after it was made, by a clock that is newly ahead", false, () => ((off = 60_000), pass(3_000), tap(2_800))],
+  ["a tap made too early and heard two seconds late, by a clock known to be ahead", false, () => (knownBy(4_000), pass(2_500), tap(2_000))],
+  ["a tap once it stood still, by a clock that was ahead and is right again", false, () => (knownBy(4_000), (off = 0), pass(1_700), tap())],
+  ["two taps made too early and heard long after, by a clock that is newly ahead", false, () => ((off = 60_000), pass(3_000), tap(2_800), pass(200), tap(2_800))],
+  ["a tap once it stood still, by a clock known to be a little ahead", true, () => (knownLittleAhead(), pass(700), tap())],
+  ["a tap once it stood still, by a clock known to be behind and now a little less", true, () => (knownBy(-4_000), (off = -3_980), pass(700), tap())],
+  ["a first tap heard long after it was made, by a clock that was a little ahead and jumped", false, () => (knownLittleAhead(), (off = 60_000), pass(3_000), tap(2_800))],
   ["a tap on what stood still for less than a second more, by a clock known to be ahead", false, () => (jumpAhead(), pass(1_500), tap())],
   ["a tap soon after it came, by a clock that just fell behind", false, () => ((off = -4_000), pass(700), tap())],
   ["a tap long after it came, by a clock that just fell behind", true, () => ((off = -4_000), pass(5_000), tap())],

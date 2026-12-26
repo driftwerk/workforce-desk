@@ -9,7 +9,7 @@ const FRAME_MS = 100;
 /** Events as late as each other by less than this are equally late. */
 const LATE_MS = 50;
 /** How long before it was heard an event may have been made, by a clock ahead
- *  of the page's: more than one is heard late by. */
+ *  of the page's: more than one is usually heard late by. */
 const UNSURE_MS = 1_000;
 
 /** A button as it stands: what it asks and where, and since when it has
