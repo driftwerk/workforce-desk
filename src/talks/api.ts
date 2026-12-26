@@ -8,6 +8,9 @@ import type { HubRef } from "../hub/net";
 // request, step in, stop or revoke: nothing an agent writes can.
 
 export const TALKS_FEATURE = "desk.talks";
+/** Declared by a hub whose talks the other hub holds to its limits. An
+ *  older one keeps talks too, but may run them there with all your powers. */
+export const TALKS_HELD_FEATURE = "desk.talks_held";
 
 export type TalkState = "asking" | "open" | "declined" | "lapsed" | "stopped" | "ended" | "failed";
 

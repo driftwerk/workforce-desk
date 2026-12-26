@@ -1,12 +1,13 @@
+import type { ComponentType } from "react";
 import { create } from "zustand";
-import { useSyncHubs } from "../board/syncStore";
+import { useSyncHubs, type SyncChoice } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
-import { namesOf, pairedFor, settled, type NotTaken } from "./words";
+import { KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
 
 // Your talks between agents, as this computer follows them: each hub's
 // list, read again whenever its link says your talks changed (and when it
@@ -117,14 +118,21 @@ const known = (ref: TalkRef): Talk | undefined => useTalks.getState().threads[ta
 
 const NOT_LINKED = "hub_not_linked";
 
-/** Why the other hub takes no talk with that agent, when `e` says so: the
- *  one refusal of an answer that comes with a reason. */
-const notTakenOf = (e: unknown): NotTaken | null => (e instanceof HubError && e.status === 409 && e.reason ? { reason: e.reason, said: e.message } : null);
+/** Why a link couldn't be made, as the card says it. */
+class NoKey extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
 
-/** Whether linking the other hub to `hub` anew may let the answer `e`
- *  refused be taken: it was never linked, or no longer takes the key kept
- *  for it, which Desk makes for this computer's hub alone. */
-const wantsLink = (hub: HubAccount, e: unknown): boolean => (e instanceof HubError && e.status === 409 && e.message === NOT_LINKED) || (hub.local && notTakenOf(e)?.reason === "key_refused");
+/** Why the talk can't be, when `e` says so: the hub's one refusal of an
+ *  answer that comes with a reason, or a key Desk couldn't make. */
+const notTakenOf = (e: unknown): NotTaken | null =>
+  e instanceof NoKey ? { reason: e.reason, said: "" } : e instanceof HubError && e.status === 409 && e.reason ? { reason: e.reason, said: e.message } : null;
+
+const notLinked = (e: unknown): boolean => e instanceof HubError && e.status === 409 && e.message === NOT_LINKED;
+
+const keyRefused = (e: unknown): boolean => notTakenOf(e)?.reason === "key_refused";
 
 /** The hub's codes for a talk or grant, in words. */
 const REFUSED: Record<string, string> = {
@@ -156,21 +164,55 @@ async function changing(hub: HubAccount, change: () => Promise<void>): Promise<v
 type Mint = (remote: string, local: string, id: string, name: string) => Promise<Minted>;
 let mint: Mint | null = null;
 
-/** The main window says how it mints, as it opens. */
-export const linkWith = (m: Mint): void => {
+/** Where the person gives a hub a key: the main window's alone too, as its
+ *  dialog may mint one. `pasted`: Desk's own was refused, so none is made. */
+export type KeyDialog = ComponentType<{ choice: SyncChoice; why: string; again: boolean; pasted: boolean; onKept: () => void; onClose: () => void }>;
+let keyDialog: KeyDialog | null = null;
+export const keyDialogHere = (): KeyDialog | null => keyDialog;
+
+/** The main window says how it mints and asks for a key, as it opens. */
+export const linkWith = (m: Mint, dialog: KeyDialog): void => {
   mint = m;
+  keyDialog = dialog;
 };
 
+const originOf = (url: string): string | null => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
+
+/** The links being made, by the linked hub's id: two answers at once wait
+ *  on one key, as making another revokes it. */
+const linking = new Map<string, Promise<void>>();
+
 /** Links the hub `talk`'s other agent is on to this computer's hub `local`,
- *  through the hub Desk is paired to there, as board sync links one. */
+ *  through the hub Desk is paired to there, as board sync links one. A link
+ *  already kept is never pointed at another address: a paired hub's id is
+ *  cut to name it, so two may share one. */
 async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
   const { hubs, roster } = useChat.getState();
   const there = pairedFor(talk.hub, hubs);
   const n = namesOf(talk, local.id, roster, hubs, useSyncHubs.getState().hubs);
   if (!local.local || !there) throw new Error(`Desk isn’t paired with ${n.hub}, so ${n.agent} can’t reach ${n.peer} there.`);
   if (!mint) throw new Error(`Allow this from Desk’s main window: ${n.hub} is linked from there.`);
-  const minted = await mint(there.id, local.id, talk.hub, there.label);
-  if (minted.kind === "notAllowed") throw new Error(`${there.label} didn’t let Desk link it: ${minted.error}`);
+  const under = linking.get(talk.hub);
+  if (under) return under;
+  const making = linkThrough(mint, local, there, talk.hub).finally(() => linking.delete(talk.hub));
+  linking.set(talk.hub, making);
+  return making;
+}
+
+async function linkThrough(mint: Mint, local: HubAccount, there: HubAccount, id: string): Promise<void> {
+  await useSyncHubs.getState().load();
+  const links = useSyncHubs.getState().hubs;
+  if (!links) throw new Error("Desk couldn’t read this computer’s links just now. Try again.");
+  const link = links.find((h) => h.id === id);
+  if (link && originOf(link.url) !== originOf(there.url)) throw new NoKey(KEY_OTHER_ADDRESS);
+  const minted = await mint(there.id, local.id, id, there.label);
+  if (minted.kind === "notAllowed") throw new NoKey(minted.status === 403 ? KEY_NOT_ALLOWED : KEY_NOT_MADE);
   if (minted.kind === "unavailable") throw new Error("Linking a workspace needs the Desk app.");
   await useSyncHubs.getState().load();
 }
@@ -183,33 +225,37 @@ export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): 
   const hub = needHub(ref.hubId);
   const key = talkKey(ref);
   const decide = async () => kept(hub.id, await talksOf(hub).decide(ref.id, choice, until));
-  const keepWhy = (why: NotTaken) => useTalks.setState((s) => ({ notTaken: { ...s.notTaken, [key]: why } }));
-  useTalks.setState(({ notTaken: { [key]: _, ...rest } }) => ({ notTaken: rest }));
+  forgetWhy(ref);
   try {
     await changing(hub, async () => {
       try {
         await decide();
       } catch (e) {
         const talk = known(ref);
-        if (!talk || !wantsLink(hub, e)) throw e;
-        try {
-          await linkFor(hub, talk);
-        } catch (unlinked) {
-          const why = notTakenOf(e);
-          if (why) keepWhy(why);
-          throw unlinked;
-        }
-        await decide();
+        if (!talk || !(notLinked(e) || keyRefused(e))) throw e;
+        if (keyRefused(e) && !hub.local) throw new NoKey(KEY_ELSEWHERE);
+        await linkFor(hub, talk);
+        await decide().catch((again: unknown) => {
+          throw keyRefused(again) ? new NoKey(KEY_REFUSED_AGAIN) : again;
+        });
       }
     });
   } catch (e) {
     const why = notTakenOf(e);
     if (!why) throw e;
-    keepWhy(why);
+    useTalks.setState((s) => ({ notTaken: { ...s.notTaken, [key]: why } }));
     return false;
   }
   return true;
 }
+
+/** Lets go of why request `ref` wasn't taken; `onlyPassing`: when it is
+ *  something that has likely passed. */
+export const forgetWhy = (ref: TalkRef, onlyPassing = false): void =>
+  useTalks.setState((s) => {
+    const { [talkKey(ref)]: why, ...rest } = s.notTaken;
+    return !why || (onlyPassing && !passes(why)) ? s : { notTaken: rest };
+  });
 
 /** `act` on talk `ref`, its answer put in place. */
 const acting = (ref: TalkRef, act: (api: ReturnType<typeof talksOf>) => Promise<Talk>): Promise<void> => {
@@ -245,6 +291,7 @@ export const closeTalk = (): void => useTalks.setState({ open: null });
 /** For a test: forget what was read and followed. */
 export const resetTalks = (): void => {
   watched.clear();
+  linking.clear();
   latest.clear();
   useTalks.setState({ lists: {}, threads: {}, settings: {}, notTaken: {}, open: null });
 };

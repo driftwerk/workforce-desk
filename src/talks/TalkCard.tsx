@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { syncChoices, useSyncHubs } from "../board/syncStore";
+import { useChat } from "../chat/store";
 import { clock } from "../floor/time";
 import { useUi } from "../shell/ui";
 import { Mark } from "../ui/Mark";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
-import type { ChatMessage } from "../chat/types";
+import type { ChatMessage, HubAccount } from "../chat/types";
 import type { Choice, TalkMessage } from "./api";
-import { decideTalk, openTalk, resumeTalk, stopTalk, type TalkRef } from "./store";
+import { decideTalk, forgetWhy, keyDialogHere, openTalk, resumeTalk, stopTalk, type TalkRef } from "./store";
 import { useTalk } from "./useTalk";
-import { activity, answered, notOffered, resumable, settled, speakerName, STATE_CHIP, WONT_SHARE, type Names, type NotTaken } from "./words";
+import { activity, answered, KEY_REFUSED_AGAIN, notOffered, resumable, settled, speakerName, STATE_CHIP, tooOld, wantsKey, WONT_SHARE, type Names, type NotTaken } from "./words";
 import "../styles/talks.css";
 
 /** How many of a talk's latest messages its card shows. */
@@ -57,23 +59,31 @@ export const pairTitle = (n: Names): string => `${n.agent} ↔ ${n.peer} @ ${n.h
 
 /** A request to talk: what for, what is shared and what isn't, and your
  *  answer. Allowing for the pair can be for a while only. A hub Desk can't
- *  reach offers only No, and says why; one that takes no talk with that
- *  agent says why too, above your choices. */
+ *  reach offers only No, and says why; so does a talk kept on a hub too old
+ *  to hold it to what the card says. Another hub that takes no talk with
+ *  that agent says why too, above your choices. */
 function AskCard({
   talkRef,
   names,
   purpose,
   shares,
+  hub,
   reachable,
   notTaken,
+  held,
+  keeper,
   onAnswered,
 }: {
   talkRef: TalkRef;
   names: Names;
   purpose: string;
   shares: string[];
+  /** The linked hub's id there. */
+  hub: string;
   reachable: boolean;
   notTaken: NotTaken | null;
+  held: boolean | null;
+  keeper: HubAccount | undefined;
   onAnswered: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -81,6 +91,15 @@ function AskCard({
   const [pairAt, setPairAt] = useState<{ x: number; y: number } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
   const [refusedHere, setRefusedHere] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const KeyDialog = keyDialogHere();
+  const paired = useChat((s) => s.hubs);
+  const links = useSyncHubs((s) => s.hubs);
+  const choice = KeyDialog && keeper?.local && wantsKey(notTaken) ? syncChoices(paired, links).find((c) => c.id === hub) : undefined;
+  const allows = !!held && reachable;
+  const why = allows && notTaken ? notOffered(notTaken, names, keeper?.label ?? "") : null;
+  const { hubId, id } = talkRef;
+  useEffect(() => forgetWhy({ hubId, id }, true), [hubId, id]);
   const decide = async (choice: Choice, until?: string) => {
     if (busy) return;
     setBusy(true);
@@ -136,23 +155,33 @@ function AskCard({
           </ul>
         </div>
       </div>
-      <p className="small muted talk-ask-note">
-        On {names.hub}, {names.peer} can use its built-in connections as you, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards. Its replies may draw on your profile
-        there and what it remembers about you.
-      </p>
-      <p className="small muted talk-ask-note">It can’t see or do anything on this computer. You can read along, step in or stop it at any time: once stopped, nothing more is sent.</p>
-      {!reachable && (
-        <p className="small state-blocked">
-          Desk isn’t paired with {names.hub}, so {names.agent} can’t reach {names.peer} there. Pair it in Settings › Workspaces to allow this.
-        </p>
-      )}
-      {reachable && notTaken && (
-        <p role={refusedHere ? "alert" : undefined} className="small state-blocked talk-ask-why">
-          {notOffered(notTaken, names)}
-        </p>
-      )}
+      <div className="talk-ask-notes small">
+        {held && (
+          <>
+            <p className="muted">
+              On {names.hub}, {names.peer} can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator. It can’t do anything there that needs your OK, or start work
+              that carries on afterwards. The only person it can message is you, on Slack. Its replies may use your profile there and what it remembers about you.
+            </p>
+            <p className="muted">
+              It can’t see or do anything on this computer. You can read along, step in or stop it at any time. Once you stop it nothing more is sent, but what {names.peer} is already doing there may still finish.
+            </p>
+          </>
+        )}
+        {held === false && <p className="state-blocked">{tooOld(keeper, names)}</p>}
+        {held === null && <p className="muted">You can allow this once Desk has reached the workspace that keeps it.</p>}
+        {held && !reachable && (
+          <p className="state-blocked">
+            Desk isn’t paired with {names.hub}, so {names.agent} can’t reach {names.peer} there. Pair it in Settings › Workspaces to allow this.
+          </p>
+        )}
+        {why && !refusedHere && <p className="state-blocked">{why}</p>}
+        <div role="alert" className="talk-ask-why state-blocked">
+          {why && refusedHere && <p>{why}</p>}
+          {problem && <p>{problem}</p>}
+        </div>
+      </div>
       <span className="dm-action-buttons talk-ask-buttons">
-        {reachable && (
+        {allows && (
           <>
             <button type="button" className="btn btn-approve" aria-disabled={busy} onClick={() => void decide("once")}>
               Allow once
@@ -183,14 +212,24 @@ function AskCard({
         <button type="button" className="btn btn-ghost" aria-disabled={busy} onClick={() => void decide("no")}>
           No
         </button>
+        {allows && choice && (
+          <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setAdding(true)}>
+            Add a key for {names.hub}…
+          </button>
+        )}
         <button type="button" className="link small talk-ask-where" onClick={() => useUi.getState().openSettings("agents")}>
           Allowed pairs live in Settings › Agents
         </button>
       </span>
-      {problem && (
-        <span className="small state-blocked" role="alert">
-          {problem}
-        </span>
+      {adding && KeyDialog && choice && (
+        <KeyDialog
+          choice={choice}
+          again={notTaken?.reason === KEY_REFUSED_AGAIN}
+          pasted={notTaken?.reason === KEY_REFUSED_AGAIN}
+          why={`A token is the key ${names.agent} reaches ${names.peer} with. Boards that sync through ${choice.name} use it too. Once it’s kept, allow the conversation again.`}
+          onKept={() => forgetWhy(talkRef)}
+          onClose={() => setAdding(false)}
+        />
       )}
     </section>
   );
@@ -288,7 +327,7 @@ function ThreadCard({ talkRef }: { talkRef: TalkRef }) {
  *  what its row says, shown until the talk is read. Answered here, focus
  *  moves to the line that says how. */
 export function TalkCard({ talkRef, said }: { talkRef: TalkRef; said: string }) {
-  const { talk, names, inChat, reachable, notTaken } = useTalk(talkRef);
+  const { talk, names, inChat, reachable, notTaken, held, keeper } = useTalk(talkRef);
   const line = useRef<HTMLParagraphElement>(null);
   const [answeredHere, setAnsweredHere] = useState(false);
   useEffect(() => {
@@ -296,7 +335,7 @@ export function TalkCard({ talkRef, said }: { talkRef: TalkRef; said: string }) 
   }, [answeredHere]);
   if (!talk || !names) return <p className="msg-text muted talk-said">{said}</p>;
   if (talk.state === "asking")
-    return <AskCard talkRef={talkRef} names={names} purpose={talk.purpose} shares={talk.shares} reachable={reachable} notTaken={notTaken} onAnswered={() => setAnsweredHere(true)} />;
+    return <AskCard talkRef={talkRef} names={names} purpose={talk.purpose} shares={talk.shares} hub={talk.hub} reachable={reachable} notTaken={notTaken} held={held} keeper={keeper} onAnswered={() => setAnsweredHere(true)} />;
   const told = talk.state === "declined" || talk.state === "lapsed" || answeredHere || !inChat;
   return (
     <div className="talk-row-card">

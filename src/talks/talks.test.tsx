@@ -17,6 +17,7 @@ class TalksHub {
   linked = true;
   /** Why the other hub takes no talk, as this one says it; null: it does. */
   notOffered: string | null = null;
+  said = "In the hub’s own words.";
   late = false;
   refuse: string | null = null;
   calls: { method: string; path: string; body?: unknown }[] = [];
@@ -53,7 +54,7 @@ class TalksHub {
     if (act === "decide") {
       if (held.talk.state !== "asking") throw new HubError(409, "settled");
       if (b.choice !== "no" && !this.linked) throw new HubError(409, "hub_not_linked");
-      if (b.choice !== "no" && this.notOffered) throw new HubError(409, "In the hub’s own words.", undefined, undefined, undefined, undefined, this.notOffered);
+      if (b.choice !== "no" && this.notOffered) throw new HubError(409, this.said, undefined, undefined, undefined, undefined, this.notOffered);
       held.talk = b.choice === "no" ? { ...held.talk, state: "declined" } : { ...held.talk, state: "open", scope: b.choice === "once" ? "once" : b.until ? "until" : "always", until: b.until ?? null };
     }
     if ((act === "say" || act === "stop") && held.talk.state !== "open") throw new HubError(409, "settled");
@@ -79,7 +80,8 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useSyncHubs } = await import("../board/syncStore");
 const { useUi } = await import("../shell/ui");
-const { TALKS_FEATURE } = await import("./api");
+const { TALKS_FEATURE, TALKS_HELD_FEATURE } = await import("./api");
+const { NewTokenDialog } = await import("../board/LinkBoard");
 const { closeTalk, decideTalk, linkWith, resetTalks, stepIn, stopTalk, talksMoved, useTalks } = await import("./store");
 const { TalkRow } = await import("./TalkCard");
 const { TalkPanel } = await import("./TalkPanel");
@@ -131,8 +133,8 @@ beforeEach(async () => {
   resetTalks();
   resetNeeds();
   minted.mockReset();
-  linkWith(minted);
-  useChat.setState({ hubs: [home, far, box], roster, hubFeatures: { home: new Set([TALKS_FEATURE]) } });
+  linkWith(minted, NewTokenDialog);
+  useChat.setState({ hubs: [home, far, box], roster, hubFeatures: { home: new Set([TALKS_FEATURE, TALKS_HELD_FEATURE]) } });
   useSyncHubs.setState({ hubs: [{ id: "far", name: "Harbor", url: "https://far.example", hasToken: true }], load: async () => undefined });
   useDesk.setState({ view: "rooms" });
   useUi.setState({ settings: null });
@@ -270,7 +272,7 @@ describe("a request's card", () => {
     cleanup();
     await shown("t1");
     expect(screen.getByText(why)).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("");
     hub.notOffered = "from_a_newer_hub";
     fireEvent.click(screen.getByRole("button", { name: "Allow for this pair" }));
     await settledDown();
@@ -302,8 +304,8 @@ describe("a request's card", () => {
     const at = { hubId: "home", id: "t1" };
     expect(await decideTalk(at, "once")).toBe(false);
     hub.linked = false;
-    minted.mockResolvedValue({ kind: "notAllowed", error: "ask an administrator" });
-    await expect(decideTalk(at, "once")).rejects.toThrow("Harbor didn’t let Desk link it: ask an administrator");
+    minted.mockRejectedValue(new HubError(502, "The connection dropped."));
+    await expect(decideTalk(at, "once")).rejects.toThrow("The connection dropped.");
     expect(useTalks.getState().notTaken).toEqual({});
     hub.linked = true;
     expect(await decideTalk(at, "once")).toBe(false);
@@ -328,26 +330,131 @@ describe("a request's card", () => {
     expect(screen.getByRole("alert").textContent).toBe("Harbor has conversations from other workspaces switched off. An administrator there can switch them on.");
   });
 
-  it("says both that the key isn't taken and why a new one couldn't be made", async () => {
+  /** What a hub says whose admin hasn't let devices make keys, which is how
+   *  hubs come, and what this computer's hub says of a key not taken. */
+  const DEVICES_NOT_ALLOWED = "this hub's admin hasn't let paired devices make remote MCP tokens (`[remote_mcp] allow_device_tokens`)";
+  const KEY_NOT_TAKEN = "That hub no longer takes the key this one has for it: the person needs to link it again in Desk.";
+
+  it.each([
+    ["its key is no longer taken", true],
+    ["it was never linked", false],
+  ])("says who can let Desk make a key, and takes one you paste, when the hub doesn't let it and %s", async (_, linked) => {
     hub.add(talk("t1"));
+    hub.linked = linked;
     hub.notOffered = "key_refused";
-    minted.mockResolvedValue({ kind: "notAllowed", error: "ask an administrator" });
+    hub.said = KEY_NOT_TAKEN;
+    minted.mockResolvedValue({ kind: "notAllowed", status: 403, error: DEVICES_NOT_ALLOWED });
     await talksMoved(home);
     await shown("t1");
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     await settledDown();
-    expect(screen.getByText(/^Harbor doesn’t take the key Desk has for it\./)).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("Harbor didn’t let Desk link it: ask an administrator");
+    const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
+    expect(screen.getByRole("alert").textContent).toBe("Harbor doesn’t let Desk make its own key. An administrator there can allow it, or you can make a key there and paste it here.");
+    for (const theirs of ["remote MCP", "allow_device_tokens", "the person"]) expect(card.textContent).not.toContain(theirs);
+    fireEvent.click(screen.getByRole("button", { name: "Add a key for Harbor…" }));
+    await settledDown();
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Open Harbor’s token page" })).toBeTruthy();
+    expect(within(screen.getByRole("dialog")).getByLabelText("Harbor’s token for you")).toBeTruthy();
   });
 
-  it("makes no key for a hub that isn't this computer's", async () => {
+  it("says a new key was refused too, and asks for one of yours without making another", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "key_refused";
+    hub.said = KEY_NOT_TAKEN;
+    minted.mockResolvedValue({ kind: "kept", offers: null });
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(minted).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toBe("Harbor refused the new key Desk made too. Whoever runs it can say why, or you can make a key there and paste it here.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a key for Harbor…" }));
+    await settledDown();
+    expect(within(screen.getByRole("dialog")).getByLabelText("Harbor’s token for you")).toBeTruthy();
+    expect(minted).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no key for a talk kept on another hub, and says where its key is", async () => {
     hubs.set("far", hub);
+    useChat.setState({ hubFeatures: { far: new Set([TALKS_FEATURE, TALKS_HELD_FEATURE]) } });
     hub.add(talk("t1", { hub: "box" }));
     hub.notOffered = "key_refused";
     await talksMoved(far);
-    expect(await decideTalk({ hubId: "far", id: "t1" }, "once")).toBe(false);
+    render(<TalkRow message={row("m-t1", "t1")} talk="t1" hubId="far" again={false} />);
+    await settledDown();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
     expect(minted).not.toHaveBeenCalled();
-    expect(useTalks.getState().notTaken["far/t1"]?.reason).toBe("key_refused");
+    expect(screen.getByRole("alert").textContent).toBe("Build box no longer takes the key Harbor has for it. That key is kept on Harbor, so it has to be replaced there, not from this computer.");
+    expect(screen.queryByRole("button", { name: /^Add a key/ })).toBeNull();
+  });
+
+  it("never points a link it already has at another address", async () => {
+    useSyncHubs.setState({ hubs: [{ id: "far", name: "Harbor", url: "https://other.example", hasToken: true }] });
+    hub.add(talk("t1"));
+    hub.notOffered = "key_refused";
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(minted).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("is to a different address from the workspace Desk is paired with");
+    expect(screen.queryByRole("button", { name: /^Add a key/ })).toBeNull();
+  });
+
+  it("makes one key when two requests are allowed at once", async () => {
+    hub.add(talk("t1"));
+    hub.add(talk("t2"));
+    hub.notOffered = "key_refused";
+    minted.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      hub.notOffered = null;
+      return { kind: "kept", offers: null };
+    });
+    await talksMoved(home);
+    expect(await Promise.all(["t1", "t2"].map((id) => decideTalk({ hubId: "home", id }, "once")))).toEqual([true, true]);
+    expect(minted).toHaveBeenCalledTimes(1);
+  });
+
+  it("promises nothing and offers only No on a hub too old to hold a talk to it", async () => {
+    useChat.setState({ hubFeatures: { home: new Set([TALKS_FEATURE]) } });
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    await shown("t1");
+    const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
+    expect(card.textContent).toContain("Desk’s own hub on this computer needs updating before Desk can talk to Quill safely. Update Desk, then allow this.");
+    expect(card.textContent).not.toContain("ordinary member");
+    expect(screen.queryByRole("button", { name: /^Allow (once|for)/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await settledDown();
+    expect(hub.talks.get("t1")!.talk.state).toBe("declined");
+  });
+
+  it("calls no hub too old before it has said what it does", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    useChat.setState({ hubFeatures: {} });
+    await shown("t1");
+    const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
+    expect(card.textContent).toContain("You can allow this once Desk has reached the workspace that keeps it.");
+    expect(card.textContent).not.toContain("needs updating");
+    expect(screen.queryByRole("button", { name: /^Allow (once|for)/ })).toBeNull();
+  });
+
+  it("has its place for a refusal ready before there is one, and forgets one that has likely passed when shown again", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "unreachable";
+    await talksMoved(home);
+    await shown("t1");
+    const place = screen.getByRole("alert");
+    expect(place.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(screen.getByRole("alert")).toBe(place);
+    expect(place.textContent).toContain("can’t be reached right now");
+    cleanup();
+    await shown("t1");
+    expect(screen.queryByText(/can’t be reached right now/)).toBeNull();
   });
 
   it("links the hub anew when it no longer takes its key, and then allows the talk", async () => {
@@ -365,26 +472,18 @@ describe("a request's card", () => {
     expect(useTalks.getState().lists.home?.[0]?.state).toBe("open");
   });
 
-  it("says so when a new key is refused too, never linking again and again", async () => {
-    hub.add(talk("t1"));
-    hub.notOffered = "key_refused";
-    minted.mockResolvedValue({ kind: "kept", offers: null });
-    await talksMoved(home);
-    await shown("t1");
-    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
-    await settledDown();
-    expect(minted).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("alert").textContent).toBe("Harbor doesn’t take the key Desk has for it. Whoever runs it can say why, or disconnect it in Settings › Workspaces and add it again.");
-  });
-
   it("says what the other agent may do there, and what it may draw on", async () => {
     hub.add(talk("t1"));
     await talksMoved(home);
     await shown("t1");
     const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
-    expect(card.textContent).toContain("On Harbor, Quill can use its built-in connections as you, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards.");
-    expect(card.textContent).toContain("Its replies may draw on your profile there and what it remembers about you.");
-    expect(card.textContent).toContain("once stopped, nothing more is sent.");
+    for (const says of [
+      "On Harbor, Quill can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator.",
+      "It can’t do anything there that needs your OK, or start work that carries on afterwards. The only person it can message is you, on Slack.",
+      "Its replies may use your profile there and what it remembers about you.",
+      "Once you stop it nothing more is sent, but what Quill is already doing there may still finish.",
+    ])
+      expect(card.textContent).toContain(says);
   });
 
   it("shows a later row about the talk as one line, not a second card", async () => {

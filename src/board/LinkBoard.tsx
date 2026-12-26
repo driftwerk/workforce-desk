@@ -1159,9 +1159,9 @@ function ThisComputer({ name, system, probe, hubOffers, picked, disabled, onPick
  *  this computer's hub; the page never has it). Otherwise the person pastes
  *  one made on that hub, once: it goes to this computer's hub and is never
  *  shown, kept here or read back. */
-export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; again: boolean; onKept?: () => void }) {
+export function TokenPanel({ choice, again, pasted = false, onKept }: { choice: SyncChoice; again: boolean; /** One Desk makes there is refused, so none is made. */ pasted?: boolean; onKept?: () => void }) {
   const ids = useId();
-  const [phase, setPhase] = useState<"minting" | "made" | "paste" | "saving">("minting");
+  const [phase, setPhase] = useState<"minting" | "made" | "paste" | "saving">(pasted ? "paste" : "minting");
   /** The hub said it doesn't let Desk make one (its admin can change that). */
   const [refused, setRefused] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -1182,6 +1182,7 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
   useEffect(() => {
     if (asked.current === asks) return;
     asked.current = asks;
+    if (pasted) return;
     const local = localHubRef();
     if (!local) {
       setPhase("paste");
@@ -1277,8 +1278,9 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
 }
 
 /** A new token for the hub a paused board syncs through, from the board's
- *  sync bar: made there where the hub allows it, else pasted once. */
-export function NewTokenDialog({ choice, onClose }: { choice: SyncChoice; onClose: () => void }) {
+ *  sync bar, or for a talk (`why` says what it is for): made there where
+ *  the hub allows it, else pasted once. */
+export function NewTokenDialog({ choice, why, again = true, pasted, onKept, onClose }: { choice: SyncChoice; why?: string; again?: boolean; pasted?: boolean; onKept?: () => void; onClose: () => void }) {
   return (
     <Dialog
       onClose={onClose}
@@ -1288,14 +1290,22 @@ export function NewTokenDialog({ choice, onClose }: { choice: SyncChoice; onClos
             <h1 id={id} className="display-lg">
               A new token for {choice.name}
             </h1>
-            <p className="small">Boards that sync through {choice.name} resume once it takes the new one.</p>
+            <p className="small">{why ?? `Boards that sync through ${choice.name} resume once it takes the new one.`}</p>
           </span>
           <CloseButton onClose={onClose} />
         </header>
       )}
     >
       <div className="dialog-scroll move-body">
-        <TokenPanel choice={choice} again onKept={onClose} />
+        <TokenPanel
+          choice={choice}
+          again={again}
+          pasted={pasted}
+          onKept={() => {
+            onKept?.();
+            onClose();
+          }}
+        />
       </div>
       <footer className="dialog-foot move-foot">
         <span className="dialog-foot-note" />

@@ -90,10 +90,17 @@
   content: "×";
   color: var(--faint);
 }
-.talk-ask-note,
-.talk-ask-why {
+.talk-ask-notes {
+  display: flex;
+  flex-direction: column;
+}
+.talk-ask-notes p {
   margin: 0;
   line-height: 1.45;
+}
+.talk-ask-notes p + p,
+.talk-ask-why > p {
+  margin-top: 12px;
 }
 .talk-ask-buttons {
   align-items: center;

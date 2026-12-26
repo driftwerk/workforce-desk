@@ -65,6 +65,7 @@ import { BrowserPill } from "../browser/BrowserPill";
 import { useBrowserWatch, useLocalBrowser } from "../browser/store";
 import { OpenTicket } from "../board/TicketDetail";
 import { BOARD_CHROME } from "../board/chrome";
+import { NewTokenDialog } from "../board/LinkBoard";
 import { MAIN_WINDOW_PARTS } from "../crew/mainWindow";
 import { MainWindowParts } from "../crew/AgentSettings";
 import { useBoard } from "../board/store";
@@ -169,7 +170,7 @@ export function App() {
   useEffect(() => {
     prune(rooms, hubs);
   }, [rooms, hubs]);
-  useEffect(() => linkWith(mintSyncToken), []);
+  useEffect(() => linkWith(mintSyncToken, NewTokenDialog), []);
   const { readiness, retry: retryReady } = useDeskReady();
   const hubDown = readiness.kind !== "ready";
   // A grid's window asks for Settings here, the only window that has them.
