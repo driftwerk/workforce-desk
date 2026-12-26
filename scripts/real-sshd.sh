@@ -14,7 +14,7 @@ trap cleanup EXIT
 image=desk-real-sshd:1
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build -q -t "$image" - <<'DOCKER' >/dev/null
-FROM public.ecr.aws/docker/library/ubuntu:24.04
+FROM mirror.gcr.io/library/ubuntu:24.04
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server sudo >/dev/null \
  && mkdir -p /run/sshd \
  && useradd -m -s /bin/bash dev && echo 'dev:pw-target' | chpasswd \
