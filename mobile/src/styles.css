@@ -197,6 +197,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .need-open { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; }
 .beside { display: flex; flex-wrap: wrap; gap: 10px; }
 .beside > * { flex: 1; }
+.beside.apart { margin-top: 14px; }
 .in-chat { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; white-space: pre-line; }
 .in-chat > p:focus { outline: none; }
 .past .muted, .past .state, .past b { color: var(--muted); }

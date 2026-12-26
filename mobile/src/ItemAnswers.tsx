@@ -36,7 +36,9 @@ export const UseComputer = ({ children }: { children: ReactNode }) => (
   </section>
 );
 
-export const Beside = ({ children }: { children: ReactNode }) => <div className="beside">{children}</div>;
+/** Answers side by side; `apart` from those above, where a finger that lands
+ *  between them mustn't give one that can't be undone. */
+export const Beside = ({ apart = false, children }: { apart?: boolean; children: ReactNode }) => <div className={apart ? "beside apart" : "beside"}>{children}</div>;
 
 /** Why an answer takes the computer: a line on a card, else its own card. */
 export const TakesComputer = ({ inline, children }: { inline: boolean; children: ReactNode }) =>

@@ -730,13 +730,34 @@ describe("answering what a session asks", () => {
       expect(hub.people.sam!.needs).toEqual([]);
     });
 
-    it("isn’t dismissed once it was answered from here", async () => {
-      const hub = await inSession({ state: "asking" }, { needs: [second] });
-      await answer("Yes");
-      hub.people.sam!.needs = [second];
-      act(() => hub.change("sam", () => ({})));
-      await pass(50);
+    it("is set aside as having stopped, never dismissed for what it asks", async () => {
+      const stalled = asks("stalled:one", { ask: "It stopped", revision: "r1" });
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [stalled] });
+      await open();
+      await toNeed();
+      hub.people.sam!.needs = [stalled, second];
       expect(page().queryByRole("button", { name: "Dismiss" })).toBeNull();
+      await answer("Not needed");
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
+      expect(hub.people.sam!.needs).toEqual([second]);
+    });
+
+    it("isn’t dismissed once it was answered from here, on its page or its card", async () => {
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [second] });
+      await open();
+      await toNeed();
+      await answer("Yes");
+      expect(rows(hub)).toEqual(["Yes"]);
+      act(() => hub.change("sam", ({ sessions }) => ({ sessions: sessions.map((s) => ({ ...s, state: "asking" as const })), needs: [second] })));
+      const { show } = await import("./nav");
+      act(() => show("needs"));
+      await pass(700);
+      const card = await screen.findByRole("region", { name: "Delete it all?" });
+      expect(within(card).getByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
+      fireEvent.click(within(card).getByRole("button", { name: "Answer it" }));
+      await pass(700);
+      expect(page().getByRole("button", { name: "Dismiss" })).toHaveProperty("disabled", true);
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toEqual([]);
     });
 
     it("stays answered as the app opens again, unless the answer never went in", async () => {

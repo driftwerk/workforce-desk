@@ -204,14 +204,12 @@ export function NotNeeded({ computer: { id }, waiting: { shown }, at, giving: { 
   const dropped = useDrop(id, at, shown);
   const isGiven = useTells((s) => !!shown.need && isAnswered(s, askedRef(id, shown.need)));
   if (!dropped) return null;
-  const Last = inline ? Beside : Foot;
-  return (
-    <Last>
-      <Button busy={busy} disabled={away || isGiven} onPress={() => settle(dropped.drop())}>
-        {dropped.asked ? "Dismiss" : "Not needed"}
-      </Button>
-    </Last>
+  const button = (
+    <Button busy={busy} disabled={away || isGiven} onPress={() => settle(dropped.drop())}>
+      {dropped.asked ? "Dismiss" : "Not needed"}
+    </Button>
   );
+  return inline ? <Beside apart={dropped.asked}>{button}</Beside> : <Foot>{button}</Foot>;
 }
 
 /** The answers `need`, asking to run `command`, takes from the phone, each
