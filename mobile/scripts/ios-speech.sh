@@ -39,11 +39,11 @@ echo "$sha256" > "$got/SherpaOnnxC.xcframework/.sha256"
 rm -rf "$framework"
 mv "$got/SherpaOnnxC.xcframework" "$framework"
 
-# rust-cache brings the crate's folders back without the library in them, so its
-# build unpacks it again.
+# rust-cache brings the crate's build back without the library it unpacked, so
+# that build goes, by either name cargo has for its folders, and unpacks it again.
 rm -rf "$prebuilt"
 if [ -d "$target" ]; then
-  find "$target" -maxdepth 5 -type d -name 'sherpa-onnx-sys-*' -prune -exec rm -rf {} +
+  find "$target" -maxdepth 5 -type d \( -name sherpa-onnx-sys -o -name 'sherpa-onnx-sys-*' \) -prune -exec rm -rf {} +
 fi
 mkdir -p "$prebuilt"
 mv "$got/$archive" "$prebuilt/"
