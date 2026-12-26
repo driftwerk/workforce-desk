@@ -8,6 +8,8 @@ export type Page =
   | { page: "need"; computer: string; key: string }
   | { page: "agents" }
   | { page: "settings" }
+  | { page: "voice" }
+  | { page: "licences" }
   | { page: "pair" }
   | { page: "workspace" };
 

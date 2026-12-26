@@ -6,6 +6,7 @@ import { heardNews, useLive } from "./live";
 import { show, useNav, type Page, type Tab } from "./nav";
 import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
+import { Licences } from "./screens/Licences";
 import { NeedPage } from "./screens/Need";
 import { Needs, useCount } from "./screens/Needs";
 import { Pair, Welcome } from "./screens/Pair";
@@ -13,6 +14,7 @@ import { Removed } from "./screens/Removed";
 import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { Settings } from "./screens/Settings";
+import { Voice } from "./screens/Voice";
 import { ConnectWorkspace } from "./screens/Workspaces";
 import { usePaintedTheme } from "./theme";
 import { Button, readHeading } from "./ui";
@@ -37,6 +39,10 @@ const Over = ({ page }: { page: Page }) => {
       return <Agents />;
     case "settings":
       return <Settings />;
+    case "voice":
+      return <Voice />;
+    case "licences":
+      return <Licences />;
     case "pair":
       return <Pair />;
     case "workspace":

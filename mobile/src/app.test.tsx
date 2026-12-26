@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boss, computer, item, need, nobody, priya, request, sam, says, session, workspace } from "../dev/data";
+import { boss, computer, item, need, nobody, priya, request, sam, says, session, speech, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
-import type { Computer, ConnectingStep } from "./native";
+import type { Computer, ConnectingStep, Speech } from "./native";
 
 let native: StubNative;
 let stop: () => void;
@@ -2387,5 +2387,122 @@ describe("settings", () => {
     await waitFor(() => expect(native.style).toBe("light"));
     press("As the iPhone");
     await waitFor(() => expect(native.style).toBe("system"));
+  });
+});
+
+describe("Desk’s voice", () => {
+  const openVoice = async (said: Speech): Promise<void> => {
+    native.speech = said;
+    const [{ listenToModels }, { push }] = await Promise.all([import("./speech"), import("./nav")]);
+    await open([computer("mac"), hubOf({}), "sam"]);
+    await listenToModels();
+    await act(async () => push({ page: "voice" }));
+    await screen.findByRole("heading", { name: "Voice" });
+  };
+  const now = (...change: Parameters<StubNative["setSpeech"]>) => act(async () => native.setSpeech(...change));
+  const missing = speech(0, { type: "missing" });
+
+  it("isn’t in Settings while no conversation can be held, and the licences are", async () => {
+    await open([computer("mac"), hubOf({}), "sam"]);
+    press("Settings");
+    await screen.findByRole("heading", { name: "This app" });
+    expect(over().queryByText("Voice")).toBeNull();
+    press("Licences");
+    expect(await screen.findByRole("heading", { name: "The speech library in Desk" })).toBeDefined();
+    fireEvent.click(over().getByRole("link", { name: "https://github.com/k2-fsa/sherpa-onnx" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in the browser" }));
+    await waitFor(() => expect(native.opened).toEqual(["https://github.com/k2-fsa/sherpa-onnx"]));
+  });
+
+  it("is fetched only once the person has seen its size and asked for it", async () => {
+    await openVoice(missing);
+    expect(await screen.findByRole("heading", { name: /^Desk needs to fetch its voice first: 257\sMB$/ })).toBeDefined();
+    for (const size of ["0.6 MB", "108 MB", "149 MB"]) expect(over().getByText(size)).toBeDefined();
+    expect(native.fetched).toEqual([]);
+    press("Fetch it");
+    expect(await screen.findByRole("heading", { name: "Fetching Desk’s voice" })).toBeDefined();
+    expect(native.fetched).toEqual([["talk", "free"]]);
+    expect(document.activeElement?.textContent).toBe("Fetching Desk’s voice");
+    expect(over().getByText(/^If you cancel, a part that isn’t all here yet is removed/)).toBeDefined();
+    await now({}, { here: 104_900_000 });
+    expect(await screen.findByText("104 of 257 MB")).toBeDefined();
+    expect(screen.getByRole<HTMLProgressElement>("progressbar").value).toBe(104_900_000);
+    press("Cancel");
+    expect(await screen.findByRole("button", { name: "Fetch it" })).toBeDefined();
+  });
+
+  it("uses mobile data only when the person says so, before and midway", async () => {
+    await openVoice({ ...missing, network: "mobile" });
+    expect(await screen.findByText("You’re on mobile data.")).toBeDefined();
+    press("Fetch it once I’m on Wi-Fi");
+    expect(await screen.findByRole("heading", { name: "Paused until you’re on Wi-Fi" })).toBeDefined();
+    press("Use mobile data");
+    expect(await screen.findByRole("heading", { name: "Fetching Desk’s voice" })).toBeDefined();
+    expect(native.fetched).toEqual([
+      ["talk", "free"],
+      ["talk", "mobile"],
+    ]);
+  });
+
+  it("uses a hotspot when the person says so, and not mobile data after it", async () => {
+    await openVoice({ ...missing, network: "limited" });
+    press("Fetch it over this one");
+    expect(await screen.findByRole("heading", { name: "Fetching Desk’s voice" })).toBeDefined();
+    expect(native.fetched).toEqual([["talk", "limited"]]);
+    await now({ network: "none" }, { step: { type: "waiting", why: "offline" } });
+    expect(await screen.findByText("It goes on by itself once you’re on Wi-Fi.")).toBeDefined();
+    await now({ network: "mobile" }, { step: { type: "waiting", why: "costly" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Use mobile data" }));
+    await waitFor(() => expect(native.fetched.at(-1)).toEqual(["talk", "mobile"]));
+    await now({ network: "none" }, { step: { type: "waiting", why: "offline" } });
+    expect(await screen.findByText("It goes on by itself once you’re back online.")).toBeDefined();
+  });
+
+  it("reads out each new step, and not the first", async () => {
+    await openVoice(speech(1, { type: "fetching" }));
+    expect(document.activeElement?.tagName).not.toBe("H2");
+    for (const [step, heading] of [
+      [{ type: "waiting", why: "lost" }, "Paused: the connection was lost"],
+      [{ type: "stopped", why: { type: "refused" } }, "Desk’s voice can’t be fetched now"],
+      [{ type: "stopped", why: { type: "untrusted" } }, "This network got in the way"],
+      [{ type: "ready" }, "Desk’s voice is on this phone"],
+    ] as const) {
+      await now({}, { step });
+      await waitFor(() => expect(document.activeElement?.textContent).toBe(heading));
+    }
+  });
+
+  it("is tried again over what the person chose, and no more", async () => {
+    await openVoice(speech(1, { type: "stopped", why: { type: "full", more: 182_400_000 } }, { network: "mobile" }));
+    expect(await screen.findByText(/^Free 183 MB more/)).toBeDefined();
+    press("Try again");
+    await waitFor(() => expect(native.fetched).toEqual([["talk", "free"]]));
+    await now({ network: "free" }, { step: { type: "waiting", why: "lost" }, over: "mobile" });
+    fireEvent.click(await screen.findByRole("button", { name: "Try now" }));
+    await waitFor(() => expect(native.fetched.at(-1)).toEqual(["talk", "mobile"]));
+  });
+
+  it("is removed when asked, and not from under a conversation", async () => {
+    await openVoice(speech(3, { type: "ready" }, { inUse: true }));
+    expect(await screen.findByText("It takes up 286 MB on this phone.")).toBeDefined();
+    expect(over().getByRole<HTMLButtonElement>("button", { name: "Remove it" }).disabled).toBe(true);
+    expect(over().getByText(/^A conversation is using it/)).toBeDefined();
+    const canBeRemoved = (can: boolean, within = over()) =>
+      waitFor(() => expect(within.getByRole<HTMLButtonElement>("button", { name: "Remove it" }).disabled).toBe(!can));
+    await now({ inUse: false });
+    await canBeRemoved(true);
+    press("Remove it");
+    const sheet = within(await screen.findByRole("dialog"));
+    await now({ inUse: true });
+    await canBeRemoved(false, sheet);
+    await now({ inUse: false });
+    await canBeRemoved(true, sheet);
+    native.keepsModels = true;
+    fireEvent.click(sheet.getByRole("button", { name: "Remove it" }));
+    expect(await sheet.findByText("Desk couldn’t remove all of it. Try again.")).toBeDefined();
+    native.keepsModels = false;
+    fireEvent.click(sheet.getByRole("button", { name: "Remove it" }));
+    expect(await screen.findByRole("heading", { name: /^Desk needs to fetch its voice first: 257\sMB$/ })).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

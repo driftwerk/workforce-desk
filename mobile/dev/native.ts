@@ -1,4 +1,4 @@
-import type { Computer, ConnectingStep, Pairing, Workspace, Workspaces } from "../src/native";
+import type { Computer, ConnectingStep, FetchOver, Pairing, Speech, SpeechModels, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -59,6 +59,11 @@ export class StubNative {
   workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
   /** Whether it is kept from those of its workspaces alone. */
   workspacesLocked = false;
+  speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false };
+  /** The sets it was asked to fetch, and over what. */
+  readonly fetched: [string, FetchOver][] = [];
+  /** Whether what is asked to be removed can't be. */
+  keepsModels = false;
   /** The addresses of the workspaces it asked, and those let go that can't be
    *  told. */
   readonly joined: string[] = [];
@@ -77,6 +82,7 @@ export class StubNative {
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
   private workspacesFollower: ((said: unknown) => void) | null = null;
+  private speechFollower: ((said: unknown) => void) | null = null;
   private next = 1;
 
   install(): this {
@@ -130,6 +136,13 @@ export class StubNative {
   setWorkspaces(change: Partial<Workspaces>): void {
     this.workspaces = { ...this.workspaces, ...change };
     this.tell();
+  }
+
+  /** Changes what is told of the speech models, and of the set to talk with. */
+  setSpeech(change: Partial<Speech>, talk: Partial<SpeechModels> = {}): void {
+    const speech = { ...this.speech, ...change };
+    this.speech = { ...speech, sets: speech.sets.map((s) => ({ ...s, ...talk })) };
+    this.speechFollower?.(this.speech);
   }
 
   setWorkspace(id: string, change: Partial<Workspace>): void {
@@ -236,6 +249,23 @@ export class StubNative {
         return this.disconnects(id);
       case "workspace_untold_seen":
         return this.setWorkspaces({ untold: this.workspaces.untold.filter((w) => w.address !== args.address) });
+      case "models_follow":
+        this.speechFollower = this.channel(args.events);
+        return this.speechFollower(this.speech);
+      case "models_fetch": {
+        const over = args.over as FetchOver;
+        const { network } = this.speech;
+        this.fetched.push([args.set as string, over]);
+        const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
+        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
+      }
+      case "models_cancel":
+        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" });
+      case "models_remove":
+        if (this.speech.inUse) return false;
+        if (this.keepsModels) throw new Error("the folder stays");
+        this.setSpeech({ onDisk: 0 }, { step: { type: "missing" }, here: 0, parts: this.speech.sets[0]!.parts.map((p) => ({ ...p, here: false })) });
+        return true;
       case "phone_name":
         return "iPhone 16 Pro";
       case "pair_scan": {

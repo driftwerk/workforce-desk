@@ -7,13 +7,15 @@
 mod hub;
 mod keychain;
 mod latest;
+mod models;
 mod pairing;
 mod workspaces;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Sockets};
+use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Screen, Sockets};
 use desk_mobile_link::over_the_relay;
+use desk_mobile_models::{Fetches, SETS};
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -21,7 +23,7 @@ use tauri::async_runtime::{JoinHandle, block_on, spawn};
 use tauri::ipc::{Channel, Invoke};
 use tauri::webview::{PageLoadEvent, WebviewWindowBuilder};
 use tauri::{App, AppHandle, Manager, State, Window, WindowEvent, Wry};
-use tauri_plugin_desk_device::{Device, Style};
+use tauri_plugin_desk_device::{Device, Online, Style};
 use tokio::sync::watch;
 use url::Url;
 use uuid::Uuid;
@@ -29,11 +31,12 @@ use uuid::Uuid;
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
 
-/// The page being told of the computers and of the hubs.
+/// The page being told of the computers, of the hubs and of the speech models.
 #[derive(Default)]
 struct Following {
     computers: Latest,
     hubs: Latest,
+    models: Latest,
 }
 
 /// What went wrong, for the page's log.
@@ -130,23 +133,39 @@ async fn open_link(device: Phone<'_>, url: Url) -> Command {
 fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     let (computers_folder, hubs_folder) = (data.join("computers"), data.join("hubs"));
+    let voice_folder = data.join("voice");
     let device = app.state::<Device<Wry>>();
-    for folder in [&computers_folder, &hubs_folder] {
+    for folder in [&computers_folder, &hubs_folder, &voice_folder] {
         if let Err(why) = device.keep_out_of_backups(folder) {
             tracing::warn!(error = %why, "what is saved is in the phone's backups");
         }
     }
+    let phone = app.handle().clone();
+    app.manage(Screen::new(move |on| {
+        let told = phone.state::<Device<Wry>>().keep_awake(on);
+        if let Err(why) = &told {
+            tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
+        }
+        told.is_ok()
+    }));
     let saved = Saved::at(computers_folder.join("saved"));
-    let (computers, hubs) = block_on(async {
+    let phone = models::IPhone(app.handle().clone());
+    let (computers, hubs, models) = block_on(async {
         (
             Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
             Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
+            Fetches::new(&voice_folder, SETS, Box::new(phone)),
         )
     });
-    let hears = (Arc::clone(&computers), Arc::clone(&hubs));
-    let network = move |over: Option<String>| {
-        hears.1.network(over.is_some());
-        hears.0.network(over);
+    let hears = (
+        Arc::clone(&computers),
+        Arc::clone(&hubs),
+        Arc::clone(&models),
+    );
+    let network = move |online: Option<Online>| {
+        hears.2.network(models::network_of(online.as_ref()));
+        hears.1.network(online.is_some());
+        hears.0.network(online.map(|online| online.over));
     };
     if let Err(why) = device.follow_network(network) {
         tracing::warn!(error = %why, "the phone's network can't be followed");
@@ -167,6 +186,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
     app.manage(computers);
     app.manage(hubs);
+    app.manage(models);
     open_page(app.handle())?;
     Ok(())
 }
@@ -193,9 +213,10 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn on_window(window: &Window<Wry>, event: &WindowEvent) {
-    let (Some(computers), Some(hubs)) = (
+    let (Some(computers), Some(hubs), Some(models)) = (
         window.try_state::<Arc<Computers>>(),
         window.try_state::<Arc<Hubs>>(),
+        window.try_state::<Arc<Fetches>>(),
     ) else {
         return;
     };
@@ -208,6 +229,8 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
         WindowEvent::Resumed => {
             computers.returns();
             hubs.returns();
+            models.returns();
+            window.state::<Screen>().returns();
             spawn(async move {
                 computers.came_forward();
                 hubs.came_forward();
@@ -271,6 +294,10 @@ pub fn run() {
             hub::socket_close,
             hub::socket_send,
             keys_open,
+            models::models_cancel,
+            models::models_fetch,
+            models::models_follow,
+            models::models_remove,
             open_link,
             open_settings,
             pairing::pair_cancel,

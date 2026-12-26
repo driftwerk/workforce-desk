@@ -25,6 +25,15 @@ pub enum Scan {
     NoCamera,
 }
 
+/// What the phone is online over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Online {
+    pub over: String,
+    /// Whether iOS says that it costs the person: mobile data, a personal
+    /// hotspot, or a network in Low Data Mode.
+    pub costly: bool,
+}
+
 /// How the iPhone draws what is its own: its status bar and keyboard.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +46,11 @@ pub enum Style {
 #[derive(Serialize)]
 struct Follow {
     events: Channel,
+}
+
+#[derive(Serialize)]
+struct Folder<'a> {
+    path: &'a Path,
 }
 
 pub struct Device<R: Runtime>(PluginHandle<R>);
@@ -58,15 +72,18 @@ impl<R: Runtime> Device<R> {
     /// change.
     pub fn follow_network(
         &self,
-        hears: impl Fn(Option<String>) + Send + Sync + 'static,
+        hears: impl Fn(Option<Online>) + Send + Sync + 'static,
     ) -> Result<()> {
         #[derive(Deserialize)]
         struct Path {
             over: Option<String>,
+            #[serde(default)]
+            costly: bool,
         }
         let events = Channel::new(move |body| {
             if let InvokeResponseBody::Json(path) = body {
-                hears(serde_json::from_str::<Path>(&path)?.over);
+                let Path { over, costly } = serde_json::from_str(&path)?;
+                hears(over.map(|over| Online { over, costly }));
             }
             Ok(())
         });
@@ -120,13 +137,21 @@ impl<R: Runtime> Device<R> {
 
     /// Makes `folder`, and has the phone's backups leave it out.
     pub fn keep_out_of_backups(&self, folder: &Path) -> Result<()> {
-        #[derive(Serialize)]
-        struct Folder<'a> {
-            path: &'a Path,
-        }
         self.0
             .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", Folder { path: folder })
             .map(drop)
+    }
+
+    /// The free space where `folder` is, in bytes, with what iOS would clear for
+    /// something the person asked for.
+    pub fn room(&self, folder: &Path) -> Result<Option<u64>> {
+        #[derive(Deserialize)]
+        struct Room {
+            bytes: Option<u64>,
+        }
+        self.0
+            .run_mobile_plugin::<Room>("room", Folder { path: folder })
+            .map(|room| room.bytes)
     }
 
     /// Which model of iPhone this is, as iOS has it: `iPhone17,1`.

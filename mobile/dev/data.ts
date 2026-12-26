@@ -1,6 +1,6 @@
 import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
-import type { Computer, Workspace } from "../src/native";
+import type { Computer, Speech, SpeechModels, Workspace } from "../src/native";
 import type { Said } from "../src/talk";
 import type { Person } from "./hub";
 
@@ -213,3 +213,18 @@ export const workspace = (id: string, over: Partial<Workspace> = {}): Workspace 
   state: "connected",
   ...over,
 });
+
+const VOICE_PARTS = [
+  { does: "notices", bytes: 643_854 },
+  { does: "understands", bytes: 108_035_095 },
+  { does: "speaks", bytes: 148_710_413 },
+] as const;
+
+/** Desk's voice with the first `whole` of its models here, and `more` bytes
+ *  of the next. */
+export const speech = (whole: number, step: SpeechModels["step"], over: Partial<Speech> = {}, more = 0): Speech => {
+  const sum = (parts: readonly { bytes: number }[]): number => parts.reduce((all, p) => all + p.bytes, 0);
+  const here = sum(VOICE_PARTS.slice(0, whole)) + more;
+  const parts = VOICE_PARTS.map((p, i) => ({ ...p, here: i < whole }));
+  return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
+};
