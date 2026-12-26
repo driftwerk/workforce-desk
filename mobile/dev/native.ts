@@ -93,6 +93,8 @@ export class StubNative {
   opensTalk: Promise<void> = Promise.resolve();
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
+  /** What it was asked for each time, with what it was asked for before. */
+  readonly talkHears: { at: number; what: string }[][] = [];
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
@@ -382,13 +384,17 @@ export class StubNative {
         this.talkFollower = this.channel(args.events);
         return this.talkFollower(this.talk);
       case "talk_start":
-        return this.begins(args.place as string, args.agent as string, args.held as Outbox, args.listens as TalkListening);
+        return this.begins(args.place as string, args.agent as string, args.held as Outbox, (args.listens ?? "open") as TalkListening);
       case "talk_typed":
         return this.typed(args.message as Outgoing);
       case "talk_end":
         return this.talks({ phase: "ended", why: "asked" });
       case "talk_taken_back":
         this.talkIsOut = false;
+        return;
+      case "talk_asks":
+        this.talkGoesOn();
+        this.talkHears.push(args.asks as { at: number; what: string }[]);
         return;
       case "talk_interrupt":
         this.talkGoesOn();

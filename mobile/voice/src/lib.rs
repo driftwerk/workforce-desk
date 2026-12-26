@@ -4,6 +4,7 @@
 //! What is done about each thing that happens is in [`rules`], which holds no
 //! sound, no connection and no clock. The rest gives it all three.
 
+mod asked;
 mod ear;
 mod engine;
 mod hears;
@@ -21,6 +22,7 @@ mod turn;
 mod view;
 mod words;
 
+pub use asked::Asked;
 pub use desk_mobile_sound::{Done, Ended, Hears, State};
 pub use engine::{Loaded, load};
 pub use log::log_filter;

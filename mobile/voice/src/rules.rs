@@ -101,7 +101,7 @@ pub enum Person {
     Mute(bool),
     CarryOn,
     Hold(bool),
-    /// The page went away while they held to talk.
+    /// They hold no longer, and what they said since they did isn't wanted.
     LetGo,
     Listen(Listening),
     Typed(Outgoing),
@@ -520,6 +520,10 @@ impl Loop {
         self.is_interrupted = false;
         self.goes_on_at = None;
         self.does(Act::Leave(text));
+        self.says_left();
+    }
+
+    fn says_left(&mut self) {
         if matches!(self.sound, State::Running { .. }) {
             self.queue.push(Rank::First, Whose::Desk, words::LEFT);
         }
@@ -919,7 +923,10 @@ impl Loop {
         }
         if self.heard_by().is_some_and(|by| now >= by) {
             self.given_up = match self.leaves_what_was_begun() {
-                true => GivenUp::Known,
+                true => {
+                    self.says_left();
+                    GivenUp::Known
+                }
                 false => GivenUp::Unknown,
             };
             self.is_nothing(now);

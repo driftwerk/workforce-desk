@@ -11,11 +11,11 @@ import { keyOf, partsOf, withoutPlace } from "./keys";
 import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
-import { endTalk, followTalk, interruptTalk, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
+import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Outbox, type Outgoing } from "./outbox";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
-import { readKept, restore, save, saveSoon } from "./saved";
+import { restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, takes, useSpoken } from "./spoken";
 import { takingTurns } from "./turns";
 
@@ -600,6 +600,8 @@ const sendOne = (key: string, place: Place, message: Outgoing): Promise<Then> =>
 
 /** The conversation whose messages are about to be handed over. */
 let handing: string | null = null;
+/** How it is to be listened to there, if that was said. */
+let listensAs: TalkListening | undefined;
 /** Settled once the last spoken conversation has begun, or couldn't. */
 let begins: Promise<unknown> = Promise.resolve();
 
@@ -683,10 +685,7 @@ const takeOver = takingTurns(async (key): Promise<void> => {
     return tookBack();
   }
   if (!isOpen(place)) return;
-  const all = await readKept<Outbox>(place, "outbox").catch((e: unknown) => {
-    console.warn("what a spoken conversation left couldn’t be read:", e);
-    return null;
-  });
+  const all = await restore<Outbox>(place, "outbox");
   const shown = useSpoken.getState().view?.messages ?? [];
   await tookBack();
   if (!all) typed = typed.map(notByItself);
@@ -749,29 +748,43 @@ export class CantTalk extends Error {
 
 const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
 
+const listensNow = (how: TalkListening): Promise<void> =>
+  listenAs(how).catch((e: unknown) => console.warn("the spoken conversation listens as before:", e));
+
 /** Begins to talk with an agent, whose messages are the conversation's until
- *  it is over, and who `listens` from the first as is said. The speech models
+ *  it is over, and who `listens` from the first as is said: all the while,
+ *  unless it is. One that goes on already does, and listens so from now on.
+ *  The speech models
  *  that are missing, if it can't begin for that; throws a {@link CantTalk}, if
  *  it can't for anything else. */
-export const startTalking = async (key: string, listens: TalkListening = "open"): Promise<MissingModel[]> => {
+export const startTalking = async (key: string, listens?: TalkListening): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);
   await followingTalk();
-  if (handing === key) return [];
+  if (handing === key) {
+    listensAs = listens ?? listensAs;
+    return [];
+  }
   const last = useSpoken.getState();
   if (last.taken && last.view?.phase === "ended") await takeOver(last.taken);
   const { taken } = useSpoken.getState();
-  if (taken === key) return [];
+  if (taken === key) {
+    if (listens) await listensNow(listens);
+    return [];
+  }
   if (taken ?? handing) throw new CantTalk("another", TALKS_ELSEWHERE);
   handing = key;
+  listensAs = listens;
   try {
     await Promise.race([sending.get(key), sleep(HANDS_OVER_MS)]);
     if (!isOpen(place)) throw new CantTalk("notConnected", NOT_CONNECTED);
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = startTalk(place, id, waitingFor(key), listens);
+    const first = listensAs;
+    const start = startTalk(place, id, waitingFor(key), first);
     begins = start.catch(() => undefined);
     await start;
+    if (listensAs && listensAs !== first) await listensNow(listensAs);
     return [];
   } catch (e) {
     handing = null;
