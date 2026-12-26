@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../chat/types";
 import { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
+import { resetNeeds, useNeedsYou } from "../needs/store";
+import { useChat } from "../chat/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
@@ -11,6 +13,8 @@ import { dmOnScreen } from "../unread/presence";
 import { answerOptions, answeredText, closest, recommended } from "./Answers";
 import { decisionParts, firstSentence, readNeed, readNeedsPost } from "./Overseer";
 
+const net = vi.hoisted(() => ({ fetch: vi.fn() }));
+vi.mock("../hub/net", async (original) => ({ ...(await original<typeof import("../hub/net")>()), pairedHub: () => net }));
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -803,5 +807,73 @@ describe("the finished sessions an update speaks of", () => {
   it("are said by an older update's layout too, after what it did", () => {
     const { container } = show(said("…", { update: { ...UPDATE.update, closed: CLOSED.update!.closed } }, "update"));
     expect(container.querySelector(".closed-lines")?.textContent).toContain("Closed 3 finished sessions:");
+  });
+});
+
+describe("a request to talk", () => {
+  const ANSWERS = ["Allow once", "Allow for this pair", "No"];
+  const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
+  beforeEach(() => useChat.setState({ hubs: [{ id: "home", label: "This computer", url: "http://home", local: true } as never] }));
+  afterEach(() => {
+    useChat.setState({ hubs: [], hubFeatures: {} });
+    useDesk.setState({ detached: false });
+    resetNeeds();
+    net.fetch.mockReset();
+  });
+
+  it("is only turned down on its item's card in the chat, which opens it to allow it", async () => {
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t1", options: ANSWERS } }, "question"));
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
+    fireEvent.click(screen.getByRole("button", { name: "Open the request to allow it" }));
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "home", id: "t1" });
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await waitFor(() => expect(asked.find((a) => a.path === "/api/desk/items/t1/answer")?.body).toEqual({ answer: "No" }));
+  });
+
+  it("is only turned down where a boss's update lists it, laid out or not", () => {
+    show(said("…", { update: { waiting: [{ itemId: "t2", text: "Robin wants to talk to quill", options: ANSWERS }] } }, "update"));
+    expect(buttons()).not.toContain("Allow once");
+    expect(buttons()).toContain("Open the request to allow it");
+    cleanup();
+    const laid = {
+      itemId: "t3",
+      question: "Robin wants to talk to quill",
+      items: [],
+      recommendation: null,
+      options: ANSWERS.map((label) => ({ label, recommended: false })),
+      notBlocking: null,
+      age: "just now",
+    };
+    show(said("…", { update: { needsYou: [laid] } }, "update"));
+    expect(buttons()).not.toContain("Allow for this pair");
+    expect(buttons()).toContain("No");
+    expect(buttons()).toContain("Open the request to allow it");
+  });
+
+  it("is known by its hub's list where the hub offers only No", () => {
+    useNeedsYou.setState({ items: { home: [{ id: "t4", talk: { id: "x" } } as never] } });
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t4", options: ["No"] } }, "question"));
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
+  });
+
+  it.each([["the main window", false], ["a grid's own window, which follows no hub", true]])("is known by reading its hub's list when it offers only No, in %s", async (_, detached) => {
+    useDesk.setState({ detached });
+    net.fetch.mockResolvedValue({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ items: [{ id: "t5", talk: { id: "x" } }] }) });
+    if (!detached) useChat.setState({ hubFeatures: { home: new Set(["desk.needs_you"]) } });
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t5", options: ["No"] } }, "question"));
+    await screen.findByRole("button", { name: "Open the request to allow it" });
+    expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
+    expect(net.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads no list for an item that offers more than No", async () => {
+    show(said("**Needs you.** Ship it?", { item: { itemId: "o2", options: ["Yes", "No"] } }, "question"));
+    await new Promise((r) => setTimeout(r));
+    expect(net.fetch).not.toHaveBeenCalled();
+  });
+
+  it("leaves every other item all its answers", () => {
+    show(said("**Needs you.** Ship it?", { item: { itemId: "o1", options: ["Allow once", "Allow for everyone", "No"] } }, "question"));
+    expect(buttons()).toEqual(["Allow once", "Allow for everyone", "No", "Hold, I'll look"]);
   });
 });

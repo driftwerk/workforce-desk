@@ -6,6 +6,7 @@ import { useDesk } from "../hub/store";
 import { inSentence, isGithubProject, looksLikeToken, mintSyncToken, ownerOk, SYSTEM_TITLE, targetOk, targetWords, THIS_COMPUTER, type Checked } from "../hub/boardSync";
 import type { Board, LinkCheck, SyncAssignee, SyncFilter, SyncSystem, SyncVia, TicketState } from "../hub/types";
 import { openUrl, reportOpenFailure } from "../platform";
+import { makesNoKey } from "../talks/words";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { STATE_TITLE } from "./board";
 import { ChooseMe } from "./ChooseMe";
@@ -1154,16 +1155,27 @@ function ThisComputer({ name, system, probe, hubOffers, picked, disabled, onPick
   );
 }
 
+/** Why a pasted `word` wasn't kept, by what this computer's hub answered
+ *  once it had tried it on `there`: never in either hub's own words. */
+const notKept = (e: unknown, there: string, word: string): string => {
+  const status = e instanceof HubError ? e.status : 0;
+  if (status === 422) return `${there} didn’t take that ${word}, or has no agent you can reach. Make a new ${word} there, or ask whoever runs it.`;
+  if (status === 502) return `${there} can’t be reached right now, so the ${word} wasn’t tried. Paste it again in a few minutes.`;
+  return `Desk couldn’t keep that ${word} just now. Paste it again in a moment.`;
+};
+
 /** A token for a hub: Desk makes one there itself where the hub allows it
  *  (its native side mints with this Desk's device token and gives it to
  *  this computer's hub; the page never has it). Otherwise the person pastes
  *  one made on that hub, once: it goes to this computer's hub and is never
  *  shown, kept here or read back. */
-export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; again: boolean; onKept?: () => void }) {
+export function TokenPanel({ choice, again, word = "token", pasted = false, onKept }: { choice: SyncChoice; again: boolean; /** What it is called: a talk's card says key. */ word?: "token" | "key"; /** One Desk makes there is refused, so none is made. */ pasted?: boolean; onKept?: () => void }) {
   const ids = useId();
-  const [phase, setPhase] = useState<"minting" | "made" | "paste" | "saving">("minting");
+  const [phase, setPhase] = useState<"minting" | "made" | "paste" | "saving">(pasted ? "paste" : "minting");
   /** The hub said it doesn't let Desk make one (its admin can change that). */
   const [refused, setRefused] = useState(false);
+  /** Asking it for one failed: it can be asked again. */
+  const [failed, setFailed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
   /** Bumped by Try again: the hub is asked once more. */
@@ -1182,6 +1194,7 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
   useEffect(() => {
     if (asked.current === asks) return;
     asked.current = asks;
+    if (pasted) return;
     const local = localHubRef();
     if (!local) {
       setPhase("paste");
@@ -1189,19 +1202,31 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
     }
     setPhase("minting");
     setProblem(null);
+    setRefused(false);
+    setFailed(false);
+    const notMade = () => {
+      setProblem(`Desk couldn’t get a ${word} from ${choice.name} just now. Try again, or paste one made there.`);
+      setFailed(true);
+      setPhase("paste");
+    };
     mintSyncToken(choice.paired, local.id, choice.id, choice.name)
       .then((m) => {
         if (m.kind === "kept") {
           setPhase("made");
           kept();
+        } else if (m.kind === "notAllowed" && makesNoKey(m.status)) {
+          setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here.`);
+          setPhase("paste");
+        } else if (m.kind === "notAllowed" && m.status !== 403) {
+          notMade();
         } else {
           setRefused(m.kind === "notAllowed");
           setPhase("paste");
         }
       })
       .catch((e: unknown) => {
-        setProblem(saidOf(e));
-        setPhase("paste");
+        console.warn(`couldn’t make a ${word} on ${choice.name}:`, e);
+        notMade();
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choice, asks]);
@@ -1219,7 +1244,8 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
       await sync.putHub(choice.id, { name: choice.name, url: choice.url, token });
       kept();
     } catch (err) {
-      setProblem(saidOf(err));
+      console.warn(`couldn’t keep a ${word} for ${choice.name}:`, err);
+      setProblem(notKept(err, choice.name, word));
       setPhase("paste");
     }
   };
@@ -1227,20 +1253,20 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
   if (phase === "minting" || phase === "made")
     return (
       <p className="move-callout" role="status">
-        {phase === "minting" ? `Making a token for your board sync on ${choice.name}…` : `${choice.name} made a token for your board sync; asking it what it offers…`}
+        {phase === "minting" ? `Making a ${word} on ${choice.name}…` : `${choice.name} made a ${word}; asking it what it offers…`}
       </p>
     );
   return (
-    <form className="move-ask sync-token" onSubmit={(e) => void send(e)} aria-label={`A token for ${choice.name}`}>
+    <form className="move-ask sync-token" onSubmit={(e) => void send(e)} aria-label={`A ${word} for ${choice.name}`}>
       <p>
-        {again ? `${choice.name} refused the token it had. ` : ""}
+        {again ? `${choice.name} refused the ${word} it had. ` : ""}
         {refused
-          ? `${choice.name} doesn’t let Desk make this token itself yet — its admin can turn that on, or make a token on ${choice.name} and paste it here.`
-          : `Paste a token made on ${choice.name}.`}{" "}
+          ? `${choice.name} doesn’t let Desk make this ${word} itself yet — its admin can turn that on, or make a ${word} on ${choice.name} and paste it here.`
+          : `Paste a ${word} made on ${choice.name}.`}{" "}
         <span className="muted">Desk keeps it on this computer, and never shows it again.</span>
       </p>
       <label className="field sync-token-field">
-        <span>{choice.name}’s token for you</span>
+        <span>{choice.name}’s {word} for you</span>
         <input
           id={`${ids}-token`}
           type="password"
@@ -1260,7 +1286,7 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
         </p>
       )}
       <span className="sync-token-actions">
-        {refused && (
+        {(refused || failed) && (
           <button type="button" className="btn btn-sm" disabled={phase === "saving"} onClick={() => setAsks((n) => n + 1)}>
             Try again
           </button>
@@ -1269,7 +1295,7 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
           Open {choice.name}’s token page
         </button>
         <button type="submit" className="btn btn-signal btn-sm" disabled={phase === "saving" || !looksLikeToken(typed)}>
-          {phase === "saving" ? "Checking it…" : "Use this token"}
+          {phase === "saving" ? "Checking it…" : `Use this ${word}`}
         </button>
       </span>
     </form>
@@ -1277,8 +1303,9 @@ export function TokenPanel({ choice, again, onKept }: { choice: SyncChoice; agai
 }
 
 /** A new token for the hub a paused board syncs through, from the board's
- *  sync bar: made there where the hub allows it, else pasted once. */
-export function NewTokenDialog({ choice, onClose }: { choice: SyncChoice; onClose: () => void }) {
+ *  sync bar, or for a talk (`why` says what it is for): made there where
+ *  the hub allows it, else pasted once. */
+export function NewTokenDialog({ choice, why, word = "token", again = true, pasted, onKept, onClose }: { choice: SyncChoice; why?: string; word?: "token" | "key"; again?: boolean; pasted?: boolean; onKept?: () => void; onClose: () => void }) {
   return (
     <Dialog
       onClose={onClose}
@@ -1286,16 +1313,25 @@ export function NewTokenDialog({ choice, onClose }: { choice: SyncChoice; onClos
         <header className="dialog-head">
           <span className="dialog-title">
             <h1 id={id} className="display-lg">
-              A new token for {choice.name}
+              A new {word} for {choice.name}
             </h1>
-            <p className="small">Boards that sync through {choice.name} resume once it takes the new one.</p>
+            <p className="small">{why ?? `Boards that sync through ${choice.name} resume once it takes the new one.`}</p>
           </span>
           <CloseButton onClose={onClose} />
         </header>
       )}
     >
       <div className="dialog-scroll move-body">
-        <TokenPanel choice={choice} again onKept={onClose} />
+        <TokenPanel
+          choice={choice}
+          again={again}
+          word={word}
+          pasted={pasted}
+          onKept={() => {
+            onKept?.();
+            onClose();
+          }}
+        />
       </div>
       <footer className="dialog-foot move-foot">
         <span className="dialog-foot-note" />

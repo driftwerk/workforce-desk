@@ -16,6 +16,7 @@ import { heldKeyOf, type Shown } from "./list";
 import { canSetAside, canSnooze, entriesOf, groupsOf, rawTitleOf, titleOf, type Entry, type GroupId } from "./page";
 import { useNeedsRead, useShown } from "./shown";
 import { needsMoved, openNeed, READ_EVERY_MS, settleNeed, undoNeed, useNeedsYou, usePageLeft } from "./store";
+import { choicesOffCard } from "./waiting";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import "../styles/needs.css";
 
@@ -43,7 +44,8 @@ const settle = (hubId: string, need: Need, act: NeedAct): void => void settleNee
 /** What answers an item in one click: its choices (Desk's suggestion
  *  first in weight), Done for what only you can do, and Wake for one
  *  snoozed. A plan of this computer's hub is looked at on its card first,
- *  so until then its row only opens it. */
+ *  so until then its row only opens it; a request to talk is allowed only
+ *  on its card, so its row only says No. */
 export function ItemAnswers({ hubId, need }: { hubId: string; need: Need }) {
   const refused = useNeedsYou((s) => s.refused[heldKeyOf(hubId, need.id)]);
   const local = useChat((s) => !!s.hubs.find((h) => h.id === hubId)?.local);
@@ -57,7 +59,7 @@ export function ItemAnswers({ hubId, need }: { hubId: string; need: Need }) {
       ) : (
         <>
           {looked &&
-            need.choices.map((c) => (
+            choicesOffCard(need).map((c) => (
               <button
                 key={c.label}
                 type="button"

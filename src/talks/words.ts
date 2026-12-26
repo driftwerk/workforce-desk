@@ -41,8 +41,9 @@ export const STATE_CHIP: Record<TalkState, { label: string; tone: Tone }> = {
   lapsed: { label: "Not answered", tone: "idle" },
 };
 
-/** What an agent never shares in a talk, whatever is allowed. */
-export const WONT_SHARE = ["Your other chats, files or memory", "Keys, passwords or sign-ins", "Anything from your other workspaces"] as const;
+/** What an agent is told never to share in a talk beyond what its request
+ *  names. Its hub takes out the keys it recognises; the rest is its word. */
+export const TOLD_NOT_TO_SHARE = ["Your other chats, files or memory", "Keys, passwords or sign-ins", "Anything from your other workspaces"] as const;
 
 /** Whether `talk` can change any more: a stopped one can carry on. */
 export const settled = (state: TalkState): boolean => state === "declined" || state === "lapsed" || state === "ended" || state === "failed";
@@ -91,6 +92,91 @@ export const answered = (talk: Pick<Talk, "state" | "scope" | "until">, n: Names
       return `${n.agent} may talk to ${n.peer} on ${n.hub} until ${talk.until ? dayText(talk.until) : "the date you chose"}.`;
     default:
       return `${n.agent} is talking to ${n.peer} on ${n.hub}.`;
+  }
+};
+
+/** Why a talk you allowed couldn't be: the hub's name for the reason, or
+ *  Desk's own (`KEY_*`), and the hub's words. */
+export interface NotTaken {
+  reason: string;
+  said: string;
+}
+
+/** The other hub lets no Desk make its own key. */
+export const KEY_NOT_ALLOWED = "key_not_allowed";
+/** The other hub couldn't make Desk a key, for some other reason. */
+export const KEY_NOT_MADE = "key_not_made";
+/** The other hub has no way to make Desk a key. */
+export const KEY_BY_HAND = "key_by_hand";
+/** Whether a hub that answers a request for a key with `status` has no way
+ *  to make one: asking again can't work. */
+export const makesNoKey = (status: number): boolean => status === 404 || status === 405;
+/** It refused the key Desk had just made there, too. */
+export const KEY_REFUSED_AGAIN = "key_refused_again";
+/** Its key is kept on a hub other than this computer's. */
+export const KEY_ELSEWHERE = "key_elsewhere";
+/** The other hub isn't linked on the hub that keeps the talk, which only
+ *  that hub can link. */
+export const NOT_LINKED_THERE = "not_linked_there";
+/** The link its key is for is to another address than the hub Desk is
+ *  paired to under that name. */
+export const KEY_OTHER_ADDRESS = "key_other_address";
+
+/** The reasons a key you make there and paste into Desk may mend. */
+const MENDED_BY_A_KEY: ReadonlySet<string> = new Set([KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_BY_HAND, KEY_REFUSED_AGAIN]);
+export const wantsKey = (why: NotTaken | null): boolean => !!why && MENDED_BY_A_KEY.has(why.reason);
+
+/** The reasons that pass by themselves, so an old one says nothing now. */
+const PASSING: ReadonlySet<string> = new Set(["unreachable", "busy"]);
+export const passes = (why: NotTaken): boolean => PASSING.has(why.reason);
+
+/** Why a talk kept on `keeper` can't be allowed: it is too old to hold the
+ *  talk to what its card would promise. */
+export const tooOld = (keeper: HubAccount | undefined, n: Names): string =>
+  keeper && !keeper.local
+    ? `${keeper.label} needs updating before ${n.agent} can talk to ${n.peer} safely. Whoever runs it can update it.`
+    : `This app needs updating before ${n.agent} can talk to ${n.peer} safely. Update it, then allow this.`;
+
+/** Why the other hub takes no talk with this agent, by its reason: one Desk
+ *  doesn't know, in the words of `keeper`, the hub that keeps the talk. */
+export const notOffered = ({ reason, said }: NotTaken, n: Names, keeper: string): string => {
+  switch (reason) {
+    case "no_agent":
+      return `${n.hub} has no agent called ${n.peer} that you can reach.`;
+    case "needs_updating":
+      return `${n.hub} needs updating before its agents can take conversations from other workspaces.`;
+    case "switched_off":
+      return `${n.hub} has conversations from other workspaces switched off. An administrator there can switch them on.`;
+    case "not_for_person":
+      return `${n.hub} doesn’t let your agents talk to ${n.peer}, or asks first each time. An administrator there can change that.`;
+    case "takes_no_talks":
+      return `${n.peer} on ${n.hub} doesn’t take conversations from other workspaces.`;
+    case "key_refused":
+      return `${n.hub} no longer takes the key this computer has for it.`;
+    case KEY_NOT_ALLOWED:
+      return `${n.hub} doesn’t let Desk make its own key. An administrator there can allow it, or you can make a key there and paste it here.`;
+    case KEY_NOT_MADE:
+      return `Desk couldn’t get a new key from ${n.hub}. Try again, or make a key there and paste it here.`;
+    case KEY_BY_HAND:
+      return `${n.hub} has no way for Desk to make its own key. Make one there and paste it here.`;
+    case KEY_REFUSED_AGAIN:
+      return `${n.hub} refused the new key Desk made too. Whoever runs it can say why, or you can make a key there and paste it here.`;
+    case KEY_ELSEWHERE:
+      return `${n.hub} no longer takes the key ${keeper} has for it. That key is kept on ${keeper}, so it has to be replaced there, not from this computer.`;
+    case NOT_LINKED_THERE:
+      return `${keeper} isn’t linked to ${n.hub}, so ${n.agent} can’t reach ${n.peer} from there. This conversation is kept on ${keeper}, so the link has to be made there, not from this computer.`;
+    case KEY_OTHER_ADDRESS:
+      return `This computer’s link to ${n.hub} is to a different address from the workspace Desk is paired with, so Desk didn’t change its key. Pair Desk with the workspace the link is to.`;
+    case "hub_refused":
+      return `${n.hub} turned you away. Whoever runs it can say why.`;
+    case "busy":
+      return `${n.hub} is being asked too often. Try again in a few minutes.`;
+    case "unusable":
+      return `${n.hub} answered in a way Desk can’t use. Whoever runs it can look into it.`;
+    case "unreachable":
+      return `${n.hub} can’t be reached right now. Try again in a few minutes.`;
+    default:
+      return /\s/.test(said) ? said : `${n.hub} can’t take this conversation right now.`;
   }
 };
 

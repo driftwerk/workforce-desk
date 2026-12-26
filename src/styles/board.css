@@ -1204,6 +1204,10 @@ button.ticket-chip:hover {
 .sync-token-field input {
   width: 100%;
 }
+/* On the tint a button's own hairline can't be seen. */
+.sync-token-actions .btn:not(.btn-signal) {
+  border-color: var(--muted);
+}
 .sync-token-actions {
   display: flex;
   flex-wrap: wrap;

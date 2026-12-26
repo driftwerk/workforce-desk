@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { useChat } from "../chat/store";
+import { openInMain } from "../grids/elsewhere";
 import type { AnswerOption } from "../hub/types";
+import { lookForNeed, useNeedsYou } from "../needs/store";
+import { turnsDown } from "../needs/waiting";
 import { plainError } from "../ui/plainError";
-import { settledAlready, useCards } from "./cards";
+import { CardsOn, settledAlready, useCards } from "./cards";
 
 // The answers to what a boss asks, pressed wherever it is asked: the chat's
 // update and question, and a plan's card.
@@ -88,11 +92,36 @@ const offerHere = new Map<string, string>();
 /** What came of an "Always" or "Just this time", by item. */
 const alwaysHere = new Map<string, string>();
 
+const labelOf = (o: AnswerOption): string => (typeof o === "string" ? o : o.label);
+
+/** The answer only a request to talk is offered with, as an older hub puts
+ *  it in the chat. */
+const FOR_THE_PAIR = "allow for this pair";
+
+/** Whether item `id`, offered `options`, is an agent's request to talk, and
+ *  what opens it: its hub's Needs you list says so, or its answers do. One
+ *  that may only be turned down says nothing itself, so its hub's list is
+ *  read for it. */
+const useTalkAsked = (id: string, options: readonly AnswerOption[]): { talk: boolean; open: (() => void) | null } => {
+  const on = useContext(CardsOn);
+  const hubId = useChat((s) => (on ? s.hubs.find((h) => h.id === on) : s.hubs.find((h) => h.local))?.id);
+  const listed = useNeedsYou((s) => !!hubId && !!s.items[hubId]?.some((n) => n.id === id && n.talk));
+  const onlyNo = options.length > 0 && options.every((o) => turnsDown(labelOf(o)));
+  useEffect(() => {
+    if (hubId && onlyNo) void lookForNeed(hubId, id);
+  }, [hubId, onlyNo, id]);
+  return {
+    talk: listed || options.some((o) => labelOf(o).trim().toLowerCase() === FOR_THE_PAIR),
+    open: hubId ? () => openInMain({ kind: "need", hubId, id }) : null,
+  };
+};
+
 /** The answers to what the boss asked: settled on its hub when pressed,
  *  the recommended one filled amber, the rest outlined, and Hold, which
  *  leaves it open for later. Drop on one set aside. One `offered`, which
  *  nothing waits on, has no Hold: its first answer filled, the rest
- *  quiet. */
+ *  quiet. A request to talk is only turned down here: its own card, which
+ *  says what the other agent may do, is what allows it. */
 export function Answers({
   id,
   label,
@@ -116,6 +145,7 @@ export function Answers({
   offered?: boolean;
 }) {
   const { cards, connected } = useCards();
+  const { talk, open } = useTalkAsked(id, options);
   const [offer, setOfferHere] = useState<string | null>(offerHere.get(id) ?? null);
   const [busy, setBusy] = useState<string | null>(null);
   const [held, setHeldHere] = useState(heldHere.has(id));
@@ -166,10 +196,15 @@ export function Answers({
     }
     setBusy(null);
   };
-  const answers = answerOptions(options, recommendation, told);
+  const answers = answerOptions(talk ? options.filter((o) => turnsDown(labelOf(o))) : options, recommendation, told);
   return (
     <>
       <div className="dm-inline" role="group" aria-label={`Your answer: ${label}`}>
+        {talk && open && (
+          <button type="button" className="btn btn-sm btn-blocked" onClick={open}>
+            Open the request to allow it
+          </button>
+        )}
         {answers.map((o, i) => (
           <button
             key={o.label}

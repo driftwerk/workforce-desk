@@ -115,6 +115,30 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
 /** Reads every hub's list again. */
 export const readAllNeeds = (): Promise<void> => Promise.all(needsHubs(useChat.getState()).map(needsMoved)).then(() => undefined);
 
+/** The reads of a hub's list an item drawn here waits on, by hub. */
+const lookups = new Map<string, Promise<void>>();
+
+/** Reads the list of `hubId` for item `id`, when it isn't known here. A
+ *  grid's own window follows no hub, so it doesn't know what one offers:
+ *  there the list is asked for anyway, and a hub that keeps none says so. */
+export async function lookForNeed(hubId: string, id: string): Promise<void> {
+  const known = () => !!useNeedsYou.getState().items[hubId]?.some((x) => x.id === id);
+  await lookups.get(hubId);
+  const hub = hubOf(hubId);
+  if (!hub || known()) return;
+  const read =
+    lookups.get(hubId) ??
+    (useChat.getState().hubFeatures[hubId]
+      ? needsMoved(hub)
+      : needsOf(hub)
+          .list()
+          .then((items) => kept(hubId, items))
+          .catch((e: unknown) => console.warn(`couldn’t read what needs you on ${hub.label}:`, e))
+    ).finally(() => lookups.delete(hubId));
+  lookups.set(hubId, read);
+  await read;
+}
+
 /** The dialog each session's CLI shows before it starts that a read of
  *  the lists followed, by session. */
 const dialogsRead = new Map<string, string>();
