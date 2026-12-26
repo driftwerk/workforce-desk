@@ -1672,3 +1672,83 @@ async fn nothing_it_reads_is_waited_for_as_it_closes() {
     phone.talk.close().await;
     assert!(began.elapsed() < Duration::from_millis(100));
 }
+
+#[tokio::test(start_paused = true)]
+async fn anothers_failed_turn_isnt_told_of_ours() {
+    let (mut phone, peer, id) = asked("Is it out?").await;
+    says(
+        &peer,
+        [
+            now(stood(&id, "waiting", true)),
+            frame("error", json!({ "content": "It failed." })),
+            frame("turn_end", json!({ "answers": [] })),
+            frame("turn_alive", json!({ "answers": [id] })),
+            tells("m", &[id], "It is out."),
+        ],
+    )
+    .await;
+    let told = plain(phone.until(&ended(id, End::Whole)).await);
+    assert_eq!(sentences(&told), ["It is out."]);
+    let id = phone.say("And the docs?");
+    phone.until(&Event::Kept { id }).await;
+    says(
+        &peer,
+        [
+            frame("error", json!({ "content": "It failed." })),
+            frame("turn_end", json!({ "answers": [] })),
+            delta(id, "They are."),
+            turn_end(id, &[id]),
+        ],
+    )
+    .await;
+    assert_eq!(
+        plain(phone.told().await),
+        [sentence(id, "They are."), ended(id, End::Whole)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_couldnt_be_read_is_said_from_where_it_was_once_it_can_be() {
+    for (heard, how) in [("", End::Later), ("It is out. And", End::Partial)] {
+        let (mut phone, peer, id) = asked("Is it out?").await;
+        phone.place.is_unread(Some(503));
+        let missed = frame(
+            "resync",
+            json!({ "messages": [replied(id, "answering", &[])] }),
+        );
+        says(&peer, [delta(id, heard), missed, turn_end(id, &[id])]).await;
+        let first = phone.until(&ended(id, how)).await;
+        phone.place.is_unread(None);
+        phone
+            .place
+            .keeps(row("r", "It is out. And so are the docs."));
+        drop(peer);
+        let _peer = listens(&mut phone, json!([replied(id, "answered", &["r"])])).await;
+        sleep(Duration::from_secs(5)).await;
+        let then = phone.told().await;
+        let all = [sentences(&first), sentences(&then)].concat().join(" ");
+        assert_eq!(all.matches("It is out.").count(), 1, "{all}");
+        assert_eq!(all.matches("so are the docs.").count(), 1, "{all}");
+        assert!(
+            !then
+                .iter()
+                .any(|event| matches!(event, Event::Ended { .. }))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_couldnt_be_read_isnt_said_after_an_interruption() {
+    let (mut phone, peer, id) = asked("Is it out?").await;
+    phone.place.is_unread(Some(503));
+    says(&peer, [now(replied(id, "answered", &["r"]))]).await;
+    phone.until(&ended(id, End::Partial)).await;
+    phone.talk.stop();
+    phone.told().await;
+    phone.place.is_unread(None);
+    phone.place.keeps(row("r", "It is out."));
+    drop(peer);
+    let _peer = listens(&mut phone, json!([replied(id, "answered", &["r"])])).await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(sentences(&phone.told().await), Vec::<String>::new());
+}

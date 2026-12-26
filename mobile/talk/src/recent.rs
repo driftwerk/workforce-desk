@@ -78,6 +78,10 @@ impl<K: PartialEq, V> Recent<K, V> {
         self.0.retain(|(_, value)| is_kept(value));
     }
 
+    pub fn into_keys(self) -> impl Iterator<Item = K> {
+        self.0.into_iter().map(|(key, _)| key)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &(K, V)> {
         self.0.iter()
     }

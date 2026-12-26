@@ -177,6 +177,9 @@ pub struct Computer {
     missed: Vec<Missed>,
     /// The rows that were said, or aren't to be.
     given: Recent<String>,
+    /// Those that answer a message and couldn't be read: said once they can
+    /// be, unless the person interrupts.
+    unfound: Recent<String>,
     needs: Recent<String>,
     /// What went wrong, until it is told for which message.
     failure: Option<String>,
@@ -198,6 +201,7 @@ impl Computer {
             turns: Recent::default(),
             missed: Vec::new(),
             given: Recent::default(),
+            unfound: Recent::default(),
             needs: Recent::default(),
             failure: None,
         }
@@ -427,7 +431,11 @@ impl Computer {
         acts.extend(untold.into_iter().map(|id| self.ends(id, End::Partial)));
         let sent = &self.sent;
         let is_awaited = |id: &Uuid| sent.get(id).is_some_and(|sent| sent.phase != Phase::Over);
-        self.turns.retain(|turn| turn.names.iter().any(is_awaited));
+        let unfound = &self.unfound;
+        let is_unfound = |id: &String| unfound.contains(id);
+        self.turns.retain(|turn| {
+            turn.names.iter().any(is_awaited) || turn.written.id.as_ref().is_some_and(is_unfound)
+        });
         acts
     }
 
@@ -596,11 +604,16 @@ impl Computer {
         let mut how = End::Later;
         let mut failure = None;
         for name in rows {
-            if !self.given.insert(name.clone()) {
+            if self.given.contains(&name) {
                 how = End::Whole;
                 continue;
             }
-            match self.base.rows.row(&name).cloned() {
+            let row = self.base.rows.row(&name).cloned();
+            match &row {
+                Some(_) => self.given.insert(name.clone()),
+                None => self.unfound.insert(name.clone()),
+            };
+            match row {
                 Some(row) if row.has_failed() => failure = Some(row.text().to_owned()),
                 Some(row) if row.is_said() => {
                     how = End::Whole;
@@ -791,6 +804,8 @@ impl Computer {
                 .filter_map(|id| self.fails(id, why.clone()));
             return failed.collect();
         }
+        // What failed was a turn that answers none of ours.
+        self.failure = None;
         if let Some(row) = row.clone().filter(|_| !open.is_empty() && is_missed) {
             self.turns.put(reference, turn);
             let mut acts = Vec::new();
@@ -1006,10 +1021,9 @@ impl Computer {
     /// The person interrupts: what may be answered is asked to stop, each by
     /// its id, and what they missed of it isn't said any more.
     fn stops(&mut self, now: Instant) -> Vec<Act> {
-        for row in std::mem::take(&mut self.missed)
-            .into_iter()
-            .flat_map(|missed| missed.rows)
-        {
+        let missed = std::mem::take(&mut self.missed);
+        let missed = missed.into_iter().flat_map(|missed| missed.rows);
+        for row in missed.chain(std::mem::take(&mut self.unfound).into_keys()) {
             self.given.insert(row);
         }
         let hushed = Phase::Hushed { held_since: None };
