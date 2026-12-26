@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DecideRef } from "../../src/hub/types";
 import { boss, computer, item, need, nobody, speech, workspace } from "../dev/data";
 import { SharedHub } from "../dev/hub";
 import { StubNative } from "../dev/native";
@@ -830,6 +831,22 @@ describe("what the agent asks for", () => {
     expect(within(bar()!).queryByText(/Needs you/)).toBeNull();
   });
 
+  it.each([
+    ["Allow once", "allow"],
+    ["Don’t allow", "deny"],
+  ])("is answered with the button %s", async (name, choice) => {
+    const at: DecideRef = { kind: "batch", batch: "b1", requestIds: ["r"] };
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails", answer: { kind: "decide", at } })];
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    const button = await over().findByRole("button", { name });
+    await act(() => new Promise((still) => setTimeout(still, 650)));
+    fireEvent.click(button);
+    await waitFor(() => expect(label()).toBe("Desk is thinking"));
+    const given = native.asked.filter((r) => r.method === "POST" && r.path === "/api/desk/needs/decide");
+    expect(given.map((r) => r.body)).toEqual([expect.objectContaining({ at, choice })]);
+  });
+
   it("has room while Desk still speaks, until it is answered", async () => {
     hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" })];
     await open();
@@ -868,6 +885,10 @@ describe("what the agent asks for", () => {
     const { readNeeds } = await import("./live");
     await act(() => readNeeds("mac"));
     const wake = await over().findByRole("button", { name: "Wake" });
+    expect(over().getByText("Snoozed")).toBeDefined();
+    hub.people.sam!.items = [{ ...hub.people.sam!.items[0]!, snoozedUntil: "2026-12-26T12:08:00Z" }];
+    await act(() => readNeeds("mac"));
+    expect(await over().findByText(/^Snoozed · back \S/)).toBeDefined();
     expect(over().queryByRole("button", { name: "Allow once" })).toBeNull();
     expect(label()).toBe("Desk is waiting for you");
     await act(() => new Promise((still) => setTimeout(still, 650)));

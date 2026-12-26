@@ -155,8 +155,9 @@ const useGoesOn = (card: RefObject<HTMLElement | null>, answered: RefObject<bool
 
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
- *  whole is read there first. */
-export function Card({ waiting, computer: place, now }: { waiting: Waiting; computer: Place; now: boolean }) {
+ *  whole is read there first. `alone`, no heading says that it was put
+ *  off. */
+export function Card({ waiting, computer: place, now, alone = false }: { waiting: Waiting; computer: Place; now: boolean; alone?: boolean }) {
   const key = waiting.key;
   const how = useLive((s) => s.answers[`${place.id}/${key}`]);
   const name = useNameOf(place);
@@ -168,13 +169,15 @@ export function Card({ waiting, computer: place, now }: { waiting: Waiting; comp
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
   const putOff = putOffBy(waiting);
+  const back = putOff?.snoozedUntil && backAt(putOff.snoozedUntil);
+  const age = back ? `Back ${back}` : since(waiting.since);
   const words = wordsOf(waiting, waiting.from === "floor" && waiting.command ? [waiting.command] : []);
   return (
     <section ref={card} className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
       <button type="button" className="need-open" onClick={open}>
         <span className="need-top">
           <span className="tag" data-tone={toneOf(waiting)}>{kindOf(waiting)}</span>
-          <time>{putOff?.snoozedUntil ? `Back ${backAt(putOff.snoozedUntil)}` : since(waiting.since)}</time>
+          <time>{putOff && alone ? ["Snoozed", back && `back ${back}`].filter(Boolean).join(" · ") : age}</time>
         </span>
         <b>{titleOf(waiting)}</b>
         {words && <span className="own-words">{words}</span>}

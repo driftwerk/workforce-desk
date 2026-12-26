@@ -354,7 +354,7 @@ function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; appr
   const isUnlisted = cards.length === 0 && !isAnswered && isRead;
   return (
     <>
-      {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} />)}
+      {!isWorkspace(place) && cards.map((w) => <NeedCard key={w.key} waiting={w} computer={place} now={isFresh} alone />)}
       {asks.map(({ what, words }) =>
         what === "signIn" ? (
           <Ask key={what + words} tag="Sign in" title={`${name} needs you to sign in`} words={words}>
