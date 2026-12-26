@@ -550,7 +550,7 @@ export const dismissAsked = (id: string, key: string, need: Seen, asked: AskedIn
   withCopy(id, key, need, item, async (hub) => {
     const desk = new DeskHub(pairedHub(hub));
     try {
-      await ("line" in asked ? desk.dismissLine(asked.line) : desk.dismissAsked(asked.asked.id));
+      await ("line" in asked ? desk.dismissLine(asked.line) : desk.dismissAsked(asked.asked.id, need.id));
     } catch (e) {
       if (!(item && e instanceof HubError && e.status === 409)) throw e;
     }

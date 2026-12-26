@@ -344,6 +344,22 @@ describe("what isn’t needed", () => {
     expect([sent("/api/desk/sessions/s2/asked/dismiss"), hub.people.sam!.needs.map((n) => n.id)]).toEqual([0, ["question:t3"]]);
   });
 
+  it("leaves it be too when it asks that as Dismiss gets there", async () => {
+    const asked = { why: "It asks something.", ask: "Which port?", options: null, denied: null };
+    const hub = adds(hubOf({ sessions: [session("s2", { state: "asking", asked })], needs: [question("Which port", { ...ofSession("s2"), id: "question:t2" })] }));
+    const dismiss = "/api/desk/sessions/s2/asked/dismiss";
+    await open();
+    await card("Which port?");
+    await still();
+    vi.spyOn(hub.fails, "get").mockImplementation((route) => {
+      if (route === `POST ${dismiss}`) hub.people.sam!.needs = [question("Which day", { ...ofSession("s2"), id: "question:t3" })];
+      return undefined;
+    });
+    await inCard("Which port?", "Dismiss");
+    await card("Which day?");
+    expect([sent(dismiss), hub.people.sam!.needs.map((n) => n.id)]).toEqual([1, ["question:t3"]]);
+  });
+
   it("takes with a copy listed in its place the question it answers", async () => {
     const own = { ...ofSession("s1"), answer: { kind: "terminal" as const } };
     const copy = item("copy", { session: "s1", title: "Which shops?", choices: [{ label: "All", then: "", suggested: true }] });
