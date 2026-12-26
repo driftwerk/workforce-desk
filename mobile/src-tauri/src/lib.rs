@@ -13,7 +13,7 @@ mod workspaces;
 
 use std::sync::Arc;
 
-use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Sockets};
+use desk_mobile_core::{Calls, Computer, Computers, Hubs, Name, Places, Saved, Screen, Sockets};
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
 use latest::Latest;
@@ -140,6 +140,14 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             tracing::warn!(error = %why, "what is saved is in the phone's backups");
         }
     }
+    let phone = app.handle().clone();
+    app.manage(Screen::new(move |on| {
+        let told = phone.state::<Device<Wry>>().keep_awake(on);
+        if let Err(why) = &told {
+            tracing::warn!(error = %why, on, "whether the screen stays on couldn't be set");
+        }
+        told.is_ok()
+    }));
     let saved = Saved::at(computers_folder.join("saved"));
     let phone = models::IPhone(app.handle().clone());
     let (computers, hubs, models) = block_on(async {
@@ -222,6 +230,7 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
             computers.returns();
             hubs.returns();
             models.returns();
+            window.state::<Screen>().returns();
             spawn(async move {
                 computers.came_forward();
                 hubs.came_forward();

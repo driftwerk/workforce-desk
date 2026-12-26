@@ -1,7 +1,7 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
-import type { Computer, ConnectingEnd, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
+import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -146,11 +146,11 @@ const COSTLY = {
 } as const;
 
 /** Why a set isn't being fetched, and whether asking again may help. */
-export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stopped" }>, network: NetworkKind, costly: boolean): { title: string; text: string; again: boolean } => {
+export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stopped" }>, network: NetworkKind, over: FetchOver): { title: string; text: string; again: boolean } => {
   if (step.type === "waiting")
     switch (step.why) {
       case "offline":
-        return { title: "Paused: you’re offline", text: `It goes on by itself once you’re ${costly ? "back online" : "on Wi-Fi"}.`, again: false };
+        return { title: "Paused: you’re offline", text: `It goes on by itself once you’re ${over === "mobile" ? "back online" : "on Wi-Fi"}.`, again: false };
       case "costly":
         return network === "limited"
           ? { title: "Paused: this network may cost you", text: `${COSTLY.limited} It goes on by itself on another Wi-Fi.`, again: false }
@@ -162,9 +162,13 @@ export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stoppe
     case "full":
       return { title: "This phone is too full", text: `Free ${sizeWords(Math.ceil(step.why.more / MEGABYTE) * MEGABYTE)} more, then come back. What is already here stays.`, again: true };
     case "damaged":
-      return { title: "What came was damaged", text: "Desk threw it away. Try again, on another network if you can.", again: true };
+      return { title: "What came wasn’t right", text: "Desk didn’t keep it. Try again, on another network if you can.", again: true };
     case "gone":
       return { title: "Desk’s voice isn’t where it was", text: "Update this app, then try again.", again: true };
+    case "refused":
+      return { title: "Desk’s voice can’t be fetched now", text: "Its server turned this phone away. What is already here stays. Try again later.", again: true };
+    case "untrusted":
+      return { title: "This network got in the way", text: "Desk couldn’t connect securely. If this Wi-Fi asks you to sign in, do that first, or use another network.", again: true };
     case "failed":
       return { title: "Something went wrong on this phone", text: "What is already here stays. Try again.", again: true };
   }
@@ -172,16 +176,16 @@ export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stoppe
 
 /** How a set can be fetched over `network`: what it costs, and what the
  *  person can choose. */
-export const fetchChoices = (network: NetworkKind): { note: string | null; wait: string; anyway: string | null } => {
+export const fetchChoices = (network: NetworkKind): { note: string | null; wait: string; anyway: { words: string; over: FetchOver } | null } => {
   switch (network) {
     case "free":
       return { note: null, wait: "Fetch it", anyway: null };
     case "none":
       return { note: "You’re offline.", wait: "Fetch it once I’m on Wi-Fi", anyway: null };
     case "mobile":
-      return { note: COSTLY.mobile, wait: "Fetch it once I’m on Wi-Fi", anyway: "Use mobile data" };
+      return { note: COSTLY.mobile, wait: "Fetch it once I’m on Wi-Fi", anyway: { words: "Use mobile data", over: "mobile" } };
     case "limited":
-      return { note: COSTLY.limited, wait: "Wait for another network", anyway: "Fetch it over this one" };
+      return { note: COSTLY.limited, wait: "Wait for another network", anyway: { words: "Fetch it over this one", over: "limited" } };
   }
 };
 

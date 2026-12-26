@@ -1,4 +1,4 @@
-import type { Computer, ConnectingStep, Pairing, Speech, SpeechModels, Workspace, Workspaces } from "../src/native";
+import type { Computer, ConnectingStep, FetchOver, Pairing, Speech, SpeechModels, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
@@ -60,8 +60,10 @@ export class StubNative {
   /** Whether it is kept from those of its workspaces alone. */
   workspacesLocked = false;
   speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false };
-  /** The sets it was asked to fetch, and whether over what costs. */
-  readonly fetched: [string, boolean][] = [];
+  /** The sets it was asked to fetch, and over what. */
+  readonly fetched: [string, FetchOver][] = [];
+  /** Whether what is asked to be removed can't be. */
+  keepsModels = false;
   /** The addresses of the workspaces it asked, and those let go that can't be
    *  told. */
   readonly joined: string[] = [];
@@ -251,16 +253,17 @@ export class StubNative {
         this.speechFollower = this.channel(args.events);
         return this.speechFollower(this.speech);
       case "models_fetch": {
-        const costly = args.costly as boolean;
+        const over = args.over as FetchOver;
         const { network } = this.speech;
-        this.fetched.push([args.set as string, costly]);
-        const waits = network === "none" ? "offline" : network !== "free" && !costly ? "costly" : null;
-        return this.setSpeech({}, { costly, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
+        this.fetched.push([args.set as string, over]);
+        const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
+        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
       }
       case "models_cancel":
-        return this.setSpeech({}, { step: { type: "missing" }, here: 0, costly: false });
+        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" });
       case "models_remove":
         if (this.speech.inUse) return false;
+        if (this.keepsModels) throw new Error("the folder stays");
         this.setSpeech({ onDisk: 0 }, { step: { type: "missing" }, here: 0, parts: this.speech.sets[0]!.parts.map((p) => ({ ...p, here: false })) });
         return true;
       case "phone_name":

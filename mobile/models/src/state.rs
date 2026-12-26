@@ -5,7 +5,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::set::{Name, Set};
-use crate::shown::{Network, Step, Stop, Wait};
+use crate::shown::{Network, Over, Step, Stop, Wait};
 
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
@@ -13,8 +13,7 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
     pub set: Name,
-    /// Whether it may be over a network that costs them.
-    pub costly: bool,
+    pub over: Over,
     /// The size they were told, in bytes.
     pub bytes: u64,
 }
@@ -44,7 +43,6 @@ pub struct Clear {
 enum Trouble {
     /// Asked again at `again`, or at once.
     Lost {
-        tries: u32,
         again: Option<Instant>,
     },
     Stopped(Stop),
@@ -78,6 +76,10 @@ pub struct State {
     /// How many conversations use the models.
     pub held: usize,
     trouble: Option<Trouble>,
+    /// How often the connection was lost since more was here than ever before,
+    /// and how much that was.
+    tries: u32,
+    most: u64,
     /// Whether what came was wrong once already.
     was_damaged: bool,
     /// Whether all of a model has come, and it is being checked and unpacked.
@@ -86,6 +88,8 @@ pub struct State {
 
 impl State {
     pub fn new(here: Vec<(Name, Here)>, on_disk: u64, wish: Option<Wish>) -> Self {
+        let of = |w: &Wish| here.iter().find(|(name, _)| *name == w.set);
+        let most = wish.as_ref().and_then(of).map_or(0, |(_, h)| h.bytes);
         Self {
             here,
             on_disk,
@@ -94,6 +98,8 @@ impl State {
             clears: Vec::new(),
             held: 0,
             trouble: None,
+            tries: 0,
+            most,
             was_damaged: false,
             settling: false,
         }
@@ -104,17 +110,14 @@ impl State {
         &of.expect("every set is known from the start").1
     }
 
-    /// Whether the person chose to fetch `set` over what costs them.
-    pub fn is_costly(&self, set: Name) -> bool {
-        self.wish.as_ref().is_some_and(|w| w.set == set && w.costly)
+    /// What the person chose to have `set` fetched over.
+    pub fn over(&self, set: Name) -> Over {
+        let wish = self.wish.as_ref().filter(|w| w.set == set);
+        wish.map_or(Over::Free, |w| w.over)
     }
 
     fn allows(&self, wish: &Wish) -> bool {
-        match self.network {
-            Network::None => false,
-            Network::Free => true,
-            Network::Mobile | Network::Limited => wish.costly,
-        }
+        self.network.takes().is_some_and(|takes| wish.over >= takes)
     }
 
     pub fn plan(&self, now: Instant) -> Plan {
@@ -127,9 +130,7 @@ impl State {
         match self.trouble {
             Some(Trouble::Stopped(_)) => Plan::Rest,
             _ if !self.allows(wish) => Plan::Rest,
-            Some(Trouble::Lost {
-                again: Some(again), ..
-            }) if again > now => Plan::Until(again),
+            Some(Trouble::Lost { again: Some(again) }) if again > now => Plan::Until(again),
             _ => Plan::Fetch(wish.set),
         }
     }
@@ -157,8 +158,10 @@ impl State {
         if self.of(wish.set).is_whole() {
             return;
         }
+        self.most = self.of(wish.set).bytes;
         self.wish = Some(wish);
         self.trouble = None;
+        self.tries = 0;
         self.was_damaged = false;
     }
 
@@ -171,21 +174,29 @@ impl State {
     pub fn network(&mut self, network: Network) {
         if self.network != network {
             self.network = network;
+            if matches!(self.trouble, Some(Trouble::Stopped(Stop::Untrusted))) {
+                self.trouble = None;
+            }
             self.tries_now();
         }
     }
 
-    /// The person is back in the app, perhaps with more room on the phone.
+    /// The person is back in the app, perhaps with more room on the phone, or
+    /// signed in to the network.
     pub fn returns(&mut self) {
-        if matches!(self.trouble, Some(Trouble::Stopped(Stop::Full { .. }))) {
+        if matches!(
+            self.trouble,
+            Some(Trouble::Stopped(Stop::Full { .. } | Stop::Untrusted))
+        ) {
             self.trouble = None;
         }
         self.tries_now();
     }
 
     fn tries_now(&mut self) {
-        if let Some(Trouble::Lost { tries, again }) = &mut self.trouble {
-            (*tries, *again) = (0, None);
+        self.tries = 0;
+        if let Some(Trouble::Lost { again }) = &mut self.trouble {
+            *again = None;
         }
     }
 
@@ -195,6 +206,9 @@ impl State {
             here.bytes = bytes;
         }
         self.settling = settling;
+        if bytes > self.most {
+            (self.most, self.tries) = (bytes, 0);
+        }
         if matches!(self.trouble, Some(Trouble::Lost { .. })) {
             self.trouble = None;
         }
@@ -204,22 +218,21 @@ impl State {
         (self.here, self.on_disk, self.settling) = (here, on_disk, false);
     }
 
-    /// An attempt ended by itself. What came wrong is fetched once more by
-    /// itself, and not without end.
-    pub fn came(&mut self, came: Came, now: Instant) {
+    /// An attempt to fetch `set` ended by itself. What came wrong is fetched
+    /// once more by itself, and not without end.
+    pub fn came(&mut self, set: Name, came: Came, now: Instant) {
+        if self.wish.as_ref().is_none_or(|w| w.set != set) {
+            return;
+        }
         self.trouble = match came {
             Came::Whole => {
                 self.wish = None;
                 None
             }
             Came::Lost => {
-                let tries = match self.trouble {
-                    Some(Trouble::Lost { tries, .. }) => tries + 1,
-                    _ => 0,
-                };
-                let wait = Duration::from_secs(1 << tries.min(5)).min(LONGEST_WAIT);
+                let wait = Duration::from_secs(1 << self.tries.min(5)).min(LONGEST_WAIT);
+                self.tries += 1;
                 Some(Trouble::Lost {
-                    tries,
                     again: Some(now + wait),
                 })
             }

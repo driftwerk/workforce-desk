@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum Name {
     /// What any spoken conversation needs.
     Talk,
+    #[cfg(test)]
+    Another,
 }
 
 /// What a model is for.

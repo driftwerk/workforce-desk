@@ -77,6 +77,10 @@ fn answer(mut caller: TcpStream, body: &[u8], act: Option<Act>, tell: &Sender<us
     let range = request.split_once("range: bytes=").map(|(_, rest)| rest);
     let from = range.map(|r| r.split('-').next().unwrap().parse::<usize>().unwrap());
     let _ = tell.send(from.unwrap_or(0));
+    if from.is_some_and(|from| from >= body.len()) {
+        let _ = write!(caller, "HTTP/1.1 416 No\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
     let rest = &body[from.unwrap_or(0)..];
     let status = match (&act, from) {
         (Some(Act::Status(status)), _) => {
@@ -230,6 +234,13 @@ async fn settles() {
     tokio::time::sleep(Duration::from_secs(120)).await;
 }
 
+/// Lets all but a server that holds back come to rest.
+async fn settles_but_for_the_fetching() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
 fn lost() -> Step {
     Step::Waiting { why: Wait::Lost }
 }
@@ -255,8 +266,8 @@ async fn nothing_is_fetched_until_the_person_asks() {
         serde_json::json!([{ "id": VAD.id, "bytes": 3 }, { "id": ASR.id, "bytes": 3 }])
     );
 
-    fetches.fetch(Name::Talk, false);
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
+    fetches.fetch(Name::Talk, Over::Free);
     let shown = until_step(&fetches, Step::Ready).await;
     settles().await;
     assert_eq!(test.server.asked(), [0, 0]);
@@ -273,7 +284,7 @@ async fn a_lost_connection_is_gone_on_from_by_itself() {
     test.server
         .will([Act::Cut(1), Act::Status("503 Down"), Act::Cut(0)]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     let shown = until_step(&fetches, lost()).await;
     assert_eq!(shown.sets[0].here, 1);
     until_step(&fetches, Step::Ready).await;
@@ -286,7 +297,7 @@ async fn it_waits_for_wifi_unless_the_person_says_otherwise() {
     let (gate, held) = channel();
     test.server.will([Act::Hold(1, held)]);
     let fetches = test.opens();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     let waits = |why| Step::Waiting { why };
     until_step(&fetches, waits(Wait::Offline)).await;
     for network in [Network::Mobile, Network::Limited] {
@@ -317,10 +328,10 @@ async fn it_goes_on_over_mobile_data_that_the_person_chose() {
     let test = Test::new();
     let fetches = test.opens();
     fetches.network(Network::Mobile);
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     settles().await;
     assert!(test.server.asked().is_empty());
-    fetches.fetch(Name::Talk, true);
+    fetches.fetch(Name::Talk, Over::Mobile);
     until_step(&fetches, Step::Ready).await;
 }
 
@@ -336,7 +347,7 @@ fn an_app_that_was_killed_goes_on_when_it_is_opened() {
     test.server.will([Act::Cut(1)]);
     runs(async {
         let fetches = test.over_wifi();
-        fetches.fetch(Name::Talk, false);
+        fetches.fetch(Name::Talk, Over::Free);
         until_step(&fetches, lost()).await;
     });
     runs(async {
@@ -356,14 +367,14 @@ fn an_update_that_changes_the_files_asks_the_person_again_and_keeps_the_old_unti
     let mut test = Test::new();
     runs(async {
         let fetches = test.over_wifi();
-        fetches.fetch(Name::Talk, false);
+        fetches.fetch(Name::Talk, Over::Free);
         until_step(&fetches, Step::Ready).await;
     });
     let models = test.voice.path().join("models");
     std::fs::rename(models.join(ASR.id), models.join("before")).unwrap();
     let wish = Wish {
         set: Name::Talk,
-        costly: false,
+        over: Over::Free,
         bytes: 5,
     };
     save(&test.voice.path().join("fetching.json"), &wish).unwrap();
@@ -375,7 +386,7 @@ fn an_update_that_changes_the_files_asks_the_person_again_and_keeps_the_old_unti
         assert_eq!(fetches.shown().borrow().sets[0].step, Step::Missing);
         assert!(test.server.asked().is_empty());
         assert!(!test.voice.path().join("fetching.json").exists());
-        fetches.fetch(Name::Talk, false);
+        fetches.fetch(Name::Talk, Over::Free);
         until_step(&fetches, lost()).await;
         assert!(models.join("before").exists());
         until_step(&fetches, Step::Ready).await;
@@ -393,7 +404,7 @@ async fn it_begins_only_with_room_for_all_and_goes_on_once_there_is() {
     let test = Test::new();
     test.room.store(SPARE + 1, Ordering::Relaxed);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, stopped(Stop::Full { more: 5 })).await;
     fetches.network(Network::Mobile);
     fetches.network(Network::Free);
@@ -411,21 +422,27 @@ async fn it_stops_before_the_phone_is_full() {
     let (gate, held) = channel();
     test.server.will([Act::Slow(2 * MEGABYTE as usize, held)]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until(&fetches, |shown| shown.sets[0].here >= MEGABYTE).await;
     assert_eq!(test.awake.load(Ordering::Relaxed), 1);
     test.room.store(MEGABYTE, Ordering::Relaxed);
     drop(gate);
-    let is_full = |shown: &Shown| {
-        let step = &shown.sets[0].step;
-        matches!(step, Step::Stopped { why: Stop::Full { more } } if *more > SPARE / 2)
-    };
+    let is_full = |shown: &Shown| matches!(shown.sets[0].step, Step::Stopped { .. });
     let shown = until(&fetches, is_full).await;
     assert!(
         (LOOKS_EVERY..half).contains(&shown.sets[0].here),
         "{shown:?}"
     );
     assert_eq!(test.awake.load(Ordering::Relaxed), 0);
+    let Step::Stopped {
+        why: Stop::Full { more },
+    } = shown.sets[0].step
+    else {
+        panic!("{shown:?}")
+    };
+    test.room.store(MEGABYTE + more, Ordering::Relaxed);
+    fetches.returns();
+    until_step(&fetches, Step::Ready).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -433,15 +450,17 @@ async fn what_keeps_coming_wrong_is_not_fetched_without_end() {
     let test = Test::new();
     test.server.will([Act::Wrong, Act::Wrong]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, stopped(Stop::Damaged)).await;
     settles().await;
     fetches.returns();
     settles().await;
     assert_eq!(test.server.asked(), [0, 0]);
     assert!(fetches.hold(Name::Talk).is_err());
-    fetches.fetch(Name::Talk, false);
+    test.server.will([Act::Wrong]);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, Step::Ready).await;
+    assert_eq!(test.server.asked(), [0, 0, 0]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -449,7 +468,7 @@ async fn a_file_its_address_no_longer_has_is_not_asked_for_again() {
     let test = Test::new();
     test.server.will([Act::Status("404 Not Found")]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, stopped(Stop::Gone)).await;
     settles().await;
     assert_eq!(test.server.asked(), [0]);
@@ -460,7 +479,7 @@ async fn cancelled_it_leaves_only_what_is_whole() {
     let test = Test::new();
     test.server.will([Act::Cut(3), Act::Cut(1)]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, lost()).await;
     assert_eq!(test.folders(), [&format!(".{}.partial", ASR.id), VAD.id]);
     fetches.cancel();
@@ -471,7 +490,7 @@ async fn cancelled_it_leaves_only_what_is_whole() {
     assert_eq!(shown.sets[0].step, Step::Missing);
     assert!(!test.voice.path().join("fetching.json").exists());
     assert_eq!(test.server.asked(), [0, 0]);
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, Step::Ready).await;
     assert_eq!(test.server.asked(), [0]);
 }
@@ -482,10 +501,10 @@ async fn cancelled_and_asked_for_at_once_it_begins_again() {
     let (gate, held) = channel();
     test.server.will([Act::Hold(1, held)]);
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     assert_eq!(test.server.next().await, 0);
     fetches.cancel();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     drop(gate);
     until_step(&fetches, Step::Ready).await;
     let asked = test.server.asked();
@@ -504,7 +523,7 @@ fn a_hotspot_and_low_data_mode_cost_the_person_as_mobile_data_does() {
 async fn the_models_are_not_removed_from_under_a_conversation() {
     let test = Test::new();
     let fetches = test.over_wifi();
-    fetches.fetch(Name::Talk, false);
+    fetches.fetch(Name::Talk, Over::Free);
     until_step(&fetches, Step::Ready).await;
     let held = fetches.hold(Name::Talk).ok().unwrap();
     assert!(fetches.shown().borrow().in_use);
@@ -535,14 +554,14 @@ fn what_is_tried_again_waits_longer_each_time_and_not_once_something_changes() {
     };
     let wish = Wish {
         set: Name::Talk,
-        costly: false,
+        over: Over::Free,
         bytes: 3,
     };
     let mut state = State::new(vec![(Name::Talk, here)], 0, Some(wish));
     state.network(Network::Free);
     let now = Instant::now();
     let mut waits = || {
-        state.came(Came::Lost, now);
+        state.came(Name::Talk, Came::Lost, now);
         match state.plan(now) {
             Plan::Until(again) => (again - now).as_secs(),
             plan => panic!("{plan:?}"),
@@ -552,7 +571,7 @@ fn what_is_tried_again_waits_longer_each_time_and_not_once_something_changes() {
     assert_eq!(waited, [1, 2, 4, 8, 16, 30, 30]);
     state.returns();
     assert_eq!(state.plan(now), Plan::Fetch(Name::Talk));
-    state.came(Came::Lost, now);
+    state.came(Name::Talk, Came::Lost, now);
     state.network(Network::Mobile);
     assert_eq!(state.plan(now), Plan::Rest);
     state.network(Network::Free);
@@ -571,4 +590,200 @@ fn the_page_is_told_in_its_own_words() {
         step(stopped(Stop::Full { more: 7 })),
         serde_json::json!({ "type": "stopped", "why": { "type": "full", "more": 7 } })
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_chosen_for_a_hotspot_is_not_chosen_for_mobile_data() {
+    let test = Test::new();
+    test.server.will([Act::Cut(1)]);
+    let fetches = test.opens();
+    fetches.network(Network::Limited);
+    fetches.fetch(Name::Talk, Over::Limited);
+    until_step(&fetches, lost()).await;
+    assert_eq!(test.server.asked(), [0]);
+    fetches.network(Network::Mobile);
+    settles().await;
+    let costs = Step::Waiting { why: Wait::Costly };
+    assert_eq!(fetches.shown().borrow().sets[0].step, costs);
+    assert!(test.server.asked().is_empty());
+    fetches.network(Network::Limited);
+    until_step(&fetches, Step::Ready).await;
+}
+
+#[test]
+fn what_was_chosen_is_kept_when_the_app_is_killed() {
+    let test = Test::new();
+    test.server.will([Act::Cut(1)]);
+    runs(async {
+        let fetches = test.opens();
+        fetches.network(Network::Limited);
+        fetches.fetch(Name::Talk, Over::Limited);
+        until_step(&fetches, lost()).await;
+    });
+    test.server.asked();
+    runs(async {
+        let fetches = test.opens();
+        fetches.network(Network::Mobile);
+        settles().await;
+        assert!(test.server.asked().is_empty());
+        fetches.network(Network::Limited);
+        until_step(&fetches, Step::Ready).await;
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_that_is_another_size_there_is_not_fetched_without_end() {
+    let mut test = Test::with(vec![7; 4 * MEGABYTE as usize]);
+    test.server = Server::new(vec![7; 3 * MEGABYTE as usize]);
+    let body = vec![7; 4 * MEGABYTE as usize];
+    test.sets = set(vec![(Does::Notices, model(VAD.id, test.server.at, &body))]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    until_step(&fetches, stopped(Stop::Damaged)).await;
+    settles().await;
+    assert_eq!(test.server.asked(), [0, 0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_attempt_that_was_paused_does_not_count_when_it_ends() {
+    let test = Test::new();
+    let (gate, held) = channel();
+    test.server.will([Act::Slow(1, held)]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    assert_eq!(test.server.next().await, 0);
+    test.has_part_of_a_model().await;
+    fetches.network(Network::Mobile);
+    settles_but_for_the_fetching().await;
+    drop(gate);
+    settles().await;
+    let costs = Step::Waiting { why: Wait::Costly };
+    assert_eq!(fetches.shown().borrow().sets[0].step, costs);
+    fetches.network(Network::Free);
+    until_step(&fetches, Step::Ready).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_attempt_told_to_stop_is_followed_by_another_when_it_may_go_on() {
+    let test = Test::new();
+    let (gate, held) = channel();
+    test.server.will([Act::Slow(1, held)]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    assert_eq!(test.server.next().await, 0);
+    test.has_part_of_a_model().await;
+    fetches.network(Network::Mobile);
+    settles_but_for_the_fetching().await;
+    fetches.network(Network::Free);
+    settles_but_for_the_fetching().await;
+    drop(gate);
+    until_step(&fetches, Step::Ready).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_chosen_midway_is_kept_at_once() {
+    let test = Test::new();
+    let (gate, held) = channel();
+    test.server.will([Act::Slow(1, held)]);
+    let fetches = test.over_wifi();
+    let wish = test.voice.path().join("fetching.json");
+    let kept = || wish_in(&wish, test.sets).map(|wish| wish.over);
+    fetches.fetch(Name::Talk, Over::Free);
+    assert_eq!(test.server.next().await, 0);
+    assert_eq!(kept(), Some(Over::Free));
+    fetches.fetch(Name::Talk, Over::Mobile);
+    settles_but_for_the_fetching().await;
+    assert_eq!(kept(), Some(Over::Mobile));
+    fetches.cancel();
+    settles_but_for_the_fetching().await;
+    assert!(!wish.exists());
+    drop(gate);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_is_removed_while_it_is_fetched_is_not_fetched_again() {
+    let test = Test::new();
+    test.server.will([Act::Cut(3), Act::Cut(1)]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    until_step(&fetches, lost()).await;
+    test.server.asked();
+    assert_eq!(fetches.remove(Name::Talk).await, Ok(true));
+    settles().await;
+    assert!(test.server.asked().is_empty());
+    assert!(test.folders().is_empty());
+    assert_eq!(fetches.shown().borrow().sets[0].step, Step::Missing);
+    assert!(!test.voice.path().join("fetching.json").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_that_refuses_is_not_asked_without_end() {
+    let test = Test::new();
+    test.server.will([Act::Status("403 Forbidden")]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    until_step(&fetches, stopped(Stop::Refused)).await;
+    settles().await;
+    fetches.returns();
+    settles().await;
+    assert_eq!(test.server.asked(), [0]);
+}
+
+fn fetching(set: Name) -> State {
+    let here = |name| {
+        let here = Here {
+            whole: vec![false],
+            bytes: 0,
+        };
+        (name, here)
+    };
+    let wish = Wish {
+        set,
+        over: Over::Free,
+        bytes: 3,
+    };
+    let all = vec![here(Name::Talk), here(Name::Another)];
+    let mut state = State::new(all, 0, Some(wish));
+    state.network(Network::Free);
+    state
+}
+
+#[test]
+fn only_what_has_all_come_is_no_longer_wanted() {
+    let mut state = fetching(Name::Another);
+    state.came(Name::Talk, Came::Whole, Instant::now());
+    assert_eq!(state.plan(Instant::now()), Plan::Fetch(Name::Another));
+    state.came(Name::Another, Came::Whole, Instant::now());
+    assert_eq!(state.plan(Instant::now()), Plan::Rest);
+}
+
+#[test]
+fn only_more_than_ever_ends_the_longer_waits() {
+    let mut state = fetching(Name::Talk);
+    let now = Instant::now();
+    let mut waited = |bytes| {
+        state.gets(Name::Talk, bytes, false);
+        state.came(Name::Talk, Came::Lost, now);
+        match state.plan(now) {
+            Plan::Until(again) => (again - now).as_secs(),
+            plan => panic!("{plan:?}"),
+        }
+    };
+    assert_eq!([5, 5, 4, 5, 6, 6].map(&mut waited), [1, 2, 4, 8, 1, 2]);
+}
+
+#[test]
+fn a_network_that_got_in_the_way_is_tried_again_once_it_may_not() {
+    let now = Instant::now();
+    let changes: [fn(&mut State); 2] = [State::returns, |state| {
+        state.network(Network::None);
+        state.network(Network::Free);
+    }];
+    for change in changes {
+        let mut state = fetching(Name::Talk);
+        state.came(Name::Talk, Came::Stopped(Stop::Untrusted), now);
+        assert_eq!(state.plan(now), Plan::Rest);
+        change(&mut state);
+        assert_eq!(state.plan(now), Plan::Fetch(Name::Talk));
+    }
 }

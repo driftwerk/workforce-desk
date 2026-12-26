@@ -222,9 +222,9 @@ const VOICE_PARTS = [
 
 /** Desk's voice with the first `whole` of its models here, and `more` bytes
  *  of the next. */
-export const speech = (whole: number, step: SpeechModels["step"], over: Partial<Speech> = {}, more = 0, costly = false): Speech => {
+export const speech = (whole: number, step: SpeechModels["step"], over: Partial<Speech> = {}, more = 0): Speech => {
   const sum = (parts: readonly { bytes: number }[]): number => parts.reduce((all, p) => all + p.bytes, 0);
   const here = sum(VOICE_PARTS.slice(0, whole)) + more;
   const parts = VOICE_PARTS.map((p, i) => ({ ...p, here: i < whole }));
-  return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, costly, step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
+  return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
 };
