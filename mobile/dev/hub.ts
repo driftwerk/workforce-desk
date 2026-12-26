@@ -52,8 +52,11 @@ export class SharedHub {
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
   settles: Partial<Item> | null = null;
-  /** How far its clock is ahead of the phone's. */
-  ahead = 0;
+  /** How far its clock is ahead of the phone's, as good as never by nothing. */
+  ahead = 1_300;
+  /** How often it said what time it is: the way there takes longer or shorter
+   *  each time. */
+  private read = 0;
   private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
@@ -100,7 +103,7 @@ export class SharedHub {
 
   private floor({ needs, bosses, working }: Person): FloorView {
     return {
-      asOf: new Date(Date.now() + this.ahead).toISOString(),
+      asOf: new Date(Date.now() + this.ahead - (this.read++ % 5) * 7).toISOString(),
       needs,
       bosses,
       working,
@@ -180,9 +183,10 @@ export class SharedHub {
         return ok((lines[id] ?? []).slice(-200));
       case "POST line":
         return this.taking(() => {
-          const { text, id: message } = body as { text: string; id?: string };
+          const { text, id: message, need } = body as { text: string; id?: string; need?: string };
           const had = message && lines[id]?.find((m) => m.id === message);
           if (had) return ok(had);
+          if (need && !needs.some((n) => n.id === need)) return refused(409, "The session is asking something else now.", "phone_request_changed");
           const isBusy = session.state === "working";
           const row = tells(message ?? `${id}-line-${(lines[id] ?? []).length}`, id, text, {
             at: new Date(Date.now() + this.ahead).toISOString(),

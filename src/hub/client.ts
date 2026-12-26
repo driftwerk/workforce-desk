@@ -927,11 +927,12 @@ export class DeskHub {
   /** A session's line, oldest first: the page before `before`. */
   lineThread = (id: string, before?: string): Promise<LineMessage[]> =>
     this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/line${before ? `?before=${encodeURIComponent(before)}` : ""}`);
-  /** Your message to a session: at its turn's end, or `now` into it. Sent
-   *  again as `message`, where the hub says that it keeps those, it's the one
-   *  that it has. */
-  postLine = (id: string, text: string, when: "queue" | "now", message?: string): Promise<LineMessage> =>
-    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when, id: message });
+  /** Your message to a session: at its turn's end, or `now` into it. Where
+   *  the hub says that it keeps those (`desk.line.ids`), sent again under its
+   *  own `id` it's the one that it has, and in answer to `need`, as the floor
+   *  lists it, it's refused once that has passed. */
+  postLine = (id: string, text: string, when: "queue" | "now", as?: { id: string; need?: string; since?: string }): Promise<LineMessage> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when, ...as });
   /** You're typing a draft to a session in Desk's composer: it counts as
    *  your input there, so its boss doesn't answer underneath you. Quiet on a
    *  hub without the route (an older one). */

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { startOfLocalDay } from "../../src/floor/time";
 import { DeskHub, HubError, hubCall } from "../../src/hub/client";
+import type { FloorNeed } from "../../src/floor/merge";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
@@ -562,7 +563,7 @@ export const answerDialog = (id: string, key: string, session: string, approval:
 /** Leaves unanswered what a session asked on its line, or as its turn ended:
  *  what is dismissed there by the session alone is looked at first, as it may
  *  ask something newer. */
-export const dismissAsk = (id: string, key: string, need: Need): Promise<boolean> =>
+export const dismissAsk = (id: string, key: string, need: FloorNeed): Promise<boolean> =>
   giving(id, key, async (c) => {
     const to = repliesTo(need)!;
     const desk = deskAt(hubOf(c));

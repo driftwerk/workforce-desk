@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import type { Need } from "../../src/hub/types";
+import type { FloorNeed } from "../../src/floor/merge";
 import { Composer } from "./Composer";
 import { mayRunOn } from "./computers";
 import { Beside, TakesComputer, type Giving } from "./ItemAnswers";
@@ -13,7 +13,7 @@ import { repliesTo } from "./waiting";
 
 interface Asked {
   computer: Computer;
-  need: Need;
+  need: FloorNeed;
   /** Its key in what waits on the person. */
   at: string;
   giving: Giving;

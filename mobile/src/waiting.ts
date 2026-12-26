@@ -1,4 +1,4 @@
-import { needsOn } from "../../src/floor/merge";
+import { needsOn, type FloorNeed } from "../../src/floor/merge";
 import type { Choice, DecideRef, Need, PendingApproval, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
 import { shownOf, type Shown } from "../../src/needs/list";
@@ -12,7 +12,7 @@ type Asks = { from: "floor"; need: Need } | { from: "list"; item: Item };
 /** Something waiting on the person, as Desk lists it (`shown`): what a
  *  session or agent stopped on, or an item of their boss's list. */
 export type Waiting = { key: string; computer: string; since: string; shown: Shown } & (
-  | { from: "floor"; need: Need; command: string | null }
+  | { from: "floor"; need: FloorNeed; command: string | null }
   | { from: "list"; item: Item }
 );
 
@@ -135,12 +135,21 @@ export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { sessio
   return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
 };
 
-/** One thing a session asked, by when it did: it may ask by one id again. */
-export const askId = (need: Pick<Need, "id" | "since">): string => `${need.id}@${need.since}`;
+const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
+
+/** One thing a session asked, by when it did on its computer's clock: it may
+ *  ask by one id again. */
+export const askId = ({ id, askedAt }: FloorNeed): string => named(id, askedAt);
+
+/** What it was that has this [askId], as its computer has it. */
+export const askOf = (asked: string): { need: string; since: string } => {
+  const at = asked.lastIndexOf("@");
+  return { need: asked.slice(0, at), since: new Date(Number(asked.slice(at + 1))).toISOString() };
+};
 
 /** Whether what a session asked as `asked` is still open among what its
  *  computer said waits. */
-export const isStillAsked = (desk: Known | undefined, asked: string): boolean => !!desk?.floor?.needs.some((n) => askId(n) === asked);
+export const isStillAsked = (desk: Known | undefined, asked: string): boolean => !!desk?.floor?.needs.some((n) => named(n.id, n.since) === asked);
 
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 
