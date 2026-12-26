@@ -6,7 +6,7 @@ use desk_mobile_link::{Answer, Link, State};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::asks::{asks_for_desk, asks_for_hub, looks_up_a_voice};
+use crate::asks::{asks_a_provider, asks_for_desk, asks_for_hub};
 use crate::computers::Computers;
 use crate::hubs::{Door, Hubs};
 use crate::pace::Pace;
@@ -24,7 +24,7 @@ const OWN_AGENTS: &str = "computer";
 pub struct Places {
     pub(crate) computers: Arc<Computers>,
     pub(crate) hubs: Arc<Hubs>,
-    pub(crate) looks_up: Pace,
+    pub(crate) pace: Pace,
 }
 
 enum Place {
@@ -37,7 +37,7 @@ impl Places {
         Self {
             computers,
             hubs,
-            looks_up: Pace::default(),
+            pace: Pace::default(),
         }
     }
 
@@ -105,7 +105,9 @@ impl Places {
         body: Option<(&str, Bytes)>,
     ) -> Result<Answer, Unanswered> {
         Ok(match self.find(id, method, target)? {
-            Place::Computer(_) if looks_up_a_voice(method, target) && !self.looks_up.lets() => {
+            Place::Computer(_)
+                if asks_a_provider(method, target).is_some_and(|asks| !self.pace.lets(asks)) =>
+            {
                 too_fast()
             }
             Place::Computer(link) => link.request(method, target, body).await?,

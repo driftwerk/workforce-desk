@@ -45,7 +45,7 @@ impl Test {
         let is_wanted = || Instant::now() < until;
         let cloud = &self.speaking.cloud;
         let made = cloud.makes(Some(Uuid::new_v4()), &voice, text, &is_wanted);
-        made.await.err()
+        checked(made.await.err()).await
     }
 
     /// Whether it made a new sentence of `reply`, or why not, and how long that took
@@ -55,7 +55,7 @@ impl Test {
         let count = self.said.fetch_add(1, Ordering::SeqCst);
         let made = self.makes(reply, &format!("Number {count} of it.")).await;
         let tenths = from.elapsed().as_millis() / 100;
-        (made.err(), SECOND / 10 * tenths as u32)
+        (checked(made.err()).await, SECOND / 10 * tenths as u32)
     }
 
     fn lacks(&self) -> Option<Why> {
@@ -65,6 +65,14 @@ impl Test {
     fn asked(&self) -> usize {
         self.desk.asked().len()
     }
+}
+
+/// Before a voice is called slow, its computer is asked whether it is there.
+async fn checked(made: Option<Unmade>) -> Option<Unmade> {
+    if matches!(made, Some(Unmade::Lacks(Why::Slow) | Unmade::Unwanted)) {
+        sleep(Duration::from_millis(1)).await;
+    }
+    made
 }
 
 fn replies<const N: usize>() -> [Uuid; N] {
@@ -115,6 +123,50 @@ async fn one_that_goes_on_failing_is_let_be_for_longer_each_time() {
         }
         assert_eq!(test.says(Uuid::new_v4()).await, MADE);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_that_was_changed_is_asked_for_at_once() {
+    let test = Test::new().await;
+    let fails = async || {
+        test.desk.next(Comes::Refused(502, "unavailable"));
+        let unavailable = lacks(Why::Unavailable, Duration::ZERO);
+        assert_eq!(test.says(Uuid::new_v4()).await, unavailable);
+    };
+    for _ in 0..4 {
+        sleep(RESTS_FOR * 8).await;
+        fails().await;
+    }
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+    test.desk.says("voices_changed").await;
+    sleep(SECOND).await;
+    assert_eq!(test.lacks(), None);
+    fails().await;
+    sleep(RESTS_FOR).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_died_unnoticed_isnt_called_a_slow_voice() {
+    let test = Test::new().await;
+    let slow = lacks(Why::Slow, SILENT_FOR);
+    test.desk.is_lost(true);
+    assert_eq!(test.says(Uuid::new_v4()).await, slow);
+    assert_eq!(test.lacks(), None);
+    sleep(ANSWERS_WITHIN).await;
+    assert_eq!(test.lacks(), Some(Why::NotConnected));
+    assert_eq!(test.desk.reconnects(), [false, true]);
+
+    // It is there again, and still says nothing.
+    assert_eq!(test.says(Uuid::new_v4()).await, slow);
+    sleep(ANSWERS_WITHIN).await;
+    assert_eq!(test.lacks(), Some(Why::ComputerSilent));
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+
+    test.desk.is_lost(false);
+    sleep(RESTS_FOR * 2).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.lacks(), None);
 }
 
 #[tokio::test(start_paused = true)]

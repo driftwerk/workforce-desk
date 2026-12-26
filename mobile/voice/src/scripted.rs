@@ -316,6 +316,8 @@ pub const SPEAKER: Uuid = Uuid::from_u128(7);
 
 struct Speaks {
     has_feature: bool,
+    /// It answers nothing, though the phone takes it to be connected.
+    is_lost: bool,
     voices: Value,
     comes: VecDeque<Comes>,
     asked: Vec<String>,
@@ -375,6 +377,7 @@ impl Computer {
             is_online: watch::Sender::new(true),
             inside: Mutex::new(Speaks {
                 has_feature: true,
+                is_lost: false,
                 voices: voices(),
                 comes: VecDeque::new(),
                 asked: Vec::new(),
@@ -393,6 +396,10 @@ impl Computer {
     /// Its Desk is from before it made voices for phones.
     pub fn is_old(&self) {
         self.inside().has_feature = false;
+    }
+
+    pub fn is_lost(&self, is_lost: bool) {
+        self.inside().is_lost = is_lost;
     }
 
     pub fn has(&self, voices: Value) {
@@ -444,7 +451,10 @@ impl Computer {
         if target != "/api/desk/voices/say" {
             assert_eq!(target, "/api/desk/voices");
             inside.reads += 1;
-            return Comes::After(Duration::ZERO);
+            return match inside.is_lost {
+                true => Comes::Never,
+                false => Comes::After(Duration::ZERO),
+            };
         }
         let body: Value = serde_json::from_str(&body.unwrap()).unwrap();
         assert_eq!(
@@ -452,6 +462,9 @@ impl Computer {
             (&json!("computer"), &json!("scout"))
         );
         inside.asked.push(body["text"].as_str().unwrap().to_owned());
+        if inside.is_lost {
+            return Comes::Never;
+        }
         inside
             .comes
             .pop_front()

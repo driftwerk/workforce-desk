@@ -54,14 +54,24 @@ fn is_spoken(path: &str) -> bool {
     })
 }
 
-/// Whether a provider is asked about a voice for it, which counts to what this
-/// phone may have of the computer in a day.
-pub fn looks_up_a_voice(method: &str, target: &str) -> bool {
+/// What a provider is asked about a voice for, which counts to what this phone
+/// may have of the computer in a day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    LooksUp,
+    /// Keeps one, which is looked up once more for it.
+    Adds,
+}
+
+pub fn asks_a_provider(method: &str, target: &str) -> Option<Asks> {
     let path = target.split(['?', '#']).next().unwrap_or_default();
-    method != "GET"
-        && is_one_of(path, |parts| {
-            matches!(parts, ["api", "desk", "voices", "lookup" | "custom"])
-        })
+    let is = |last| is_one_of(path, |parts| parts == ["api", "desk", "voices", last]);
+    match method {
+        "GET" => None,
+        _ if is("lookup") => Some(Asks::LooksUp),
+        _ if is("custom") => Some(Asks::Adds),
+        _ => None,
+    }
 }
 
 /// Whether `is` of the parts of `path`, however it is written.
@@ -109,14 +119,14 @@ mod tests {
             "/api/desk/voices/custom",
             "/api/desk//Voices/%6Cookup/?x=1",
         ] {
-            assert!(looks_up_a_voice("POST", target), "{target}");
+            assert!(asks_a_provider("POST", target).is_some(), "{target}");
         }
         for (method, target) in [
             ("GET", "/api/desk/voices/custom"),
             ("POST", "/api/desk/voices/custom/remove"),
             ("PUT", "/api/desk/voices/agent"),
         ] {
-            assert!(!looks_up_a_voice(method, target), "{method} {target}");
+            assert_eq!(asks_a_provider(method, target), None, "{method} {target}");
         }
     }
 
