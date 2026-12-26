@@ -274,7 +274,8 @@ const hearComputer = (computer: Computer): (() => void) => {
     void floor.then((read) => {
       resumeChats(computer.id);
       const { fresh, desks } = useLive.getState();
-      if (read && fresh[computer.id]?.sessions) dropWords(computer.id, desks[computer.id]);
+      const news = read && fresh[computer.id]?.sessions ? dropWords(computer.id, desks[computer.id]) : null;
+      if (news) useLive.setState({ news });
     });
     resumeTells(computer.id);
     void readNeeds(computer.id, floor);
@@ -514,12 +515,16 @@ const UNGIVEN: Readonly<Record<string, string>> = {
   session_not_running: "That session isn’t running any more, so your answer wasn’t given.",
 };
 
+/** No code: its computer never answered. */
+const LOST = "lost";
+
 /** The same, once the dialog is gone. */
 const GONE: Readonly<Record<string, string>> = {
   [CLOSED]: "That question was closed in its terminal, so your answer wasn’t given.",
   question_still_open: "That question is over now, and your answer wasn’t given.",
   question_in_terminal: "That question is over now, and your answer wasn’t given.",
   session_not_running: UNGIVEN.session_not_running!,
+  [LOST]: "The connection dropped, so it isn’t known whether your answer was given.",
 };
 
 const answered = (id: string, key: string, how: Answered | null): void => {
@@ -598,24 +603,23 @@ export const readDialog = async (computer: Computer, session: string, approval: 
   (await hubCall<{ questions: DialogQuestion[] }>(hubOf(computer), "GET", dialogOf(session, approval))).questions;
 
 /** Answers all that the dialog `approval` of `session` asks, in its order:
- *  that one alone, so that it may be given again. Words that weren't given
- *  outlast it: once it's gone they are left for its session. */
+ *  that one alone, so that it may be given again. Words that weren't given,
+ *  or may not have been, outlast it: once it's gone they are left for its session. */
 export const answerDialog = (id: string, key: string, session: string, approval: string, answers: readonly DialogAnswer[]): Promise<boolean> =>
   giving(id, key, async (c) => {
     const words = answers.map((a) => a.text);
-    markWords(id, session, approval, words, false);
+    markWords(id, session, approval, words);
     try {
       await hubCall(hubOf(c), "POST", dialogOf(session, approval), { answers });
     } catch (e) {
-      const code = (e instanceof HubError && e.code) || "";
-      const why = GONE[code];
+      const code = unanswered(e) ? LOST : (e as HubError).code;
+      const why = code && GONE[code];
       if (!why) throw e;
       if (code !== CLOSED && (!(await both(readSessions(id), readNeeds(id))) || isDialogAsked(useLive.getState().desks[id], session, approval))) {
-        markWords(id, session, approval, words, true);
+        markWords(id, session, approval, words, why);
         throw e;
       }
-      const left = leaveWords(id, session, words) ? " Your words are in the session’s message box, not sent." : "";
-      throw new HubError(409, why + left, CLOSED);
+      throw new HubError(409, leaveWords(id, session, words, why), CLOSED);
     }
   });
 

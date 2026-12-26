@@ -21,8 +21,9 @@ import { askId, askOf, asksInTerminal, isStillAsked } from "./waiting";
 interface Draft {
   text: string;
   answers?: string;
-  /** Words for a dialog that were sent, and not given. */
-  isUngiven?: boolean;
+  /** Of words for a dialog that were sent: why they weren't given, or may not
+   *  have been. */
+  ungiven?: string | undefined;
 }
 
 /** What the person writes to sessions, each session by its key. */
@@ -402,19 +403,21 @@ const withWords = (drafts: Tells["drafts"], place: string, session: string, word
   return { ...drafts, [at]: { ...(was.text.trim() ? was : NO_DRAFT), text: [was.text, ...words].filter((text) => text.trim()).join("\n\n") } };
 };
 
+const LEFT = "Your words are in the session’s message box, not sent.";
+
 /** Leaves `words`, whose question is gone, for the person to send to
- *  `session` or not: whether there are any. */
-export const leaveWords = (place: string, session: string, words: readonly string[]): boolean => {
-  if (!words.some((text) => text.trim())) return false;
+ *  `session` or not: what to tell them, `why` being why they weren't given. */
+export const leaveWords = (place: string, session: string, words: readonly string[], why: string): string => {
+  if (!words.some((text) => text.trim())) return why;
   useTells.setState(({ drafts }) => ({ drafts: withWords(drafts, place, session, words) }));
   keepDrafts(place);
-  return true;
+  return `${why} ${LEFT}`;
 };
 
 /** Has `words`, for the questions of the dialog `approval` in their order, be
- *  ones that weren't given (`isUngiven`), or are about to be. */
-export const markWords = (place: string, session: string, approval: string, words: readonly string[], isUngiven: boolean): void =>
-  words.forEach((text, n) => text.trim() && setDraft(wordsAt(place, session, approval, n), { text, isUngiven }));
+ *  ones that weren't given, as `ungiven` says, or are on their way. */
+export const markWords = (place: string, session: string, approval: string, words: readonly string[], ungiven?: string): void =>
+  words.forEach((text, n) => text.trim() && setDraft(wordsAt(place, session, approval, n), { text, ungiven }));
 
 /** Whether a computer, by what it said last (`desk`), still has the dialog
  *  `approval` of `session`: something else may show in front of it. */
@@ -422,8 +425,9 @@ export const isDialogAsked = (desk: Desk | undefined, session: string, approval:
   desk?.sessions?.[session]?.pending?.id === approval || !!desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
 
 /** Drops the words for dialogs that a computer, by what it said last (`desk`),
- *  no longer has. Those sent and not given are the person's to send, or not, from the session. */
-export const dropWords = (place: string, desk: Desk | undefined): void => {
+ *  no longer has. Those sent and not given are the person's to send, or not,
+ *  from the session: what to tell them of it, if there are any. */
+export const dropWords = (place: string, desk: Desk | undefined): string | null => {
   const isOver = (key: string): boolean => {
     const { place: at, id } = partsOf(key);
     const [kind, session, approval] = id.split(":");
@@ -431,11 +435,12 @@ export const dropWords = (place: string, desk: Desk | undefined): void => {
   };
   const { drafts } = useTells.getState();
   const over = Object.keys(drafts).filter(isOver).sort();
-  if (!over.length) return;
-  const ungiven = over.filter((key) => drafts[key]!.isUngiven);
+  if (!over.length) return null;
+  const ungiven = over.filter((key) => drafts[key]!.ungiven);
   const moved = ungiven.reduce((all, key) => withWords(all, place, partsOf(key).id.split(":")[1]!, [drafts[key]!.text]), drafts);
   useTells.setState({ drafts: butFor(moved, isOver) });
   keepDrafts(place);
+  return ungiven[0] ? `${drafts[ungiven[0]]!.ungiven} ${LEFT}` : null;
 };
 
 /** Has what was begun at `at` be in answer to `answers` after all. */

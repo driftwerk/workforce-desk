@@ -1120,6 +1120,51 @@ describe("answering what a session asks", () => {
       expect(posts(LINE)).toEqual([]);
     });
 
+    const UNKNOWN = "The connection dropped, so it isn’t known whether your answer was given.";
+
+    it("leaves words nobody knows were given in the session’s box, and says so, where their question is gone", async () => {
+      const hub = await opened([ONE]);
+      const release = held(hub);
+      hub.tells.push("lost");
+      await send("Neither");
+      act(() => hub.change("sam", () => OVER));
+      release();
+      await pass(100);
+      expect(screen.getByText(`${UNKNOWN} Your words are in the session’s message box, not sent.`)).toBeTruthy();
+      await toSession();
+      expect(field()).toHaveProperty("value", "Neither");
+      expect(posts(LINE)).toEqual([]);
+    });
+
+    it("says the same once a question whose answer was lost is seen to be gone later", async () => {
+      const hub = await opened([ONE]);
+      hub.tells.push("lost");
+      await send("Neither");
+      expect(page().getByRole("alert").textContent).toBe("Your computer didn’t say whether it got that. If this still waits, answer it again.");
+      expect(field()).toHaveProperty("value", "Neither");
+      const { useLive } = await import("./live");
+      const heard: (string | null)[] = [];
+      const stopHearing = useLive.subscribe(({ news }) => void heard.push(news));
+      act(() => hub.change("sam", () => OVER));
+      await pass(61_500);
+      stopHearing();
+      expect(heard).toContain(`${UNKNOWN} Your words are in the session’s message box, not sent.`);
+      await toSession();
+      expect(field()).toHaveProperty("value", "Neither");
+      expect(posts(LINE)).toEqual([]);
+    });
+
+    it("says only that it isn’t known where an option was picked", async () => {
+      const hub = await opened([ONE]);
+      const release = held(hub);
+      hub.tells.push("lost");
+      await answer("B");
+      act(() => hub.change("sam", () => OVER));
+      release();
+      await pass(100);
+      expect(screen.getByText(UNKNOWN)).toBeTruthy();
+    });
+
     it("locks the words that are on their way", async () => {
       const hub = await opened([ONE]);
       const release = held(hub);
@@ -1138,10 +1183,10 @@ describe("answering what a session asks", () => {
       const box = () => draftAt(useTells.getState().drafts, "mac/one");
       const begun = (text: string) => act(() => useTells.setState(({ drafts }) => ({ drafts: { ...drafts, "mac/one": { text, answers: "mac/question:t@1" } } })));
       begun("");
-      act(() => void leaveWords("mac", "one", ["Neither"]));
+      act(() => void leaveWords("mac", "one", ["Neither"], "Why."));
       expect(box()).toEqual({ text: "Neither" });
       begun("Mine");
-      act(() => void leaveWords("mac", "one", ["Neither"]));
+      act(() => void leaveWords("mac", "one", ["Neither"], "Why."));
       expect(box()).toEqual({ text: "Mine\n\nNeither", answers: "mac/question:t@1" });
       expect(hub.people.sam!.lines.one ?? []).toEqual([]);
     });

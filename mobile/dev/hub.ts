@@ -70,8 +70,8 @@ export class SharedHub {
       fetch: async (method, path, body) => {
         const url = new URL(path, "https://computer.invalid");
         const route = `${method} ${url.pathname}`;
-        const said = this.fails.get(route) ?? this.answer(person, method, url, body);
-        await this.holds.get(route);
+        const said = new Promise<Reply>((answered) => answered(this.fails.get(route) ?? this.answer(person, method, url, body)));
+        await Promise.allSettled([said, this.holds.get(route)]);
         return said;
       },
       socket: (path, say) => {
