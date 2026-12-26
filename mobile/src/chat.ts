@@ -14,7 +14,7 @@ import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMo
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Carried, type Outbox, type Outgoing } from "./outbox";
-import { canPack, dropBut, forgetParcels, forgetParcelsOf, giveBackOldParcels, isKnownThere, pack, packAgain, restoreParcels, sendParcels, takeBackFrom, unpack, useParcels, type Parcel } from "./parcels";
+import { canPack, dropBut, forgetParcels, forgetParcelsOf, giveBackOldParcels, isKnownThere, letGoOfArrived, pack, packAgain, restoreParcels, sendParcels, takeBackFrom, unpack, useParcels, type Parcel } from "./parcels";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { atHand, seen } from "./pictures";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
@@ -392,6 +392,7 @@ export const readChat = takingTurns(async (key): Promise<unknown> => {
     const unsettled = (): number => waitingFor(key).filter(isTheirs).length;
     const were = unsettled();
     await patchOutbox(key, (box) => settled(isWorkspace(place) ? box : following(box, shownIn(page.messages)), page.messages.map((m) => m.clientId), kept));
+    await letGoOfArrived(place.id, (id) => page.messages.some((m) => isCopy(m.clientId, id)));
     if (unsettled() < were) void sendWaiting(key);
     void lookForGivenUp(key);
     return null;

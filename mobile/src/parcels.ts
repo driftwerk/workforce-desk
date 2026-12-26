@@ -240,6 +240,9 @@ const takeBack = (place: string, isOne: (p: Parcel) => boolean): Promise<void> =
 /** Lets go of a message, whose files are on none. */
 export const unpack = (place: string, id: string): Promise<void> => takeBack(place, (p) => p.id === id);
 
+/** Lets go of the messages that `isThere` after all, sent before. */
+export const letGoOfArrived = (place: string, isThere: (id: string) => boolean): Promise<void> => takeBack(place, (p) => isThere(p.id));
+
 export const packAgain = (place: string, id: string): Promise<void> => {
   tries.delete(id);
   return patch(place, id, (p) => ({ ...askedAnew(place, p), why: undefined, at: new Date().toISOString() }));

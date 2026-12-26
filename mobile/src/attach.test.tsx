@@ -313,6 +313,32 @@ describe("what goes with a message to the paired computer", () => {
     await begins();
     expect(await within(talk()).findByText("May already have been sent: too big")).toBeDefined();
     expect(screen.getByRole("button", { name: "Leave it" })).toBeDefined();
+    const shown = { artifact_id: "at-a", media_type: "image/jpeg", filename: "Dog.jpeg", size: 1, width: 4, height: 3 };
+    const late = { id: "late", from: "user" as const, text: "Look", at: new Date().toISOString(), client_id: "theirs:phone:0:3f0c1e2a-0000-4000-8000-000000000001", attachments: [shown] };
+    const tried = native.asked.filter((a) => a.path.endsWith("/say")).length;
+    await act(async () => mac.change("sam", ({ messages }) => ({ messages: [...messages, late] })));
+    await pass(5_000);
+    await waitFor(() => expect(screen.queryByText(/^May already have been sent/)).toBeNull());
+    expect([left("parcels"), left("outbox"), native.attached.size]).toEqual([[], [], 0]);
+    expect(within(talk()).getAllByText("Look")).toHaveLength(1);
+    expect(native.asked.filter((a) => a.path.endsWith("/say"))).toHaveLength(tried);
+  });
+
+  it("is let go of, when its message was given back and is there after all", async () => {
+    await begins();
+    mac.says.push({ status: 409, body: { error: "Not that." } });
+    await write("Look");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await within(talk()).findByText(/^Not sent/);
+    expect(native.attached.size).toBe(1);
+    const { id, files } = (left("outbox") as { id: string; files: object[] }[])[0]!;
+    const late = { id: "late", from: "user" as const, text: "Look", at: new Date().toISOString(), client_id: `theirs:phone:0:${id}`, attachments: files as never };
+    await act(async () => mac.change("sam", ({ messages }) => ({ messages: [...messages, late] })));
+    await pass(5_000);
+    await waitFor(() => expect([left("outbox"), native.attached.size]).toEqual([[], 0]));
+    expect(within(talk()).queryByText(/^Not sent/)).toBeNull();
+    expect(said()).toHaveLength(1);
   });
 
   it("goes once more though it goes on being talked with", async () => {
