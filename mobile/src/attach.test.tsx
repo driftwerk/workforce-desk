@@ -309,6 +309,9 @@ describe("what goes with a message to the paired computer", () => {
     const agent = mac.people.sam!.bosses[0]!.agent;
     native.saved.set("mac/outbox", JSON.stringify([{ id: "3f0c1e2a-0000-4000-8000-000000000001", agent, text: "Look", at: new Date().toISOString(), state: "held", tried: true, files }]));
     native.attached.set("mac/a", photo("a"));
+    const taken = vi.fn();
+    const as = mac.as("sam");
+    native.hubs.set("mac", { ...as, takeBack: taken });
     mac.takes.push({ status: 413, body: { error: "too big" } });
     await begins();
     expect(await within(talk()).findByText("May already have been sent: too big")).toBeDefined();
@@ -322,6 +325,7 @@ describe("what goes with a message to the paired computer", () => {
     expect([left("parcels"), left("outbox"), native.attached.size]).toEqual([[], [], 0]);
     expect(within(talk()).getAllByText("Look")).toHaveLength(1);
     expect(native.asked.filter((a) => a.path.endsWith("/say"))).toHaveLength(tried);
+    expect(taken).not.toHaveBeenCalled();
   });
 
   it("is let go of, when its message was given back and is there after all", async () => {
