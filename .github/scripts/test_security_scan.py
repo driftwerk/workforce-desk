@@ -182,11 +182,11 @@ class TreeEndOfLife(unittest.TestCase):
 
 
 class Trivy(unittest.TestCase):
-    def test_trivy_and_its_databases_come_from_aws_first(self):
+    def test_trivy_comes_from_github_and_its_databases_from_aws_first(self):
         with mock.patch.object(scan, "run_json") as run, mock.patch.object(scan.os, "makedirs"):
             scan.trivy(([], ["fs"], ["/src"]))
         cmd = run.call_args[0][0]
-        self.assertIn("public.ecr.aws/aquasecurity/trivy:0.69.3", cmd)
+        self.assertIn("ghcr.io/aquasecurity/trivy:0.69.3", cmd)
         for flag in ("--db-repository", "--java-db-repository"):
             self.assertTrue(cmd[cmd.index(flag) + 1].startswith("public.ecr.aws/"))
 

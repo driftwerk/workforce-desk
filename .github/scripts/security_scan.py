@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 
-TRIVY = "public.ecr.aws/aquasecurity/trivy:0.69.3"
+TRIVY = "ghcr.io/aquasecurity/trivy:0.69.3"
 EOL_API = "https://endoflife.date/api/v1/products"
 EOL_TRIES = 3
 EOL_RETRY_SECONDS = 2
