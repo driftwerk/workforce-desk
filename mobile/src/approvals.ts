@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
+import type { Need } from "../../src/hub/types";
 import { keyOf } from "./keys";
 import { readNeeds, useLive } from "./live";
 import type { TalkView } from "./native";
@@ -12,6 +13,8 @@ interface Approvals {
   /** Nothing is left to answer, though the agent hasn't gone on yet: nobody
    *  tells the spoken conversation of an answer. */
   isAnswered: boolean;
+  /** They wait on the list of the computer, but were put off there. */
+  isPutOff: boolean;
   /** It is known whether there is a card. */
   isRead: boolean;
 }
@@ -26,8 +29,9 @@ export const useApprovals = (view: TalkView | null): Approvals => {
   const desk = useLive((s) => (view ? s.desks[view.place] : undefined));
   const place = view && placeOf(view.place);
   const isHere = !!asked && !!place && !isWorkspace(place);
-  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && w.need.who.kind === "agent" && w.need.who.id === view.agent) : [];
-  const isListed = cards.length > 0;
+  const isTheirs = ({ who }: Need): boolean => who.kind === "agent" && who.id === view?.agent;
+  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && isTheirs(w.need)) : [];
+  const isListed = isHere && !!desk?.floor?.needs.some(isTheirs);
   const listed = useListed((s) => s.asked);
   const [read, setRead] = useState<string | null>(null);
   const at = isHere ? place.id : null;
@@ -35,7 +39,15 @@ export const useApprovals = (view: TalkView | null): Approvals => {
     if (!asked || isListed) useListed.setState({ asked });
   }, [asked, isListed]);
   useEffect(() => {
-    if (at) void readNeeds(at).finally(() => setRead(asked));
+    if (!at) return;
+    let isOver = false;
+    void readNeeds(at).finally(() => {
+      if (!isOver) setRead(asked);
+    });
+    return () => {
+      isOver = true;
+      setRead(null);
+    };
   }, [at, asked]);
-  return { cards, isAnswered: isHere && listed === asked && !isListed, isRead: !isHere || read === asked };
+  return { cards, isAnswered: isHere && listed === asked && !isListed, isPutOff: isListed && cards.length === 0, isRead: !isHere || read === asked };
 };

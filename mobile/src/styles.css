@@ -291,7 +291,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 @keyframes talk-calm { 0%, 100% { transform: scaleY(.55); } 50% { transform: none; } }
 @keyframes talk-fade { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .talk-stage[data-stand] .talk-bars i { animation: none; } }
-.talk-cut { margin-top: 8px; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--raised); color: var(--text); font-weight: 600; text-align: center; text-wrap: balance; }
+.talk-cut { margin-top: 8px; min-height: 44px; padding: 0 22px; border-radius: 22px; background: var(--raised); color: var(--text); font-size: min(1rem, 24px); font-weight: 600; text-align: center; text-wrap: balance; }
 .talk-cut[data-tap] { background: var(--signal); color: var(--on-signal); }
 .talk-words { display: flex; flex-direction: column; gap: 12px; padding: 0 8px; text-align: center; overflow-wrap: anywhere; }
 .talk-now { margin: 0; font-size: 1.3rem; line-height: 1.38; }

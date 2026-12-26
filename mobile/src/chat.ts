@@ -99,6 +99,8 @@ const GIVEN_BACK_MS = 10_000;
  *  is, and that one has begun. */
 const FOLLOWS_MS = 5_000;
 const BEGINS_MS = 10_000;
+/** How long to wait before following it is tried again. */
+export const FOLLOWS_AGAIN_MS = 2_000;
 
 /** The hub's code for a message to an agent that takes none from this
  *  phone. */
@@ -121,7 +123,6 @@ const chatOf = (key: string): Chat => useChats.getState().chats[key] ?? NO_CHAT;
 const readOf = (key: string): Read<ChatMessage> => chatOf(key).read ?? NOTHING_READ;
 
 const isOpen = (place: string): boolean => place in useChats.getState().outboxes;
-
 
 const sending = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
@@ -725,48 +726,78 @@ const hearTalk = (heard: TalkView | null): void => {
   } else if (isTaken(key)) void takeOver(key);
 };
 
-let talkKnown: Promise<boolean> | null = null;
-
-/** Follows the spoken conversation. Resolves once it's known whether there is
- *  one, as its messages aren't the page's to send; or to false when that can't
- *  be told, and the next who asks tries again. */
-export const followingTalk = (): Promise<boolean> =>
-  (talkKnown ??= new Promise((resolve) => {
-    const settles = (isKnown: boolean): void => {
+/** Follows the spoken conversation from now on: `first` gets how it is, and
+ *  the page hears the rest. Resolves to whether that was told in time. */
+const follows = (first: (view: TalkView | null) => void): Promise<boolean> =>
+  new Promise((resolve) => {
+    let hears = first;
+    const settles = (isTold: boolean): void => {
       clearTimeout(late);
-      if (!isKnown) talkKnown = null;
-      resolve(isKnown);
+      resolve(isTold);
     };
     const late = setTimeout(() => settles(false), FOLLOWS_MS);
-    const heard = (view: TalkView | null): void => {
-      hearTalk(view);
+    followTalk((view) => {
+      const hear = hears;
+      hears = hearTalk;
+      hear(view);
       settles(true);
-    };
-    followTalk(heard).catch((e: unknown) => {
+    }).catch((e: unknown) => {
       console.error("following the spoken conversation failed:", e);
       settles(false);
     });
+  });
+
+let talkKnown: Promise<boolean> | null = null;
+
+/** Resolves once it's known whether there is a spoken conversation, as its
+ *  messages aren't the page's to send; or to false when that can't be told,
+ *  and the next who asks tries again. */
+export const followingTalk = (): Promise<boolean> =>
+  (talkKnown ??= follows(hearTalk).then((isKnown) => {
+    if (!isKnown) talkKnown = null;
+    return isKnown;
   }));
 
 /** Resolves once `start` is answered, or the conversation with `key` is heard
- *  of: an answer may be lost. Rejects as `start` does, or when nothing comes. */
-const isBegun = (key: string, start: Promise<void>): Promise<void> =>
+ *  of. The answer may be lost: then the native side is asked what there is,
+ *  until it says so, and only that `last` is still the last, or a refusal,
+ *  rejects. Until then the messages may be the conversation's. */
+const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Promise<void> =>
   new Promise((resolve, reject) => {
+    let isSettled = false;
     const settles = (): void => {
+      isSettled = true;
       clearTimeout(late);
       stop();
     };
-    const late = setTimeout(() => {
+    const isNew = (view: TalkView): boolean => keyOf(view.place, view.agent) === key && JSON.stringify(view) !== JSON.stringify(last);
+    const told = (view: TalkView | null): void => {
+      if (view && isNew(understood(view))) return hearTalk(view);
+      if (isSettled) return;
       settles();
-      endTalk().catch((e: unknown) => console.warn("one that never answered couldn’t be ended:", e));
-      reject(new Error("nothing was heard of the conversation"));
-    }, BEGINS_MS);
+      reject(new Error("no conversation began"));
+    };
+    const finds = async (): Promise<void> => {
+      clearTimeout(late);
+      while (!isSettled && !(await follows(told))) await sleep(FOLLOWS_AGAIN_MS);
+    };
+    const late = setTimeout(() => void finds(), BEGINS_MS);
     const stop = useSpoken.subscribe((now) => {
       if (isTaken(key) && !(now.view && runningIn(now) === key)) return;
       settles();
       resolve();
     });
-    start.finally(settles).then(resolve, reject);
+    start.then(
+      () => {
+        settles();
+        resolve();
+      },
+      (e: unknown) => {
+        if (!isRefusal(e)) return void finds();
+        settles();
+        reject(e);
+      },
+    );
   });
 
 /** Why a conversation can't begin, in words to show. */
@@ -803,7 +834,7 @@ export const startTalking = async (key: string, listens: TalkListening = "open",
     useSpoken.setState({ view: null });
     takes(key);
     mind(key);
-    const start = isBegun(key, startTalk(place, id, waitingFor(key), listens));
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), listens), last.view);
     begins = start.catch(() => undefined);
     await start;
     return [];

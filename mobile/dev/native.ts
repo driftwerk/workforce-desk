@@ -423,7 +423,7 @@ export class StubNative {
       case "talk_carry_on":
         return this.does(cmd, { phase: "listening", microphone: "on", why: null, needsTap: false });
       case "talk_hold":
-        return this.does(`${cmd} ${String(args.on)}`, { isHeld: args.on as boolean });
+        return this.does(`${cmd} ${String(args.on)}${args.drops ? " drops" : ""}`, { isHeld: args.on as boolean });
       case "talk_listen":
         return this.does(`${cmd} ${String(args.how)}`, { listens: args.how as TalkListening, isHeld: false });
       case "talk_times":

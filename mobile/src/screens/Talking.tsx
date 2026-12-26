@@ -350,7 +350,7 @@ function Words({ name, view, isAsking }: { name: string; view: TalkView | null; 
 /** What the agent waits for, answered here by a tap where this phone may. */
 function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; approvals: ReturnType<typeof useApprovals>; place: Place; name: string }) {
   const isFresh = useLive((s) => s.fresh[place.id]?.needs === "read");
-  const { cards, isAnswered, isRead } = approvals;
+  const { cards, isAnswered, isPutOff, isRead } = approvals;
   const isUnlisted = cards.length === 0 && !isAnswered && isRead;
   return (
     <>
@@ -363,7 +363,7 @@ function Asks({ view: { asks }, approvals, place, name }: { view: TalkView; appr
         ) : (
           isUnlisted && (
             <Ask key={what + words} tag="Approval" title={`${name} needs your approval`} words={words}>
-              {isWorkspace(place) ? <p className="muted">Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
+              {isWorkspace(place) || isPutOff ? <p className="muted">{isPutOff && "You put this off. "}Answer it in Desk on your computer.</p> : <Button onPress={() => show("needs")}>See what needs you</Button>}
             </Ask>
           )
         ),
@@ -431,18 +431,18 @@ const TAPS_MS = 300;
 
 /** The button the person holds to talk, or taps to begin and taps again to
  *  send. It shows what the native side has, and lets go whatever takes the
- *  finger, or the page, away. */
+ *  finger away. What was said goes nowhere once the page is hidden or left. */
 function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
   const isOn = useRef(false);
   const finger = useRef<{ id: number; since: number } | null>(null);
   const touched = useRef(-Infinity);
   const [isTapped, setIsTapped] = useState(false);
-  const [letGo] = useState(() => (): void => {
+  const [letGo] = useState(() => (drops = false): void => {
     finger.current = null;
     setIsTapped(false);
     if (!isOn.current) return;
     isOn.current = false;
-    hold(false);
+    hold(false, drops);
   });
   const press = (): void => {
     // The native side may have let go by itself.
@@ -466,15 +466,16 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     if (disabled) letGo();
   }, [disabled, letGo]);
   useEffect(() => {
-    const hides = (): void => void (document.visibilityState === "hidden" && letGo());
+    const drop = (): void => letGo(true);
+    const hides = (): void => void (document.visibilityState === "hidden" && drop());
     document.addEventListener("visibilitychange", hides);
-    window.addEventListener("pagehide", letGo);
-    window.addEventListener("blur", letGo);
+    window.addEventListener("pagehide", drop);
+    window.addEventListener("blur", drop);
     return () => {
       document.removeEventListener("visibilitychange", hides);
-      window.removeEventListener("pagehide", letGo);
-      window.removeEventListener("blur", letGo);
-      letGo();
+      window.removeEventListener("pagehide", drop);
+      window.removeEventListener("blur", drop);
+      drop();
     };
   }, [letGo]);
   const label = !isHeld ? "Hold to talk" : isTapped ? "Tap to send" : "Let go to send";

@@ -335,8 +335,8 @@ export const muteTalk = (on: boolean): Promise<void> => hears("talk_mute", { on 
 /** The person taps for a paused conversation to go on. */
 export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 
-/** The person presses to talk, or lets go. */
-export const holdToTalk = (on: boolean): Promise<void> => hears("talk_hold", { on });
+/** The person presses to talk, or lets go: `drops`, of what they said too. */
+export const holdToTalk = (on: boolean, drops: boolean): Promise<void> => hears("talk_hold", { on, drops });
 
 /** Whether they are listened to all the while, or only as they press. */
 export const listenAs = (how: TalkListening): Promise<void> => hears("talk_listen", { how });
