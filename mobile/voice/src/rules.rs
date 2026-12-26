@@ -467,12 +467,11 @@ impl Loop {
     fn speaks(&mut self, heard_at: Instant, made: Option<Made>) {
         if let Some(Timing { ended, times, .. }) =
             self.spoken_of().and_then(|turn| turn.timing.as_mut())
+            && times.first_sound.is_none()
         {
-            if times.first_sound.is_none() {
-                times.first_sound = Some(millis(heard_at.duration_since(*ended)));
-                times.voice = made.map(|made| made.by);
-                times.made = made.map(|made| millis(made.took));
-            }
+            times.first_sound = Some(millis(heard_at.duration_since(*ended)));
+            times.voice = made.map(|made| made.by);
+            times.made = made.map(|made| millis(made.took));
         }
     }
 
