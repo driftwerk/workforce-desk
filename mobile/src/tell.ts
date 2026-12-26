@@ -21,6 +21,8 @@ import { askId, askOf, asksInTerminal, isStillAsked } from "./waiting";
 interface Draft {
   text: string;
   answers?: string;
+  /** Words for a dialog that were sent, and not given. */
+  isUngiven?: boolean;
 }
 
 /** What the person writes to sessions, each session by its key. */
@@ -393,8 +395,30 @@ const WORDS = "words";
  *  a session are kept while they're written. */
 export const wordsAt = (place: string, session: string, approval: string, n: number): string => keyOf(place, [WORDS, session, approval, n].join(":"));
 
+/** `drafts` with `words` after what is being written to `session`. */
+const withWords = (drafts: Tells["drafts"], place: string, session: string, words: readonly string[]): Tells["drafts"] => {
+  const at = keyOf(place, session);
+  const was = draftAt(drafts, at);
+  return { ...drafts, [at]: { ...was, text: [was.text, ...words].filter((text) => text.trim()).join("\n\n") } };
+};
+
+/** Leaves `words`, whose question is gone, for the person to send to
+ *  `session` or not: whether there are any. */
+export const leaveWords = (place: string, session: string, words: readonly string[]): boolean => {
+  if (!words.some((text) => text.trim())) return false;
+  useTells.setState(({ drafts }) => ({ drafts: withWords(drafts, place, session, words) }));
+  keepDrafts(place);
+  return true;
+};
+
+/** Has `words`, for the questions of the dialog `approval` in their order, be
+ *  ones that weren't given (`isUngiven`), or are about to be. */
+export const markWords = (place: string, session: string, approval: string, words: readonly string[], isUngiven: boolean): void =>
+  words.forEach((text, n) => text.trim() && setDraft(wordsAt(place, session, approval, n), { text, isUngiven }));
+
 /** Drops the words for dialogs that a computer, by what it said last (`desk`),
- *  no longer has: something else may show in front of one that waits. */
+ *  no longer has: something else may show in front of one that waits. Those
+ *  sent and not given are the person's to send, or not, from the session. */
 export const dropWords = (place: string, desk: Desk | undefined): void => {
   const isOver = (key: string): boolean => {
     const { place: at, id } = partsOf(key);
@@ -403,8 +427,11 @@ export const dropWords = (place: string, desk: Desk | undefined): void => {
     return desk?.sessions?.[session!]?.pending?.id !== approval && !desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
   };
   const { drafts } = useTells.getState();
-  if (!Object.keys(drafts).some(isOver)) return;
-  useTells.setState({ drafts: butFor(drafts, isOver) });
+  const over = Object.keys(drafts).filter(isOver).sort();
+  if (!over.length) return;
+  const ungiven = over.filter((key) => drafts[key]!.isUngiven);
+  const moved = ungiven.reduce((all, key) => withWords(all, place, partsOf(key).id.split(":")[1]!, [drafts[key]!.text]), drafts);
+  useTells.setState({ drafts: butFor(moved, isOver) });
   keepDrafts(place);
 };
 

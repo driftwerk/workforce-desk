@@ -932,6 +932,7 @@ describe("answering what a session asks", () => {
     it("takes an option of a single question in one tap", async () => {
       const hub = await opened([ONE]);
       expect(page().getByText("The first")).toBeTruthy();
+      expect(page().getByText("What’s half typed in its terminal stays there, unsent.")).toBeTruthy();
       press("B");
       await pass(20);
       expect(posts(DIALOG)).toEqual([]);
@@ -1059,6 +1060,54 @@ describe("answering what a session asks", () => {
       act(() => hub.change("sam", () => ({ sessions: [session("one", { state: "working" })], needs: [] })));
       await pass(61_500);
       expect(native.saved.get("mac/drafts")).not.toContain("Neither");
+    });
+
+    const REFUSES = (code: string) => ({ status: 409, body: { error: code, code } });
+    const OVER: Partial<Person> = { sessions: [session("one", { state: "idle" })], needs: [] };
+    const toSession = async (): Promise<void> => {
+      const { showSession } = await import("./nav");
+      act(() => showSession("mac", "one"));
+      await pass(100);
+    };
+
+    it("keeps an answer that wasn’t given while its terminal still has it open, for the next Send", async () => {
+      const hub = await opened([ONE]);
+      hub.tells.push(REFUSES("question_still_open"));
+      await send("Neither");
+      expect(page().getByText("The question is still open in its terminal, so your answer wasn’t given. Send it again, or answer it there.")).toBeTruthy();
+      expect(field()).toHaveProperty("value", "Neither");
+      await answer("Send");
+      expect(posts(DIALOG)).toHaveLength(2);
+      expect(hub.people.sam!.needs).toEqual([]);
+      await pass(1_500);
+      expect(native.saved.get("mac/drafts")).not.toContain("Neither");
+    });
+
+    it("leaves words that weren’t given in the session’s own box once their question closes, unsent", async () => {
+      const hub = await opened([ONE]);
+      hub.tells.push(REFUSES("question_still_open"));
+      await send("Neither");
+      act(() => hub.change("sam", () => OVER));
+      await pass(61_500);
+      await toSession();
+      expect(field()).toHaveProperty("value", "Neither");
+      expect(posts(LINE)).toEqual([]);
+    });
+
+    it("says that a question was closed before its answer came, whose words stay in the session’s box", async () => {
+      const hub = await opened([ONE]);
+      let release = (): void => undefined;
+      hub.holds.set(`POST ${DIALOG}`, new Promise((resolve) => (release = resolve)));
+      hub.tells.push(REFUSES("question_closed"));
+      await send("Neither");
+      act(() => hub.change("sam", () => OVER));
+      await pass(61_500);
+      release();
+      await pass(100);
+      expect(screen.getByText("That question was closed in its terminal, so your answer wasn’t given. Your words are in the session’s box.")).toBeTruthy();
+      await toSession();
+      expect(field()).toHaveProperty("value", "Neither");
+      expect(posts(LINE)).toEqual([]);
     });
 
     it("can be left unanswered", async () => {

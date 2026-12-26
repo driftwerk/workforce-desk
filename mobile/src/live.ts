@@ -23,7 +23,7 @@ import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
-import { dropWords, forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
+import { dropWords, forgetTells, heardLine, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
@@ -504,6 +504,16 @@ export const followDesks = (): (() => void) => {
 const ONLY_THERE: ReadonlySet<string | undefined> = new Set(["phone_needs_face_id", "phone_request_not_shown"]);
 const CHANGED: ReadonlySet<string | undefined> = new Set(["item_reworded", "phone_request_changed"]);
 
+const CLOSED = "question_closed";
+
+/** What a dialog's computer says of an answer it didn't give, while the
+ *  dialog may still wait. */
+const UNGIVEN: Readonly<Record<string, string>> = {
+  question_still_open: "The question is still open in its terminal, so your answer wasn’t given. Send it again, or answer it there.",
+  question_in_terminal: "Only its terminal takes an answer to this. Answer it on your computer.",
+  session_not_running: "That session isn’t running any more, so your answer wasn’t given.",
+};
+
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
   useLive.setState(({ answers }) => {
@@ -535,9 +545,14 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
       answered(id, at, reread ? null : { state: "failed", why: e.message });
       return false;
     }
+    const ungiven = e instanceof HubError && UNGIVEN[e.code ?? ""];
+    if (ungiven) {
+      answered(id, at, { state: "failed", why: ungiven });
+      return false;
+    }
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
       answered(id, at, null);
-      useLive.setState({ news: "That was already answered." });
+      useLive.setState({ news: e.code === CLOSED ? e.message : "That was already answered." });
       return true;
     }
     const why = unanswered(e) ? "Your computer didn’t say whether it got that. If this still waits, answer it again." : said(e);
@@ -575,9 +590,22 @@ export const readDialog = async (computer: Computer, session: string, approval: 
   (await hubCall<{ questions: DialogQuestion[] }>(hubOf(computer), "GET", dialogOf(session, approval))).questions;
 
 /** Answers all that the dialog `approval` of `session` asks, in its order:
- *  that one alone, so that it may be given again. */
+ *  that one alone, so that it may be given again. Words that weren't given,
+ *  as its terminal still has it open or closed it, outlast it. */
 export const answerDialog = (id: string, key: string, session: string, approval: string, answers: readonly DialogAnswer[]): Promise<boolean> =>
-  giving(id, key, (c) => hubCall(hubOf(c), "POST", dialogOf(session, approval), { answers }));
+  giving(id, key, async (c) => {
+    const words = answers.map((a) => a.text);
+    markWords(id, session, approval, words, false);
+    try {
+      await hubCall(hubOf(c), "POST", dialogOf(session, approval), { answers });
+    } catch (e) {
+      const code = e instanceof HubError ? e.code : undefined;
+      if (code === "question_still_open") markWords(id, session, approval, words, true);
+      if (code !== CLOSED) throw e;
+      const left = leaveWords(id, session, words) ? " Your words are in the session’s box." : "";
+      throw new HubError(409, `That question was closed in its terminal, so your answer wasn’t given.${left}`, CLOSED);
+    }
+  });
 
 /** Leaves unanswered what a session asked on its line, or as its turn ended:
  *  what is dismissed there by the session alone is looked at first, as it may

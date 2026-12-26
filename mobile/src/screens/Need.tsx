@@ -132,6 +132,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           otherwise={<InWords computer={place} need={shown.need} />}
         >
           <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} beside />
+          {shown.need.who.engine === "claude" && <p className="muted">What’s half typed in its terminal stays there, unsent.</p>}
         </Questions>
       )}
       {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}
