@@ -10,12 +10,21 @@ export interface Waited {
   /** What each part took of it, as far as is known. */
   parts: Partial<Record<Part, number>>;
   /** Who made the first sentence, and in how many ms. */
-  made: { by: VoiceMaker; in: number } | null;
+  made: Making | null;
+  /** Who was asked before and couldn't, and after how many ms. */
+  tried: Making | null;
 }
+
+interface Making {
+  by: VoiceMaker;
+  in: number;
+}
+
+const making = (by: VoiceMaker | null, took: number | null): Making | null => (by && took !== null ? { by, in: took } : null);
 
 /** What `times` say of a wait; none where no answer was heard. A step nobody
  *  told of counts to the one after it. */
-export const waitedIn = ({ on, words, decided, judged, sent, kept, firstWords, firstSentence, firstSound, voice, made }: TalkTimes): Waited | null => {
+export const waitedIn = ({ on, words, decided, judged, sent, kept, firstWords, firstSentence, firstSound, voice, made, tried, triedFor }: TalkTimes): Waited | null => {
   if (firstSound === null) return null;
   const steps: [Part, number | null][] = [
     ["finishing", Math.max(words, decided, judged ?? 0)],
@@ -25,7 +34,7 @@ export const waitedIn = ({ on, words, decided, judged, sent, kept, firstWords, f
   ];
   const known = steps.filter((step): step is [Part, number] => step[1] !== null);
   const parts = known.map(([part, at], i) => [part, Math.max(0, at - (known[i - 1]?.[1] ?? 0))] as const);
-  return { on, whole: firstSound, parts: Object.fromEntries(parts), made: voice && made !== null ? { by: voice, in: made } : null };
+  return { on, whole: firstSound, parts: Object.fromEntries(parts), made: making(voice, made), tried: making(tried, triedFor) };
 };
 
 const middle = (all: readonly number[]): number => {
@@ -47,13 +56,29 @@ export const usual = (waits: readonly Waited[]): Pick<Waited, "whole" | "parts">
   ),
 });
 
-/** How long each voice usually takes to make a first sentence, the quickest
- *  first. */
-export const usualMakers = (waits: readonly Waited[]): { by: VoiceMaker; in: number }[] => {
+export interface Maker {
+  by: VoiceMaker;
+  /** In how many ms it usually makes a first sentence; null where it never did. */
+  in: number | null;
+  /** How often it couldn't, and after how many ms that usually was known. */
+  failed: { times: number; after: number } | null;
+}
+
+/** How each voice does at making a first sentence, the quickest first. */
+export const usualMakers = (waits: readonly Waited[]): Maker[] => {
   const made = waits.flatMap((w) => w.made ?? []);
-  return [...new Set(made.map((m) => m.by))]
-    .map((by) => ({ by, in: middle(made.filter((m) => m.by === by).map((m) => m.in)) }))
-    .sort((a, b) => a.in - b.in);
+  const tried = waits.flatMap((w) => w.tried ?? []);
+  const took = (all: readonly Making[], by: VoiceMaker) => all.filter((m) => m.by === by).map((m) => m.in);
+  return [...new Set([...made, ...tried].map((m) => m.by))]
+    .map((by) => {
+      const [makes, fails] = [took(made, by), took(tried, by)];
+      return {
+        by,
+        in: makes.length > 0 ? middle(makes) : null,
+        failed: fails.length > 0 ? { times: fails.length, after: middle(fails) } : null,
+      };
+    })
+    .sort((a, b) => (a.in ?? Number.MAX_VALUE) - (b.in ?? Number.MAX_VALUE));
 };
 
 export const MAKER_WORDS: Record<VoiceMaker, string> = {

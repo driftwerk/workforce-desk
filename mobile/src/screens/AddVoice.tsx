@@ -45,7 +45,8 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
   const spoken = spokenIn(voices, own?.voice ?? null);
   const [providerId, setProvider] = useState((providers.find((p) => p.id === spoken.provider) ?? providers.find((p) => p.hasKey) ?? providers[0])?.id);
   const [pasted, setPasted] = useState("");
-  const [name, setName] = useState("");
+  /** What the person typed, once they did. */
+  const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState<"looking" | "adding" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<Found | null>(null);
@@ -65,6 +66,8 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
   const hasNoId = linkWithoutId(pasted, provider.id);
   const id = voiceIdFrom(pasted, provider.id) ?? (hasNoId ? "" : pasted.trim());
   const shown = found?.id === id && found.provider === provider.id ? found : null;
+  const mine = voices.custom.find((c) => c.provider === provider.id && c.id === id);
+  const name = typed ?? mine?.name ?? shown?.lookup.name ?? "";
   const { find, like } = WHERE[provider.id] ?? { find: "Paste a voice’s ID.", like: "" };
 
   const changes = (change: () => void) => {
@@ -113,7 +116,6 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
         if (lookup.state !== "found") return setProblem(lookupWords(lookup, provider));
         const of = { id, provider: provider.id, lookup };
         setFound({ ...of, speaks: false });
-        if (!shown) setName((was) => was.trim() || lookup.name);
         await hears(isMine, of);
       },
       (e) => askedWords(e, isOnline),
@@ -129,11 +131,10 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
           if (isMine()) setProblem(lookupWords(added, provider));
           return;
         }
-        if (!isMine()) return;
         const voice = { provider: provider.id, ...(model ? { model } : {}), voice: id };
-        if (own) chooseVoice(computer.id, { ...own, voice });
+        if (own) chooseVoice(computer.id, { place: own.place, agent: own.agent, voice });
         if (whose === DEFAULT) chooseDefault(computer.id, voice);
-        back();
+        if (isMine()) back();
       },
       (e) => askedWords(e, isOnline),
     );
@@ -159,7 +160,7 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
           {hasNoId && (
             <Problem>{`That link has no ${provider.name} voice ID in it. Open the voice itself on ${provider.name} and copy its link, or paste its ID.`}</Problem>
           )}
-          {shown && <FoundCard found={shown} provider={provider} name={name} onName={setName} disabled={busy === "adding"} />}
+          {shown && <FoundCard found={shown} provider={provider} isMine={!!mine} name={name} onName={setTyped} disabled={busy === "adding"} />}
           <Problem>{problem}</Problem>
           {!isOnline ? <p className="strip">Your computer isn’t connected. Connect it to add a voice.</p> : silence && <p className="muted">You hear a voice before you add it. {silence}</p>}
           <button type="submit" className={shown?.speaks ? "button" : "button main"} disabled={!id || !!silence || !!busy} aria-busy={busy === "looking"}>
@@ -167,7 +168,7 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
           </button>
           {shown && (
             <Button kind={shown.speaks ? "main" : "plain"} busy={busy === "adding"} disabled={!shown.speaks || !isOnline} onPress={adds}>
-              {busy === "adding" ? "Adding it…" : "Add voice"}
+              {busy === "adding" ? "Adding it…" : !mine ? "Add voice" : whose ? "Use it" : "Save"}
             </Button>
           )}
         </form>
@@ -178,12 +179,13 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
   );
 }
 
-function FoundCard({ found: { lookup }, provider, name, disabled, onName }: { found: Found; provider: Provider; name: string; disabled: boolean; onName: (name: string) => void }) {
+function FoundCard({ found: { lookup }, provider, isMine, name, disabled, onName }: { found: Found; provider: Provider; /** They added it before. */ isMine: boolean; name: string; disabled: boolean; onName: (name: string) => void }) {
   return (
     <div className="card found" role="status">
       <div>
         <b>{lookup.name}</b>
         <p className="muted">{lookup.description || `Found on ${provider.name}`}</p>
+        {isMine && <p>You already have this voice.</p>}
       </div>
       <label className="field">
         What to call it

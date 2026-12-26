@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::scripted::{At, Comes, Computer as Desk, LENGTH, OWN, voices};
@@ -8,6 +8,7 @@ const SECOND: Duration = Duration::from_secs(1);
 struct Test {
     desk: Arc<Desk>,
     speaking: Speaking,
+    said: AtomicUsize,
 }
 
 impl Test {
@@ -20,7 +21,11 @@ impl Test {
             Handle::current(),
         );
         sleep(SECOND).await;
-        Self { desk, speaking }
+        Self {
+            desk,
+            speaking,
+            said: AtomicUsize::new(0),
+        }
     }
 
     async fn new() -> Self {
@@ -33,11 +38,22 @@ impl Test {
         cloud.makes(Some(reply), &voice, text, &|| true).await
     }
 
-    /// Whether it made a sentence of `reply`, or why not, and how long that took
+    /// Makes `text`, which nobody waits for after a `time`.
+    async fn makes_for(&self, time: Duration, text: &str) -> Option<Unmade> {
+        let voice = self.speaking.voice().unwrap();
+        let until = Instant::now() + time;
+        let is_wanted = || Instant::now() < until;
+        let cloud = &self.speaking.cloud;
+        let made = cloud.makes(Some(Uuid::new_v4()), &voice, text, &is_wanted);
+        made.await.err()
+    }
+
+    /// Whether it made a new sentence of `reply`, or why not, and how long that took
     /// in tenths of a second.
     async fn says(&self, reply: Uuid) -> (Option<Unmade>, Duration) {
         let from = Instant::now();
-        let made = self.makes(reply, "One of it here.").await;
+        let count = self.said.fetch_add(1, Ordering::SeqCst);
+        let made = self.makes(reply, &format!("Number {count} of it.")).await;
         let tenths = from.elapsed().as_millis() / 100;
         (made.err(), SECOND / 10 * tenths as u32)
     }
@@ -62,12 +78,17 @@ const fn lacks(why: Why, after: Duration) -> (Option<Unmade>, Duration) {
     (Some(Unmade::Lacks(why)), after)
 }
 
+/// Forty words, which are heard for four seconds.
+fn long() -> String {
+    "One of it here ".repeat(10)
+}
+
 #[tokio::test(start_paused = true)]
-async fn an_outage_is_waited_for_once_a_minute() {
+async fn an_outage_is_waited_for_once_and_then_after_a_minute() {
     let test = Test::new().await;
-    let [first, second, third, fourth] = replies();
+    let [first, second, third] = replies();
     test.desk.next(Comes::Never);
-    assert_eq!(test.says(first).await, lacks(Why::Slow, FIRST_WITHIN));
+    assert_eq!(test.says(first).await, lacks(Why::Slow, SILENT_FOR));
     assert_eq!(test.lacks(), Some(Why::Slow));
     assert_eq!(test.says(first).await, BUILT_IN);
     assert_eq!(test.says(second).await, BUILT_IN);
@@ -76,27 +97,111 @@ async fn an_outage_is_waited_for_once_a_minute() {
     assert_eq!(test.says(second).await, BUILT_IN);
     assert_eq!(test.lacks(), Some(Why::Slow));
     assert_eq!(test.asked(), 1);
-    test.desk.next(Comes::Refused(502, "unavailable"));
-    let unavailable = lacks(Why::Unavailable, Duration::ZERO);
-    assert_eq!(test.says(third).await, unavailable);
-    sleep(RESTS_FOR).await;
-    assert_eq!(test.says(fourth).await, MADE);
-    assert_eq!((test.lacks(), test.asked()), (None, 3));
+    assert_eq!(test.says(third).await, MADE);
+    assert_eq!((test.lacks(), test.asked()), (None, 2));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_later_sentence_may_take_longer_than_the_first() {
+async fn one_that_goes_on_failing_is_let_be_for_longer_each_time() {
     let test = Test::new().await;
-    let [reply, next] = replies();
     for _ in 0..2 {
-        test.desk.next(Comes::After(SECOND * 4));
-        assert_eq!(test.says(reply).await, (None, SECOND * 4));
+        for minutes in [1, 2, 4, 8, 8] {
+            test.desk.next(Comes::Refused(502, "unavailable"));
+            let unavailable = lacks(Why::Unavailable, Duration::ZERO);
+            assert_eq!(test.says(Uuid::new_v4()).await, unavailable, "{minutes}");
+            sleep(RESTS_FOR * minutes - SECOND).await;
+            assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN, "{minutes}");
+            sleep(SECOND).await;
+        }
+        assert_eq!(test.says(Uuid::new_v4()).await, MADE);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sentence_may_take_longer_while_those_before_it_are_heard() {
+    let test = Test::new().await;
+    let [reply] = replies();
+    test.makes(reply, &long()).await.unwrap();
     test.desk.next(Comes::After(SECOND * 7));
     assert_eq!(test.says(reply).await, (None, SECOND * 7));
-    test.desk.next(Comes::After(SECOND * 9));
-    assert_eq!(test.says(reply).await, lacks(Why::Slow, NEXT_WITHIN));
-    assert_eq!(test.says(next).await, BUILT_IN);
+    // That one is heard for less than half a second.
+    test.desk.next(Comes::After(SECOND * 6));
+    let slow = lacks(Why::Slow, SILENT_FOR + SECOND * 4 / 10);
+    assert_eq!(test.says(reply).await, slow);
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_silence_every_sentence_is_waited_for_as_the_first() {
+    for is_cut in [true, false] {
+        let test = Test::new().await;
+        let [reply] = replies();
+        test.makes(reply, &long()).await.unwrap();
+        match is_cut {
+            true => test.speaking.falls_silent(),
+            false => sleep(SECOND * 40).await,
+        }
+        test.desk.next(Comes::After(SECOND * 6));
+        assert_eq!(test.says(reply).await, lacks(Why::Slow, SILENT_FOR));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_waited_for_until_the_person_broke_in_is_slow() {
+    let test = Test::new().await;
+    test.makes(Uuid::new_v4(), &long()).await.unwrap();
+    test.desk.next(Comes::Never);
+    // They heard something for all of that time.
+    let made = test.makes_for(SECOND * 3, "One more of it.").await;
+    assert_eq!((made, test.lacks()), (Some(Unmade::Unwanted), None));
+    sleep(SECOND * 2).await;
+    test.desk.next(Comes::Never);
+    test.makes_for(SECOND * 3, "One more of it.").await;
+    assert_eq!(test.lacks(), Some(Why::Slow));
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_just_made_is_heard_again_without_being_made_again() {
+    let test = Test::new().await;
+    let [reply] = replies();
+    for text in ["The first.", "The second.", "The first.", "The second."] {
+        let made = test.makes(reply, text).await.unwrap();
+        assert_eq!(made.samples, vec![OWN; LENGTH * 2]);
+    }
+    assert_eq!(test.asked(), 2);
+    test.makes(reply, "The third.").await.unwrap();
+    test.makes(reply, "The first.").await.unwrap();
+    assert_eq!(test.asked(), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sound_that_breaks_off_is_none() {
+    let test = Test::new().await;
+    let [reply] = replies();
+    test.desk.next(Comes::Short);
+    assert!(
+        test.makes(reply, "(excited) (whispering) Yes, it is.")
+            .await
+            .is_ok()
+    );
+    test.desk.next(Comes::Short);
+    let made = test.makes(reply, "This is the whole of a sentence.").await;
+    assert_eq!(made.err(), Some(Unmade::Lacks(Why::Unavailable)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_connected_and_doesnt_answer_isnt_called_away() {
+    for (comes, after) in [
+        (Comes::Lost, GONE_WITHIN),
+        (Comes::Refused(503, "phone_unavailable"), Duration::ZERO),
+        (Comes::Refused(500, ""), Duration::ZERO),
+    ] {
+        let test = Test::new().await;
+        test.desk.next(comes);
+        let silent = lacks(Why::ComputerSilent, after);
+        assert_eq!(test.says(Uuid::new_v4()).await, silent);
+        assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -137,6 +242,8 @@ async fn what_only_the_person_can_mend_is_asked_again_once_they_changed_somethin
         (409, "no_credit", Why::NoCredit),
         (409, "not_moved", Why::NotMoved),
         (429, "daily_limit", Why::DailyLimit),
+        (403, "phone_removed", Why::PhoneRemoved),
+        (403, "phone_not_allowed", Why::PhoneNotAllowed),
     ] {
         let test = Test::new().await;
         test.desk.next(Comes::Refused(status, code));
@@ -147,11 +254,50 @@ async fn what_only_the_person_can_mend_is_asked_again_once_they_changed_somethin
         assert_eq!(test.lacks(), Some(why), "{code}");
         test.desk.says("voices_changed").await;
         sleep(SECOND).await;
-        let is_mended = why != Why::DailyLimit;
+        let is_mended = !matches!(
+            why,
+            Why::DailyLimit | Why::PhoneRemoved | Why::PhoneNotAllowed
+        );
         assert_eq!(test.lacks().is_none(), is_mended, "{code}");
         let then = if is_mended { MADE } else { BUILT_IN };
         assert_eq!(test.says(third).await, then, "{code}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn to_connect_again_mends_nothing_where_the_voices_are_the_same() {
+    let test = Test::new().await;
+    test.desk.next(Comes::Refused(409, "no_key"));
+    let no_key = lacks(Why::NoKey, Duration::ZERO);
+    assert_eq!(test.says(Uuid::new_v4()).await, no_key);
+    let connects_again = async || {
+        test.desk.is_online(false);
+        sleep(SECOND).await;
+        test.desk.is_online(true);
+        sleep(AGAIN_AFTER + SECOND).await;
+    };
+    connects_again().await;
+    assert_eq!(test.lacks(), Some(Why::NoKey));
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+    let mut others = voices();
+    others["providers"] = json!([{ "id": "fish_audio", "hasKey": true }]);
+    test.desk.has(others);
+    connects_again().await;
+    assert_eq!(test.lacks(), None);
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn voices_that_cant_be_read_are_asked_for_less_and_less() {
+    let desk = Desk::new();
+    desk.has(json!("something else"));
+    let test = Test::with(desk).await;
+    sleep(SECOND * 3_600).await;
+    assert_eq!(test.speaking.voice(), None);
+    assert!(test.desk.reads() < 20, "{}", test.desk.reads());
+    test.desk.has(voices());
+    sleep(AGAIN_AFTER * 65).await;
+    assert!(test.speaking.voice().is_some());
 }
 
 #[tokio::test(start_paused = true)]
@@ -258,10 +404,39 @@ async fn the_voices_last_known_are_there_while_the_computer_isnt() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_voice_of_the_phone_is_spoken_in_from_when_it_was_chosen() {
+    let desk = Desk::new();
+    desk.keeps(&voices());
+    desk.is_online(false);
+    let emma = |speed| {
+        json!({ "agents": { "computer/scout": {
+            "place": "computer",
+            "agent": "scout",
+            "voice": { "provider": "kokoro", "voice": "bf_emma" },
+            "speed": speed,
+        } } })
+    };
+    desk.is_to_take(&emma(1.25));
+    let test = Test::with(desk).await;
+    let speaks = || {
+        let voice = test.speaking.voice().unwrap();
+        (voice.provider.name(), voice.speed)
+    };
+    assert_eq!(speaks(), ("Kokoro", Some(1.25)));
+    test.desk.is_to_take(&emma(1.5));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+    test.desk.is_to_take(&json!({ "agents": {} }));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Fish Audio", None));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_long_sentence_is_one_sound_in_one_voice_or_none() {
     let test = Test::new().await;
     let [first, second] = replies();
     let long = "Fünf Wörter vor der Pause, ".repeat(60);
+    let words = |text: &String| text.split(' ').count();
     let made = test.makes(first, &long).await.unwrap();
     let asked = test.desk.asked();
     assert_eq!(asked.concat(), long);
@@ -270,11 +445,12 @@ async fn a_long_sentence_is_one_sound_in_one_voice_or_none() {
         assert!(part.chars().count() <= MOST_AT_ONCE);
     }
     assert!(asked[0].ends_with(','));
-    assert_eq!(made.samples, vec![OWN; LENGTH * asked.len()]);
+    let words: usize = asked.iter().map(words).sum();
+    assert_eq!(made.samples, vec![OWN; LENGTH * words]);
 
     test.desk.next(Comes::After(Duration::ZERO));
     test.desk.next(Comes::Refused(502, "unavailable"));
-    let made = test.makes(second, &long).await;
+    let made = test.makes(second, &format!("{long}noch eine")).await;
     assert_eq!(made.err(), Some(Unmade::Lacks(Why::Unavailable)));
 }
 

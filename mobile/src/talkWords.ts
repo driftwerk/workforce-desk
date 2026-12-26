@@ -79,6 +79,9 @@ export const PAUSES: Record<TalkPause, Told> = {
 
 const LACKS: Record<Exclude<TalkLack, "notMoved">, (maker: string, name: string) => string> = {
   notConnected: () => "Your computer isn’t connected",
+  computerSilent: () => "Your computer isn’t answering as it should",
+  phoneRemoved: () => "Your computer has removed this phone",
+  phoneNotAllowed: () => "Your computer doesn’t let this phone use its voices",
   slow: (maker) => `${maker} is slow right now`,
   unavailable: (maker) => `${maker} isn’t answering right now`,
   busy: (maker) => `${maker} is busy right now`,

@@ -31,6 +31,9 @@ pub struct Times {
     /// Who made the first sentence, and how long that alone took.
     pub voice: Option<Provider>,
     pub made: Option<u64>,
+    /// Who was asked first and couldn't, and how long that took on top.
+    pub tried: Option<Provider>,
+    pub tried_for: Option<u64>,
     pub is_interrupted: bool,
 }
 

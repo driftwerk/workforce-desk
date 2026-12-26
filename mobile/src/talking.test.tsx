@@ -1024,6 +1024,9 @@ describe("while they talk", () => {
 
   it.each<[TalkLack, string | null, string]>([
     ["notConnected", "Fish Audio", "Your computer isn’t connected, so Desk has the built-in voice for now."],
+    ["computerSilent", "Fish Audio", "Your computer isn’t answering as it should, so Desk has the built-in voice for now."],
+    ["phoneRemoved", "Fish Audio", "Your computer has removed this phone, so Desk has the built-in voice for now."],
+    ["phoneNotAllowed", "Fish Audio", "Your computer doesn’t let this phone use its voices, so Desk has the built-in voice for now."],
     ["noCredit", "Fish Audio", "Fish Audio has no credit left, so Desk has the built-in voice for now."],
     ["notMoved", null, "Open Desk on your computer once to use its voices here. Until then Desk has the built-in voice."],
   ])("says why the agent hasn’t its own voice, for as long as that is so (%s)", async (why, provider, words) => {

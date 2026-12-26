@@ -8,6 +8,7 @@ export const OPEN_DESK_ONCE = "Open Desk on your computer once to use its voices
 export const UPDATE_DESK = "Update Desk on your computer to use its voices here.";
 export const WAITS = {
   away: "Saved on your computer when it’s connected.",
+  unused: "Used once your computer is connected.",
   untaken: "Your computer hasn’t taken this yet. Desk keeps trying.",
 };
 export const UNPLAYED = "This iPhone couldn’t play it. Try again.";
@@ -22,7 +23,7 @@ export const notTaken = (e: HubError): string => {
     case "not_moved":
       return OPEN_DESK_ONCE;
     case "voice_unknown":
-      return "Your computer no longer has that voice, so nothing was changed. Choose another.";
+      return "Your computer no longer has that voice. Choose another.";
     default:
       return said(e);
   }
@@ -64,6 +65,12 @@ export const sentWords = (maker: string, whose: string, voice = `${whose} voice`
 export const privacyWords = (voice: Voice, maker: string, whose: string): string =>
   voice.provider === HERE ? "Made on this iPhone. Nothing is sent." : sentWords(maker, whose, "this voice");
 
+/** Where the words go of the agents whose voices `makers` make. */
+export const allSentWords = (makers: readonly string[]): string =>
+  makers.length === 0
+    ? "Your agents’ voices are made on this iPhone. Nothing is sent."
+    : `${makers.join(" and ")} ${makers.length === 1 ? "makes" : "make"} voices for your agents, so the words of those agents’ replies go to ${makers.length === 1 ? "it" : "them"} through your computer.`;
+
 /** Why a sample didn't come from `provider`. */
 export const sampleWords = (e: unknown, provider: string, isOnline: boolean): string => {
   if (e instanceof Unplayed) return UNPLAYED;
@@ -91,7 +98,7 @@ const LIMIT = "This phone has reached today’s limit for voices made on your co
 /** Why a voice that was found can't be added. */
 export const cantSpeak = (e: unknown, provider: string, isOnline: boolean): string => {
   const why = sampleWords(e, provider, isOnline);
-  const isOfVoice = !unanswered(e) && !["no_key", "busy", "daily_limit"].includes((e as HubError).code ?? "");
+  const isOfVoice = !unanswered(e) && !["no_key", "busy", "daily_limit", "too_fast"].includes((e as HubError).code ?? "");
   return isOfVoice ? `${provider} found that voice but couldn’t speak with it. ${why}` : why;
 };
 

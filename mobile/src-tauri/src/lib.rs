@@ -21,7 +21,7 @@ use desk_mobile_core::{
 };
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
-use desk_mobile_voice::{Talks, log_filter};
+use desk_mobile_voice::{Since, Talks, log_filter};
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -264,19 +264,21 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
             hubs.put_away();
             computers.put_away();
         }
-        // To connect anew would cut an answer short.
-        WindowEvent::Resumed if talks.went_on() => {
-            computers.uncovered();
-            hubs.returns();
-        }
-        WindowEvent::Resumed => {
-            computers.returns();
-            hubs.returns();
-            spawn(async move {
-                computers.came_forward();
-                hubs.came_forward();
-            });
-        }
+        WindowEvent::Resumed => match talks.returns() {
+            // To connect anew would cut an answer short.
+            Since::WentOn => {
+                computers.uncovered();
+                hubs.returns();
+            }
+            Since::Held { dialed } => {
+                computers.returns();
+                hubs.returns();
+                spawn(async move {
+                    computers.came_forward(dialed);
+                    hubs.came_forward();
+                });
+            }
+        },
         _ => {}
     }
 }

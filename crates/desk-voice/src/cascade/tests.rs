@@ -360,7 +360,8 @@ struct Recorded {
     hearing: Mutex<Vec<bool>>,
     turns: Mutex<Vec<TurnTimes>>,
     /// Who made what began to play.
-    made: Mutex<Vec<Option<Provider>>>,
+    /// Who made each thing, and who couldn't before.
+    made: Mutex<Vec<Option<(Provider, Option<Provider>)>>>,
     /// What was told of turns and of what is said, in order.
     told: Mutex<Vec<String>>,
 }
@@ -402,7 +403,10 @@ impl VoiceEvents for Recorded {
     }
 
     fn playing(&self, made: Option<Made>) {
-        self.made.lock().unwrap().push(made.map(|made| made.by));
+        self.made.lock().unwrap().push(made.map(|made| {
+            let tried = made.tried.map(|(by, _)| by);
+            (made.by, tried)
+        }));
         self.tells("playing");
     }
 
@@ -862,7 +866,36 @@ fn what_is_stopped_while_it_is_made_holds_up_nothing() {
     assert_eq!(*sim.local.said.lock().unwrap(), ["Next is this one."]);
     assert_eq!(stalled.0.load(Ordering::SeqCst), 1);
     assert!(sim.events.cloud_failed.lock().unwrap().is_empty());
-    assert_eq!(*sim.events.made.lock().unwrap(), [Some(Provider::Kokoro)]);
+    assert_eq!(
+        *sim.events.made.lock().unwrap(),
+        [Some((Provider::Kokoro, None))]
+    );
+}
+
+/// A cloud voice that is let be for a while.
+struct LetBe;
+
+impl CloudSpeech for LetBe {
+    fn speak(&self, _voice: &VoiceSpec, _text: &str) -> Result<Audio, SpeechError> {
+        Err(SpeechError::NotAsked)
+    }
+}
+
+/// That one is let be was told as it failed, and nobody tried it since.
+#[test]
+fn a_voice_that_is_let_be_neither_failed_nor_was_tried() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 9);
+    let voice = sim.fish().unwrap();
+    sim.engine
+        .speak_by("Next is this one.".into(), voice, Arc::new(LetBe));
+    sim.wait_for("the built-in voice", |s| {
+        !s.events.made.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        *sim.events.made.lock().unwrap(),
+        [Some((Provider::Kokoro, None))]
+    );
+    assert!(sim.events.cloud_failed.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -890,7 +923,11 @@ fn who_made_what_begins_to_play_is_told() {
     sim.wait_for("all of it", |s| s.events.made.lock().unwrap().len() >= 3);
     assert_eq!(
         *sim.events.made.lock().unwrap(),
-        [Some(Provider::FishAudio), Some(Provider::Kokoro), None]
+        [
+            Some((Provider::FishAudio, None)),
+            Some((Provider::Kokoro, Some(Provider::FishAudio))),
+            None
+        ]
     );
 }
 

@@ -33,6 +33,9 @@ pub struct Computers {
     dial: Dial,
     clock: fn() -> SystemTime,
     kept: Mutex<Kept>,
+    /// Told each time the person chose a voice that is yet to be taken, or one
+    /// was.
+    chosen: watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -97,10 +100,11 @@ impl Kept {
         }
     }
 
-    fn wake_all(&self) {
+    fn wake_all(&self, but: Option<Uuid>) {
         self.entries
             .iter()
             .flatten()
+            .filter(|entry| Some(entry.record.id) != but)
             .filter_map(|entry| entry.link.as_ref())
             .for_each(|link| link.wake());
     }
@@ -134,6 +138,7 @@ impl Computers {
             dial,
             clock,
             kept: Mutex::default(),
+            chosen: watch::Sender::default(),
         });
         computers.open();
         tokio::spawn(counting(Arc::downgrade(&computers)));
@@ -329,12 +334,13 @@ impl Computers {
         kept.tell();
     }
 
-    /// The app came to the front.
-    pub fn came_forward(self: &Arc<Self>) {
+    /// The app came to the front. All are connected to anew but the one `dialed`
+    /// since.
+    pub fn came_forward(self: &Arc<Self>, dialed: Option<Uuid>) {
         self.open();
         let mut kept = self.kept();
         self.count(&mut kept);
-        kept.wake_all();
+        kept.wake_all(dialed);
     }
 
     /// The phone is online `over` something, or over nothing. A connection
@@ -347,7 +353,7 @@ impl Computers {
         }
         let before = std::mem::replace(&mut kept.network, network);
         if before != Network::Unheard && kept.network != Network::None {
-            kept.wake_all();
+            kept.wake_all(None);
         }
         kept.tell();
     }
@@ -536,7 +542,16 @@ impl Computers {
         let key = kept.key(id)?;
         self.saved
             .write(id, name, &key, value)
-            .map_err(|why| why.to_string())
+            .map_err(|why| why.to_string())?;
+        if name == Name::VoiceChoices {
+            self.chosen.send_replace(());
+        }
+        Ok(())
+    }
+
+    /// Hears each time what is saved of the voices chosen changes.
+    pub(crate) fn chosen(&self) -> watch::Receiver<()> {
+        self.chosen.subscribe()
     }
 
     /// Where what is saved of a computer is, and the key it is under.

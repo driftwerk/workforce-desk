@@ -158,6 +158,21 @@ describe("how an agent sounds", () => {
     expect(chosen()).toEqual([mine(0.7)]);
   });
 
+  it("keeps a speed that nothing says was let go, as with VoiceOver", async () => {
+    hub.voices.agents = [mine()];
+    await open();
+    fireEvent.change(await screen.findByRole("slider"), { target: { value: "0.8" } });
+    await waitFor(() => expect(chosen()).toEqual([mine(0.8)]), { timeout: 3_000 });
+  });
+
+  it("keeps a speed that was slid to as the screen is left", async () => {
+    hub.voices.agents = [mine()];
+    await open();
+    fireEvent.change(await screen.findByRole("slider"), { target: { value: "0.8" } });
+    await press("Back");
+    expect(chosen()).toEqual([mine(0.8)]);
+  });
+
   it("offers no speed for a model that has only its own", async () => {
     await open();
     await press(/^S2\.1 Pro · free/);
@@ -182,6 +197,17 @@ describe("how an agent sounds", () => {
     await press(/^My own voice/);
     expect(chosen()).toEqual([{ ...mine(), place: "https://works.example", agent: "scout" }]);
   });
+
+  it("tells agents of one name apart by where they are", async () => {
+    const works = new RemoteHub("works", [{ id: "desk", name: "Desk", default: true }], () => native.cut("works"));
+    native.hubs.set("works", works.as());
+    native.setWorkspaces({ hubs: [workspace("works", { address: "https://works.example" })] });
+    hub.voices.agents = [mine(1.25)];
+    await open({ page: "sounds", at: "works/desk" });
+    expect((await now()).getByText("Energetic Male")).toBeDefined();
+    await press(/^Sarah/);
+    expect(hub.voices.agents).toEqual([mine(1.25), { place: "https://works.example", agent: "desk", voice: { provider: FISH, model: "s2.1-pro", voice: SARAH }, speed: 1 }]);
+  });
 });
 
 describe("while the computer can’t be asked", () => {
@@ -203,6 +229,85 @@ describe("while the computer can’t be asked", () => {
     expect(chosen()).toHaveLength(1);
   });
 
+  it("says when a voice that the computer makes is used, and that one of the phone is kept", async () => {
+    await open();
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press(/^My own voice/);
+    expect((await now()).getByText("Used once your computer is connected.")).toBeDefined();
+    await press(/^Kokoro/);
+    await press(/^Emma/);
+    expect((await now()).getByText("Saved on your computer when it’s connected.")).toBeDefined();
+  });
+
+  it("changes only what the person changed", async () => {
+    hub.voices.agents = [mine()];
+    await open();
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press("1.25×");
+    const sarah = { provider: FISH, voice: SARAH };
+    hub.voices.agents = [{ ...DESK, voice: sarah, speed: 0.75 }];
+    act(() => native.set("mac", { link: "online" }));
+    await waitFor(() => expect(chosen()).toEqual([{ ...DESK, voice: sarah, speed: 1.25 }]));
+  });
+
+  it("gives a choice made while the one before is on its way", async () => {
+    await open();
+    await now();
+    let takes = (): void => undefined;
+    hub.holds.set("PUT /api/desk/voices/agent", new Promise((resolve) => (takes = resolve)));
+    await press(/^My own voice/);
+    await press(/^Sarah/);
+    expect(chosen()).toHaveLength(1);
+    takes();
+    await waitFor(() => expect(hub.voices.agents[0]?.voice?.voice).toBe(SARAH));
+    expect((await now()).getByText("Sarah")).toBeDefined();
+    expect((await now()).getByRole("status").textContent).toBe("");
+  });
+
+  it("keeps what was chosen since over what was kept", async () => {
+    await open();
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press(/^My own voice/);
+    const { restoreVoices, useVoices } = await import("./voices");
+    const scout = { place: "computer", agent: "scout", speed: 0.75 };
+    native.saved.set("mac/voiceChoices", JSON.stringify({ agents: { "computer/desk": { ...DESK, voice: { provider: FISH, voice: SARAH }, speed: 1.5 }, "computer/scout": scout } }));
+    await act(() => restoreVoices("mac"));
+    expect(useVoices.getState().choices.mac).toEqual({ agents: { "computer/desk": mine(1.5), "computer/scout": scout }, refused: {} });
+  });
+
+  it("isn’t held up by another that can’t be taken yet", async () => {
+    await open({ page: "defaultVoice", computer: "mac" });
+    await now();
+    hub.fails.set("PUT /api/desk/voices/default", { status: 503, body: { error: "It’s restarting." } });
+    await press(/^Sarah/);
+    expect((await now()).getByText("Your computer hasn’t taken this yet. Desk keeps trying.")).toBeDefined();
+    const { push } = await import("./nav");
+    act(() => push({ page: "sounds", at: "mac/desk" }));
+    await press(/^My own voice/);
+    expect(hub.voices.agents).toEqual([mine()]);
+    expect((await now()).getByRole("status").textContent).toBe("");
+  });
+
+  it("says anywhere that one wasn’t taken, and still why after a start of the app", async () => {
+    await open();
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press(/^My own voice/);
+    await press("Back");
+    hub.fails.set("PUT /api/desk/voices/agent", { status: 409, body: { error: "It is gone.", code: "voice_unknown" } });
+    act(() => native.set("mac", { link: "online" }));
+    expect(await screen.findByText(/^How .+ sounds wasn’t changed\. Your computer no longer has that voice\. Choose another\.$/)).toBeDefined();
+    close();
+    await open();
+    expect((await now()).getByText("Your computer no longer has that voice. Choose another.")).toBeDefined();
+    hub.fails.clear();
+    await press(/^Sarah/);
+    expect((await now()).queryByText(/no longer has that voice/)).toBeNull();
+  });
+
   it("keeps it across a start of the app, over the voices it last knew", async () => {
     await open();
     await now();
@@ -214,7 +319,7 @@ describe("while the computer can’t be asked", () => {
     expect((await now()).getByText("My own voice")).toBeDefined();
     act(() => native.set("mac", { link: "online" }));
     await waitFor(() => expect(hub.voices.agents).toEqual([mine()]));
-    await waitFor(() => expect(JSON.parse(native.saved.get("mac/voiceChoices")!)).toEqual({ agents: {} }));
+    await waitFor(() => expect(JSON.parse(native.saved.get("mac/voiceChoices")!)).toEqual({ agents: {}, refused: {} }));
   });
 
   it("tries again after an answer that may pass, and gives up on a no", async () => {
@@ -259,6 +364,19 @@ describe("why there is nothing to choose", () => {
     await open();
     expect(await screen.findByText("Update Desk on your computer to use its voices here.")).toBeDefined();
     expect(native.asked.filter((a) => a.path.startsWith("/api/desk/voices"))).toEqual([]);
+  });
+
+  it("gives an older Desk nothing that was chosen before", async () => {
+    await open();
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press(/^My own voice/);
+    hub.features.delete("desk.phone_voices");
+    act(() => native.set("mac", { link: "online" }));
+    expect(await screen.findByText("Update Desk on your computer to use its voices here.")).toBeDefined();
+    act(() => hub.tellAll("sessions_changed"));
+    await later();
+    expect(chosen()).toEqual([]);
   });
 
   it("asks for Desk to be opened until it handed its voices over", async () => {
@@ -344,6 +462,16 @@ describe("samples", () => {
     expect((await now()).getByRole("button", { name: "Hear Energetic Male" })).toBeDefined();
   });
 
+  it("stops as a conversation begins", async () => {
+    await open();
+    fireEvent.click((await now()).getByRole("button", { name: "Hear Energetic Male" }));
+    await waitFor(() => expect(sounds).toHaveLength(1));
+    const { startTalking } = await import("./chat");
+    await act(async () => void (await startTalking("mac/desk")));
+    act(() => native.talks({ phase: "listening" }));
+    await waitFor(() => expect(sounds[0]!.paused).toBe(true));
+  });
+
   it("has none during a conversation, nor from a computer that’s away", async () => {
     await open();
     await now();
@@ -373,6 +501,55 @@ describe("a voice by its id", () => {
     expect(asked("POST /api/desk/voices/custom")).toEqual([{ provider: FISH, id: LIGHTHOUSE, name: "Harbour" }]);
     await waitFor(() => expect(hub.voices.agents).toEqual([{ ...DESK, voice: { provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }, speed: 1 }]));
     expect(screen.queryByLabelText("The voice’s link, or its ID")).toBeNull();
+  });
+
+  it("has the name of the voice that was looked up last, unless one was typed", async () => {
+    hub.voices.known.set(SARAH, { state: "found", name: "Second voice" });
+    const name = async () => ((await screen.findByLabelText("What to call it")) as HTMLInputElement).value;
+    await open(add);
+    await adding(LIGHTHOUSE);
+    expect(await name()).toBe("Lighthouse keeper");
+    await adding(SARAH);
+    expect(await name()).toBe("Second voice");
+    fireEvent.change(screen.getByLabelText("What to call it"), { target: { value: "Harbour" } });
+    await adding(LIGHTHOUSE);
+    expect(await name()).toBe("Harbour");
+  });
+
+  it("keeps its name where they already have it", async () => {
+    hub.voices.known.set(MINE.id, { state: "found", name: "Its name there" });
+    await open(add);
+    await adding(MINE.id);
+    expect(await screen.findByText("You already have this voice.")).toBeDefined();
+    await press("Use it");
+    await waitFor(() => expect(hub.voices.agents).toEqual([mine()]));
+    expect(hub.voices.custom.map((c) => c.name)).toEqual([MINE.name]);
+  });
+
+  it("is given to the agent though the screen is left while it is added", async () => {
+    await open(add);
+    await adding(LIGHTHOUSE);
+    let takes = (): void => undefined;
+    hub.holds.set("POST /api/desk/voices/custom", new Promise((resolve) => (takes = resolve)));
+    await press("Add voice");
+    await press("Back");
+    const { useNav } = await import("./nav");
+    const over = useNav.getState().over;
+    takes();
+    await waitFor(() => expect(hub.voices.agents[0]?.voice?.voice).toBe(LIGHTHOUSE));
+    await later();
+    expect(useNav.getState().over).toEqual(over);
+  });
+
+  it("isn’t heard once the screen is left while it is looked up", async () => {
+    let answers = (): void => undefined;
+    hub.holds.set("POST /api/desk/voices/lookup", new Promise((resolve) => (answers = resolve)));
+    await open(add);
+    await adding(LIGHTHOUSE);
+    await press("Back");
+    answers();
+    await later();
+    expect(native.sampled).toEqual([]);
   });
 
   it("becomes the default where that was chosen", async () => {
@@ -443,6 +620,14 @@ describe("the voices in the settings", () => {
     await later();
     expect(hub.voices.custom).toEqual([]);
     await waitFor(() => expect(screen.queryByText("My own voice")).toBeNull());
+  });
+
+  it("say who is sent the agents’ words", async () => {
+    await open({ page: "voice" });
+    expect(await screen.findByText("Fish Audio makes voices for your agents, so the words of those agents’ replies go to it through your computer.")).toBeDefined();
+    hub.voices.default = { provider: "kokoro" };
+    act(() => hub.tellAll("voices_changed"));
+    expect(await screen.findByText("Your agents’ voices are made on this iPhone. Nothing is sent.")).toBeDefined();
   });
 
   it("sets the default", async () => {

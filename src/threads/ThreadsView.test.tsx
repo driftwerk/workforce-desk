@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
@@ -11,7 +11,7 @@ import type { RoomMessage } from "../hub/types";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
-import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
+import { ThreadsDock, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
 // list, and back, on whichever hub it lists from.
@@ -230,5 +230,22 @@ describe("ThreadsDock", () => {
     await screen.findByPlaceholderText("Reply in thread");
     act(() => stageWanted());
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+});
+
+describe("what of a thread is yet to be read", () => {
+  it("is all of it once a read moves nothing, and failed when a read fails", async () => {
+    const key = threadKey("h/a", "p");
+    const loadEarlier = vi.fn(async () => undefined);
+    useChat.setState({ loadEarlier, histories: { [key]: { state: "ready", messages: [{ id: "m1" }], more: true, earlier: "idle" } } } as never);
+    const { result } = renderHook(() => useThreadUnloaded({ kind: "dm", hub: "h", agent: "a", parent: "p" }, { hubId: "h", id: "a" } as never));
+    expect(result.current.state).toBe("more");
+    act(() => result.current.read());
+    expect(loadEarlier).toHaveBeenCalledWith(key);
+    expect(result.current.state).toBe("done");
+    act(() => useChat.setState((s) => ({ histories: { ...s.histories, [key]: { ...s.histories[key]!, messages: [{ id: "m0" }, { id: "m1" }] as never } } })));
+    expect(result.current.state).toBe("more");
+    act(() => useChat.setState((s) => ({ histories: { ...s.histories, [key]: { ...s.histories[key]!, earlier: "failed" } } })));
+    expect(result.current.state).toBe("failed");
   });
 });

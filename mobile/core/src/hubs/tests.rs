@@ -1111,6 +1111,12 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
             .is_err()
     );
     assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
+    while places.looks_up.lets() {}
+    let looked = places.request(computer, "POST", "/api/desk/voices/lookup", None);
+    let looked = looked.await.unwrap();
+    assert_eq!(looked.status, 429);
+    let refusal: Value = serde_json::from_slice(&looked.body).unwrap();
+    assert_eq!(refusal["code"], "too_fast");
 
     let speaks = |id, chosen| {
         places

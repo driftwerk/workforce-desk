@@ -9,7 +9,7 @@ use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::scripted::{
-    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, loads, running,
+    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running, voices,
 };
 use crate::view::{End, Microphone, Reason};
 
@@ -17,6 +17,7 @@ const LONG: Duration = Duration::from_secs(10);
 const WORD: Duration = Duration::from_millis(600);
 
 const PAGE: Uuid = Uuid::from_u128(1);
+const HELD: Since = Since::Held { dialed: None };
 const BEGUN: When = When { page: PAGE, at: 0 };
 
 #[derive(Default)]
@@ -309,11 +310,28 @@ async fn an_agent_speaks_in_its_own_voice_and_desk_in_the_built_in_one() {
         (test.view().phase == Phase::Listening).then_some(())
     })
     .await;
-    assert_eq!(desk.asked(), ["It is all green."; 2]);
+    assert_eq!(desk.asked(), ["It is all green."], "it isn't made again");
     assert_eq!(test.read(), ["Where were we."]);
     let times = until("being timed", || test.talks.times().pop()).await;
     assert_eq!(times.voice.map(|by| by.name()), Some("Fish Audio"));
     assert!(times.made.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_speaks_in_the_voice_of_the_phone_chosen_for_it() {
+    let desk = Desk::new();
+    let mut chosen = voices();
+    chosen["agents"][0]["voice"] = json!({ "provider": "kokoro", "voice": "bf_emma" });
+    chosen["agents"][0]["speed"] = json!(1.25);
+    desk.has(chosen);
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    test.reads(&["It is all green."]).await;
+    assert_eq!(test.reader.last(), (Some("bf_emma".into()), Some(1.25)));
+    assert!(desk.asked().is_empty());
+    assert_eq!(test.view().lacks, None);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -477,18 +495,23 @@ async fn one_said_aloud_and_sent_again_by_hand_is_kept_as_typed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_that_slept_connects_anew_and_once() {
     for is_in_front_first in [true, false] {
-        let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
-        assert!(test.talks.went_on());
+        let desk = Desk::new();
+        let (mut test, _peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+        assert_eq!(test.talks.returns(), Since::WentOn);
         let beats = Arc::clone(&locked(&test.talks.open).as_ref().unwrap().beats);
         locked(&beats).last -= HELD_AFTER * 2;
         if is_in_front_first {
-            assert!(!test.talks.went_on());
+            assert_eq!(test.talks.returns(), HELD);
         }
         test.line().await;
-        if !is_in_front_first {
-            assert!(!test.talks.went_on());
+        if is_in_front_first {
+            assert_eq!(desk.reconnects(), [false], "whoever asked does it");
+        } else {
+            assert_eq!(desk.reconnects(), [false, true]);
+            let dialed = Some(SPEAKER);
+            assert_eq!(test.talks.returns(), Since::Held { dialed });
         }
-        assert!(test.talks.went_on(), "it slept once");
+        assert_eq!(test.talks.returns(), Since::WentOn, "it slept once");
     }
 }
 
@@ -541,7 +564,7 @@ async fn an_end_turns_the_microphone_off_at_once_and_gives_the_messages_back() {
     assert_eq!(ended.why, Some(Reason::Ended(End::Asked)));
     assert_eq!(test.saved(), [("Typed.".to_owned(), Standing::Waiting)]);
     assert_eq!(test.talks.asks(Person::Typed(waits)), Err(NONE.to_owned()));
-    assert!(!test.talks.went_on());
+    assert_eq!(test.talks.returns(), HELD);
 
     // The page was suspended, and writes what it had.
     test.talks.save(test.id, Name::Outbox, "[]").unwrap();
@@ -576,7 +599,7 @@ async fn a_second_start_follows_the_first_or_is_refused() {
     let refused = test.starts("ada", Vec::new(), &[]).unwrap_err();
     assert_eq!(refused.code, Refused::Another);
     assert!(test.lines.try_recv().is_err());
-    assert!(test.talks.went_on());
+    assert_eq!(test.talks.returns(), Since::WentOn);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -624,7 +647,7 @@ async fn a_place_let_go_ends_its_conversation_and_nothing_of_it_is_written() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
     test.files.kept.lock().unwrap().clear();
     test.talks.removes(Uuid::new_v4());
-    assert!(test.talks.went_on());
+    assert_eq!(test.talks.returns(), Since::WentOn);
     test.talks.removes(test.id);
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(ended.why, Some(Reason::Ended(End::Removed)));

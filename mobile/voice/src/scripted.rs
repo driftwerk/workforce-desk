@@ -18,6 +18,7 @@ use eyre::Result;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::sleep;
+use uuid::Uuid;
 
 use crate::Sound;
 use crate::engine::Opens;
@@ -241,21 +242,30 @@ impl Ears for ByLoudness {
 /// Says the first sentence it is given as samples of 1, the next as 2, and so
 /// on.
 #[derive(Default)]
-pub struct Reader(Mutex<Vec<String>>);
+pub struct Reader {
+    texts: Mutex<Vec<String>>,
+    /// The voice and the speed the last was to be said in.
+    last: Mutex<(Option<String>, Option<f32>)>,
+}
 
 impl Reader {
     /// The words of what `phone` was given to say, but for its tones.
     pub fn read(&self, phone: &Phone) -> Vec<String> {
-        let texts = self.0.lock().unwrap();
+        let texts = self.texts.lock().unwrap();
         let said = phone.said().into_iter().filter(|first| *first >= 1.0);
         said.map(|first| texts[first as usize - 1].clone())
             .collect()
     }
+
+    pub fn last(&self) -> (Option<String>, Option<f32>) {
+        self.last.lock().unwrap().clone()
+    }
 }
 
 impl LocalSpeech for Reader {
-    fn synthesize(&self, text: &str, _voice: Option<&str>, _speed: Option<f32>) -> Option<Audio> {
-        let mut texts = self.0.lock().unwrap();
+    fn synthesize(&self, text: &str, voice: Option<&str>, speed: Option<f32>) -> Option<Audio> {
+        *self.last.lock().unwrap() = (voice.map(str::to_owned), speed);
+        let mut texts = self.texts.lock().unwrap();
         texts.push(text.to_owned());
         Some(Audio {
             samples: vec![texts.len() as f32; 100],
@@ -289,13 +299,20 @@ pub fn loads(
 pub enum Comes {
     After(Duration),
     Refused(u16, &'static str),
+    /// Sound that breaks off as it begins.
+    Short,
+    /// No answer, though it is connected.
+    Lost,
     Never,
 }
 
 /// How loud the voice a computer makes is.
 pub const OWN: f32 = 0.5;
-/// How many samples it makes of any text.
-pub const LENGTH: usize = 100;
+/// How many samples it makes of each word.
+pub const LENGTH: usize = RATE as usize / 10;
+
+/// The id of the computer that makes them.
+pub const SPEAKER: Uuid = Uuid::from_u128(7);
 
 struct Speaks {
     has_feature: bool,
@@ -303,13 +320,17 @@ struct Speaks {
     comes: VecDeque<Comes>,
     asked: Vec<String>,
     kept: Option<String>,
+    choices: Option<String>,
     reconnects: Vec<bool>,
     line: Option<mpsc::Sender<String>>,
+    /// How often it was asked for its voices.
+    reads: usize,
 }
 
 /// A computer that makes voices, as a test has it do.
 pub struct Computer {
     is_online: watch::Sender<bool>,
+    chosen: watch::Sender<()>,
     inside: Mutex<Speaks>,
 }
 
@@ -327,10 +348,10 @@ pub fn voices() -> Value {
     })
 }
 
-/// 16-bit sound of one level.
-fn sound() -> Vec<u8> {
+/// 16-bit sound of one level, of so many `samples`.
+fn sound(samples: usize) -> Vec<u8> {
     let sample = ((OWN * 32_768.0) as i16).to_le_bytes();
-    let data = sample.repeat(LENGTH);
+    let data = sample.repeat(samples);
     let long = |of: usize| u32::try_from(of).unwrap().to_le_bytes();
     let format = [1_u16, 1].map(u16::to_le_bytes).concat();
     let rates = [RATE, RATE * 2].map(u32::to_le_bytes).concat();
@@ -354,14 +375,17 @@ impl Computer {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             is_online: watch::Sender::new(true),
+            chosen: watch::Sender::default(),
             inside: Mutex::new(Speaks {
                 has_feature: true,
                 voices: voices(),
                 comes: VecDeque::new(),
                 asked: Vec::new(),
                 kept: None,
+                choices: None,
                 reconnects: Vec::new(),
                 line: None,
+                reads: 0,
             }),
         })
     }
@@ -410,6 +434,16 @@ impl Computer {
         self.inside().kept = Some(voices.to_string());
     }
 
+    /// The person chose what it hasn't taken yet.
+    pub fn is_to_take(&self, choices: &Value) {
+        self.inside().choices = Some(choices.to_string());
+        self.chosen.send_replace(());
+    }
+
+    pub fn reads(&self) -> usize {
+        self.inside().reads
+    }
+
     /// Whether it was to be connected to anew, each time it was to be.
     pub fn reconnects(&self) -> Vec<bool> {
         self.inside().reconnects.clone()
@@ -419,6 +453,7 @@ impl Computer {
         let mut inside = self.inside();
         if target != "/api/desk/voices/say" {
             assert_eq!(target, "/api/desk/voices");
+            inside.reads += 1;
             return Comes::After(Duration::ZERO);
         }
         let body: Value = serde_json::from_str(&body.unwrap()).unwrap();
@@ -468,6 +503,7 @@ impl Way for At {
 
     fn ask(&self, method: &'static str, target: String, body: Option<String>) -> Coming<Answer> {
         let is_voices = method == "GET";
+        let words = body.as_deref().map_or(0, |body| body.split(' ').count());
         let comes = self.0.answers(&target, body);
         let voices = self.0.inside().voices.to_string();
         Box::pin(async move {
@@ -481,13 +517,15 @@ impl Way for At {
                     sleep(after).await;
                     match is_voices {
                         true => answer(200, "application/json", voices.into()),
-                        false => answer(200, "audio/wav", sound()),
+                        false => answer(200, "audio/wav", sound(words * LENGTH)),
                     }
                 }
                 Comes::Refused(status, code) => {
                     let refusal = json!({ "error": "No.", "code": code });
                     answer(status, "application/json", refusal.to_string().into())
                 }
+                Comes::Short => answer(200, "audio/wav", sound(LENGTH / 10)),
+                Comes::Lost => return Err(Unanswered::new(Away::Unknown, "lost")),
                 Comes::Never => pending().await,
             })
         })
@@ -495,6 +533,10 @@ impl Way for At {
 }
 
 impl crate::Computer for At {
+    fn id(&self) -> Uuid {
+        SPEAKER
+    }
+
     fn left(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         let mut is_online = self.0.is_online.subscribe();
         Box::pin(async move {
@@ -513,5 +555,13 @@ impl crate::Computer for At {
     fn keep_voices(&self, voices: &str) -> Result<(), String> {
         self.0.inside().kept = Some(voices.to_owned());
         Ok(())
+    }
+
+    fn choices(&self) -> Result<Option<String>, String> {
+        Ok(self.0.inside().choices.clone())
+    }
+
+    fn chosen(&self) -> watch::Receiver<()> {
+        self.0.chosen.subscribe()
     }
 }

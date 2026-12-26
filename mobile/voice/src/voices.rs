@@ -1,7 +1,8 @@
 use desk_voice::VoiceSpec;
 use desk_voice::voices::Provider;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// The speeds there are: from a half to one and a half, by twentieths.
 const STEPS_TO_ONE: f64 = 20.0;
@@ -18,7 +19,7 @@ pub struct Voices {
     moved_over: bool,
     #[serde(default, deserialize_with = "default_voice")]
     default: Option<VoiceSpec>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "all_readable")]
     agents: Vec<Agents>,
 }
 
@@ -35,18 +36,64 @@ struct Agents {
 struct Own {
     #[serde(default, deserialize_with = "readable")]
     voice: Option<VoiceSpec>,
-    #[serde(default = "own_pace")]
-    speed: f64,
+    #[serde(default, deserialize_with = "readable")]
+    speed: Option<f64>,
 }
 
-fn own_pace() -> f64 {
-    OWN_PACE
+/// What the person chose that the computer hasn't taken yet: for each agent only
+/// what they changed.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Choices {
+    #[serde(default, deserialize_with = "readable")]
+    default: Option<VoiceSpec>,
+    #[serde(default, deserialize_with = "all_readable_of")]
+    agents: Vec<Change>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Change {
+    place: String,
+    agent: String,
+    /// None where it wasn't changed, and none in it for the default voice.
+    #[serde(default, deserialize_with = "changed")]
+    voice: Option<Option<VoiceSpec>>,
+    #[serde(default, deserialize_with = "readable")]
+    speed: Option<f64>,
+}
+
+fn changed<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    readable(from).map(Some)
+}
+
+/// Those that can be read, of some under names.
+fn all_readable_of<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Change>, D::Error> {
+    let all = readable::<_, Map<String, Value>>(from)?.unwrap_or_default();
+    let changes = all.into_iter().map(|(_, change)| change);
+    Ok(changes
+        .map(serde_json::from_value)
+        .filter_map(Result::ok)
+        .collect())
 }
 
 /// One that can't be read counts as unset.
-fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<VoiceSpec>, D::Error> {
-    let voice = Value::deserialize(from)?;
-    Ok(serde_json::from_value(voice).ok())
+fn readable<'de, D, T>(from: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let one = Value::deserialize(from)?;
+    Ok(serde_json::from_value(one).ok())
+}
+
+/// Those that can be read.
+fn all_readable<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Agents>, D::Error> {
+    let all = readable::<_, Vec<Value>>(from)?.unwrap_or_default();
+    let agents = all.into_iter().map(serde_json::from_value);
+    Ok(agents.filter_map(Result::ok).collect())
 }
 
 /// None where none is kept. One that only live calls or a later Desk can speak
@@ -69,11 +116,36 @@ fn speaks_text(voice: &VoiceSpec) -> bool {
 }
 
 impl Voices {
-    /// The voice `agent` of `place` speaks in; none while there is none.
-    pub fn speaks(&self, place: &str, agent: &str) -> Option<VoiceSpec> {
+    /// The voice `agent` of `place` speaks in; none while there is none. What
+    /// they changed counts at once where the phone can do it itself: until the
+    /// computer has taken a voice that it is to make, the one before speaks.
+    pub fn speaks(&self, place: &str, agent: &str, choices: &Choices) -> Option<VoiceSpec> {
+        if !self.moved_over {
+            return None;
+        }
         let is_it = |of: &&Agents| of.place == place && of.agent == agent;
         let own = self.agents.iter().find(is_it).map(|of| &of.own);
-        voice_for(own, self.default.as_ref()).filter(|_| self.moved_over)
+        let is_it = |of: &&Change| of.place == place && of.agent == agent;
+        let change = choices.agents.iter().find(is_it);
+        let chosen = Own {
+            voice: match change.and_then(|change| change.voice.as_ref()) {
+                Some(voice) => voice.clone(),
+                None => own.and_then(|own| own.voice.clone()),
+            },
+            speed: change
+                .and_then(|change| change.speed)
+                .or(own.and_then(|own| own.speed)),
+        };
+        let default = choices.default.as_ref().or(self.default.as_ref());
+        let chosen = voice_for(Some(&chosen), default)?;
+        if !chosen.provider.is_cloud_speech() {
+            return Some(chosen);
+        }
+        let known = voice_for(own, self.default.as_ref())?;
+        Some(VoiceSpec {
+            speed: chosen.speed,
+            ..known
+        })
     }
 }
 
@@ -81,8 +153,8 @@ impl Voices {
 /// its own speed.
 fn voice_for(own: Option<&Own>, default: Option<&VoiceSpec>) -> Option<VoiceSpec> {
     let voice = own.and_then(|own| own.voice.as_ref());
-    let speed = own.map_or(OWN_PACE, |own| {
-        ((own.speed * STEPS_TO_ONE).round() / STEPS_TO_ONE).clamp(SLOWEST, FASTEST)
+    let speed = own.and_then(|own| own.speed).map_or(OWN_PACE, |speed| {
+        ((speed * STEPS_TO_ONE).round() / STEPS_TO_ONE).clamp(SLOWEST, FASTEST)
     });
     Some(VoiceSpec {
         speed: (speed != OWN_PACE).then_some(speed as f32),
@@ -133,7 +205,9 @@ mod tests {
     #[test]
     fn agents_of_one_name_at_two_places_are_two() {
         let speaks = |place, agent| {
-            let voice = voices(true).speaks(place, agent).unwrap();
+            let voice = voices(true)
+                .speaks(place, agent, &Choices::default())
+                .unwrap();
             (voice.provider, voice.speed)
         };
         assert_eq!(speaks("computer", "nova"), (Provider::Openai, None));
@@ -144,11 +218,86 @@ mod tests {
     }
 
     #[test]
+    fn one_agent_that_cant_be_read_costs_the_others_nothing() {
+        let voices = |agents| {
+            let voices = json!({
+                "movedOver": true,
+                "default": { "provider": "kokoro" },
+                "agents": agents,
+            });
+            serde_json::from_value::<Voices>(voices).unwrap()
+        };
+        let fish = json!({ "provider": "fish_audio", "voice": "0123" });
+        let some = voices(json!([
+            { "agent": "nova" },
+            7,
+            { "place": "computer", "agent": "echo", "voice": fish, "speed": null },
+            { "place": "computer", "agent": "juno", "voice": fish, "speed": "fast" },
+        ]));
+        for agent in ["echo", "juno"] {
+            let voice = some.speaks("computer", agent, &Choices::default()).unwrap();
+            assert_eq!((voice.provider, voice.speed), (Provider::FishAudio, None));
+        }
+        let voice = voices(Value::Null)
+            .speaks("computer", "nova", &Choices::default())
+            .unwrap();
+        assert_eq!(voice.provider, Provider::Kokoro);
+    }
+
+    #[test]
+    fn what_was_chosen_counts_at_once_where_the_phone_can_do_it() {
+        let fish = json!({ "provider": "fish_audio", "voice": "0123" });
+        let emma = json!({ "provider": "kokoro", "voice": "bf_emma" });
+        let speaks = |own: &Value, choices: Value| {
+            let voices: Voices = serde_json::from_value(json!({
+                "movedOver": true,
+                "default": { "provider": "openai" },
+                "agents": [{ "place": "computer", "agent": "nova", "voice": own, "speed": 0.9 }],
+            }))
+            .unwrap();
+            let choices: Choices = serde_json::from_value(choices).unwrap();
+            let voice = voices.speaks("computer", "nova", &choices).unwrap();
+            (voice.provider, voice.voice, voice.speed)
+        };
+        let change = |change: Value| {
+            let mut whole = json!({ "place": "computer", "agent": "nova" });
+            whole
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            json!({ "agents": { "computer/nova": whole, "computer/echo": 7 }, "refused": {} })
+        };
+        let of_fish = |speed| (Provider::FishAudio, Some("0123".to_owned()), Some(speed));
+        let of_emma = |speed| (Provider::Kokoro, Some("bf_emma".to_owned()), Some(speed));
+        assert_eq!(speaks(&fish, json!({})), of_fish(0.9));
+        assert_eq!(
+            speaks(&fish, change(json!({ "speed": 1.25 }))),
+            of_fish(1.25)
+        );
+        assert_eq!(
+            speaks(&fish, change(json!({ "voice": emma }))),
+            of_emma(0.9)
+        );
+        assert_eq!(
+            speaks(&emma, change(json!({ "voice": fish }))),
+            of_emma(0.9)
+        );
+        let to_default = change(json!({ "voice": null }));
+        assert_eq!(speaks(&fish, to_default.clone()), of_fish(0.9));
+        let mut both = to_default;
+        both["default"] = emma;
+        assert_eq!(speaks(&fish, both), of_emma(0.9));
+    }
+
+    #[test]
     fn there_are_none_until_desk_handed_them_over() {
-        assert_eq!(voices(false).speaks("computer", "nova"), None);
+        assert_eq!(
+            voices(false).speaks("computer", "nova", &Choices::default()),
+            None
+        );
         let none = json!({ "movedOver": true, "default": null, "agents": [] });
         let none: Voices = serde_json::from_value(none).unwrap();
-        assert_eq!(none.speaks("computer", "nova"), None);
+        assert_eq!(none.speaks("computer", "nova", &Choices::default()), None);
     }
 
     #[test]
@@ -157,7 +306,9 @@ mod tests {
             let voices =
                 json!({ "movedOver": true, "default": { "provider": provider, "voice": "a" } });
             let voices: Voices = serde_json::from_value(voices).unwrap();
-            let voice = voices.speaks("computer", "nova").unwrap();
+            let voice = voices
+                .speaks("computer", "nova", &Choices::default())
+                .unwrap();
             assert_eq!(
                 (voice.provider, voice.voice),
                 (Provider::Kokoro, None),

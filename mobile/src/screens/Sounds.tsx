@@ -11,7 +11,7 @@ import { useAgentName } from "../talking";
 import { Bar, Button, Empty, Problem } from "../ui";
 import type { Computer } from "../native";
 import { PlayButton, useSilence, VoiceList } from "../VoiceRows";
-import { agentKey, chooseDefault, chooseVoice, DEFAULT, HERE, isSpoken, ownOf, readVoices, spokenIn, useChoosing, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type AgentVoice, type Choosing, type Voice, type Voices } from "../voices";
+import { agentKey, chooseDefault, chooseVoice, DEFAULT, HERE, isSpoken, ownOf, readVoices, spokenIn, useChoosing, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type Change, type Choosing, type Voice, type Voices, type Whose } from "../voices";
 import { addKey, modelOf, nameVoice, OPEN_DESK_ONCE, privacyWords, UPDATE_DESK, WAITS } from "../voiceWords";
 
 /** How one agent sounds, and choosing that. */
@@ -85,7 +85,7 @@ function OfAgent({ computer, voices, place, agent, name, at }: { computer: strin
   const isOwn = isSpoken(voices, own.voice);
   const voice = spokenIn(voices, own.voice);
   const choosing = useChoosing(computer, own);
-  const chooses = (change: Partial<AgentVoice>) => chooseVoice(computer, { ...own, ...change });
+  const chooses = (change: Omit<Change, keyof Whose>) => chooseVoice(computer, { place, agent, ...change });
   return (
     <>
       <Now computer={computer} voices={voices} voice={voice} speed={own.speed} isDefault={!isOwn} whose={`${name}’s`} {...choosing} />
@@ -112,7 +112,7 @@ function OfDefault({ computer, voices }: { computer: string; voices: Voices }) {
 }
 
 /** The voice now, where its words go, and whether the computer knows. */
-function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem }: { computer: string; voices: Voices; voice: Voice; speed: number; isDefault: boolean; whose: string; waits: Choosing["waits"]; problem: string | null }) {
+function Now({ computer, voices, voice, speed, isDefault, whose, waits, isVoice, problem }: { computer: string; voices: Voices; voice: Voice; speed: number; isDefault: boolean; whose: string } & Choosing) {
   const { name, description, maker, model } = nameVoice(voices, useVoicesHere(), voice);
   const lacksKey = voices.providers.find((p) => p.id === voice.provider && !p.hasKey);
   const silence = useSilence(computer, voice);
@@ -134,7 +134,7 @@ function Now({ computer, voices, voice, speed, isDefault, whose, waits, problem 
       <p className="muted">{lacksKey ? `${addKey(lacksKey)} Until then Desk’s own voice speaks.` : privacyWords(voice, maker, whose)}</p>
       {!lacksKey && silence && <p className="muted">{silence}</p>}
       <p className="now-news" role="status">
-        {waits && WAITS[waits]}
+        {waits && WAITS[waits === "away" && isVoice && voice.provider !== HERE ? "unused" : waits]}
       </p>
       <Problem>{problem ?? unheard}</Problem>
     </section>
@@ -173,6 +173,10 @@ function Choices({ computer, voices, voice, speed, whose, onChoose }: { computer
   );
 }
 
+/** How long the slider rests before its speed is kept, where nothing says that
+ *  it was let go, as with VoiceOver. */
+const RESTS_MS = 700;
+
 /** How fast an agent speaks: a preset, or anywhere between on the slider, kept
  *  when it's let go. */
 function Speed({ name, voices, voice, speed, onChoose }: { name: string; voices: Voices; voice: Voice; speed: number; onChoose: (speed: number) => void }) {
@@ -184,6 +188,14 @@ function Speed({ name, voices, voice, speed, onChoose }: { name: string; voices:
     if (sliding !== null && sliding !== speed) onChoose(sliding);
     setSliding(null);
   };
+  const latest = useRef(commit);
+  latest.current = commit;
+  useEffect(() => {
+    if (sliding === null) return;
+    const timer = setTimeout(() => latest.current(), RESTS_MS);
+    return () => clearTimeout(timer);
+  }, [sliding]);
+  useEffect(() => () => latest.current(), []);
   return (
     <section className="group">
       <h2 className="heading">Speaking speed</h2>

@@ -37,6 +37,8 @@ pub enum SpeechError {
     Provider(String),
     /// The hub couldn't be reached, or answered with something unexpected.
     Hub(String),
+    /// It wasn't asked: it is let be for a while, which was told already.
+    NotAsked,
 }
 
 impl std::fmt::Display for SpeechError {
@@ -46,6 +48,7 @@ impl std::fmt::Display for SpeechError {
             | SpeechError::Rejected(m)
             | SpeechError::Provider(m)
             | SpeechError::Hub(m) => f.write_str(m),
+            SpeechError::NotAsked => f.write_str("the voice is let be for now"),
         }
     }
 }
@@ -77,6 +80,7 @@ impl SpeechError {
     pub fn failure(&self) -> CloudFailure {
         let said = match self {
             SpeechError::NoKey(_) => return CloudFailure::NoKey,
+            SpeechError::NotAsked => return CloudFailure::Unavailable,
             SpeechError::Rejected(m) | SpeechError::Provider(m) | SpeechError::Hub(m) => {
                 m.to_ascii_lowercase()
             }

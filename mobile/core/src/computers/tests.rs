@@ -316,7 +316,7 @@ async fn a_locked_phone_is_never_taken_for_an_empty_one() {
     assert_eq!(failed.err(), Some(NotPaired::Failed));
     assert_eq!(phone.desk.dialed(), dialed);
     phone.keychain.locked.store(false, Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     assert_eq!(app.until_link(LinkState::Online).await.id, id);
     assert!(app.has(id, Name::Chat));
 }
@@ -418,7 +418,7 @@ async fn one_covered_for_a_moment_is_still_online_and_one_come_back_to_isnt() {
     app.computers.returns();
     let now = app.shown.borrow().clone().unwrap();
     assert_eq!(now[0].link, LinkState::Connecting);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     app.until_link(LinkState::Online).await;
 }
 
@@ -453,16 +453,16 @@ async fn what_came_from_one_not_heard_from_goes_in_fourteen_counted_days() {
     app.until_link(LinkState::Asleep).await;
 
     pass(3_650 * DAY);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     NOW.fetch_sub((3_650 * DAY).as_secs(), Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     for _ in 0..12 {
         pass(DAY);
-        app.computers.came_forward();
+        app.computers.came_forward(None);
     }
     assert!(app.has(id, Name::Chat));
     pass(DAY);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     assert!(!app.has(id, Name::Chat));
     assert!(!app.has(id, Name::Desk));
     assert!(Name::WRITTEN.into_iter().all(|name| app.has(id, name)));
@@ -483,7 +483,7 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
     app.until_link(LinkState::Online).await;
     app.computers.put_away();
     NOW.fetch_add((20 * DAY).as_secs(), Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     let computer = app.until_link(LinkState::Asleep).await;
     assert_eq!(
         computer.seen_at.as_deref(),
@@ -492,7 +492,7 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
     for days in 0..13 {
         assert!(app.has(id, Name::Chat), "{days}");
         NOW.fetch_add(DAY.as_secs(), Ordering::SeqCst);
-        app.computers.came_forward();
+        app.computers.came_forward(None);
     }
     assert!(!app.has(id, Name::Chat));
 }
@@ -518,9 +518,22 @@ async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
     sleep(Duration::from_secs(1)).await;
     assert_eq!(phone.desk.dialed(), dialed + 1);
     app.until_link(LinkState::Online).await;
+    app.computers.came_forward(Some(id));
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+    app.computers.came_forward(None);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 2);
+    app.until_link(LinkState::Online).await;
 
     speaker.keep_voices("{}").unwrap();
     assert_eq!(speaker.voices().unwrap().as_deref(), Some("{}"));
+    let mut chosen = speaker.chosen();
+    app.computers.save(id, Name::Drafts, "{}").unwrap();
+    assert!(!chosen.has_changed().unwrap());
+    app.computers.save(id, Name::VoiceChoices, "[]").unwrap();
+    assert!(chosen.has_changed().unwrap());
+    assert_eq!(speaker.choices().unwrap().as_deref(), Some("[]"));
     app.computers.remove(id).unwrap();
     speaker.left().await;
     assert!(speaker.keep_voices("{}").is_err());

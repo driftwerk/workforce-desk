@@ -11,6 +11,7 @@ mod front;
 mod hubs;
 mod model;
 mod names;
+mod pace;
 mod page;
 mod places;
 mod record;

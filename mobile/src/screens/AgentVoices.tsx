@@ -7,7 +7,7 @@ import { push } from "../nav";
 import { usePlaces, isWorkspace } from "../places";
 import { Button, IconButton, Problem, Sheet } from "../ui";
 import { chooseSpeaker, removeVoice, spokenIn, useSpeaker, useVoices, useVoicesHere, useVoicesOf, type CustomVoice, type Voices } from "../voices";
-import { nameVoice, OPEN_DESK_ONCE, UPDATE_DESK } from "../voiceWords";
+import { allSentWords, nameVoice, OPEN_DESK_ONCE, UPDATE_DESK } from "../voiceWords";
 
 /** The voices of the person's agents, which their computers make. */
 export function AgentVoices() {
@@ -52,6 +52,8 @@ function Kept({ computer, voices, isOnline }: { computer: string; voices: Voices
   const here = useVoicesHere();
   const [removing, setRemoving] = useState<CustomVoice | null>(null);
   const standard = nameVoice(voices, here, spokenIn(voices, null));
+  const spoken = [spokenIn(voices, null), ...voices.agents.map((a) => spokenIn(voices, a.voice))];
+  const makers = voices.providers.filter((p) => p.hasKey && spoken.some((v) => v.provider === p.id)).map((p) => p.name);
   return (
     <>
       <ul className="card rows">
@@ -76,6 +78,7 @@ function Kept({ computer, voices, isOnline }: { computer: string; voices: Voices
           </li>
         ))}
       </ul>
+      <p className="space muted">{allSentWords(makers)}</p>
       {voices.providers.some((p) => p.takesIds) && <Button onPress={() => push({ page: "addVoice", computer, for: null })}>Use a voice ID</Button>}
       {removing && <RemoveSheet computer={computer} voice={removing} onClose={() => setRemoving(null)} />}
     </>

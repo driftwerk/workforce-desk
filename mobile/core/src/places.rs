@@ -3,11 +3,13 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use desk_mobile_link::{Answer, Link, State};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::asks::{asks_for_desk, asks_for_hub};
+use crate::asks::{asks_for_desk, asks_for_hub, looks_up_a_voice};
 use crate::computers::Computers;
 use crate::hubs::{Door, Hubs};
+use crate::pace::Pace;
 use crate::page::MAX_MESSAGE;
 use crate::saved::Name;
 use crate::sockets::{Gives, Sockets};
@@ -22,6 +24,7 @@ const OWN_AGENTS: &str = "computer";
 pub struct Places {
     pub(crate) computers: Arc<Computers>,
     pub(crate) hubs: Arc<Hubs>,
+    pub(crate) looks_up: Pace,
 }
 
 enum Place {
@@ -31,7 +34,11 @@ enum Place {
 
 impl Places {
     pub fn new(computers: Arc<Computers>, hubs: Arc<Hubs>) -> Self {
-        Self { computers, hubs }
+        Self {
+            computers,
+            hubs,
+            looks_up: Pace::default(),
+        }
     }
 
     fn find(&self, id: Uuid, method: &str, target: &str) -> Result<Place, Unanswered> {
@@ -102,6 +109,9 @@ impl Places {
         body: Option<(&str, Bytes)>,
     ) -> Result<Answer, Unanswered> {
         Ok(match self.find(id, method, target)? {
+            Place::Computer(_) if looks_up_a_voice(method, target) && !self.looks_up.lets() => {
+                too_fast()
+            }
             Place::Computer(link) => link.request(method, target, body).await?,
             Place::Hub(door) => door.request(method, target, body).await?,
         })
@@ -159,5 +169,18 @@ impl Places {
                 gives,
             ),
         })
+    }
+}
+
+/// What the page is told of one look-up too many, as the computer would.
+fn too_fast() -> Answer {
+    let refusal = json!({
+        "error": "That was a lot of voices at once. Try again in a few minutes.",
+        "code": "too_fast",
+    });
+    Answer {
+        status: 429,
+        content_type: Some("application/json".into()),
+        body: refusal.to_string().into(),
     }
 }

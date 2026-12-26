@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use desk_mobile_link::{Answer, State};
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::computers::{Computers, Unknown};
@@ -28,6 +29,10 @@ pub struct Speaker {
 }
 
 impl Speaker {
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
     /// Until the phone isn't connected to it: at once where it isn't now.
     pub fn left(&self) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         match self.computers.link_to(self.id) {
@@ -65,6 +70,16 @@ impl Speaker {
     /// Its voices as they were last known.
     pub fn voices(&self) -> Result<Option<String>, String> {
         self.computers.read(self.id, Name::Voices)
+    }
+
+    /// What the person chose that it hasn't taken yet.
+    pub fn choices(&self) -> Result<Option<String>, String> {
+        self.computers.read(self.id, Name::VoiceChoices)
+    }
+
+    /// Hears each time [`choices`](Self::choices) may have changed.
+    pub fn chosen(&self) -> watch::Receiver<()> {
+        self.computers.chosen()
     }
 
     pub fn keep_voices(&self, voices: &str) -> Result<(), String> {

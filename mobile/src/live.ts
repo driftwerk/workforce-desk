@@ -25,7 +25,8 @@ import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
-import { forgetVoices, hearVoices, MAKES_VOICES, readVoices, restoreVoices, sendChoices, useVoices } from "./voices";
+import { agentOn } from "./agents";
+import { forgetVoices, hearVoices, MAKES_VOICES, OWN_AGENTS, placeAt, readVoices, restoreVoices, sendChoices, useVoices, type Refusal } from "./voices";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
@@ -493,6 +494,14 @@ const follow = (computers: Computer[] | null, workspaces: Workspace[] | null): v
   places.forEach(followOne);
 };
 
+/** Says that a voice the person chose, maybe long ago, isn't used after all. */
+const tellRefusal = ({ computer, whose, why }: Refusal): void => {
+  const workspaces = useWorkspaces.getState().all?.hubs ?? [];
+  const at = whose?.place === OWN_AGENTS ? computer : workspaces.find((w) => placeAt(w.address) === whose?.place)?.id;
+  const name = whose && (agentOn(useLive.getState().desks[at ?? ""], whose.agent).name ?? "your agent");
+  useLive.setState({ news: `${name ? `How ${name} sounds` : "The default voice"} wasn’t changed. ${why}` });
+};
+
 /** Follows the computers and workspaces as they come and go, until the
  *  returned function is called. */
 export const followDesks = (): (() => void) => {
@@ -501,7 +510,8 @@ export const followDesks = (): (() => void) => {
     const { list } = useComputers.getState();
     follow(list && paired(list), useWorkspaces.getState().all?.hubs ?? null);
   };
-  const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now)];
+  const refusals = useVoices.subscribe(({ refusal }, was) => refusal && refusal !== was.refusal && tellRefusal(refusal));
+  const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now), refusals];
   now();
   const timer = setInterval(giveBackAllOld, NEEDS_EVERY_MS);
   return () => {

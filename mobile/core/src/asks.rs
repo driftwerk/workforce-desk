@@ -46,12 +46,29 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
 }
 
 fn is_spoken(path: &str) -> bool {
+    is_one_of(path, |parts| {
+        matches!(
+            parts,
+            ["api", "desk", "voice", "session"] | ["api", "desk", "voices", "say" | "sample"]
+        )
+    })
+}
+
+/// Whether a provider is asked about a voice for it, which counts to what this
+/// phone may have of the computer in a day.
+pub fn looks_up_a_voice(method: &str, target: &str) -> bool {
+    let path = target.split(['?', '#']).next().unwrap_or_default();
+    method != "GET"
+        && is_one_of(path, |parts| {
+            matches!(parts, ["api", "desk", "voices", "lookup" | "custom"])
+        })
+}
+
+/// Whether `is` of the parts of `path`, however it is written.
+fn is_one_of(path: &str, is: impl Fn(&[&str]) -> bool) -> bool {
     let path = percent_decode_str(path).decode_utf8_lossy().to_lowercase();
     let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    matches!(
-        parts[..],
-        ["api", "desk", "voice", "session"] | ["api", "desk", "voices", "say" | "sample"]
-    )
+    is(&parts)
 }
 
 /// Whether `part` of a path could lead out of where it is.
@@ -82,6 +99,24 @@ mod tests {
             assert!(asks_for_desk(method, "/api/desk/dm/a/say"), "{method}");
             let stop = "/api/desk/dm/a%20b/stop/3f0c1e2a-0000-4000-8000-000000000001";
             assert!(asks_for_desk(method, stop), "{method}");
+        }
+    }
+
+    #[test]
+    fn what_asks_a_provider_about_a_voice_is_known() {
+        for target in [
+            "/api/desk/voices/lookup",
+            "/api/desk/voices/custom",
+            "/api/desk//Voices/%6Cookup/?x=1",
+        ] {
+            assert!(looks_up_a_voice("POST", target), "{target}");
+        }
+        for (method, target) in [
+            ("GET", "/api/desk/voices/custom"),
+            ("POST", "/api/desk/voices/custom/remove"),
+            ("PUT", "/api/desk/voices/agent"),
+        ] {
+            assert!(!looks_up_a_voice(method, target), "{method} {target}");
         }
     }
 
