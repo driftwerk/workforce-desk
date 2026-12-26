@@ -215,13 +215,15 @@ describe("a tap on an answer", () => {
   const DECIDE = "/api/desk/needs/decide";
   const two = (): Need[] => [run("lint", "npm run lint", { since: ago(60_000) }), run("deploy", "npm run deploy", { since: ago(120_000) })];
   const given = () => native.asked.filter((a) => a.method === "POST" && a.path.startsWith(DECIDE)).map((a) => (a.body as { at: { approvalId: string; sessionId: string } }).at.sessionId);
-  /** Taps where the first card's answer is: whatever is there now. */
-  const tap = (): void => {
-    const button = [...document.querySelectorAll<HTMLElement>(".need")].map((c) => within(c).queryByRole("button", { name: "Allow once" })).find((b) => b && b.getBoundingClientRect().top === 0);
-    if (!button) return;
+  const touch = (button: HTMLElement): void => {
     fireEvent.pointerDown(button, { isPrimary: true });
     fireEvent.pointerUp(button, { isPrimary: true });
     fireEvent.click(button);
+  };
+  /** Taps where the first card's answer is: whatever is there now. */
+  const tap = (): void => {
+    const button = [...document.querySelectorAll<HTMLElement>(".need")].map((c) => within(c).queryByRole("button", { name: "Allow once" })).find((b) => b && b.getBoundingClientRect().top === 0);
+    if (button) touch(button);
   };
   const asksOther = (hub: SharedHub): void =>
     act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
@@ -289,12 +291,12 @@ describe("a tap on an answer", () => {
 
   it("isn’t taken by the page of one that was just opened, nor by the list under a page that just went", async () => {
     await opened();
-    fireEvent.click(screen.getByText("npm run lint"));
-    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    touch(screen.getByText("npm run lint"));
+    touch(page().getByRole("button", { name: "Allow once" }));
     await pass(100);
     expect(given()).toEqual([]);
     await still();
-    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+    touch(page().getByRole("button", { name: "Allow once" }));
     await waitFor(() => expect(document.querySelector(".over")).toBeNull());
     tap();
     await pass(100);
@@ -305,11 +307,11 @@ describe("a tap on an answer", () => {
     await opened();
     const [allow] = screen.getAllByRole("button", { name: "Allow once" });
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 60, 100, 50));
-    fireEvent.click(allow!);
+    touch(allow!);
     await pass(100);
     expect(given()).toEqual([]);
     await still();
-    fireEvent.click(allow!);
+    touch(allow!);
     await pass(100);
     expect(given()).toEqual(["lint"]);
   });
@@ -350,7 +352,7 @@ describe("a tap on an answer", () => {
     asksOther(hub);
     const command = await screen.findByText("rm -rf build");
     expect(said()).toBe("This changed since you first saw it.");
-    fireEvent.click(command);
+    touch(command);
     expect(said()).toBeUndefined();
   });
 

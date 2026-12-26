@@ -60,7 +60,14 @@ const wasStill = (stood: Stood | undefined, made: number): stood is Stood => !!s
 
 /** The answers on the screen, each with how to look where they stand. */
 const boxes = new Map<Element, (button: Element) => Stood | undefined>();
-/** A finger that came down, on what, when that had stood still. */
+/** How the button `e` is on stands, if it's an answer. */
+const under = (e: Event): Stood | undefined => {
+  const button = e.target instanceof Element && e.target.closest("button");
+  const box = button && [...boxes.keys()].find((b) => b.contains(button));
+  return box ? boxes.get(box)!(button as Element) : undefined;
+};
+/** A finger that came down, on a button or on its key, and on what, when
+ *  that had stood still. */
 interface Finger {
   readonly stood: Stood | null;
 }
@@ -68,13 +75,11 @@ interface Finger {
 let finger: Finger | null = null;
 let clicked: Finger | null = null;
 
-const listenTo = (type: string, heard: (e: PointerEvent) => void) => addEventListener(type, heard as EventListener, { capture: true, passive: true });
+const listenTo = <T extends keyof WindowEventMap>(type: T, heard: (e: WindowEventMap[T]) => void) => addEventListener(type, heard, true);
 
 listenTo("pointerdown", (e) => {
   const made = touchMade(e);
-  const button = e.target instanceof Element && e.target.closest("button");
-  const box = button && [...boxes.keys()].find((b) => b.contains(button));
-  const stood = box ? boxes.get(box)!(button as Element) : undefined;
+  const stood = under(e);
   finger = { stood: e.isPrimary && wasStill(stood, made) ? stood : null };
 });
 // One lifted that isn't known was forgotten as something else was clicked.
@@ -85,6 +90,16 @@ const lift = (stood: Stood | null): void => {
 };
 listenTo("pointerup", () => lift(finger?.stood ?? null));
 listenTo("pointercancel", () => lift(null));
+// Enter clicks as it goes down, Space as it's let go.
+listenTo("keydown", (e) => {
+  const stood = e.key === "Enter" || e.key === " " ? under(e) : undefined;
+  if (!stood) return;
+  if (e.repeat) e.preventDefault();
+  else finger = { stood: wasStill(stood, pressMade(e)) ? stood : null };
+});
+listenTo("keyup", (e) => {
+  if (e.key === " " && (finger || under(e))) lift(finger?.stood ?? null);
+});
 listenTo("click", () => {
   clicked = finger;
   finger = null;

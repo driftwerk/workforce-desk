@@ -9,8 +9,8 @@ let off: number;
 let frames: (() => void)[];
 let answered: string[];
 let show: (asks: string, isThere?: boolean) => void;
-/** How far down the page's answers are. */
-let top: number;
+/** How far down the page's answers are, how far it's scrolled, and can be. */
+let [top, scrolled, end] = [0, 0, 0];
 
 const freeze = (ms: number): void => void (now += ms);
 const pass = (ms: number): void => {
@@ -36,11 +36,33 @@ const tap = (late = 0): void => {
   up("allow", late);
 };
 const press = (): void => send("click", at("allow"));
+const tapGap = (): void => {
+  down("gap");
+  send("pointerUp", at("gap"));
+  send("click", at("gap"));
+};
+/** A key down on the button, and whether the page lets it do what it does. */
+const keyDown = (key: string, repeat = false): boolean => fireEvent.keyDown(at("allow"), { key, repeat });
+const keyUp = (key: string): void => {
+  fireEvent.keyUp(at("allow"), { key });
+  press();
+};
+const cover = (isCovered: boolean): void => {
+  document.querySelector("main")!.toggleAttribute("inert", isCovered);
+  show("lint");
+};
+const scrollTo = (to: number): void => {
+  [scrolled, end] = [to, 100];
+  show("lint");
+};
 
 beforeEach(async () => {
   vi.resetModules();
-  [now, off, top, frames, answered] = [10_000, 0, 0, [], []];
+  [now, off, top, scrolled, end, frames, answered] = [10_000, 0, 0, 0, 0, [], []];
   vi.spyOn(performance, "now").mockImplementation(() => now);
+  vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => now + off);
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => scrolled);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => end);
   vi.stubGlobal("requestAnimationFrame", (draw: () => void) => frames.push(draw));
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
@@ -102,13 +124,24 @@ const ways: [way: string, isAnswer: boolean, happens: () => void, again?: () => 
   ["a click after a touch that was cancelled", false, () => (pass(700), down(), send("pointerCancel", at("allow")), press())],
   ["VoiceOver a while after a touch that was cancelled", true, () => (pass(700), down(), send("pointerCancel", at("allow")), pass(700), press())],
   ["VoiceOver a while after a touch that clicked nothing", true, () => (pass(700), down("gap"), send("pointerUp", at("gap")), pass(700), press())],
-  ["VoiceOver just after a tap on something else", true, () => (pass(700), down("gap"), send("pointerUp", at("gap")), send("click", at("gap")), press())],
+  ["VoiceOver just after a tap on something else", true, () => (pass(700), tapGap(), press())],
+  ["a finger still down as an earlier one is forgotten", true, () => (pass(700), down("gap"), send("pointerUp", at("gap")), pass(500), down(), pass(300), up())],
+  ["Enter, once it stood still", true, () => (pass(700), keyDown("Enter"), press())],
+  ["Space held for long on what doesn’t change", true, () => (pass(700), keyDown(" "), pass(900), keyDown(" ", true), keyUp(" "))],
+  ["a key held down while it came to ask something else", false, () => (pass(700), keyDown(" "), show("deploy"), pass(900), keyUp(" "))],
+  ["a key down before it stood still, and up after", false, () => (pass(300), keyDown(" "), pass(700), keyUp(" "))],
+  ["a key held down while something else is clicked and it came to ask something else", false, () => (pass(700), keyDown(" "), tapGap(), show("deploy"), pass(900), keyUp(" "))],
+  ["VoiceOver a while after a key let go elsewhere", true, () => (pass(700), keyDown(" "), fireEvent.keyUp(at("gap"), { key: " " }), show("deploy"), pass(700), press())],
+  ["a held key’s repeats", false, () => (pass(300), keyDown("Enter"), press(), pass(700), keyDown("Enter", true) && press())],
+  ["a tap just after what covered it went", false, () => (cover(true), pass(700), cover(false), pass(100), tap())],
+  ["a tap at the page’s end just after that moved", false, () => (scrollTo(100), pass(700), (end = 160), tap())],
+  ["a tap away from the page’s end just after that moved", true, () => (scrollTo(10), pass(700), (end = 160), tap())],
   ["a second finger down meanwhile", false, () => (pass(700), down(), send("pointerDown", at("allow"), 0, false), up())],
   ...[-60_000, -4_000, 4_000, 60_000].flatMap((by): typeof ways => {
     const known = (): void => {
       show("lint", false);
       off = by;
-      [0, 1].forEach(() => (down("gap"), send("pointerUp", at("gap")), send("click", at("gap")), pass(700)));
+      [0, 1].forEach(() => (tapGap(), pass(700)));
       show("lint");
     };
     return [
@@ -118,6 +151,11 @@ const ways: [way: string, isAnswer: boolean, happens: () => void, again?: () => 
       [`VoiceOver before, by a clock newly ${by} ms off`, false, () => ((off = by), pass(300), press()), press],
     ];
   }),
+  [
+    "a tap made too early and heard late, by a clock that was behind and is right again",
+    false,
+    () => ((off = -4_000), tapGap(), pass(700), tapGap(), (off = 0), show("lint", false), show("lint"), pass(850), tapGap(), tap(800)),
+  ],
   ["a tap soon after it came, by a clock that just fell behind", false, () => ((off = -4_000), pass(700), tap())],
   ["a tap long after it came, by a clock that just fell behind", true, () => ((off = -4_000), pass(5_000), tap())],
 ];
