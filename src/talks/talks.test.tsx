@@ -15,6 +15,8 @@ class TalksHub {
   gone: GrantView[] = [];
   settings: TalkSettings = { stopAfterMinutes: 30, tellOnStart: true, showInChat: true, ownHubsFree: false, ownHubs: [] };
   linked = true;
+  /** Why the other hub takes no talk, as this one says it; null: it does. */
+  notOffered: string | null = null;
   late = false;
   refuse: string | null = null;
   calls: { method: string; path: string; body?: unknown }[] = [];
@@ -51,6 +53,7 @@ class TalksHub {
     if (act === "decide") {
       if (held.talk.state !== "asking") throw new HubError(409, "settled");
       if (b.choice !== "no" && !this.linked) throw new HubError(409, "hub_not_linked");
+      if (b.choice !== "no" && this.notOffered) throw new HubError(409, "talks_not_offered", undefined, undefined, undefined, undefined, this.notOffered);
       held.talk = b.choice === "no" ? { ...held.talk, state: "declined" } : { ...held.talk, state: "open", scope: b.choice === "once" ? "once" : b.until ? "until" : "always", until: b.until ?? null };
     }
     if ((act === "say" || act === "stop") && held.talk.state !== "open") throw new HubError(409, "settled");
@@ -253,6 +256,77 @@ describe("a request's card", () => {
     fireEvent.click(screen.getByRole("button", { name: "No" }));
     await settledDown();
     expect(screen.getByRole("status").textContent).toBe("Not allowed. Desk won’t contact quill.");
+  });
+
+  it("says why a talk can't happen in place of Allow, keeps the request, and asks the hub again when you do", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "takes_no_talks";
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow for this pair" }));
+    await settledDown();
+    const why = screen.getByRole("alert");
+    expect(why.textContent).toBe("Quill doesn’t take conversations from other workspaces yet: Harbor needs updating, or an administrator there has them switched off.");
+    expect(document.activeElement).toBe(why);
+    for (const allows of ["Allow once", "Allow for this pair", "Allow for this pair for a while"]) expect(screen.queryByRole("button", { name: allows })).toBeNull();
+    expect(screen.getByRole("button", { name: "No" })).toBeTruthy();
+    cleanup();
+    await shown("t1");
+    expect(screen.getByText(/Quill doesn’t take conversations/)).toBeTruthy();
+    hub.notOffered = null;
+    fireEvent.click(screen.getByRole("button", { name: "Try again: allow this pair from now on" }));
+    await settledDown();
+    expect(useTalks.getState().lists.home?.[0]).toMatchObject({ state: "open", scope: "always" });
+    expect(useTalks.getState().notTaken).toEqual({});
+  });
+
+  it("can still be answered No once its hub takes no talk", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "unreachable";
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(screen.getByRole("alert").textContent).toBe("Harbor can’t be reached right now. Try again in a few minutes.");
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await settledDown();
+    expect(screen.getByRole("status").textContent).toBe("Not allowed. Desk won’t contact Quill.");
+  });
+
+  it("links the hub anew when it no longer takes its key, and then allows the talk", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "key_refused";
+    minted.mockImplementation(async () => {
+      hub.notOffered = null;
+      return { kind: "kept", offers: null };
+    });
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(minted).toHaveBeenCalledTimes(1);
+    expect(useTalks.getState().lists.home?.[0]?.state).toBe("open");
+  });
+
+  it("says so when a new key is refused too, never linking again and again", async () => {
+    hub.add(talk("t1"));
+    hub.notOffered = "key_refused";
+    minted.mockResolvedValue({ kind: "kept", offers: null });
+    await talksMoved(home);
+    await shown("t1");
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await settledDown();
+    expect(minted).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toBe("Harbor doesn’t take the key Desk has for it. Pair it again in Settings › Workspaces, then try again.");
+  });
+
+  it("says what the other agent may do there, and what it may draw on", async () => {
+    hub.add(talk("t1"));
+    await talksMoved(home);
+    await shown("t1");
+    const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
+    expect(card.textContent).toContain("On Harbor, Quill can use your connections, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards.");
+    expect(card.textContent).toContain("Its replies may draw on your profile there and what it remembers about you.");
   });
 
   it("shows a later row about the talk as one line, not a second card", async () => {

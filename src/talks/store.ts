@@ -25,6 +25,13 @@ export interface Thread {
   messages: TalkMessage[];
 }
 
+/** An allowing answer the other hub wouldn't take: what it was, and why. */
+export interface NotTaken {
+  choice: Choice;
+  until: string | undefined;
+  reason: string | null;
+}
+
 interface TalksState {
   /** Each hub's talks, newest first. */
   lists: Record<string, TalkView[]>;
@@ -32,11 +39,13 @@ interface TalksState {
   threads: Record<string, Thread>;
   /** Each hub's talk settings, once read. */
   settings: Record<string, TalkSettings>;
+  /** The requests whose latest allowing answer wasn't taken, by `talkKey`. */
+  notTaken: Record<string, NotTaken>;
   /** The talk open in full beside the chat. */
   open: TalkRef | null;
 }
 
-export const useTalks = create<TalksState>(() => ({ lists: {}, threads: {}, settings: {}, open: null }));
+export const useTalks = create<TalksState>(() => ({ lists: {}, threads: {}, settings: {}, notTaken: {}, open: null }));
 
 export const talkKey = (r: TalkRef): string => `${r.hubId}/${r.id}`;
 
@@ -114,6 +123,14 @@ const needHub = (hubId: string): HubAccount => {
 const known = (ref: TalkRef): Talk | undefined => useTalks.getState().threads[talkKey(ref)]?.talk ?? useTalks.getState().lists[ref.hubId]?.find((t) => t.id === ref.id);
 
 const NOT_LINKED = "hub_not_linked";
+const NOT_OFFERED = "talks_not_offered";
+
+/** Whether `e` says the other hub takes no talk with that agent. */
+const isNotOffered = (e: unknown): e is HubError => e instanceof HubError && e.status === 409 && e.message === NOT_OFFERED;
+
+/** Whether linking the other hub anew may let the answer `e` refused be
+ *  taken: it was never linked, or no longer takes the key kept for it. */
+const wantsLink = (e: unknown): boolean => (e instanceof HubError && e.status === 409 && e.message === NOT_LINKED) || (isNotOffered(e) && e.reason === "key_refused");
 
 /** The hub's codes for a talk or grant, in words. */
 const REFUSED: Record<string, string> = {
@@ -165,20 +182,31 @@ async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
 }
 
 /** Your answer to request `ref`: allowing links its hub first where it
- *  isn't yet. One answered elsewhere already is read again, not refused. */
-export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): Promise<void> {
+ *  isn't yet, or its key no longer works. One answered elsewhere already is
+ *  read again, not refused. False when the other hub takes no such talk: the
+ *  request still asks, and why is kept with it. */
+export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): Promise<boolean> {
   const hub = needHub(ref.hubId);
+  const key = talkKey(ref);
   const decide = async () => kept(hub.id, await talksOf(hub).decide(ref.id, choice, until));
-  await changing(hub, async () => {
-    try {
-      await decide();
-    } catch (e) {
-      const talk = known(ref);
-      if (!(e instanceof HubError && e.status === 409 && e.message === NOT_LINKED && talk)) throw e;
-      await linkFor(hub, talk);
-      await decide();
-    }
-  });
+  try {
+    await changing(hub, async () => {
+      try {
+        await decide();
+      } catch (e) {
+        const talk = known(ref);
+        if (!talk || !wantsLink(e)) throw e;
+        await linkFor(hub, talk);
+        await decide();
+      }
+    });
+  } catch (e) {
+    if (!isNotOffered(e)) throw e;
+    useTalks.setState((s) => ({ notTaken: { ...s.notTaken, [key]: { choice, until, reason: e.reason ?? null } } }));
+    return false;
+  }
+  useTalks.setState(({ notTaken: { [key]: _, ...rest } }) => ({ notTaken: rest }));
+  return true;
 }
 
 /** `act` on talk `ref`, its answer put in place. */
@@ -216,5 +244,5 @@ export const closeTalk = (): void => useTalks.setState({ open: null });
 export const resetTalks = (): void => {
   watched.clear();
   latest.clear();
-  useTalks.setState({ lists: {}, threads: {}, settings: {}, open: null });
+  useTalks.setState({ lists: {}, threads: {}, settings: {}, notTaken: {}, open: null });
 };

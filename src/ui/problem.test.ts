@@ -262,6 +262,14 @@ describe("a worktree another session holds", () => {
     expect(q.fix?.ask).toBe(true);
   });
 
+  it("keeps which of a refusal's reasons the hub names", async () => {
+    const { refusal } = await import("../hub/client");
+    const body = { error: "talks_not_offered", reason: "takes_no_talks", message: "That agent takes no talks from other hubs." };
+    const refused = await refusal(new Response(JSON.stringify(body), { status: 409 }));
+    expect([refused.message, refused.reason]).toEqual(["talks_not_offered", "takes_no_talks"]);
+    expect((await refusal(new Response(JSON.stringify({ error: "x", reason: 3 }), { status: 409 }))).reason).toBeUndefined();
+  });
+
   it("is read from the hub's refusal with its holder", async () => {
     const { refusal, WORKTREE_TAKEN } = await import("../hub/client");
     const res = new Response(JSON.stringify({ error: "in use", code: WORKTREE_TAKEN, holder: "s-1" }), { status: 409 });

@@ -6,9 +6,9 @@ import { Menu, type MenuEntry } from "../ui/Menu";
 import { plainError } from "../ui/plainError";
 import type { ChatMessage } from "../chat/types";
 import type { Choice, TalkMessage } from "./api";
-import { decideTalk, openTalk, resumeTalk, stopTalk, type TalkRef } from "./store";
+import { decideTalk, openTalk, resumeTalk, stopTalk, type NotTaken, type TalkRef } from "./store";
 import { useTalk } from "./useTalk";
-import { activity, answered, resumable, settled, speakerName, STATE_CHIP, WONT_SHARE, type Names } from "./words";
+import { activity, againLabel, answered, notOffered, resumable, settled, speakerName, STATE_CHIP, WONT_SHARE, type Names } from "./words";
 import "../styles/talks.css";
 
 /** How many of a talk's latest messages its card shows. */
@@ -57,19 +57,41 @@ export const pairTitle = (n: Names): string => `${n.agent} ↔ ${n.peer} @ ${n.h
 
 /** A request to talk: what for, what is shared and what isn't, and your
  *  answer. Allowing for the pair can be for a while only. A hub Desk can't
- *  reach offers only No, and says why. */
-function AskCard({ talkRef, names, purpose, shares, reachable, onAnswered }: { talkRef: TalkRef; names: Names; purpose: string; shares: string[]; reachable: boolean; onAnswered: () => void }) {
+ *  reach offers only No, and says why; one that takes no talk with that
+ *  agent says why too, and offers your answer once more. */
+function AskCard({
+  talkRef,
+  names,
+  purpose,
+  shares,
+  reachable,
+  notTaken,
+  onAnswered,
+}: {
+  talkRef: TalkRef;
+  names: Names;
+  purpose: string;
+  shares: string[];
+  reachable: boolean;
+  notTaken: NotTaken | null;
+  onAnswered: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [pairAt, setPairAt] = useState<{ x: number; y: number } | null>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const why = useRef<HTMLParagraphElement>(null);
+  const [refusedHere, setRefusedHere] = useState(0);
+  useEffect(() => {
+    if (refusedHere) why.current?.focus();
+  }, [refusedHere]);
   const decide = async (choice: Choice, until?: string) => {
     if (busy) return;
     setBusy(true);
     setProblem(null);
     try {
-      await decideTalk(talkRef, choice, until);
-      onAnswered();
+      if (await decideTalk(talkRef, choice, until)) onAnswered();
+      else setRefusedHere((n) => n + 1);
     } catch (e) {
       setProblem(plainError(e));
     }
@@ -119,15 +141,27 @@ function AskCard({ talkRef, names, purpose, shares, reachable, onAnswered }: { t
         </div>
       </div>
       <p className="small muted talk-ask-note">
-        {names.peer} can only reply in this conversation. It can’t start work on this computer or see anything else. You can read along, step in or stop it at any time.
+        On {names.hub}, {names.peer} can use your connections, with a member’s powers at most. Whatever would need your OK there is refused, and it can’t start work that carries on afterwards. Its replies may draw on your profile
+        there and what it remembers about you.
       </p>
+      <p className="small muted talk-ask-note">It can’t see or do anything on this computer. You can read along, step in or stop it at any time.</p>
       {!reachable && (
         <p className="small state-blocked">
           Desk isn’t paired with {names.hub}, so {names.agent} can’t reach {names.peer} there. Pair it in Settings › Workspaces to allow this.
         </p>
       )}
+      {reachable && notTaken && (
+        <p ref={why} tabIndex={-1} role="alert" className="small state-blocked talk-ask-why">
+          {notOffered(notTaken.reason, names)}
+        </p>
+      )}
       <span className="dm-action-buttons talk-ask-buttons">
-        {reachable && (
+        {reachable && notTaken && (
+          <button type="button" className="btn" aria-disabled={busy} onClick={() => void decide(notTaken.choice, notTaken.until)}>
+            {busy ? "Asking again…" : againLabel(notTaken.choice, notTaken.until)}
+          </button>
+        )}
+        {reachable && !notTaken && (
           <>
             <button type="button" className="btn btn-approve" aria-disabled={busy} onClick={() => void decide("once")}>
               Allow once
@@ -263,14 +297,15 @@ function ThreadCard({ talkRef }: { talkRef: TalkRef }) {
  *  what its row says, shown until the talk is read. Answered here, focus
  *  moves to the line that says how. */
 export function TalkCard({ talkRef, said }: { talkRef: TalkRef; said: string }) {
-  const { talk, names, inChat, reachable } = useTalk(talkRef);
+  const { talk, names, inChat, reachable, notTaken } = useTalk(talkRef);
   const line = useRef<HTMLParagraphElement>(null);
   const [answeredHere, setAnsweredHere] = useState(false);
   useEffect(() => {
     if (answeredHere) line.current?.focus();
   }, [answeredHere]);
   if (!talk || !names) return <p className="msg-text muted talk-said">{said}</p>;
-  if (talk.state === "asking") return <AskCard talkRef={talkRef} names={names} purpose={talk.purpose} shares={talk.shares} reachable={reachable} onAnswered={() => setAnsweredHere(true)} />;
+  if (talk.state === "asking")
+    return <AskCard talkRef={talkRef} names={names} purpose={talk.purpose} shares={talk.shares} reachable={reachable} notTaken={notTaken} onAnswered={() => setAnsweredHere(true)} />;
   const told = talk.state === "declined" || talk.state === "lapsed" || answeredHere || !inChat;
   return (
     <div className="talk-row-card">

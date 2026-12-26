@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { Talk, TalkMessage } from "./api";
-import { talkKey, useTalks, watchTalk, type TalkRef } from "./store";
+import { talkKey, useTalks, watchTalk, type NotTaken, type TalkRef } from "./store";
 import { namesOf, pairedFor, type Names } from "./words";
 
 /** Talk `ref` as Desk knows it, followed while shown: the talk, its
@@ -18,6 +18,8 @@ export interface Shown {
   /** Allowing it can reach the other agent: its hub is linked here, or
    *  Desk can link it through a hub it is paired to. */
   reachable: boolean;
+  /** Your latest answer allowing it, when the other hub didn't take it. */
+  notTaken: NotTaken | null;
 }
 
 export function useTalk({ hubId, id }: TalkRef): Shown {
@@ -26,6 +28,7 @@ export function useTalk({ hubId, id }: TalkRef): Shown {
   const thread = useTalks((s) => s.threads[key]);
   const listed = useTalks((s) => s.lists[hubId]?.find((t) => t.id === id));
   const inChat = useTalks((s) => s.settings[hubId]?.showInChat ?? true);
+  const notTaken = useTalks((s) => s.notTaken[key] ?? null);
   const roster = useChat((s) => s.roster);
   const hubs = useChat((s) => s.hubs);
   const kept = useSyncHubs((s) => s.hubs);
@@ -42,5 +45,6 @@ export function useTalk({ hubId, id }: TalkRef): Shown {
     names,
     inChat,
     reachable,
+    notTaken,
   };
 }

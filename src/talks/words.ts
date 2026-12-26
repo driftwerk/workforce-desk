@@ -2,7 +2,7 @@ import { agoText, dayText } from "../board/ticketRich";
 import { syncHubId } from "../hub/boardSync";
 import type { SyncHub } from "../hub/types";
 import type { Agent, HubAccount } from "../chat/types";
-import type { GrantView, Speaker, Talk, TalkMessage, TalkState } from "./api";
+import type { Choice, GrantView, Speaker, Talk, TalkMessage, TalkState } from "./api";
 
 /** Who a talk is between, and where the other agent is, as you read them. */
 export interface Names {
@@ -93,6 +93,29 @@ export const answered = (talk: Pick<Talk, "state" | "scope" | "until">, n: Names
       return `${n.agent} is talking to ${n.peer} on ${n.hub}.`;
   }
 };
+
+/** Why the other hub takes no talk with this agent, by its hub's reason. */
+export const notOffered = (reason: string | null, n: Names): string => {
+  switch (reason) {
+    case "takes_no_talks":
+      return `${n.peer} doesn’t take conversations from other workspaces yet: ${n.hub} needs updating, or an administrator there has them switched off.`;
+    case "no_agent":
+      return `${n.hub} has no agent called ${n.peer} that you can reach.`;
+    case "key_refused":
+      return `${n.hub} doesn’t take the key Desk has for it. Pair it again in Settings › Workspaces, then try again.`;
+    case "hub_refused":
+      return `${n.hub} turned you away. Whoever runs it can say why.`;
+    case "unreachable":
+      return `${n.hub} can’t be reached right now. Try again in a few minutes.`;
+    default:
+      return `${n.hub} can’t take this conversation right now.`;
+  }
+};
+
+/** The button that gives an answer the other hub didn't take once more,
+ *  naming what it allows. */
+export const againLabel = (choice: Choice, until: string | undefined): string =>
+  `Try again: allow ${choice === "once" ? "once" : until ? `this pair until ${dayText(until)}` : "this pair from now on"}`;
 
 /** Who said a message, as the talk shows it. */
 export const speakerName = (speaker: Speaker, n: Names): string =>
