@@ -189,7 +189,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const { roster, hubs } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   if (d.channel === DESK_DM) void refreshDms(hub);
-  threadsMoved(hub.id, d.agentId, { reply: true });
+  threadsMoved(hub.id, d.agentId);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);

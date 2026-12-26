@@ -251,7 +251,7 @@ describe("threadsMoved", () => {
     expect(pages.calls).toHaveLength(1);
   });
 
-  it("reads as far down as was read for a change that moves no thread up, the newest page for a reply", async () => {
+  it("reads again as far down as was read, so a mark down the list is fresh", async () => {
     hubWith([FEATURES.dmThreads, FEATURES.threads]);
     pages.threads = Array.from({ length: PAGE + 10 }, (_, i) => ({ ...thread(i), mark: null }));
     await readDm("h/kestrel");
@@ -259,18 +259,14 @@ describe("threadsMoved", () => {
     vi.useFakeTimers();
     pages.calls = [];
     pages.threads = pages.threads.map((t, i) => (i === PAGE + 5 ? { ...t, mark: "needs" } : t));
-    threadsMoved("h", "kestrel", { reply: true });
-    await vi.advanceTimersByTimeAsync(MOVED_DEBOUNCE_MS);
-    expect(pages.calls).toHaveLength(1);
-    expect(useThreads.getState().dms["h/kestrel"]!.threads[PAGE + 5]!.mark).toBeNull();
     threadsMoved("h", "kestrel");
-    threadsMoved("h", "kestrel", { reply: true });
     await vi.advanceTimersByTimeAsync(MOVED_DEBOUNCE_MS);
-    expect(pages.calls).toHaveLength(3);
+    expect(pages.calls).toHaveLength(2);
     expect(useThreads.getState().dms["h/kestrel"]).toMatchObject({ more: false, state: "ready" });
     expect(useThreads.getState().dms["h/kestrel"]!.threads).toHaveLength(PAGE + 10);
     expect(useThreads.getState().dms["h/kestrel"]!.threads[PAGE + 5]!.mark).toBe("needs");
   });
+
 });
 
 describe("room threads", () => {

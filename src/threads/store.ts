@@ -377,21 +377,13 @@ const later = (key: string, read: () => void): void => {
   );
 };
 
-const throughout = new Set<string>();
-
 /** Hub `hubId` says agent `agentId`'s threads changed (all of its agents'
- *  when none is named): read again shortly, once for a burst. A new reply
- *  moves its thread to the top, so the newest page is enough; anything else
- *  (`throughout`: a mark, a read) is read again as far down as was read. */
-export const threadsMoved = (hubId: string, agentId?: string, { reply = false }: { reply?: boolean } = {}): void => {
+ *  when none is named): read again shortly, once for a burst, as far down as
+ *  they were read, since a mark or a read changes a thread without moving it
+ *  up. */
+export const threadsMoved = (hubId: string, agentId?: string): void => {
   const keys = agentId ? [agentKey({ hubId, id: agentId })] : listedAgents().filter((k) => k.startsWith(`${hubId}/`));
-  for (const key of keys) {
-    if (!reply) throughout.add(key);
-    later(key, () => {
-      const deep = throughout.delete(key);
-      if (listedAgents().includes(key)) void (deep ? rereadDm(key) : readDm(key));
-    });
-  }
+  for (const key of keys) later(key, () => listedAgents().includes(key) && void rereadDm(key));
 };
 
 /** A room thread was replied in: the rooms' threads are read again shortly. */

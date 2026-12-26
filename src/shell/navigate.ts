@@ -85,7 +85,6 @@ export const openTarget = (t: Target, opts: { reply?: boolean; beside?: boolean 
     }
     case "agent": {
       if (!useChat.getState().roster.some((a) => agentKey(a) === t.key)) return;
-      stageWanted();
       (opts.beside ? openAgentBeside : openAgent)(t.key);
       return void focus(focusKeyOf(t));
     }
