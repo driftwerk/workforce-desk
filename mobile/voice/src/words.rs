@@ -44,7 +44,7 @@ pub fn cant_tell(why: Everyone) -> &'static str {
     match why {
         Everyone::TooHot => "The phone is hot, so I can't tell your voice. Hold to talk.",
         Everyone::Behind => "I can't keep up with telling your voice. Hold to talk.",
-        Everyone::NotTested | Everyone::NotPassed => {
+        Everyone::NotTested | Everyone::NotPassed | Everyone::LosesThem => {
             "I can't tell your voice in this setup. Hold to talk."
         }
         Everyone::Off | Everyone::NotTaught | Everyone::NoModels | Everyone::NotStarted => {
