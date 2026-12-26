@@ -63,7 +63,7 @@ const beyond = (said: string, { title, what }: Item): string => {
   return rest.replace(/^[ .,:;!?…–—-]+/, "").trim();
 };
 
-const asking = (item: Item) => ({ from: "list" as const, key: item.id, computer: "", since: item.since, item });
+const asking = (item: Item) => ({ from: "list" as const, item });
 
 /** `item` as it was when the person first saw it. One that changes meanwhile
  *  is answered only once it's shown again as it is. Words written `here`

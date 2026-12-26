@@ -6,7 +6,7 @@ import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
-import { needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
+import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
@@ -16,19 +16,23 @@ import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
-import type { Computer, Workspace } from "./native";
+import { reconnect, type Computer, type Workspace } from "./native";
 import { leaveComputer } from "./nav";
-import { hubOf, isReached, isWorkspace, placeOf, type Place } from "./places";
+import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { takingTurns } from "./turns";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
-/** What a place last said of itself: a workspace, only its agents. */
+/** What a place last said of itself: a workspace, only its agents and what
+ *  waits on the person. */
 export interface Desk {
   isWorkspace?: boolean;
   sessions?: Record<string, Session>;
+  /** Of a workspace, only its needs. */
   floor?: FloorView;
+  /** How far its clock was ahead of this phone's as it said its floor. */
+  offset?: number;
   items?: Item[];
   /** The agents the person may see there. */
   agents?: Listed[];
@@ -79,6 +83,8 @@ const NEEDS_EVERY_MS = 60_000;
 
 interface Followed {
   isWorkspace: boolean;
+  /** Whether a workspace says that it keeps a list of what needs its people. */
+  keepsList: boolean;
   /** Stops hearing it, while it can be reached. */
   stop: (() => void) | null;
   /** Until a workspace that can't be is asked again, and how often it was. */
@@ -124,10 +130,32 @@ const reading = (what: string, read: (hub: HubRef) => Promise<Partial<Desk>>): (
     }
   });
 
-const readBosses = reading("what runs and waits on you", async (hub) => ({ floor: await floorOf(hub).floor(startOfLocalDay()) }));
+const floorAt = async (hub: HubRef): Promise<{ floor: FloorView; offset: number }> => {
+  const floor = await floorOf(hub).floor(startOfLocalDay());
+  return { floor, offset: Date.parse(floor.asOf) - Date.now() };
+};
+
+const readBosses = reading("what runs and waits on you", floorAt);
+
+const isRefusedAs = (e: unknown, ...statuses: number[]): boolean => e instanceof HubError && statuses.includes(e.status);
+
+const NO_WORK = { working: [], done: [], lanes: [], counts: { working: 0, needsYou: 0, doneToday: 0 }, more: { done: 0, lanes: 0 } };
+
+/** Reads what sessions and agents stopped on in a workspace, and nothing else
+ *  of its floor: its agents are known by its own list. One without a floor
+ *  has nothing waiting. */
+const readStopped = reading("what waits on you in a workspace", async (hub) => {
+  try {
+    const { floor, offset } = await floorAt(hub);
+    return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs }, offset };
+  } catch (e) {
+    if (isRefusedAs(e, 404, 405)) return { floor: undefined };
+    throw e;
+  }
+});
 
 export const readFloor = async (id: string): Promise<boolean> => {
-  const read = await readBosses(id);
+  const read = await (following.get(id)?.isWorkspace ? readStopped : readBosses)(id);
   freshen(id, { floor: read ? "read" : "failed" });
   return read;
 };
@@ -137,39 +165,102 @@ const readRoster = reading("the person’s agents", async (hub) => {
   return { agents: agents.map((a) => ({ id: a.id, name: a.name || a.id, default: !!a.default, takesPhoneMessages: a.takesPhoneMessages })) };
 });
 
-export const readAgents = async (id: string): Promise<void> => freshen(id, { agents: (await readRoster(id)) ? "read" : "failed" });
-
-const readItems = reading("what needs you", async (hub) => ({ items: await needsOf(hub).list() }));
-
-export const readNeeds = async (id: string, floor = readFloor(id)): Promise<void> => {
-  const read = await Promise.all([floor, readItems(id)]);
-  freshen(id, { needs: read.every(Boolean) ? "read" : "failed" });
+export const readAgents = async (id: string): Promise<boolean> => {
+  const read = await readRoster(id);
+  freshen(id, { agents: read ? "read" : "failed" });
+  return read;
 };
+
+const readItems = reading("what needs you", async (hub) => {
+  const { isWorkspace, keepsList } = following.get(hub.id) ?? {};
+  if (isWorkspace && !keepsList) return { items: [] };
+  try {
+    return { items: await needsOf(hub).list() };
+  } catch (e) {
+    // A workspace may keep its list from phones: then it has none for them.
+    if (isWorkspace && isRefusedAs(e, 403)) return { items: [] };
+    throw e;
+  }
+});
+
+export const readNeeds = async (id: string, floor = readFloor(id)): Promise<boolean> => {
+  const read = (await Promise.all([floor, readItems(id)])).every(Boolean);
+  freshen(id, { needs: read ? "read" : "failed" });
+  return read;
+};
+
+/** Reads a computer's sessions, which come in by themselves too: what came
+ *  in meanwhile is newer. */
+const readSessions = reading("the sessions", async (hub) => {
+  const known = () => useLive.getState().desks[hub.id]?.sessions;
+  const before = known();
+  const sessions = await new DeskHub(pairedHub(hub)).sessions();
+  return known() === before ? { sessions: apply({}, { type: "snapshot", sessions, restore: [], rooms: [] }) } : {};
+});
 
 const readAppearance = reading("how Desk looks", async (hub) => {
   const { appearance } = await hubCall<{ appearance: unknown }>(hub, "GET", "/api/desk/appearance");
   return { appearance: appearanceOf(appearance) };
 });
 
-const onEveryOnline = (read: (id: string) => Promise<void>) => async (): Promise<void> => {
-  const online = paired(useComputers.getState().list).filter((c) => c.link === "online");
-  await Promise.all(online.map((c) => read(c.id)));
+const tryAgain = (place: Place): void => {
+  if (isWorkspace(place)) return askWhereItStands(place.id);
+  reconnect(place.id).catch((e: unknown) => console.warn("a computer wasn’t tried again:", e));
 };
 
-/** Reads what waits on the person again, on every computer online. */
-export const refreshNeeds = onEveryOnline((id) => readNeeds(id));
+/** Reads something again wherever it can be; whether all of it was read. As
+ *  the person `asked` for it, a place that isn't reached is tried again too,
+ *  without waiting for it, and what couldn't be read is said. */
+export type Refresh = (asked?: boolean) => Promise<boolean>;
 
-const refreshBosses = onEveryOnline(async (id) => void (await Promise.all([readFloor(id), readAgents(id)])));
+const readingAgain =
+  (read: (id: string) => Promise<boolean>, has: (place: Place) => boolean = () => true): Refresh =>
+  async (asked = false) => {
+    const places = placesNow().filter(has);
+    if (asked) places.filter((p) => !isReached(p)).forEach(tryAgain);
+    const went = await Promise.all(places.map((p) => isReached(p) && read(p.id)));
+    const left = places.filter((_, i) => !went[i]).map((p) => nameAmong(p, places));
+    if (asked && left.length > 0) useLive.setState({ news: left.length > 2 ? `${left.length} places couldn’t be read.` : `${left.join(" and ")} couldn’t be read.` });
+    return left.length === 0;
+  };
 
-/** Reads who the person can talk to again, wherever that can be reached. */
-export const refreshAgents = async (): Promise<void> => {
-  const workspaces = (useWorkspaces.getState().all?.hubs ?? []).filter(isReached);
-  await Promise.all([refreshBosses(), ...workspaces.map((w) => readAgents(w.id))]);
+const both = async (...reads: Promise<boolean>[]): Promise<boolean> => (await Promise.all(reads)).every(Boolean);
+
+/** Reads what waits on the person again. */
+export const refreshNeeds = readingAgain((id) => readNeeds(id));
+
+export const refreshSessions = readingAgain((id) => both(readSessions(id), readNeeds(id)), (place) => !isWorkspace(place));
+
+/** Reads who the person can talk to again. */
+export const refreshAgents = readingAgain((id) => (following.get(id)?.isWorkspace ? readAgents(id) : both(readFloor(id), readAgents(id))));
+
+/** How long the app may be out of sight before its connections are taken for
+ *  dead: the iPhone suspends it. */
+const AWAY_MS = 5_000;
+
+/** Calls `back` when the app is in front again after a while. */
+const onReturn = (back: () => void): (() => void) => {
+  let left = Infinity;
+  const turned = (): void => {
+    if (document.visibilityState !== "visible") left = Math.min(left, Date.now());
+    else {
+      if (Date.now() - left >= AWAY_MS) back();
+      left = Infinity;
+    }
+  };
+  document.addEventListener("visibilitychange", turned);
+  return () => document.removeEventListener("visibilitychange", turned);
 };
+
+/** How long after the app is in front again a computer whose link stayed up
+ *  is read: one made again has it read by then. */
+const RETURNED_MS = 1_000;
 
 const hearComputer = (computer: Computer): (() => void) => {
   const hub = hubOf(computer);
+  let returned: ReturnType<typeof setTimeout> | undefined;
   const moved = () => {
+    clearTimeout(returned);
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
     void readNeeds(computer.id, floor);
@@ -195,48 +286,40 @@ const hearComputer = (computer: Computer): (() => void) => {
     async () => null,
   );
   const timer = setInterval(moved, NEEDS_EVERY_MS);
+  const stopReturns = onReturn(() => {
+    clearTimeout(returned);
+    returned = setTimeout(moved, RETURNED_MS);
+  });
   return () => {
     clearInterval(timer);
+    clearTimeout(returned);
+    stopReturns();
     stopEvents();
     link.close();
   };
-};
-
-/** How long the app may be out of sight before its connections are taken for
- *  dead: the iPhone suspends it. */
-const AWAY_MS = 5_000;
-
-/** Calls `back` when the app is in front again after a while. */
-const onReturn = (back: () => void): (() => void) => {
-  let left = Infinity;
-  const turned = (): void => {
-    if (document.visibilityState !== "visible") left = Math.min(left, Date.now());
-    else {
-      if (Date.now() - left >= AWAY_MS) back();
-      left = Infinity;
-    }
-  };
-  document.addEventListener("visibilitychange", turned);
-  return () => document.removeEventListener("visibilitychange", turned);
 };
 
 /** How long a workspace that has no link isn't asked for one: it may only
  *  have had none as it was brought up to date. */
 const NO_LINK_MS = 600_000;
 
-/** Hears a workspace: who is there, and what is said in the conversations
- *  that aren't open. */
+/** Hears a workspace: who is there, what waits on the person, and what is said
+ *  in the conversations that aren't open. */
 const hearWorkspace = ({ id }: Workspace): (() => void) => {
   let again: ReturnType<typeof setTimeout> | undefined;
   const link = (): HubLink =>
     new HubLink(
       hubOf(placeOf(id)!),
       {
-        hello: () => {
+        hello: (features) => {
+          following.get(id)!.keepsList = features.has(NEEDS_FEATURE);
           void readAgents(id);
+          void readNeeds(id);
           resumeChats(id);
         },
-        changed: () => undefined,
+        changed: (what) => {
+          if (what === "floor" || what === "notices") void readNeeds(id);
+        },
         delivered: ({ agentId, channel }) => {
           const key = keyOf(id, agentId);
           if (channel === DESK_DM && useChats.getState().chats[key]?.read) void readChat(key);
@@ -244,6 +327,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
         closed: () => undefined,
         unavailable: () => {
           again = setTimeout(renew, NO_LINK_MS);
+          void readNeeds(id);
           resumeChats(id);
         },
       },
@@ -261,7 +345,10 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
   let now = link();
   wakeLines(id);
   void readAgents(id);
-  const timer = setInterval(() => void readAgents(id).then(() => readGivenUp(id)), NEEDS_EVERY_MS);
+  const timer = setInterval(() => {
+    void readNeeds(id);
+    void readAgents(id).then(() => readGivenUp(id));
+  }, NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
     renew();
     wakeLines(id);
@@ -293,7 +380,7 @@ const askAgain = (id: string, entry: Followed): void => {
 };
 
 const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
-  const entry: Followed = { isWorkspace, stop: null, again: null, asked: 0 };
+  const entry: Followed = { isWorkspace, keepsList: false, stop: null, again: null, asked: 0 };
   following.set(id, entry);
   const kept = await restore<Desk>(id, "desk");
   if (following.get(id) !== entry) return;

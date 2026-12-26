@@ -194,7 +194,7 @@ describe("a workspace", () => {
     const { useComputers } = await import("./computers");
     expect(useComputers.getState().list?.map((c) => c.id)).toEqual(["mac"]);
     await waitFor(() => expect(native.asked.some((a) => a.computer === "w")).toBe(true));
-    expect(native.asked.filter((a) => a.computer === "w").every((a) => /^\/api\/(agents|desk\/conversations\/scout)\b/.test(a.path))).toBe(true);
+    expect(native.asked.filter((a) => a.computer === "w").every((a) => /^\/api\/(agents|desk\/(conversations\/scout|floor))\b/.test(a.path))).toBe(true);
   });
 
   it("that can’t be read yet keeps nothing else from the person", async () => {
@@ -515,7 +515,7 @@ describe("what needs the person", () => {
   it("shows all a session asks to run, and allows just that", async () => {
     const hub = hubOf({ needs: [run({ request: request("npm test\nrm -rf build", { revision: "r1" }) })] });
     await open1(hub);
-    fireEvent.click(await screen.findByText("Run this command?"));
+    fireEvent.click(await screen.findByText("Run npm test…"));
     expect(over().getByText(/rm -rf build/).tagName).toBe("PRE");
     expect(over().getByText("In ~/code/shop")).toBeDefined();
     hub.people.sam!.needs = [run({ request: request("npm test\nrm -rf dist", { revision: "r2" }) })];
@@ -530,7 +530,7 @@ describe("what needs the person", () => {
   it("only turns down what it may not show whole", async () => {
     const pending = { id: "p", tool: "Bash", detail: "npm test…", since: "", answerable: true };
     await open1(hubOf({ sessions: [session("s", { pending })], needs: [run()] }));
-    fireEvent.click(await screen.findByText("Run this command?"));
+    fireEvent.click(await screen.findByText("Run npm test…"));
     expect(over().getByText(/There may be more to this than shows here/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
     press("Don’t allow");
@@ -549,7 +549,7 @@ describe("what needs the person", () => {
 
   it("only turns down what is too long for its computer to send", async () => {
     await open1(hubOf({ needs: [run({ request: request("", { fields: [], whole: false, revision: "" }) })] }));
-    fireEvent.click(await screen.findByText("Run npm test…?"));
+    fireEvent.click(await screen.findByText("Run npm test…"));
     expect(over().getByText(/This is too long to show here/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
     press("Don’t allow");
@@ -559,7 +559,7 @@ describe("what needs the person", () => {
   it("is allowed from its card in one tap when the card shows all it asks", async () => {
     const hub = hubOf({ needs: [run({ request: request("npm test", { revision: "r1" }) })] });
     await open1(hub);
-    const card = within(await screen.findByRole("region", { name: "Run this command?" }));
+    const card = within(await screen.findByRole("region", { name: "Run npm test…" }));
     expect(card.getByText("In ~/code/shop")).toBeDefined();
     fireEvent.click(card.getByRole("button", { name: "Allow once" }));
     expect(await screen.findByText("Nothing needs you")).toBeDefined();
@@ -570,7 +570,7 @@ describe("what needs the person", () => {
   it("is read first on its own page when its card can’t show it whole, and allowed there once its end was on the screen", async () => {
     const hub = hubOf({ needs: [run({ request: request("npm test\nrm -rf build") })] });
     await open1(hub);
-    const card = within(await screen.findByRole("region", { name: "Run this command?" }));
+    const card = within(await screen.findByRole("region", { name: "Run npm test…" }));
     expect(card.queryByRole("button", { name: "Allow once" })).toBeNull();
     const rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       return this.className === "foot" ? new DOMRect(0, 500, 0, 100) : new DOMRect(0, 0, 0, 2_000);
@@ -647,9 +647,9 @@ describe("what needs the person", () => {
     const hub = hubOf({ items: [item("i", { title: "Erase the backups?", choices: [{ label: "Erase them", suggested: false }, { label: "No", suggested: true }] })] });
     hub.needFaceId.add("i");
     await open1(hub);
-    const card = within(await screen.findByRole("region", { name: "Erase the backups?" }));
-    fireEvent.click(card.getByRole("button", { name: /Erase them/ }));
-    expect(await card.findByText(/Approve it in Desk on your computer/)).toBeDefined();
+    const card = () => screen.findByRole("region", { name: "Erase the backups?" });
+    fireEvent.click(within(await card()).getByRole("button", { name: /Erase them/ }));
+    expect(within(await card()).getByText(/Approve it in Desk on your computer/)).toBeDefined();
   });
 
   it("is done from its card when it is the person’s own to do", async () => {
@@ -848,7 +848,7 @@ describe("an answer", () => {
   it("is given knowing the whole command, or the work it came from", async () => {
     await open([computer("mac"), new SharedHub({ sam: sam() }), "sam"]);
     tab(/Needs you/);
-    fireEvent.click(await screen.findByText("Run this command?"));
+    fireEvent.click(await screen.findByText("Approve pushing main to origin"));
     expect(over().getByText("git push origin main").tagName).toBe("PRE");
     press("Back");
     fireEvent.click(screen.getByText("Wants to archive 12 emails"));

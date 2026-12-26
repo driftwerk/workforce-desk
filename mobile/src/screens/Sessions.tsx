@@ -4,9 +4,10 @@ import { since } from "../../../src/floor/time";
 import { sortedSessions } from "../../../src/hub/sessions";
 import type { Session } from "../../../src/hub/types";
 import { paired, useComputers } from "../computers";
-import { useLive } from "../live";
+import { refreshSessions, useLive } from "../live";
 import type { Computer } from "../native";
 import { push } from "../nav";
+import { Pull } from "../Pull";
 import { ComputerLine, Empty, IconButton, Mark, NoComputer, Title, TroubleCard } from "../ui";
 import { isBusy, lineOf } from "../words";
 
@@ -43,6 +44,7 @@ export function Sessions() {
   const unknown = (filter === "needs" || filter === "working") && !computers.every(isFresh);
   return (
     <main className="screen">
+      <Pull refresh={refreshSessions} />
       <Title action={<IconButton icon="settings" label="Settings" onPress={() => push({ page: "settings" })} />}>Sessions</Title>
       {computers.length === 0 ? (
         <NoComputer title="Your sessions show here" />

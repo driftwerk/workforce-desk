@@ -8,6 +8,7 @@ import { show } from "../nav";
 import { isOver, isTheirs, type Outbox } from "../outbox";
 import { PlaceLine, PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
+import { Pull } from "../Pull";
 import { useShown } from "../shown";
 import { Bar, Empty, Mark } from "../ui";
 import { leftWords } from "../words";
@@ -54,6 +55,7 @@ export function Agents() {
   return (
     <main className="screen">
       <Bar title="Choose an agent" />
+      <Pull refresh={refreshAgents} />
       {groups.map(({ place, rows }) => (
         <section key={place.id} className="group">
           <PlaceLine place={place} />
