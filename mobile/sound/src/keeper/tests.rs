@@ -127,7 +127,11 @@ impl Phone {
 }
 
 fn paused(why: Why, needs_tap: bool) -> State {
-    State::Paused { why, needs_tap }
+    State::Paused {
+        why,
+        needs_tap,
+        muted: false,
+    }
 }
 
 fn running(route: Route, hears_desk: bool) -> State {
@@ -614,7 +618,14 @@ fn a_muted_microphone_is_not_taken_for_a_silent_one() {
     phone.keeper.mute(true, phone.now);
     phone.gives = None;
     phone.passes(3);
-    assert_eq!(phone.keeper.state(), paused(Why::MicrophoneDead, false));
+    let dead = |muted| State::Paused {
+        why: Why::MicrophoneDead,
+        needs_tap: false,
+        muted,
+    };
+    assert_eq!(phone.keeper.state(), dead(true));
+    phone.keeper.mute(false, phone.now);
+    assert_eq!(phone.keeper.state(), dead(false));
 }
 
 /// Whoever listens by it would take Desk's own words for the person's.
@@ -627,6 +638,11 @@ fn whether_the_microphone_hears_desk_is_never_out_of_date() {
     phone.facts.route = Route::Bluetooth;
     phone.says(Event::Speaks);
     assert_eq!(phone.keeper.state(), running(Route::Bluetooth, true));
+
+    let mut phone = Phone::going();
+    phone.facts.cancels_echo = false;
+    phone.says(Event::Speaks);
+    assert_eq!(phone.keeper.state(), running(Route::Phone, true));
 
     let mut phone = Phone::going();
     phone.heard = Heard::default();

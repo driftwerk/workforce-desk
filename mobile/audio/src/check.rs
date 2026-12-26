@@ -132,7 +132,7 @@ fn check() -> Checked<String> {
     stopped()?;
     within("letting go", move || drop(last))?;
     let again = open()?;
-    ended(&tone(&again, 1)?)?;
+    whole(&tone(&again, 1)?)?;
     within("letting go again", move || drop(again))?;
     Ok(format!(
         "{state:?}, {played}; cancelling {}; without {}",
@@ -152,7 +152,7 @@ fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
     let before = Instant::now();
     let sentences = [tone(voice, 1)?, tone(voice, 1)?];
     for played in sentences {
-        ended(&played)?;
+        whole(&played)?;
     }
     let took = before.elapsed();
     ensure(took >= Duration::from_millis(1_900), || {
@@ -172,11 +172,11 @@ fn speaks_and_hears(voice: &Arc<Voice>) -> Checked<String> {
     let before = Instant::now();
     within("stopping", move || stops.stop())?;
     let stopping = before.elapsed();
-    ended(&long)?;
+    cut(&long)?;
     ensure(stopping < Duration::from_millis(500), || {
         format!("it took {stopping:?} to stop")
     })?;
-    ended(&tone(voice, 1)?)?;
+    whole(&tone(voice, 1)?)?;
     note("speech was stopped");
     let its = Arc::clone(voice);
     let (block, lag) = within("asking how late it is", move || (its.block(), its.lag()))?;
@@ -194,10 +194,11 @@ fn is_muted(voice: &Arc<Voice>) -> Checked {
     mutes(voice, true)?;
     is(&state, "it was muted", is_so(true))?;
     let pieces = PIECES.load(Ordering::Relaxed);
-    ended(&tone(voice, 2)?)?;
+    whole(&tone(voice, 2)?)?;
     pretend(Pretence::Interrupted, None)?;
     is(&state, "it was interrupted muted", |state| {
-        state == paused(Why::Interrupted, false)
+        let why = Why::Interrupted;
+        matches!(state, State::Paused { why: its, muted: true, .. } if its == why)
     })?;
     pretend(Pretence::MayResume, None)?;
     is(&state, "it went on muted", is_so(true))?;
@@ -221,7 +222,7 @@ fn mutes(voice: &Arc<Voice>, muted: bool) -> Checked {
 fn is_interrupted(voice: &Arc<Voice>) -> Checked {
     let cut_off = tone_begun(voice, 60);
     pretend(Pretence::Interrupted, None)?;
-    ended(&cut_off)?;
+    cut(&cut_off)?;
     let state = voice.state();
     let interrupted = paused(Why::Interrupted, false);
     is(&state, "it was interrupted", |state| state == interrupted)?;
@@ -233,13 +234,13 @@ fn is_interrupted(voice: &Arc<Voice>) -> Checked {
 fn is_reset(voice: &Arc<Voice>) -> Checked {
     let cut_off = tone_begun(voice, 60);
     pretend(Pretence::Reset, None)?;
-    ended(&cut_off)?;
+    cut(&cut_off)?;
     let state = voice.state();
     let reset = paused(Why::SoundReset, true);
     is(&state, "it was reset", |state| state == reset)?;
     stopped()?;
     carries_on(voice)?;
-    ended(&tone(voice, 1)?)
+    whole(&tone(voice, 1)?)
 }
 
 /// Goes from the speaker to headphones and back, and through phone-call mode.
@@ -265,13 +266,13 @@ fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     })?;
     pretend(Pretence::MayResume, None)?;
     is(&state, "it went on by headphones", by(Route::Wired))?;
-    ended(&tone(voice, 1)?)?;
+    whole(&tone(voice, 1)?)?;
     let without = without_cancelling()?;
 
     let cut_off = tone_begun(voice, 60);
     std::thread::sleep(Duration::from_millis(300));
     pretend(Pretence::Routed, Some(SPEAKER))?;
-    ended(&cut_off)?;
+    cut(&cut_off)?;
     let unplugged = paused(Why::Unplugged, true);
     is(&state, "headphones went", |state| state == unplugged)?;
     stopped()?;
@@ -392,7 +393,11 @@ fn carries_on(voice: &Arc<Voice>) -> Checked {
 }
 
 fn paused(why: Why, needs_tap: bool) -> State {
-    State::Paused { why, needs_tap }
+    State::Paused {
+        why,
+        needs_tap,
+        muted: false,
+    }
 }
 
 fn runs(state: State) -> bool {
@@ -422,7 +427,7 @@ fn is(state: &watch::Receiver<State>, what: &str, wanted: impl Fn(State) -> bool
 }
 
 /// Has a tone said, once all of it has been given to be played.
-fn tone(voice: &Arc<Voice>, seconds: u32) -> Checked<Receiver<()>> {
+fn tone(voice: &Arc<Voice>, seconds: u32) -> Checked<Receiver<Ended>> {
     let (rx, given) = say(voice, seconds);
     let given = given.recv_timeout(LIMIT);
     given.map_err(|_| "giving speech never came back".to_string())?;
@@ -430,27 +435,36 @@ fn tone(voice: &Arc<Voice>, seconds: u32) -> Checked<Receiver<()>> {
 }
 
 /// The same, without waiting for that.
-fn tone_begun(voice: &Arc<Voice>, seconds: u32) -> Receiver<()> {
+fn tone_begun(voice: &Arc<Voice>, seconds: u32) -> Receiver<Ended> {
     say(voice, seconds).0
 }
 
-fn say(voice: &Arc<Voice>, seconds: u32) -> (Receiver<()>, Receiver<()>) {
+fn say(voice: &Arc<Voice>, seconds: u32) -> (Receiver<Ended>, Receiver<()>) {
     let samples: Vec<f32> = (0..seconds * RATE)
         .map(|i| (i as f32 * 0.1).sin() * 0.1)
         .collect();
     let ((tx, rx), (given, is_given)) = (channel(), channel());
-    let done = Box::new(move || {
-        let _ = tx.send(());
+    let done = Box::new(move |how| {
+        let _ = tx.send(how);
     });
     let voice = Arc::clone(voice);
     std::thread::spawn(move || {
-        voice.play(&samples, RATE, done);
+        voice.say(&samples, RATE, done);
         let _ = given.send(());
     });
     (rx, is_given)
 }
 
-fn ended(played: &Receiver<()>) -> Checked {
-    let within = played.recv_timeout(LIMIT);
-    within.map_err(|_| "speech never ended".into())
+fn whole(played: &Receiver<Ended>) -> Checked {
+    ended(played, Ended::Whole)
+}
+
+fn cut(played: &Receiver<Ended>) -> Checked {
+    ended(played, Ended::Cut)
+}
+
+fn ended(played: &Receiver<Ended>, wanted: Ended) -> Checked {
+    let how = played.recv_timeout(LIMIT);
+    let how = how.map_err(|_| "speech never ended")?;
+    ensure(how == wanted, || format!("speech ended {how:?}"))
 }

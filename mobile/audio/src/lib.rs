@@ -10,8 +10,10 @@ mod check;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use desk_mobile_sound::{Act, Conversation, Converts, Event, Facts, Phone, SPEAKER_RATE, Sound};
-pub use desk_mobile_sound::{NotOpened, Route, State, Why};
+use desk_mobile_sound::{
+    Act, Conversation, Converts, Done, Event, Facts, Phone, SPEAKER_RATE, Sound,
+};
+pub use desk_mobile_sound::{Ended, NotOpened, Route, State, Why};
 use desk_voice::resample::Resampler;
 use desk_voice::{AudioIn, AudioOut};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -141,6 +143,13 @@ impl Voice {
         self.0.hear(input);
     }
 
+    /// [`AudioOut::play`], with `done` told whether all of it was played:
+    /// [`Ended::Cut`] if not, whatever the reason, also when it is refused and
+    /// `done` runs before this is back.
+    pub fn say(&self, samples: &[f32], rate: u32, done: Done) {
+        self.0.play(samples, rate, done);
+    }
+
     /// Gives nobody what the microphone hears, or does again, at once and
     /// without a break in what is played; it works while the phone is locked.
     /// The microphone itself stays on, and so does iOS's orange light: iOS
@@ -168,7 +177,7 @@ impl Voice {
 
 impl AudioOut for Voice {
     fn play(&self, samples: &[f32], rate: u32, done: Box<dyn FnOnce() + Send>) {
-        self.0.play(samples, rate, done);
+        self.say(samples, rate, Box::new(|_| done()));
     }
 
     fn stop(&self) {

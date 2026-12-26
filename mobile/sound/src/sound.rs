@@ -7,7 +7,7 @@ use tokio::sync::watch;
 use crate::ear::{Ear, locked};
 use crate::keeper::{Act, Event, Facts, Keeper, Seen};
 use crate::state::State;
-use crate::{Converts, Done, Hears};
+use crate::{Converts, Done, Ended, Hears};
 
 /// The rate all speech is played at. The player keeps to one, since changing
 /// it drops what waits to be played.
@@ -19,7 +19,8 @@ const BREATH: Duration = Duration::from_secs(1);
 /// [`SPEAKER_RATE`] and played before the next, so that a long sentence is
 /// begun as soon as a short one.
 const STRETCHES: u32 = 10;
-/// How often a sentence is taken up again where iOS stopped it.
+/// How often a sentence is taken up again where iOS stopped it, with nothing
+/// more of it played in between.
 const TAKEN_UP: u32 = 3;
 
 /// The phone's own part. None of it waits: the phone does as it is asked in
@@ -88,6 +89,9 @@ struct Inner {
     speech: VecDeque<Sentence>,
     /// How often what was to be said has been dropped.
     dropped: u64,
+    /// The sound was last started by making it anew, and nothing has been
+    /// played since.
+    anew: bool,
     /// The last number given to anything.
     last: u64,
     /// When there was last something to say.
@@ -112,17 +116,23 @@ impl Inner {
         }
     }
 
+    /// The sound is about to be started, `anew` or again. iOS stops one with
+    /// echo cancelling just after it was made: starting that again is part of
+    /// the same try.
+    fn starts(&mut self, anew: bool) {
+        self.rename();
+        let settles = std::mem::replace(&mut self.anew, anew) && !anew;
+        if let Some(first) = self.speech.front_mut() {
+            first.taken_up += u32::from(first.begun && !settles);
+        }
+    }
+
     /// Has what is left to say begin again, less a sentence that iOS has
     /// stopped too often already.
     fn take_up(&mut self) -> Option<Done> {
         self.rename();
-        let first = self.speech.front_mut()?;
-        first.taken_up += u32::from(first.begun);
-        let over = if first.taken_up > TAKEN_UP {
-            self.speech.pop_front()
-        } else {
-            None
-        };
+        let over = self.speech.pop_front_if(|s| s.taken_up > TAKEN_UP);
+        self.dropped += u64::from(over.is_some());
         if let Some(first) = self.speech.front_mut() {
             first.begun = true;
         }
@@ -150,8 +160,8 @@ impl Inner {
     }
 }
 
-fn run(done: impl IntoIterator<Item = Done>) {
-    done.into_iter().for_each(|done| done());
+fn run(done: impl IntoIterator<Item = Done>, how: Ended) {
+    done.into_iter().for_each(|done| done(how));
 }
 
 /// The phone's one microphone and speaker, which one conversation at a time
@@ -174,6 +184,7 @@ impl<P: Phone> Sound<P> {
                 latency: Duration::ZERO,
                 speech: VecDeque::new(),
                 dropped: 0,
+                anew: false,
                 last: 0,
                 spoke: None,
             }),
@@ -203,7 +214,7 @@ impl<P: Phone> Sound<P> {
         drop(inner);
         ear.begin(id);
         self.phone.ask();
-        self.show();
+        self.show(&state);
         Ok(Conversation {
             sound: Arc::clone(self),
             ear,
@@ -241,17 +252,17 @@ impl<P: Phone> Sound<P> {
                 now,
             },
         );
-        let mut unsaid = Vec::new();
+        let (mut cut, mut whole) = (Vec::new(), Vec::new());
         if matches!(act, Act::Start | Act::Again) {
-            inner.rename();
+            inner.starts(act == Act::Start);
         } else if event == Event::Started && inner.keeper.is_going() {
-            unsaid.extend(inner.take_up());
-            unsaid.extend(inner.said());
+            cut.extend(inner.take_up());
+            whole = inner.said();
             for stretch in inner.speech.iter().flat_map(|s| &s.left) {
                 self.phone.play(stretch.id, &stretch.samples);
             }
         } else if speaking && !inner.keeper.speaks() {
-            unsaid = inner.drop_speech();
+            cut = inner.drop_speech();
             self.phone.hush();
         }
         if !inner.speech.is_empty() {
@@ -266,9 +277,11 @@ impl<P: Phone> Sound<P> {
         if let Some(ear) = self.ear.get() {
             ear.open(inner.keeper.hears());
         }
+        let state = Arc::clone(&inner.state);
         drop(inner);
-        self.show();
-        run(unsaid);
+        self.show(&state);
+        run(cut, Ended::Cut);
+        run(whole, Ended::Whole);
         answer
     }
 
@@ -284,25 +297,27 @@ impl<P: Phone> Sound<P> {
             let mut inner = locked(&self.inner);
             let found = inner.speech.iter_mut().find_map(|sentence| {
                 let at = sentence.left.iter().position(|s| s.id == id)?;
+                sentence.taken_up = 0;
                 sentence.left.remove(at)
             });
             if found.is_none() {
                 return;
             }
             inner.spoke = Some(Instant::now());
+            inner.anew = false;
             inner.said()
         };
-        run(said);
+        run(said, Ended::Whole);
     }
 
-    /// Shows the state as it is by now. Nothing else may be locked: whoever
-    /// reads the state holds it, and may be asking for something of ours.
-    fn show(&self) {
-        let state = Arc::clone(&locked(&self.inner).state);
+    /// Shows a conversation's `state` as it is by now. Nothing else may be
+    /// locked: whoever reads it holds it, and may be asking for something of
+    /// ours.
+    fn show(&self, state: &Shown) {
         state.send_if_modified(|shown| {
             let inner = locked(&self.inner);
             // Another conversation's is none of this one's.
-            let now = if Arc::ptr_eq(&inner.state, &state) {
+            let now = if Arc::ptr_eq(&inner.state, state) {
                 inner.keeper.state()
             } else {
                 State::Off
@@ -373,7 +388,7 @@ impl<P: Phone> Conversation<P> {
             }
             inner.keeper.mute(muted, Instant::now());
         }
-        self.sound.show();
+        self.sound.show(&self.state);
         if !muted {
             self.ear.unmute(self.id);
         }
@@ -397,27 +412,32 @@ impl<P: Phone> Conversation<P> {
             inner.drop_speech()
         };
         self.ear.give(self.id, None);
-        self.sound.show();
-        run(unsaid);
+        self.sound.show(&self.state);
+        run(unsaid, Ended::Cut);
     }
 
     fn has_the_sound(&self, inner: &Inner) -> bool {
         inner.holder == Some(self.id)
     }
 
-    /// Says `samples` after what is already to be said, and then runs `done`.
-    /// While the sound is paused they are dropped, and `done` runs at once.
+    /// Says `samples` after what is already to be said, and then runs `done`
+    /// with whether they were played to their end. While the sound is paused
+    /// they are dropped, and `done` runs before this is back.
     pub fn play(&self, samples: &[f32], rate: u32, done: Done) {
-        run(self.say(samples, rate, done));
+        match self.say(samples, rate, done) {
+            Ok(said) => run(said, Ended::Whole),
+            Err(refused) => refused(Ended::Cut),
+        }
     }
 
-    /// Gives what is to be run because of it, once nothing is locked.
-    fn say(&self, samples: &[f32], rate: u32, done: Done) -> Vec<Done> {
+    /// Gives what has been said to its end by then, to be told of once nothing
+    /// is locked, or `done` if this can't be said.
+    fn say(&self, samples: &[f32], rate: u32, done: Done) -> Result<Vec<Done>, Done> {
         let mut converter = locked(&self.converts);
         let (sentence, dropped) = {
             let mut inner = locked(&self.sound.inner);
             if !self.has_the_sound(&inner) || !inner.keeper.speaks() {
-                return vec![done];
+                return Err(done);
             }
             let id = inner.number();
             inner.speech.push_back(Sentence {
@@ -443,13 +463,13 @@ impl<P: Phone> Conversation<P> {
             .chunks(stretch)
             .all(|samples| self.add(sentence, (converter.converts)(samples)));
         if !wanted {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut inner = locked(&self.sound.inner);
         if let Some(sentence) = inner.speech.iter_mut().find(|s| s.id == sentence) {
             sentence.whole = true;
         }
-        inner.said()
+        Ok(inner.said())
     }
 
     /// Has `samples` played as the next of `sentence`, unless that has been
@@ -481,7 +501,7 @@ impl<P: Phone> Conversation<P> {
             self.sound.phone.hush();
             inner.drop_speech()
         };
-        run(unsaid);
+        run(unsaid, Ended::Cut);
     }
 
     /// How long a stretch of sound iOS really gives at once, whatever it was

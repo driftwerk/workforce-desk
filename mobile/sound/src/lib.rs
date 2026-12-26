@@ -21,4 +21,13 @@ pub type Hears = Box<dyn Fn(&[f32], u32) + Send + Sync>;
 /// time.
 pub type Converts = Box<dyn FnMut(&[f32]) -> Vec<f32> + Send>;
 /// Told once speech has been played, or won't be.
-pub type Done = Box<dyn FnOnce() + Send>;
+pub type Done = Box<dyn FnOnce(Ended) + Send>;
+
+/// How a sentence ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// All of it was played.
+    Whole,
+    /// Some of it wasn't, or none was.
+    Cut,
+}

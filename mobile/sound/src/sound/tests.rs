@@ -88,21 +88,28 @@ fn started() -> (Arc<Sound<Fake>>, Conversation<Fake>) {
     (sound, conversation)
 }
 
+type Told = (usize, Ended);
+
 /// Says each of `counts` samples, and gives where each is told of at its end.
-fn say(conversation: &Conversation<Fake>, counts: &[usize]) -> Receiver<usize> {
+fn say(conversation: &Conversation<Fake>, counts: &[usize]) -> Receiver<Told> {
     let (tx, rx) = channel();
     for count in counts.iter().copied() {
         let tx = tx.clone();
-        let done = Box::new(move || {
-            let _ = tx.send(count);
+        let done = Box::new(move |how| {
+            let _ = tx.send((count, how));
         });
         conversation.play(&vec![0.1; count], SPEAKER_RATE, done);
     }
     rx
 }
 
-fn told(done: &Receiver<usize>) -> Vec<usize> {
-    done.try_iter().collect()
+/// What has ended by now, however it did.
+fn told(done: &Receiver<Told>) -> Vec<usize> {
+    done.try_iter().map(|(count, _)| count).collect()
+}
+
+fn how(done: &Receiver<Told>) -> Vec<Ended> {
+    done.try_iter().map(|(_, how)| how).collect()
 }
 
 #[test]
@@ -196,7 +203,8 @@ fn a_pause_drops_what_was_to_be_said() {
         *conversation.state().borrow(),
         State::Paused {
             why: Why::PhoneCall,
-            needs_tap: false
+            needs_tap: false,
+            muted: false,
         }
     );
     conversation.carry_on();
@@ -296,7 +304,7 @@ fn listened(conversation: &Conversation<Fake>) -> Receiver<usize> {
 
 fn muted(state: State) -> Option<bool> {
     match state {
-        State::Running { muted, .. } => Some(muted),
+        State::Running { muted, .. } | State::Paused { muted, .. } => Some(muted),
         _ => None,
     }
 }
@@ -322,7 +330,8 @@ fn a_headset_pulled_out_ends_what_was_being_said() {
         *conversation.state().borrow(),
         State::Paused {
             why: Why::Unplugged,
-            needs_tap: true
+            needs_tap: true,
+            muted: false,
         }
     );
     sound.heard(&[0.5; 960], 48_000);
@@ -396,7 +405,7 @@ fn a_sentence_is_begun_before_all_of_it_is_turned_and_stopped_at_once() {
     let (tx, done) = channel();
     let ended = tx.clone();
     let saying = std::thread::spawn(move || {
-        let done = Box::new(move || tx.send("done").unwrap());
+        let done = Box::new(move |_| tx.send("done").unwrap());
         says.play(&[0.1; 24_000], 24_000, done);
     });
     let within = Duration::from_secs(5);
@@ -429,7 +438,7 @@ fn a_sentence_is_begun_before_all_of_it_is_turned_and_stopped_at_once() {
 fn what_turns_speech_is_kept_from_one_sentence_to_the_next() {
     let (sound, conversation) = started();
     let turned = |conversation: &Conversation<Fake>, rate| {
-        conversation.play(&[0.1; 10], rate, Box::new(|| {}));
+        conversation.play(&[0.1; 10], rate, Box::new(|_| {}));
         let asked = std::mem::take(&mut *locked(&sound.phone.asked));
         asked.iter().any(|a| a.starts_with("converts"))
     };
@@ -443,6 +452,22 @@ fn what_turns_speech_is_kept_from_one_sentence_to_the_next() {
     );
 }
 
+/// Has the microphone give something, so that the sound isn't one that never
+/// starts.
+fn hears(sound: &Sound<Fake>) {
+    std::thread::sleep(Duration::from_millis(5));
+    sound.heard(&[0.5; 960], 48_000);
+    std::thread::sleep(Duration::from_millis(20));
+}
+
+/// iOS stops the sound, and it is started again.
+fn stopped(sound: &Sound<Fake>) -> Vec<String> {
+    hears(sound);
+    assert_eq!(sound.said(Event::Changed, STOPPED).act, Act::Again);
+    sound.said(Event::Started, GOING);
+    asked(sound)
+}
+
 /// It is taken up where it was, and given up when that leads nowhere.
 #[test]
 fn a_sentence_ios_keeps_stopping_is_not_said_for_ever() {
@@ -452,15 +477,6 @@ fn a_sentence_ios_keeps_stopping_is_not_said_for_ever() {
     assert_eq!(ids.len(), 3);
     sound.played(ids[0]);
     asked(&sound);
-    let stopped = |sound: &Sound<Fake>| {
-        // Heard meanwhile, so that it isn't one that never starts.
-        std::thread::sleep(Duration::from_millis(5));
-        sound.heard(&[0.5; 960], 48_000);
-        std::thread::sleep(Duration::from_millis(20));
-        assert_eq!(sound.said(Event::Changed, STOPPED).act, Act::Again);
-        sound.said(Event::Started, GOING);
-        asked(sound)
-    };
     for _ in 0..TAKEN_UP {
         assert_eq!(stopped(&sound), ["play 4800", "play 7"]);
     }
@@ -471,6 +487,12 @@ fn a_sentence_ios_keeps_stopping_is_not_said_for_ever() {
     assert_eq!(stopped(&sound), ["play 7"]);
     plays(&sound);
     assert_eq!(told(&done), [7]);
+    say(&conversation, &[5]);
+    let asked = locked(&sound.phone.asked);
+    assert_eq!(
+        asked[0], "converts 48000",
+        "nothing is left of one given up"
+    );
 }
 
 /// The phone has yet to stop the last one's microphone.
@@ -563,13 +585,14 @@ fn it_stays_muted_through_pauses_and_new_starts_until_the_person_has_it_otherwis
     sound.said(Event::Started, WIRED);
     silent(WIRED);
     assert_eq!(sound.said(Event::ServicesReset, WIRED).act, Act::Release);
-    assert_eq!(muted(*state.borrow()), None, "it is off");
+    assert_eq!(muted(*state.borrow()), Some(true), "for when it goes on");
     assert_eq!(sound.said(Event::CarryOn, GOING).act, Act::Start);
     sound.said(Event::Started, GOING);
     silent(GOING);
     let interrupted = Event::Interrupted { unplugged: false };
     assert_eq!(sound.said(interrupted, GOING).act, Act::Stop);
     conversation.mute(false);
+    assert_eq!(muted(*state.borrow()), Some(false));
     let over = Event::InterruptionOver { may_resume: true };
     sound.said(over, STOPPED);
     sound.said(Event::Started, GOING);
@@ -597,4 +620,110 @@ fn one_conversation_mutes_no_other() {
     assert_eq!(muted(*next.state().borrow()), Some(true));
     sound.heard(&[0.5; 960], 48_000);
     assert!(heard.recv_timeout(SOON).is_err());
+}
+
+/// Between giving the sound back and showing that it did, `end` waits for
+/// whoever still hears, and another conversation may begin.
+#[test]
+fn one_that_ends_as_another_begins_is_shown_as_off() {
+    let (sound, conversation) = started();
+    let state = conversation.state();
+    let within = Duration::from_secs(5);
+    let (tx, hearing) = channel();
+    let (go, waits) = channel::<()>();
+    let waits = Mutex::new(waits);
+    conversation.hear(Box::new(move |_, _| {
+        tx.send(()).unwrap();
+        let _ = locked(&waits).recv();
+    }));
+    sound.heard(&[0.5; 960], 48_000);
+    hearing.recv_timeout(within).unwrap();
+    let holds = |wanted: fn(Option<u64>) -> bool| {
+        let since = Instant::now();
+        while !wanted(locked(&sound.inner).holder) {
+            assert!(since.elapsed() < within);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let ending = std::thread::spawn(move || conversation.end());
+    holds(|holder| holder.is_none());
+    let opens = Arc::clone(&sound);
+    let opening = std::thread::spawn(move || opens.open().unwrap());
+    holds(|holder| holder.is_some());
+    go.send(()).unwrap();
+    ending.join().unwrap();
+    let next = opening.join().unwrap();
+    assert_eq!(*state.borrow(), State::Off);
+    assert_eq!(*next.state().borrow(), State::Starting);
+}
+
+#[test]
+fn whether_a_sentence_was_played_to_its_end_is_told_of_each() {
+    let (sound, conversation) = started();
+    let whole = say(&conversation, &[5, 0]);
+    plays(&sound);
+    assert_eq!(how(&whole), [Ended::Whole; 2]);
+
+    let half = say(&conversation, &[SPEAKER_RATE as usize / 5, 6]);
+    sound.played(given(&sound)[0]);
+    conversation.stop();
+    assert_eq!(how(&half), [Ended::Cut; 2]);
+
+    let taken_up = say(&conversation, &[5]);
+    given(&sound);
+    assert_eq!(sound.said(Event::Changed, STOPPED).act, Act::Again);
+    sound.said(Event::Started, GOING);
+    plays(&sound);
+    assert_eq!(how(&taken_up), [Ended::Whole]);
+
+    let paused = say(&conversation, &[5]);
+    sound.said(Event::Interrupted { unplugged: false }, STOPPED);
+    assert_eq!(how(&paused), [Ended::Cut]);
+    assert_eq!(how(&say(&conversation, &[5])), [Ended::Cut], "refused");
+}
+
+#[test]
+fn a_sentence_that_gets_on_is_never_given_up() {
+    let (sound, conversation) = started();
+    let stretches = 2 * TAKEN_UP as usize;
+    let done = say(&conversation, &[stretches * SPEAKER_RATE as usize / 10]);
+    for _ in 1..stretches {
+        sound.played(given(&sound)[0]);
+        stopped(&sound);
+    }
+    plays(&sound);
+    assert_eq!(how(&done), [Ended::Whole]);
+}
+
+/// iOS stops the sound just after it was made with echo cancelling.
+#[test]
+fn making_the_sound_anew_is_one_try_with_echo_cancelling_too() {
+    let (sound, conversation) = started();
+    let done = say(&conversation, &[5]);
+    let other = Facts {
+        cancels_echo: false,
+        route: Route::Other,
+        ..GOING
+    };
+    let reroutes = |from: Facts, to: Facts| {
+        hears(&sound);
+        let now = Facts {
+            route: to.route,
+            ..from
+        };
+        let rerouted = Event::Rerouted { unplugged: false };
+        assert_eq!(sound.said(rerouted, now).act, Act::Start);
+        sound.said(Event::Started, to);
+    };
+    let settles = || {
+        assert_eq!(sound.said(Event::Changed, STOPPED).act, Act::Again);
+        sound.said(Event::Started, GOING);
+    };
+    reroutes(GOING, other);
+    reroutes(other, GOING);
+    settles();
+    stopped(&sound);
+    assert!(told(&done).is_empty(), "that was three");
+    stopped(&sound);
+    assert_eq!(how(&done), [Ended::Cut]);
 }

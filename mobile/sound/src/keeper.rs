@@ -207,7 +207,7 @@ impl Keeper {
 
     pub fn state(&self) -> State {
         let mut state = self.state;
-        if let State::Running { muted, .. } = &mut state {
+        if let State::Running { muted, .. } | State::Paused { muted, .. } = &mut state {
             *muted = self.muted;
         }
         state
@@ -579,7 +579,11 @@ impl Keeper {
     }
 
     fn pause(&mut self, why: Why, needs_tap: bool) {
-        self.state = State::Paused { why, needs_tap };
+        self.state = State::Paused {
+            why,
+            needs_tap,
+            muted: self.muted,
+        };
     }
 
     fn why(&self) -> Option<Why> {

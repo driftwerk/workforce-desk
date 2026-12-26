@@ -27,6 +27,8 @@ pub enum State {
         why: Why,
         /// It goes on only once the person asks for it.
         needs_tap: bool,
+        /// It is still to be muted once it goes on.
+        muted: bool,
     },
 }
 
@@ -60,7 +62,8 @@ pub enum Route {
     Nowhere,
     /// The phone's own speaker.
     Phone,
-    /// Headphones or a headset on a wire.
+    /// Headphones or a headset on a wire. A cable to a speaker, by an adapter
+    /// for headphones, looks the same to iOS.
     Wired,
     Bluetooth,
     Car,
@@ -108,7 +111,8 @@ impl Route {
 
     /// Whether the microphone can hear what goes out by it, given whether echo
     /// is being cancelled. By Bluetooth, headphones can't be told from a
-    /// room's speaker.
+    /// room's speaker, so they count as one; by [`Route::Wired`] a speaker is
+    /// rare, and counts as headphones.
     pub fn is_heard(self, cancels_echo: bool) -> bool {
         match self {
             Self::Phone => !cancels_echo,
