@@ -413,6 +413,16 @@ describe("what the native side doesn’t say", () => {
 });
 
 describe("while they talk", () => {
+  it("makes room for an approval while Desk still speaks, until it is answered", async () => {
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "I need your approval.", asks: [{ what: "approval", words: "archive 12 emails" }] });
+    await over().findByText("Wants to archive 12 emails");
+    const body = document.querySelector(".talk-body")!;
+    expect(body.hasAttribute("data-full")).toBe(true);
+    press("Approve all 12");
+    await waitFor(() => expect(body.hasAttribute("data-full")).toBe(false));
+  });
+
   it("keeps who is heard, and the way to change that, off what scrolls", async () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "Word. ".repeat(400) });
@@ -865,6 +875,24 @@ describe("holding to talk", () => {
     fireEvent.pointerUp(el, { pointerId: 1 });
     await later();
     expect(holds()).toEqual(["talk_hold true", "talk_hold false"]);
+  });
+
+  it("lets go of a second press though what is heard is still of the first", async () => {
+    const el = await held();
+    const asked: unknown[] = [];
+    answers("talk_hold", async (_, { on }) => void asked.push(on));
+    const down = () => fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+    const up = () => fireEvent.pointerUp(el, { pointerId: 1 });
+    down();
+    await later(320);
+    up();
+    down();
+    await goesOn({ isHeld: true });
+    await goesOn({ isHeld: false });
+    await goesOn({ isHeld: true });
+    await later(320);
+    up();
+    expect(asked).toEqual([true, false, true, false]);
   });
 
   it("lets go though the press was never answered", async () => {

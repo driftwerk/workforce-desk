@@ -13,7 +13,7 @@ import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
-import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useTalking, type Refusal, type Stand } from "../talking";
+import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
 import { DIDNT_END, endWords, isForSettings, microphoneMeans, PAUSES, refusalWords, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
@@ -233,7 +233,7 @@ function Conversation({ at, name, place, view, isAsked }: Going & { place: Place
   const goes = stand !== "starting" && stand !== "ending" && stand !== "paused";
   const didntEnd = useTalking((s) => s.didntEnd);
   const isLeft = useLeft(at).length > 0;
-  const hasMore = isLeft || stand === "asking";
+  const hasMore = isLeft || waitsForThem(view, approvals.isAnswered);
   return (
     <>
       <div className="talk-body" data-full={hasMore || undefined}>
@@ -445,7 +445,9 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     hold(false);
   });
   const press = (): void => {
+    // The native side may have let go by itself.
     if (isOn.current && isHeld) return letGo();
+    setIsTapped(false);
     isOn.current = true;
     hold(true);
   };
@@ -460,15 +462,6 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
   const loses = (e: PointerEvent): void => {
     if (e.pointerId === finger.current?.id) letGo();
   };
-  const was = useRef(isHeld);
-  useEffect(() => {
-    // The native side let go by itself.
-    if (was.current && !isHeld) {
-      isOn.current = false;
-      setIsTapped(false);
-    }
-    was.current = isHeld;
-  }, [isHeld]);
   useEffect(() => {
     if (disabled) letGo();
   }, [disabled, letGo]);

@@ -330,6 +330,11 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
   .talk-body[data-full] :is(.mark.large, .talk-bars) { display: none; }
 }
 @container talk (max-height: 17rem) { .mark.large { display: none; } }
+@container talk (max-height: 200px) {
+  .talk-bars { display: none; }
+  .talk-stand { font-size: min(1.12rem, 26px); }
+  .talk-microphone { font-size: min(.85rem, 18px); }
+}
 @media (max-height: 740px) { .talk-control.big > span { width: 72px; height: 72px; } }
 @media (orientation: landscape) and (max-height: 500px) {
   .screen.talking:has(.talk-body) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 260px; }

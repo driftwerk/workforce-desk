@@ -6,7 +6,7 @@ import type { TalkEnd, TalkView } from "./native";
 import { showTalk, useNav } from "./nav";
 import { isWorkspace, nameOf, placeOf } from "./places";
 import { runningIn, useSpoken } from "./spoken";
-import { dropAttempt, end, seen, standOf, useAgentName, useTalking, type Step } from "./talking";
+import { dropAttempt, end, seen, standOf, useAgentName, useTalking, waitsForThem, type Step } from "./talking";
 import { DIDNT_END, endWords, microphoneWords, refusalWords, standWords } from "./talkWords";
 import { IconButton } from "./ui";
 
@@ -43,8 +43,7 @@ function Going({ at, view }: { at: string; view: TalkView | null }) {
   const { isAnswered } = useApprovals(view);
   const stand = standOf(view, isAnswered);
   const isTold = stand === "paused" || stand === "starting" || stand === "ending";
-  const needsThem = !!view?.asks.some((a) => a.what !== "approval" || !isAnswered);
-  const line = needsThem ? "Needs you" : isTold ? standWords(stand, view, name) : null;
+  const line = waitsForThem(view, isAnswered) ? "Needs you" : isTold ? standWords(stand, view, name) : null;
   const isOn = !view || view.microphone === "on";
   const isStuck = didntEnd && stand !== "ending";
   return (
