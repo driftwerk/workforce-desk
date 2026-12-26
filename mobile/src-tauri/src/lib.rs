@@ -9,18 +9,20 @@ mod hub;
 mod keychain;
 mod latest;
 mod models;
+mod myvoice;
 mod pairing;
 mod talk;
 mod workspaces;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use desk_mobile_core::{
-    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets,
+    Calls, Computer, Computers, Front, Hubs, Name, Places, Private, Saved, Screen, Sockets,
 };
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
-use desk_mobile_voice::{Talks, log_filter};
+use desk_mobile_voice::{Mine, Talks, log_filter};
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -39,12 +41,13 @@ use uuid::Uuid;
 type Shared<'a> = State<'a, Arc<Computers>>;
 type Phone<'a> = State<'a, Device<Wry>>;
 
-/// The page being told of the computers, of the hubs, of the speech models and
-/// of the spoken conversation.
+/// The page being told of the computers, of the hubs, of the speech models, of
+/// the person's voice and of the spoken conversation.
 #[derive(Default)]
 struct Following {
     computers: Latest,
     hubs: Latest,
+    mine: Latest,
     models: Latest,
     talk: Latest,
 }
@@ -146,9 +149,10 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     let (computers_folder, hubs_folder) = (data.join("computers"), data.join("hubs"));
     let voice_folder = data.join("voice");
+    let mine_folder = data.join("my-voice");
     files::clear_passing();
     let device = app.state::<Device<Wry>>();
-    for folder in [&computers_folder, &hubs_folder, &voice_folder] {
+    for folder in [&computers_folder, &hubs_folder, &voice_folder, &mine_folder] {
         if let Err(why) = device.keep_out_of_backups(folder) {
             tracing::warn!(error = %why, "what is saved is in the phone's backups");
         }
@@ -184,14 +188,31 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(why) = device.follow_network(network) {
         tracing::warn!(error = %why, "the phone's network can't be followed");
     }
-    let hears = (Arc::clone(&computers), Arc::clone(&hubs));
+    let private = Private::new(
+        Box::new(keychain::Keychain),
+        "my voice",
+        mine_folder.join("voice"),
+    );
+    let has = Arc::clone(&models);
+    let phone = app.handle().clone();
+    let creates = move |file: &Path| {
+        phone
+            .state::<Device<Wry>>()
+            .create_private(file)
+            .map_err(said)
+    };
+    let mine = Mine::new(private, &mine_folder, creates, move || {
+        myvoice::are_here(&has)
+    });
+    let hears = (Arc::clone(&computers), Arc::clone(&hubs), Arc::clone(&mine));
     let uncovered = move || {
         hears.0.uncovered();
         hears.1.returns();
-        let (computers, hubs) = hears.clone();
+        let (computers, hubs, mine) = hears.clone();
         spawn(async move {
             computers.open();
             hubs.open();
+            mine.open();
         });
     };
     if let Err(why) = device.follow_active(uncovered) {
@@ -200,10 +221,13 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let places = Arc::new(Places::new(Arc::clone(&computers), Arc::clone(&hubs)));
     let talks = Talks::new(places.clone(), voice_folder.join("times.json"), runtime);
     let front = Arc::new(Front::default());
-    let hears = (Arc::clone(&front), Arc::clone(&talks));
+    let hears = (Arc::clone(&front), Arc::clone(&talks), Arc::clone(&mine));
     let fronts = move |in_front: bool| {
         hears.0.is(in_front);
         hears.1.goes_away(!in_front);
+        if !in_front {
+            hears.2.stop();
+        }
     };
     if let Err(why) = device.follow_front(fronts) {
         tracing::warn!(error = %why, "the app can't tell when it is put away");
@@ -217,6 +241,7 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(talks);
     app.manage(computers);
     app.manage(hubs);
+    app.manage(mine);
     app.manage(models);
     open_page(app.handle())?;
     Ok(())
@@ -231,6 +256,7 @@ fn open_page(app: &AppHandle) -> tauri::Result<()> {
                     window.state::<Calls>().forget();
                     window.state::<Sockets>().close_all();
                     window.state::<Arc<Talks>>().page_goes();
+                    window.state::<Arc<Mine>>().stop();
                     if let Err(why) = window
                         .state::<Pairing>()
                         .stop(&window.state::<Device<Wry>>())
@@ -352,6 +378,17 @@ pub fn run() {
             models::models_fetch,
             models::models_follow,
             models::models_remove,
+            myvoice::my_voice_cancel,
+            myvoice::my_voice_follow,
+            myvoice::my_voice_forget,
+            myvoice::my_voice_learn,
+            myvoice::my_voice_listen,
+            myvoice::my_voice_measure,
+            myvoice::my_voice_mode,
+            myvoice::my_voice_spot,
+            myvoice::my_voice_stop,
+            myvoice::my_voice_teach,
+            myvoice::my_voice_want,
             open_link,
             open_settings,
             pairing::pair_cancel,
@@ -365,6 +402,7 @@ pub fn run() {
             talk::talk_end,
             talk::talk_follow,
             talk::talk_interrupt,
+            talk::talk_modes,
             talk::talk_start,
             talk::talk_taken_back,
             talk::talk_times,

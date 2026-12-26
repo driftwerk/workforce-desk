@@ -50,6 +50,9 @@ const KEPT: usize = SPEECH_RATE as usize * 40;
 /// How long a verdict waits for extraction to catch up with the speech it
 /// was asked about.
 pub(crate) const WAIT: Duration = Duration::from_millis(400);
+/// The same where nothing else will do: as long as extraction that hasn't
+/// given up may take.
+pub(crate) const WAIT_NEEDED: Duration = Duration::from_millis(1_500);
 
 /// What takes audio in and gives audio out, in order, however much later.
 pub trait Denoiser: Send {
@@ -96,6 +99,24 @@ impl Denoiser for Voxlock {
 
     fn reset(&mut self) {
         self.0.reset();
+    }
+}
+
+/// Takes no time, for audio given faster than it was said: it would seem to
+/// fall behind.
+pub struct Unhurried<D>(pub D);
+
+impl<D: Denoiser> Denoiser for Unhurried<D> {
+    fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.0.run(samples)
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn timed_run(&mut self, samples: &[f32]) -> (Vec<f32>, Duration) {
+        (self.run(samples), Duration::ZERO)
     }
 }
 
@@ -324,6 +345,13 @@ impl Extractor {
         )?)))
     }
 
+    /// Tells whether all it was given is run, for one who gives it audio faster
+    /// than it was said.
+    pub fn is_idle(&self) -> impl Fn() -> bool + Send + 'static {
+        let shared = Arc::clone(&self.shared);
+        move || shared.queued.load(Ordering::SeqCst) == 0
+    }
+
     /// Whether extraction has fallen too far behind to be of any use, and
     /// hasn't started again.
     pub fn behind(&self) -> bool {
@@ -381,9 +409,9 @@ impl Extractor {
     }
 
     /// What was extracted from `[from, to)` of the microphone's audio, waiting
-    /// a moment for it if there is work queued that may make it. `None` if it
-    /// was not extracting then, or is behind.
-    pub fn extracted(&self, from: u64, to: u64) -> Option<Vec<f32>> {
+    /// up to `wait` for it if there is work queued that may make it. `None` if
+    /// it was not extracting then, or is behind.
+    pub fn extracted(&self, from: u64, to: u64, wait: Duration) -> Option<Vec<f32>> {
         if self.behind() {
             return None;
         }
@@ -394,7 +422,7 @@ impl Extractor {
         let (made, _) = self
             .shared
             .ready
-            .wait_timeout_while(made, WAIT, |m| {
+            .wait_timeout_while(made, wait, |m| {
                 !self.behind()
                     && self.shared.queued.load(Ordering::SeqCst) > 0
                     && m.slice(from, to).is_none()
@@ -596,14 +624,14 @@ mod tests {
         let mut extractor = Extractor::start(Box::new(Delaying::new(800)));
         extractor.begin(1_000, vec![0.25; 4_000]);
         extractor.feed(&[0.75; 4_000]);
-        let got = extractor.extracted(1_000, 7_000).unwrap();
+        let got = extractor.extracted(1_000, 7_000, WAIT).unwrap();
         assert_eq!(got.len(), 6_000);
         assert!(got[..4_000].iter().all(|s| *s == 0.25));
         assert!(got[4_000..].iter().all(|s| *s == 0.75));
         extractor.end();
         let forgotten = (0..200).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
-            extractor.extracted(1_000, 2_000).is_none()
+            extractor.extracted(1_000, 2_000, WAIT).is_none()
         });
         assert!(forgotten, "ending it forgets what it made");
         assert!(!extractor.behind());
@@ -656,7 +684,7 @@ mod tests {
         speak(&mut extractor, 1_600, 3);
         assert!(extractor.behind());
         assert!(extractor.has_given_up());
-        assert_eq!(extractor.extracted(0, 100), None);
+        assert_eq!(extractor.extracted(0, 100, WAIT), None);
     }
 
     #[test]
@@ -707,7 +735,7 @@ mod tests {
         drained(&extractor);
         assert_eq!(lock(&model.0).len(), 1);
         extractor.feed(&[0.25; 320]);
-        assert_eq!(extractor.extracted(320, 640), Some(vec![0.25; 320]));
+        assert_eq!(extractor.extracted(320, 640, WAIT), Some(vec![0.25; 320]));
     }
 
     #[test]
@@ -771,9 +799,12 @@ mod tests {
         }));
         extractor.begin(0, vec![0.5; 1_000]);
         extractor.feed(&[0.5; PIECE]);
-        assert!(extractor.extracted(0, 1_000).is_some(), "once it is made");
+        assert!(
+            extractor.extracted(0, 1_000, WAIT).is_some(),
+            "once it is made"
+        );
         let asked = Instant::now();
-        assert_eq!(extractor.extracted(0, 1_000), Some(vec![0.5; 1_000]));
+        assert_eq!(extractor.extracted(0, 1_000, WAIT), Some(vec![0.5; 1_000]));
         assert!(asked.elapsed() < WAIT, "{:?}", asked.elapsed());
         drop(release);
     }
@@ -835,10 +866,14 @@ mod tests {
         assert!(!extractor.behind());
         assert!(extractor.has_given_up());
         assert_eq!(
-            extractor.extracted(due, due + 3_200).unwrap(),
+            extractor.extracted(due, due + 3_200, WAIT).unwrap(),
             signal[..3_200]
         );
-        assert_eq!(extractor.extracted(0, 100), None, "from before it began");
+        assert_eq!(
+            extractor.extracted(0, 100, WAIT),
+            None,
+            "from before it began"
+        );
     }
 
     #[test]

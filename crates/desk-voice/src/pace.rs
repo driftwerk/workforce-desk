@@ -50,7 +50,7 @@ pub struct TurnTimes {
     pub judged: Option<Duration>,
 }
 
-const fn samples(time: Duration) -> u64 {
+pub(crate) const fn samples(time: Duration) -> u64 {
     time.as_millis() as u64 * SPEECH_RATE as u64 / 1_000
 }
 

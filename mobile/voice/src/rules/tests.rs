@@ -1,4 +1,4 @@
-use desk_mobile_sound::{Route, Why};
+use desk_mobile_sound::{Mode, Route, Why};
 use desk_mobile_talk::{OnScreen, Standing, Step};
 
 use super::*;
@@ -9,21 +9,16 @@ fn running() -> State {
         hears_desk: false,
         muted: false,
         music_stays_low: false,
+        mode: Mode::Standard,
     }
 }
 
 fn muted() -> State {
-    match running() {
-        State::Running {
-            route, hears_desk, ..
-        } => State::Running {
-            route,
-            hears_desk,
-            muted: true,
-            music_stays_low: false,
-        },
-        state => state,
+    let mut now = running();
+    if let State::Running { muted, .. } = &mut now {
+        *muted = true;
     }
+    now
 }
 
 fn paused() -> State {
@@ -41,6 +36,10 @@ const SPOKEN: Spoken = Spoken {
     ago: Duration::from_millis(600),
 };
 
+const READY: Input = Input::Ready { judges: true };
+/// How the person is told from others.
+const TOLD: Thresholds = Thresholds::MEASURED;
+
 /// A conversation on a clock of its own.
 struct Test {
     rules: Loop,
@@ -48,19 +47,22 @@ struct Test {
 }
 
 impl Test {
-    fn new(knows_you: bool) -> Self {
+    fn new() -> Self {
         let now = Instant::now();
         Self {
-            rules: Loop::new(Uuid::new_v4(), "scout", Listening::Open, knows_you, now),
+            rules: Loop::new(Uuid::new_v4(), "scout", Listening::Open, now),
             now,
         }
     }
 
     /// One that listens, and has said so.
     fn that(knows_you: bool) -> Self {
-        let mut test = Self::new(knows_you);
+        let mut test = Self::new();
+        if knows_you {
+            test.takes(Input::Knows(Ok(TOLD)));
+        }
         test.takes(Input::Sound(running()));
-        test.takes(Input::Ready);
+        test.takes(READY);
         test.takes(Input::Voice(Voice::Spoke));
         test.tells(Event::Connected);
         test
@@ -156,8 +158,8 @@ const SECOND: Duration = Duration::from_secs(1);
 
 #[test]
 fn it_says_that_it_listens_once_all_is_there() {
-    let mut test = Test::new(false);
-    assert_eq!(test.takes(Input::Ready), [Act::Mode(ListenMode::Open)]);
+    let mut test = Test::new();
+    assert_eq!(test.takes(READY), [Act::Mode(ListenMode::Open)]);
     assert_eq!(test.rules.view().phase, Phase::Starting);
     assert_eq!(test.takes(Input::Sound(running())), [Act::Hear(true), TONE]);
     let view = test.rules.view();
@@ -538,18 +540,18 @@ fn a_lost_connection_is_told_of_once_it_lasts() {
 
 #[test]
 fn a_place_never_reached_isnt_said_to_be_lost_nor_back_if_nothing_was_said() {
-    let mut test = Test::new(false);
+    let mut test = Test::new();
     test.takes(Input::Sound(running()));
-    test.takes(Input::Ready);
+    test.takes(READY);
     test.hears(Voice::Spoke);
     test.hears(Voice::Hears(true));
     test.after(SECOND * 5);
     test.tells(Event::Connected);
     assert_eq!(said(test.hears(Voice::Nothing)), [""; 0]);
 
-    let mut test = Test::new(false);
+    let mut test = Test::new();
     test.takes(Input::Sound(running()));
-    test.takes(Input::Ready);
+    test.takes(READY);
     test.hears(Voice::Spoke);
     assert_eq!(said(test.after(SECOND * 5))[0], "I can't reach it yet.");
 }
@@ -602,7 +604,7 @@ fn what_cant_go_on_ends_with_why() {
         let mut test = Test::that(false);
         assert_eq!(said(test.tells(event.clone())).join(" "), says);
         assert_eq!(test.rules.view().why, Some(Reason::Ended(why)));
-        let mut test = Test::new(false);
+        let mut test = Test::new();
         test.takes(Input::Sound(paused()));
         assert_eq!(test.tells(event), [Act::End], "it can't be said");
     }
@@ -814,18 +816,18 @@ fn what_is_typed_goes_and_messages_are_shown_as_they_stand() {
 #[test]
 fn it_listens_as_was_asked_for_before_the_voice_was_there() {
     for is_asked_later in [false, true] {
-        let mut test = Test::new(false);
+        let mut test = Test::new();
         match is_asked_later {
             true => {
                 test.asks(Person::Listen(Listening::Held));
             }
             false => {
                 let (place, now) = (Uuid::new_v4(), test.now);
-                test.rules = Loop::new(place, "scout", Listening::Held, false, now);
+                test.rules = Loop::new(place, "scout", Listening::Held, now);
             }
         }
         test.takes(Input::Sound(running()));
-        let acts = test.takes(Input::Ready);
+        let acts = test.takes(READY);
         assert_eq!(acts, [Act::Mode(ListenMode::Held), TONE]);
         assert_eq!(test.rules.view().listens, Listening::Held);
         assert_eq!(
@@ -1176,9 +1178,9 @@ fn a_connection_is_lost_once_there_was_one_or_it_was_said_not_to_be() {
     test.tells(Event::Connected);
     assert_eq!(test.rules.view().connection, Connection::There);
 
-    let mut test = Test::new(false);
+    let mut test = Test::new();
     test.takes(Input::Sound(running()));
-    test.takes(Input::Ready);
+    test.takes(READY);
     assert_eq!(test.rules.view().connection, Connection::There);
     test.after(SECOND * 5);
     assert_eq!(test.rules.view().connection, Connection::Lost);
@@ -1306,4 +1308,180 @@ fn words_that_come_too_late_are_left_though_nothing_was_known_of_them() {
         let (id, acts) = test.says("How is the build?");
         assert_eq!(acts[0], Act::Say(id, "How is the build?".into()));
     }
+}
+
+/// What is done of whom is listened to, and of how.
+fn listening(acts: Vec<Act>) -> Vec<Act> {
+    let is_of_it = |act: &Act| matches!(act, Act::Judge(_) | Act::Mode(_) | Act::Hear(_));
+    acts.into_iter().filter(is_of_it).collect()
+}
+
+fn says_it_cant_tell(acts: &[Act], why: Everyone) -> bool {
+    // It says a sentence at a time.
+    let starts = |said: &String| words::cant_tell(why).starts_with(said);
+    said(acts.to_vec()).first().is_some_and(starts)
+}
+
+const PUT_OFF: [Act; 3] = [
+    Act::Hear(false),
+    Act::Mode(ListenMode::Held),
+    Act::Judge(None),
+];
+const OPEN_AGAIN: [Act; 3] = [
+    Act::Judge(Some(TOLD)),
+    Act::Mode(ListenMode::Open),
+    Act::Hear(true),
+];
+
+#[test]
+fn everyone_is_heard_and_the_page_knows_why_where_the_person_cant_be_told() {
+    let mut test = Test::new();
+    assert_eq!(test.rules.view().everyone, Some(Everyone::Off));
+    test.takes(Input::Knows(Err(Everyone::NotTested)));
+    test.takes(Input::Sound(running()));
+    let acts = test.takes(READY);
+    assert_eq!(
+        listening(acts),
+        [Act::Mode(ListenMode::Open), Act::Hear(true)]
+    );
+    let view = test.rules.view();
+    assert_eq!(
+        (view.everyone, view.listens),
+        (Some(Everyone::NotTested), Listening::Open)
+    );
+}
+
+#[test]
+fn a_setup_that_isnt_tested_ends_open_listening_until_the_phone_is_back_in_one_that_is() {
+    let mut test = Test::that(true);
+    assert_eq!(test.rules.view().everyone, None);
+    let untested = Input::Knows(Err(Everyone::NotTested));
+    let acts = test.takes(untested.clone());
+    assert!(says_it_cant_tell(&acts, Everyone::NotTested));
+    assert_eq!(listening(acts), PUT_OFF);
+    let view = test.rules.view();
+    assert_eq!(
+        (view.everyone, view.listens),
+        (Some(Everyone::NotTested), Listening::Held)
+    );
+    assert_eq!(test.takes(untested), []);
+    let acts = test.takes(Input::Knows(Ok(TOLD)));
+    assert_eq!(listening(acts), OPEN_AGAIN);
+    assert_eq!(test.rules.view().everyone, None);
+}
+
+#[test]
+fn a_hot_phone_stops_telling_voices_apart_and_one_that_cools_does_again() {
+    let mut test = Test::that(true);
+    let acts = test.takes(Input::Heat(Heat::Serious));
+    assert!(says_it_cant_tell(&acts, Everyone::TooHot));
+    assert_eq!(listening(acts), PUT_OFF);
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), OPEN_AGAIN);
+}
+
+#[test]
+fn a_phone_that_is_hot_before_it_listens_says_so_and_waits_for_them_to_hold() {
+    let mut test = Test::new();
+    test.takes(Input::Knows(Ok(TOLD)));
+    test.takes(Input::Heat(Heat::Serious));
+    test.takes(Input::Sound(running()));
+    let acts = test.takes(READY);
+    assert!(says_it_cant_tell(&acts, Everyone::TooHot));
+    assert!(!listening(acts).contains(&Act::Hear(true)));
+    assert_eq!(test.rules.view().listens, Listening::Held);
+    test.takes(Input::Voice(Voice::Spoke));
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), OPEN_AGAIN);
+}
+
+#[test]
+fn a_phone_that_fell_behind_isnt_trusted_again_in_the_same_conversation() {
+    let mut test = Test::that(true);
+    test.hears(Voice::Hears(true));
+    let acts = test.hears(Voice::Lost);
+    assert!(says_it_cant_tell(&acts, Everyone::Behind));
+    assert_eq!(listening(acts), PUT_OFF);
+    for input in [
+        Input::Voice(Voice::Lost),
+        Input::Heat(Heat::Fine),
+        Input::Knows(Err(Everyone::NotTested)),
+        Input::Knows(Ok(TOLD)),
+    ] {
+        assert_eq!(listening(test.takes(input)), []);
+    }
+    assert_eq!(test.rules.view().everyone, Some(Everyone::Behind));
+}
+
+#[test]
+fn who_would_rather_have_everyone_heard_says_so() {
+    let mut test = Test::that(true);
+    test.takes(Input::Heat(Heat::Serious));
+    let acts = test.asks(Person::Listen(Listening::Open));
+    assert_eq!(
+        listening(acts),
+        [Act::Mode(ListenMode::Open), Act::Hear(true)]
+    );
+    let view = test.rules.view();
+    assert_eq!(
+        (view.everyone, view.listens),
+        (Some(Everyone::TooHot), Listening::Open)
+    );
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), [Act::Judge(Some(TOLD))]);
+}
+
+#[test]
+fn who_would_rather_hold_goes_on_to_when_their_voice_can_be_told_again() {
+    let mut test = Test::that(true);
+    test.asks(Person::Listen(Listening::Held));
+    let acts = test.takes(Input::Heat(Heat::Serious));
+    assert_eq!(listening(acts), [Act::Judge(None)]);
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), [Act::Judge(Some(TOLD))]);
+    assert_eq!(test.rules.view().listens, Listening::Held);
+}
+
+#[test]
+fn who_chooses_to_hold_while_it_is_put_off_isnt_listened_to_all_the_while_after() {
+    let mut test = Test::that(true);
+    test.takes(Input::Heat(Heat::Serious));
+    test.asks(Person::Listen(Listening::Held));
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), [Act::Judge(Some(TOLD))]);
+    assert_eq!(test.rules.view().listens, Listening::Held);
+}
+
+#[test]
+fn a_phone_that_cools_while_they_hold_opens_only_once_they_let_go() {
+    let mut test = Test::that(true);
+    test.takes(Input::Heat(Heat::Serious));
+    test.asks(Person::Hold(true));
+    let acts = test.takes(Input::Heat(Heat::Fine));
+    assert_eq!(listening(acts), [Act::Judge(Some(TOLD))]);
+    let view = test.rules.view();
+    assert_eq!((view.listens, view.is_held), (Listening::Held, true));
+    let acts = test.asks(Person::Hold(false));
+    assert!(acts.contains(&Act::Hold(false)) && !acts.contains(&Act::LetGo));
+    let again = [Act::Mode(ListenMode::Open), Act::Hear(true)];
+    assert!(listening(acts).ends_with(&again));
+    assert_eq!(test.rules.view().listens, Listening::Open);
+}
+
+#[test]
+fn a_voice_that_cant_tell_them_never_passes_for_one_that_does() {
+    let mut test = Test::new();
+    test.takes(Input::Knows(Ok(TOLD)));
+    test.takes(Input::Sound(running()));
+    let acts = test.takes(Input::Ready { judges: false });
+    assert_eq!(
+        listening(acts.clone()).last(),
+        Some(&Act::Mode(ListenMode::Held))
+    );
+    assert!(acts.contains(&Act::Judge(None)) && !acts.contains(&Act::Hear(true)));
+    let view = test.rules.view();
+    assert_eq!(
+        (view.everyone, view.listens),
+        (Some(Everyone::NotStarted), Listening::Held)
+    );
 }

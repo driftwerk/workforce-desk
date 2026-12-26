@@ -1,7 +1,7 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
-import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
+import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, ModelSet, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -133,6 +133,20 @@ export const MODEL_WORDS: Record<SpeechModel["does"], string> = {
   notices: "Notices when you speak",
   understands: "Turns what you say into words",
   speaks: "Speaks the answers",
+  recognises: "Knows your voice",
+  separates: "Takes out what others say",
+};
+
+/** What a set is called, as a sentence starts and within one, and what Desk
+ *  needs of it. */
+export const SET_WORDS: Record<ModelSet, { starts: string; within: string; needs: string; needsRest: string }> = {
+  talk: { starts: "Desk’s voice", within: "Desk’s voice", needs: "Desk needs to fetch its voice first", needsRest: "Desk needs the rest of its voice" },
+  myVoice: {
+    starts: "What tells voices apart",
+    within: "what tells voices apart",
+    needs: "Desk needs to fetch what tells voices apart",
+    needsRest: "Desk needs the rest of what tells voices apart",
+  },
 };
 
 /** What is still to come of a set. */
@@ -146,7 +160,7 @@ const COSTLY = {
 } as const;
 
 /** Why a set isn't being fetched, and whether asking again may help. */
-export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stopped" }>, network: NetworkKind, over: FetchOver): { title: string; text: string; again: boolean } => {
+export const pausedWords = ({ name, over }: Pick<SpeechModels, "name" | "over">, step: Extract<FetchStep, { type: "waiting" | "stopped" }>, network: NetworkKind): { title: string; text: string; again: boolean } => {
   if (step.type === "waiting")
     switch (step.why) {
       case "offline":
@@ -164,9 +178,9 @@ export const pausedWords = (step: Extract<FetchStep, { type: "waiting" | "stoppe
     case "damaged":
       return { title: "What came wasn’t right", text: "Desk didn’t keep it. Try again, on another network if you can.", again: true };
     case "gone":
-      return { title: "Desk’s voice isn’t where it was", text: "Update this app, then try again.", again: true };
+      return { title: `${SET_WORDS[name].starts} isn’t where it was`, text: "Update this app, then try again.", again: true };
     case "refused":
-      return { title: "Desk’s voice can’t be fetched now", text: "Its server turned this phone away. What is already here stays. Try again later.", again: true };
+      return { title: `${SET_WORDS[name].starts} can’t be fetched now`, text: "Its server turned this phone away. What is already here stays. Try again later.", again: true };
     case "untrusted":
       return { title: "This network got in the way", text: "Desk couldn’t connect securely. If this Wi-Fi asks you to sign in, do that first, or use another network.", again: true };
     case "failed":

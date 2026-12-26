@@ -345,7 +345,7 @@ const fetched = () => {
   grammars();
   keep("models", [
     { of: ["Silero VAD"], licence: "MIT", text: tidy(fetchText(onGitHub("snakers4/silero-vad", "v5.1.2", "LICENSE"))) },
-    { of: ["Kokoro-82M"], licence: "Apache-2.0", text: tidy(fetchText("https://www.apache.org/licenses/LICENSE-2.0.txt")) },
+    { of: ["Kokoro-82M", "VoxLock 1.1.1"], licence: "Apache-2.0", text: tidy(fetchText("https://www.apache.org/licenses/LICENSE-2.0.txt")) },
   ]);
 };
 

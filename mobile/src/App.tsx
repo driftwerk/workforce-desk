@@ -8,6 +8,7 @@ import { Agents } from "./screens/Agents";
 import { ChatTab } from "./screens/Chat";
 import { Licence } from "./screens/Licence";
 import { Licences } from "./screens/Licences";
+import { MyVoice } from "./screens/MyVoice";
 import { NeedPage } from "./screens/Need";
 import { Needs, useCount } from "./screens/Needs";
 import { Pair, Welcome } from "./screens/Pair";
@@ -46,6 +47,8 @@ const Over = ({ page }: { page: Page }) => {
       return <Settings />;
     case "voice":
       return <Voice />;
+    case "myVoice":
+      return <MyVoice />;
     case "licences":
       return <Licences />;
     case "licence":

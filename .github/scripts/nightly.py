@@ -77,7 +77,7 @@ MAIN_EVENTS = ("push", "workflow_dispatch")
 # packages and rich renderers (hub.ref) it is built from, and the files that decide it.
 MAC_PATHS = (
     "src-tauri/", "crates/", ".cargo/", "Cargo.toml", "Cargo.lock",
-    "src/settings/voiceCatalog.ts", "src/hub/brokered-requests.json",
+    "src/settings/voiceCatalog.ts", "src/voice/reading.ts", "src/hub/brokered-requests.json",
     "scripts/", "extension/", "package.json", "package-lock.json", "hub.ref",
     ".github/workflows/ci.yml", ".github/scripts/nightly.py",
 )

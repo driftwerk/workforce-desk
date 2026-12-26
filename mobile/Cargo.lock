@@ -1080,6 +1080,7 @@ dependencies = [
  "desk-mobile-models",
  "desk-mobile-talk",
  "desk-mobile-voice",
+ "desk-voice",
  "percent-encoding",
  "security-framework",
  "security-framework-sys",
@@ -1206,6 +1207,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

@@ -179,22 +179,9 @@ impl Saved {
         Ok(opened)
     }
 
-    fn seal(&self, place: Uuid, name: &str, key: &DataKey, mut bytes: Vec<u8>) -> io::Result<()> {
-        let nonce: [u8; NONCE_LEN] = rand::random();
-        key.cipher()?
-            .seal_in_place_append_tag(
-                Nonce::assume_unique_for_key(nonce),
-                Self::bound_to(place, name),
-                &mut bytes,
-            )
-            .map_err(|_| unreadable())?;
-        let path = self.path(place, name);
-        let writing = path.with_extension("new");
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        fs::write(&writing, [nonce.as_slice(), &bytes].concat())?;
-        fs::rename(writing, path)
+    fn seal(&self, place: Uuid, name: &str, key: &DataKey, bytes: Vec<u8>) -> io::Result<()> {
+        let sealed = encrypted(bytes, Self::bound_to(place, name), key)?;
+        replaced(&self.path(place, name), &sealed)
     }
 
     /// Deletes everything of `place`.
@@ -264,14 +251,36 @@ fn folders(folder: &Path) -> io::Result<Vec<(Option<Uuid>, PathBuf)>> {
         .collect()
 }
 
-fn gone(removed: io::Result<()>) -> io::Result<()> {
+pub(crate) fn gone(removed: io::Result<()>) -> io::Result<()> {
     match removed {
         Err(why) if why.kind() == ErrorKind::NotFound => Ok(()),
         removed => removed,
     }
 }
 
-fn decrypted(mut file: Vec<u8>, place: Aad<Vec<u8>>, key: &DataKey) -> Option<Vec<u8>> {
+/// Has `file` say `bytes`, or what it did if that is cut short.
+pub(crate) fn replaced(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let writing = file.with_extension("new");
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(&writing, bytes)?;
+    fs::rename(writing, file)
+}
+
+pub(crate) fn encrypted(
+    mut bytes: Vec<u8>,
+    place: Aad<Vec<u8>>,
+    key: &DataKey,
+) -> io::Result<Vec<u8>> {
+    let nonce: [u8; NONCE_LEN] = rand::random();
+    key.cipher()?
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), place, &mut bytes)
+        .map_err(|_| unreadable())?;
+    Ok([nonce.as_slice(), &bytes].concat())
+}
+
+pub(crate) fn decrypted(mut file: Vec<u8>, place: Aad<Vec<u8>>, key: &DataKey) -> Option<Vec<u8>> {
     let (nonce, sealed) = file.split_at_mut_checked(NONCE_LEN)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
     let opened = key

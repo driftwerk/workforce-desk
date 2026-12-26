@@ -917,9 +917,32 @@ describe("while they talk", () => {
     await open();
     await talks({ phase: "speaking", microphone: "on", saying: "Word. ".repeat(400) });
     const foot = screen.getByRole("contentinfo");
-    expect(within(foot).getByText("Desk hears everyone nearby for now, not only you.")).toBeDefined();
+    expect(within(foot).getByText("Desk hears everyone nearby, not only you.")).toBeDefined();
     expect(within(foot).getByRole("button", { name: "Hold to talk instead" })).toBeDefined();
     expect(foot.closest(".talk-body")).toBeNull();
+  });
+
+  it("offers Voice Isolation while everyone is heard, where the iPhone has it and it is off", async () => {
+    const isolates = () => screen.queryByRole("button", { name: "Turn on Voice Isolation" });
+    await open();
+    await talks({ phase: "listening", microphone: "on", everyone: null });
+    expect(isolates()).toBeNull();
+    await goesOn({ everyone: "notPassed", mode: "without" });
+    expect(isolates()).toBeNull();
+    await goesOn({ mode: "standard" });
+    press("Turn on Voice Isolation");
+    await waitFor(() => expect(native.talk!.mode).toBe("voiceIsolation"));
+    await waitFor(() => expect(isolates()).toBeNull());
+  });
+
+  it("leaves the room of all but who is heard to what they are asked", async () => {
+    await open();
+    await talks({ phase: "thinking", microphone: "on", everyone: "notTested", mode: "standard" });
+    const names = () => within(document.querySelector<HTMLElement>(".talk-how")!).getAllByRole("button").map((b) => b.textContent);
+    expect(names()).toEqual(["Hold to talk instead", "Only my voice", "Turn on Voice Isolation"]);
+    await goesOn({ asks: [{ what: "signIn", words: "" }] });
+    expect(names()).toEqual(["Hold to talk instead"]);
+    expect(screen.getByText(/^Desk hears everyone nearby, not only you\./)).toBeDefined();
   });
 
   it("says that only what got there is in the chat, once the app itself failed", async () => {
@@ -1025,7 +1048,7 @@ describe("while they talk", () => {
   it("says that Desk hears everyone, but not while it hears nobody", async () => {
     await open();
     await talks();
-    expect(over().getByText("Desk hears everyone nearby for now, not only you.")).toBeDefined();
+    expect(over().getByText("Desk hears everyone nearby, not only you.")).toBeDefined();
     await goesOn({ microphone: "muted" });
     expect(over().queryByText(/everyone nearby/)).toBeNull();
   });

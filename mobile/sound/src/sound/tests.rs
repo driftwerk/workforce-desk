@@ -2,7 +2,7 @@ use std::sync::Weak;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use super::*;
-use crate::{Route, Why};
+use crate::{Mode, Route, Why};
 
 /// A phone that keeps what it is asked, for a test to do in its own time.
 #[derive(Default)]
@@ -60,6 +60,7 @@ const GOING: Facts = Facts {
     behind: false,
     music_stays_low: false,
     route: Route::Phone,
+    mode: Mode::Standard,
     latency: Duration::from_millis(10),
 };
 

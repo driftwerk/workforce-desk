@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What the phone's sound is doing, for whoever holds the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -22,6 +22,7 @@ pub enum State {
         muted: bool,
         /// iOS keeps other apps' music low, whether Desk speaks or not.
         music_stays_low: bool,
+        mode: Mode,
     },
     Paused {
         why: Why,
@@ -55,7 +56,7 @@ pub enum Why {
 
 /// What the sound goes out by. Whether the microphone hears it is
 /// [`State::Running`]'s `hears_desk`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Route {
     #[default]
@@ -119,6 +120,36 @@ impl Route {
             Self::Wired => false,
             _ => true,
         }
+    }
+}
+
+/// The microphone mode the person chose for Desk in the Control Center, as far
+/// as it applies: iOS has them only where it cancels echo. No app can choose
+/// it for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// There are none here.
+    #[default]
+    Without,
+    Standard,
+    /// All that goes on around is kept.
+    WideSpectrum,
+    /// iOS takes out what isn't a voice.
+    VoiceIsolation,
+}
+
+impl Mode {
+    /// In the order the phone numbers them.
+    const ALL: [Self; 4] = [
+        Self::Without,
+        Self::Standard,
+        Self::WideSpectrum,
+        Self::VoiceIsolation,
+    ];
+
+    pub fn read(code: u32) -> Self {
+        Self::ALL.get(code as usize).copied().unwrap_or_default()
     }
 }
 

@@ -271,6 +271,12 @@ fn no_turn_is_sent_while_speech_goes_on_with_no_new_report() {
     assert_eq!(talk.talks(2_000), []);
 }
 
+/// How often it was judged for good.
+fn settled(asked: &std::sync::Mutex<Asked>) -> usize {
+    let asked = asked.lock().unwrap();
+    asked.verified.iter().filter(|asked| asked.3).count()
+}
+
 #[test]
 fn what_was_said_before_a_long_stretch_is_judged_while_it_is_held() {
     let (judge, asked) = judged(true);
@@ -279,7 +285,7 @@ fn what_was_said_before_a_long_stretch_is_judged_while_it_is_held() {
     talk.talks(19_300);
     assert_eq!(talk.pauses(400), [early("One and")]);
     assert_eq!(talk.talks(1_000), []);
-    assert_eq!(asked.lock().unwrap().verified.len(), 1);
+    assert_eq!(settled(&asked), 1);
     talk.talks(19_000);
     assert_eq!(talk.pauses(1_300).last(), Some(&sent("One and two three.")));
 }
@@ -290,9 +296,9 @@ fn a_long_turn_that_nobody_goes_on_with_is_judged_once_it_ends() {
     let mut talk = Talk::with(&["One and"], |listener| listener.with_judge(judge));
     talk.talks(19_500);
     assert_eq!(talk.pauses(1_000), [early("One and")]);
-    assert_eq!(asked.lock().unwrap().verified.len(), 0);
+    assert_eq!(settled(&asked), 0);
     assert_eq!(talk.pauses(300), [Heard::You, sent("One and")]);
-    assert_eq!(asked.lock().unwrap().verified.len(), 1);
+    assert_eq!(settled(&asked), 1);
 }
 
 #[test]
@@ -342,7 +348,7 @@ fn interrupted_too_shortly_to_be_known(then: &[&str]) -> Talk {
     talk.listener.playing("Two tests timed out again.");
     talk.pauses(300);
     talk.talks(300);
-    assert_eq!(talk.pauses(400), [early("wait")]);
+    assert_eq!(talk.pauses(400), []);
     let mut script = talk.script.lock().unwrap();
     script.transcribed.clear();
     script.says = then.iter().map(ToString::to_string).collect();
@@ -357,12 +363,7 @@ fn an_interruption_is_judged_whole_with_a_word_too_short_to_be_known() {
     talk.talks(300);
     assert_eq!(
         talk.pauses(700),
-        [
-            early("Wait, delete it."),
-            Heard::You,
-            Heard::BargeIn,
-            sent("Wait, delete it.")
-        ]
+        [Heard::You, Heard::BargeIn, sent("Wait, delete it.")]
     );
     let transcribed = talk.script.lock().unwrap().transcribed.clone();
     assert!(transcribed[2] > transcribed[1] * 1.5, "{transcribed:?}");
@@ -415,13 +416,14 @@ fn whose_voice_it_is_is_asked_once_of_the_whole_turn() {
         talk.talks(1_000);
         talk.pauses(400);
         talk.talks(1_000);
-        assert_eq!(asked.lock().unwrap().verified, []);
+        let early = you.then(|| early("Fix the build."));
         assert_eq!(
             talk.pauses(700),
-            [vec![early("Fix the build.")], came_of_it].concat()
+            [early.into_iter().collect(), came_of_it].concat()
         );
         let asked = asked.lock().unwrap();
-        let [(from, to, None, true)] = asked.verified[..] else {
+        let whole: Vec<_> = asked.verified.iter().filter(|asked| asked.3).collect();
+        let [&(from, to, None, true)] = whole[..] else {
             panic!("{:?}", asked.verified);
         };
         assert!(from <= 1_600 && to >= 16_000 * 24 / 10, "{from} to {to}");
@@ -436,7 +438,247 @@ fn someone_else_talking_over_it_stops_nothing() {
     talk.listener.playing("Two tests timed out again.");
     talk.pauses(300);
     talk.talks(1_000);
-    assert_eq!(talk.pauses(700), [early("no wait"), Heard::Ignored]);
+    assert_eq!(talk.pauses(700), [Heard::Ignored]);
+}
+
+/// How loud someone else talks.
+const OTHERS: f32 = 0.2;
+
+/// Tells the person by how loud they are, a second and a half late.
+struct ByLevel {
+    heard: Vec<f32>,
+    /// Where the person was last heard, so far as that is known by now.
+    last: Option<u64>,
+    comes_to: Judged,
+}
+
+impl ByLevel {
+    fn is_you(level: &f32) -> bool {
+        *level > (LOUD + OTHERS) / 2.0
+    }
+}
+
+impl Judge for ByLevel {
+    fn hear(&mut self, samples: &[f32]) {
+        let known = |heard: usize| heard.saturating_sub(RATE as usize / 2);
+        let was = known(self.heard.len());
+        self.heard.extend_from_slice(samples);
+        let since = &self.heard[was..known(self.heard.len())];
+        let last = since.iter().rposition(Self::is_you);
+        self.last = last.map(|at| (was + at + 1) as u64).or(self.last);
+    }
+    fn speaking(&mut self, _on: bool) {}
+    fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, commit: bool) -> Judged {
+        let said = &self.heard[from as usize..to as usize];
+        let audio: Vec<f32> = said.iter().copied().filter(Self::is_you).collect();
+        match (audio.is_empty(), commit) {
+            (true, _) => Judged::Someone,
+            (false, true) => self.comes_to.clone(),
+            (false, false) => Judged::You { audio },
+        }
+    }
+    fn heard_you(&self, since: u64) -> Option<u64> {
+        self.last.filter(|last| *last >= since)
+    }
+    fn retune(&mut self, _thresholds: Thresholds) {}
+}
+
+fn among_others(says: &[&str], comes_to: Judged) -> Talk {
+    Talk::with(says, |listener| {
+        listener.with_judge(Box::new(ByLevel {
+            heard: Vec::new(),
+            last: None,
+            comes_to,
+        }))
+    })
+}
+
+fn theirs() -> Judged {
+    Judged::You {
+        audio: vec![LOUD; 10],
+    }
+}
+
+fn is_told(heard: &[Heard], what: &Heard) -> usize {
+    heard.iter().filter(|heard| *heard == what).count()
+}
+
+#[test]
+fn a_turn_ends_when_the_person_stops_though_others_talk_on() {
+    let mut talk = among_others(&["Fix the build."], theirs());
+    talk.pauses(300);
+    talk.talks(2_000);
+    let after = talk.hears(OTHERS, 2_000);
+    assert_eq!(is_told(&after, &sent("Fix the build.")), 1, "{after:?}");
+    let after = talk.hears(OTHERS, 30_000);
+    assert!(
+        after.iter().all(|heard| *heard == Heard::Ignored),
+        "{after:?}"
+    );
+    // What the person said, whole, and then without the others' end of it.
+    assert_eq!(talk.script.lock().unwrap().transcribed.len(), 2);
+    talk.script.lock().unwrap().says = VecDeque::from(["And test it.".to_owned()]);
+    talk.talks(2_000);
+    let after = talk.hears(OTHERS, 2_000);
+    assert_eq!(is_told(&after, &sent("And test it.")), 1, "{after:?}");
+}
+
+#[test]
+fn others_talking_on_dont_hold_up_a_turn_that_ended_at_a_pause() {
+    let mut talk = among_others(&["Fix the build and"], theirs());
+    talk.pauses(300);
+    talk.talks(2_000);
+    assert_eq!(talk.pauses(400), [early("Fix the build and")]);
+    let after = talk.hears(OTHERS, 3_000);
+    assert_eq!(is_told(&after, &sent("Fix the build and")), 1, "{after:?}");
+}
+
+#[test]
+fn nobody_else_is_told_to_talk_for_long_nor_at_all_while_desk_does() {
+    let mut talk = among_others(&["In other news"], theirs());
+    talk.pauses(300);
+    let mut told = Vec::new();
+    for _ in 0..3_000 {
+        talk.listener
+            .feed(&[OTHERS; FRAME], Instant::now(), &mut |h| told.push(h));
+    }
+    let talks: Vec<_> = told
+        .iter()
+        .filter(|heard| matches!(heard, Heard::Speaking(_)))
+        .collect();
+    assert_eq!(talks, [&Heard::Speaking(true), &Heard::Speaking(false)]);
+    assert!(!told.iter().any(|heard| matches!(heard, Heard::Early(_))));
+
+    let mut talk = among_others(&["In other news"], theirs());
+    talk.listener.speaking();
+    talk.listener.playing("Two tests timed out again.");
+    let mut told = Vec::new();
+    for level in [0.0, OTHERS] {
+        for _ in 0..500 {
+            talk.listener
+                .feed(&[level; FRAME], Instant::now(), &mut |h| told.push(h));
+        }
+    }
+    assert_eq!(told, [Heard::Ignored]);
+}
+
+#[test]
+fn what_cant_be_told_from_what_others_said_is_never_sent() {
+    for (behind, comes_to) in [(false, Heard::Unclear), (true, Heard::Lost)] {
+        let mut talk = among_others(&["Fix the build."], Judged::Mixed { behind });
+        talk.pauses(300);
+        talk.talks(1_000);
+        assert_eq!(talk.pauses(700), [early("Fix the build."), comes_to]);
+    }
+}
+
+#[test]
+fn what_was_shown_as_theirs_never_goes_without_a_word() {
+    let mut talk = among_others(&["Fix the build."], Judged::Someone);
+    talk.pauses(300);
+    talk.talks(1_000);
+    let heard = [early("Fix the build."), Heard::Unclear];
+    assert_eq!(talk.pauses(700), heard);
+}
+
+#[test]
+fn what_was_shown_is_answered_though_all_of_it_sounds_like_its_own_voice() {
+    let says = ["Fix the build now.", "Two tests timed out again."];
+    let mut talk = among_others(&says, theirs());
+    talk.listener.set_lag(Duration::from_secs(2));
+    talk.pauses(300);
+    talk.listener.speaking();
+    talk.listener.playing(says[1]);
+    talk.listener.spoken(Instant::now(), true);
+    talk.talks(600);
+    assert_eq!(talk.pauses(400), [early(says[0])]);
+    talk.hears(OTHERS, 400);
+    assert_eq!(talk.pauses(700), [Heard::Unclear]);
+}
+
+#[test]
+fn a_word_too_short_to_be_noticed_as_others_talk_is_heard_when_they_stop() {
+    for (word, comes) in [
+        (150, vec![early("Stop."), Heard::You, sent("Stop.")]),
+        (0, vec![]),
+    ] {
+        let mut talk = among_others(&["Stop."], theirs());
+        talk.pauses(300);
+        assert_eq!(talk.hears(OTHERS, 3_000), [Heard::Ignored]);
+        talk.talks(word);
+        assert_eq!(talk.pauses(1_500), comes);
+        let transcribed = &talk.script.lock().unwrap().transcribed;
+        assert!(transcribed.first().is_none_or(|seconds| *seconds == 0.15));
+    }
+}
+
+#[test]
+fn who_is_heard_can_change_and_what_was_being_said_is_dropped() {
+    let mut talk = among_others(&["Fix the build."], theirs());
+    let judges = |talk: &mut Talk, judging| {
+        let heard = &mut talk.heard;
+        talk.listener
+            .set_judging(judging, Instant::now(), &mut |h| heard.push(h));
+        talk.told()
+    };
+    talk.pauses(300);
+    talk.talks(1_000);
+    assert_eq!(judges(&mut talk, Some(Thresholds::MEASURED)), []);
+    assert_eq!(judges(&mut talk, None), [Heard::Nothing]);
+    assert_eq!(judges(&mut talk, None), []);
+    talk.pauses(1_000);
+    talk.hears(OTHERS, 1_000);
+    let sends = [early("Fix the build."), sent("Fix the build.")];
+    assert_eq!(talk.pauses(700), sends);
+    assert_eq!(judges(&mut talk, Some(Thresholds::MEASURED)), []);
+    talk.hears(OTHERS, 1_000);
+    assert_eq!(talk.pauses(700), [Heard::Ignored]);
+    talk.talks(1_000);
+    let theirs = [
+        vec![early("Fix the build."), Heard::You],
+        vec![sends[1].clone()],
+    ];
+    assert_eq!(talk.pauses(700), theirs.concat());
+}
+
+#[test]
+fn what_is_held_to_say_is_sent_whole_though_who_is_heard_changes_meanwhile() {
+    for (from, to) in [
+        (None, Some(Thresholds::MEASURED)),
+        (Some(Thresholds::MEASURED), None),
+    ] {
+        let mut talk = among_others(&["Fix the build."], theirs());
+        let now = Instant::now();
+        talk.listener.set_judging(from, now, &mut |_| {});
+        talk.listener.start_push_to_talk(now);
+        talk.hears(OTHERS, 1_000);
+        let heard = &mut talk.heard;
+        talk.listener.set_judging(to, now, &mut |h| heard.push(h));
+        assert_eq!(talk.told(), []);
+        talk.hears(OTHERS, 1_000);
+        let heard = &mut talk.heard;
+        talk.listener
+            .finish_push_to_talk(now, &mut |h| heard.push(h));
+        assert_eq!(talk.told(), [Heard::Transcribing, sent("Fix the build.")]);
+    }
+}
+
+#[test]
+fn a_turn_begun_under_a_judge_isnt_sent_unjudged_after_a_hold() {
+    let mut talk = among_others(&["Others.", "Fix the build."], theirs());
+    let now = Instant::now();
+    talk.hears(OTHERS, 1_000);
+    talk.pauses(300);
+    talk.told();
+    talk.listener.start_push_to_talk(now);
+    let heard = &mut talk.heard;
+    talk.listener.set_judging(None, now, &mut |h| heard.push(h));
+    talk.hears(OTHERS, 1_000);
+    let heard = &mut talk.heard;
+    talk.listener
+        .finish_push_to_talk(now, &mut |h| heard.push(h));
+    let sent = |heard: &&Heard| matches!(heard, Heard::Utterance(_));
+    assert_eq!(talk.told().iter().filter(sent).count(), 1);
 }
 
 #[test]

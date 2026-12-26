@@ -14,6 +14,7 @@ import {
   type VoiceprintSummary,
 } from "../voice/api";
 import { LevelMeter, chosenLabel, useAudioDevices } from "./Audio";
+import { PASSAGES } from "../voice/reading";
 import { Countdown } from "./Countdown";
 import { TestRoom } from "./TestRoom";
 import { setAudio, useSettings } from "./store";
@@ -30,43 +31,33 @@ export const STEP_TEXT: Record<EnrolStep, StepText> = {
   "quiet-close": {
     label: "Quiet, close",
     where: "Somewhere quiet, close to the microphone, in your normal voice.",
-    read: "Every morning I open Desk and look at the board before anything else. Atlas tells me what failed overnight, and Juno has usually picked up the tickets nobody claimed. I read the summaries, answer the questions waiting for me, and move the cards that are done. Then I make a coffee, sit back, and ask what’s most urgent today.",
+    read: PASSAGES["quiet-close"],
   },
   "quiet-far": {
     label: "Quiet, arm’s length",
     where: "Still somewhere quiet, now at arm’s length from the microphone.",
-    read: "When a review comes back with changes, I ask the agent to explain them in plain words. Sometimes the fix is small: a missing test, a name that reads badly, a step that was skipped. Other times it needs a longer talk about what the code should really do. Either way, I’d rather hear it now than find out next week.",
+    read: PASSAGES["quiet-far"],
   },
   commands: {
     label: "Commands",
     where: "As you’d talk to Desk: short commands, with a pause between each.",
-    read: [
-      "What’s on my board today?",
-      "Read me the last message.",
-      "Stop.",
-      "Atlas, what failed overnight?",
-      "Move that card to done.",
-      "Who’s working on the release?",
-      "Remind me at four o’clock.",
-      "Say that again, more slowly.",
-      "Thanks, that’s all for now.",
-    ],
+    read: PASSAGES.commands,
   },
   "room-close": {
     label: "Room, close",
     where:
       "In the room as it usually is — noise and other people included — close to the microphone.",
-    read: "The office is never quite quiet. Someone is on a call, the printer starts up, and a delivery arrives just as I sit down. Desk should still hear me clearly over all of it. So I talk the way I always do, not louder and not slower, and tell it which tickets to look at first and which can wait until tomorrow.",
+    read: PASSAGES["room-close"],
   },
   "room-far": {
     label: "Room, arm’s length",
     where: "In the room as it usually is, at arm’s length.",
-    read: "From across the desk I can still ask for what I need. Find the message Sam sent about the invoices, read me the important part, and draft a short, friendly reply. If the meeting moves to the afternoon, put it in my calendar and tell the team. And when the build finishes, let me know whether everything passed, and what didn’t.",
+    read: PASSAGES["room-far"],
   },
   headset: {
     label: "Headset",
     where: "On your headset: choose it as the microphone above, then record.",
-    read: "With the headset on, my voice sounds a little different, closer and drier. Desk should know it just the same. I ask about the deploy that’s running, which machine it’s on, and how long it has left. If anything goes wrong, I want to hear about it straight away, with a sentence or two on what to do next.",
+    read: PASSAGES.headset,
   },
 };
 

@@ -111,7 +111,7 @@ struct Follow {
 }
 
 #[derive(Serialize)]
-struct Folder<'a> {
+struct At<'a> {
     path: &'a Path,
 }
 
@@ -162,7 +162,7 @@ impl<R: Runtime> Device<R> {
 
     /// Shows the person the file at `path`, until they close it.
     pub async fn show(&self, path: &Path) -> Result<()> {
-        self.does("show", Folder { path }).await
+        self.does("show", At { path }).await
     }
 
     /// Tells `hears` what the phone is online over, or none, now and at each
@@ -271,7 +271,14 @@ impl<R: Runtime> Device<R> {
     /// Makes `folder`, and has the phone's backups leave it out.
     pub fn keep_out_of_backups(&self, folder: &Path) -> Result<()> {
         self.0
-            .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", Folder { path: folder })
+            .run_mobile_plugin::<IgnoredAny>("keepOutOfBackups", At { path: folder })
+            .map(drop)
+    }
+
+    /// Makes `file`, empty, so that nothing reads it while the phone is locked.
+    pub fn create_private(&self, file: &Path) -> Result<()> {
+        self.0
+            .run_mobile_plugin::<IgnoredAny>("createPrivate", At { path: file })
             .map(drop)
     }
 
@@ -283,7 +290,7 @@ impl<R: Runtime> Device<R> {
             bytes: Option<u64>,
         }
         self.0
-            .run_mobile_plugin::<Room>("room", Folder { path: folder })
+            .run_mobile_plugin::<Room>("room", At { path: folder })
             .map(|room| room.bytes)
     }
 

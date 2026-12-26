@@ -215,6 +215,7 @@ describe("the licences in the app", () => {
   it("are the whole of the models’ and of Desk’s", () => {
     expect(words("models", "Silero")).toContain("Permission is hereby granted, free of charge");
     expect(words("models", "Kokoro")).toContain("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION");
+    expect(words("models", "VoxLock")).toBe(words("models", "Kokoro"));
     expect(words("desk", "Desk")).toContain("PolyForm Shield License");
   });
 });

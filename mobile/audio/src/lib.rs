@@ -13,7 +13,7 @@ use std::time::Duration;
 use desk_mobile_sound::{
     Act, Conversation, Converts, Done, Event, Facts, Hears, Phone, SPEAKER_RATE, Sound,
 };
-pub use desk_mobile_sound::{Ended, NotOpened, Route, State, Why};
+pub use desk_mobile_sound::{Ended, Mode, NotOpened, Route, State, Why};
 use desk_voice::resample::Resampler;
 use desk_voice::{AudioIn, AudioOut};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -32,6 +32,7 @@ unsafe extern "C" {
     safe fn desk_audio_close();
     fn desk_audio_play(id: u64, samples: *const f32, count: usize);
     safe fn desk_audio_hush();
+    safe fn desk_audio_modes();
 }
 
 struct IPhone;
@@ -82,6 +83,7 @@ extern "C" fn said(event: u32, detail: bool, flags: u32, route: u32, latency: f6
         music_stays_low: flags & 8 != 0,
         cancels_echo: flags & 16 != 0,
         route: Route::read(route),
+        mode: Mode::read(flags >> 5 & 3),
         latency: Duration::try_from_secs_f64(latency).unwrap_or_default(),
     };
     let answer = SOUND.said(event, facts);
@@ -123,6 +125,12 @@ impl Audio {
         SOUND
             .open()
             .map(|conversation| Arc::new(Voice(conversation)))
+    }
+
+    /// Has iOS show its microphone modes, which it may offer only while the
+    /// microphone is on.
+    pub fn shows_modes(&self) {
+        desk_audio_modes();
     }
 }
 

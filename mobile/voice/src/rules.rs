@@ -4,8 +4,9 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use desk_mobile_sound::State;
+use desk_mobile_sound::{Mode, State};
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
+use desk_voice::personal::Thresholds;
 use desk_voice::{ListenMode, StopReason};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -14,7 +15,9 @@ use uuid::Uuid;
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
-use crate::view::{Connection, End, Heard, Interrupts, Microphone, Phase, Reason, View, Waits};
+use crate::view::{
+    Connection, End, Everyone, Heard, Interrupts, Microphone, Phase, Reason, View, Waits,
+};
 use crate::words::{self, Meaning, meaning};
 
 /// How long after an interruption that came to nothing Desk goes on, and after
@@ -48,8 +51,13 @@ pub enum Input {
     Sound(State),
     Person(Person),
     Heat(Heat),
-    /// The voice is loaded.
-    Ready,
+    /// Whether only the person can be listened to where the phone is now, and
+    /// how they are told from others.
+    Knows(Result<Thresholds, Everyone>),
+    /// The voice is loaded, and whether it can tell the person from others.
+    Ready {
+        judges: bool,
+    },
     /// It can't be.
     NoVoice,
     /// The voice is gone, with what it had yet to make out.
@@ -73,6 +81,8 @@ pub enum Voice {
     Said(Uuid, String, Option<Spoken>),
     /// What was said came to nothing.
     Unclear,
+    /// Whose voice it is can't be told in time, so what was said went unheard.
+    Lost,
     /// It wasn't the person who talked, or they pressed to and said nothing.
     Nothing,
     Speaks {
@@ -144,6 +154,8 @@ pub enum Act {
     /// Whether the voice is given what the microphone hears.
     Hear(bool),
     Mode(ListenMode),
+    /// Hears only the person, judged by these, or with none everyone.
+    Judge(Option<Thresholds>),
     Hold(bool),
     /// No longer holds, and drops what was held.
     LetGo,
@@ -201,8 +213,16 @@ enum Course {
 pub struct Loop {
     place: Uuid,
     agent: String,
-    /// Only the person's own voice is listened to.
-    knows_you: bool,
+    /// Whether only the person can be listened to, for all that the setup says.
+    knows: Result<Thresholds, Everyone>,
+    /// The voice can tell the person from others.
+    judges: bool,
+    /// That fell behind: it isn't trusted again here.
+    is_behind: bool,
+    heat: Heat,
+    /// Only the person was listened to and can't be any more, so nobody is but
+    /// while they hold to talk.
+    is_put_off: bool,
     course: Course,
     is_ready: bool,
     sound: State,
@@ -239,11 +259,15 @@ pub struct Loop {
 }
 
 impl Loop {
-    pub fn new(place: Uuid, agent: &str, mode: Listening, knows_you: bool, now: Instant) -> Self {
+    pub fn new(place: Uuid, agent: &str, mode: Listening, now: Instant) -> Self {
         Self {
             place,
             agent: agent.to_owned(),
-            knows_you,
+            knows: Err(Everyone::Off),
+            judges: true,
+            is_behind: false,
+            heat: Heat::Fine,
+            is_put_off: false,
             course: Course::Goes,
             is_ready: false,
             sound: State::Starting,
@@ -302,13 +326,25 @@ impl Loop {
             Input::Voice(voice) => self.hears_of(voice, now),
             Input::Sound(state) => self.sounds(state, now),
             Input::Person(asks) => self.is_asked(asks, now),
-            Input::Heat(heat) => match heat {
-                Heat::Fine => {}
-                Heat::Serious => self.notice = Some(words::IS_HOT.to_owned()),
-                Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
-            },
-            Input::Ready => {
+            Input::Heat(heat) => {
+                self.tells_apart(now, |it| it.heat = heat);
+                match heat {
+                    Heat::Fine => {}
+                    Heat::Serious => self.notice = Some(words::IS_HOT.to_owned()),
+                    Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
+                }
+            }
+            Input::Knows(knows) => self.tells_apart(now, |it| it.knows = knows),
+            Input::Ready { judges } => {
                 self.is_ready = true;
+                if let Some(judging) = self.judging() {
+                    self.does(Act::Judge(Some(judging)));
+                }
+                self.tells_apart(now, |it| it.judges = judges);
+                // It was so before it could be said.
+                if self.knows.is_ok() {
+                    self.puts_off(now);
+                }
                 self.sets_mode();
                 self.queue.meanwhile(Say::Tone);
                 self.listens(now);
@@ -350,7 +386,7 @@ impl Loop {
                 let is_theirs = self.ends_turn().is_some() && meaning(&text) == Meaning::Message;
                 self.made_out(is_theirs.then_some(text));
             }
-            Input::Voice(Voice::Nothing) => {
+            Input::Voice(Voice::Nothing | Voice::Lost) => {
                 self.talking = None;
                 self.made_out(None);
             }
@@ -421,6 +457,10 @@ impl Loop {
             }
             Voice::Said(id, text, spoken) => self.is_said(id, text, spoken, now),
             Voice::Unclear => self.is_unclear(now),
+            Voice::Lost => {
+                self.is_nothing(now);
+                self.tells_apart(now, |it| it.is_behind = true);
+            }
             Voice::Nothing => self.is_nothing(now),
             Voice::Speaks { lag } => self.speaks(now + lag),
             Voice::Spoke => {
@@ -516,7 +556,7 @@ impl Loop {
     fn is_unclear(&mut self, now: Instant) {
         self.is_nothing(now);
         self.notice = Some(words::NOT_MADE_OUT.to_owned());
-        if self.knows_you && self.asked_again < ASKED_AGAIN {
+        if self.knows_you() && self.asked_again < ASKED_AGAIN {
             self.asked_again += 1;
             self.queue.push(Rank::First, Whose::Desk, words::SAY_AGAIN);
         }
@@ -578,7 +618,7 @@ impl Loop {
     }
 
     fn sends(&mut self, id: Uuid, text: String, spoken: Option<Spoken>, now: Instant) {
-        let is_theirs = self.knows_you || spoken.is_none();
+        let is_theirs = self.knows_you() || spoken.is_none();
         let is_cut = self.is_interrupted;
         let answered = if is_cut { self.drops() } else { Vec::new() };
         self.goes_on_at = None;
@@ -655,8 +695,9 @@ impl Loop {
             Person::CarryOn => self.does(Act::CarryOn),
             Person::Hold(on) => self.holds(on, now),
             Person::LetGo => self.drops_held(now),
-            Person::Listen(mode) if mode != self.mode => {
+            Person::Listen(mode) if mode != self.listening() || self.is_put_off => {
                 self.mode = mode;
+                self.is_put_off = false;
                 match mode {
                     Listening::Open => {
                         self.sets_mode();
@@ -680,7 +721,7 @@ impl Loop {
     }
 
     fn sets_mode(&mut self) {
-        self.does(Act::Mode(match self.mode {
+        self.does(Act::Mode(match self.listening() {
             Listening::Open => ListenMode::Open,
             Listening::Held => ListenMode::Held,
         }));
@@ -713,6 +754,72 @@ impl Loop {
         self.begins_turn().quiet_at = Some(now);
         self.does(act);
         self.listens(now);
+        self.opens_again(now);
+    }
+
+    // Whom it listens to.
+
+    /// Why everyone is heard; none while only the person is.
+    fn everyone(&self) -> Option<Everyone> {
+        match self.knows {
+            Err(why) => Some(why),
+            Ok(_) if !self.judges => Some(Everyone::NotStarted),
+            Ok(_) if self.is_behind => Some(Everyone::Behind),
+            Ok(_) if self.heat != Heat::Fine => Some(Everyone::TooHot),
+            Ok(_) => None,
+        }
+    }
+
+    fn judging(&self) -> Option<Thresholds> {
+        self.knows.ok().filter(|_| self.knows_you())
+    }
+
+    fn knows_you(&self) -> bool {
+        self.everyone().is_none()
+    }
+
+    /// How the person is listened to now, whatever they asked for.
+    fn listening(&self) -> Listening {
+        match self.is_put_off {
+            true => Listening::Held,
+            false => self.mode,
+        }
+    }
+
+    /// Does what follows for whom is listened to of what `changes`. Who was
+    /// promised that only they are is never left with everyone heard.
+    fn tells_apart(&mut self, now: Instant, changes: impl FnOnce(&mut Self)) {
+        let before = self.judging();
+        changes(self);
+        let judging = self.judging();
+        if before == judging {
+            return;
+        }
+        self.puts_off(now);
+        self.does(Act::Judge(judging));
+        self.opens_again(now);
+    }
+
+    /// Listens only while they hold, and says so, if it would hear everyone.
+    fn puts_off(&mut self, now: Instant) {
+        let is_open = self.is_ready && self.listening() == Listening::Open;
+        if let Some(why) = self.everyone().filter(|_| is_open) {
+            self.is_put_off = true;
+            self.listens(now);
+            self.sets_mode();
+            self.queue
+                .push(Rank::First, Whose::Desk, words::cant_tell(why));
+        }
+    }
+
+    /// Listens all the while again once only the person is heard, but never
+    /// takes the hold away from under what they are saying.
+    fn opens_again(&mut self, now: Instant) {
+        if self.is_put_off && self.held_since.is_none() && self.knows_you() {
+            self.is_put_off = false;
+            self.sets_mode();
+            self.listens(now);
+        }
     }
 
     // The sound.
@@ -754,7 +861,7 @@ impl Loop {
     }
 
     fn listens(&mut self, now: Instant) {
-        let is_open = self.mode == Listening::Open || self.held_since.is_some();
+        let is_open = self.listening() == Listening::Open || self.held_since.is_some();
         self.hears_them(
             self.course == Course::Goes
                 && self.is_ready
@@ -1136,11 +1243,16 @@ impl Loop {
                 State::Running { .. } if !is_over => Microphone::On,
                 _ => Microphone::Off,
             },
-            listens: self.mode,
+            mode: match self.sound {
+                State::Running { mode, .. } => mode,
+                _ => Mode::Without,
+            },
+            listens: self.listening(),
+            everyone: self.everyone(),
             is_held: self.held_since.is_some(),
             connection: self.connection(),
             hears: self.hears && !is_over,
-            interrupts: match (self.sound, self.mode) {
+            interrupts: match (self.sound, self.listening()) {
                 (
                     State::Running {
                         hears_desk: false, ..

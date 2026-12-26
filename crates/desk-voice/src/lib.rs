@@ -25,8 +25,10 @@ pub mod learner;
 pub mod lookup;
 pub mod mix;
 pub mod models;
+pub mod only;
 pub mod pace;
 pub mod personal;
+pub mod reading;
 pub mod realtime;
 pub mod resample;
 pub mod room;
@@ -168,6 +170,9 @@ pub trait VoiceEvents: Send + Sync + 'static {
     /// Only my voice judged a stretch of speech to be the person's, or
     /// someone else's.
     fn heard(&self, _who: Who) {}
+    /// Only my voice can't tell the person's voice from others' any more, as
+    /// that has fallen behind: what they said went unheard.
+    fn lost(&self) {}
     /// The person started (`true`) or stopped speaking.
     fn hearing(&self, _speaking: bool) {}
     /// What was heard so far of what the person is saying, before whose voice

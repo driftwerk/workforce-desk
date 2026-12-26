@@ -1,4 +1,4 @@
-use desk_mobile_sound::Why;
+use desk_mobile_sound::{Mode, Why};
 use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
@@ -13,8 +13,12 @@ pub struct View {
     pub agent: String,
     pub phase: Phase,
     pub microphone: Microphone,
+    pub mode: Mode,
     /// Whether the person is listened to all the while, or only as they hold.
     pub listens: Listening,
+    /// Why everyone nearby is heard, as they talk or hold to; null while only
+    /// the person is.
+    pub everyone: Option<Everyone>,
     /// They hold to talk now.
     pub is_held: bool,
     pub connection: Connection,
@@ -63,6 +67,29 @@ pub enum Microphone {
 pub enum Connection {
     There,
     Lost,
+}
+
+/// Why not only the person is listened to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Everyone {
+    /// They didn't ask for it.
+    Off,
+    /// Desk doesn't know their voice, or can't read what it knows of it.
+    NotTaught,
+    /// What tells voices apart isn't on this phone.
+    NoModels,
+    /// Where the phone is now hasn't been tested.
+    NotTested,
+    /// It was, and voices couldn't be told apart well enough there.
+    NotPassed,
+    /// They could, and too much of what the person says would be lost.
+    LosesThem,
+    TooHot,
+    /// Telling voices apart takes this phone too long.
+    Behind,
+    /// It wasn't there as this conversation began.
+    NotStarted,
 }
 
 /// How the person cuts Desk short.
@@ -161,7 +188,9 @@ mod tests {
             agent: "scout".into(),
             phase: Phase::Paused,
             microphone: Microphone::Off,
+            mode: Mode::Standard,
             listens: Listening::Held,
+            everyone: Some(Everyone::NotTested),
             is_held: true,
             connection: Connection::Lost,
             hears: false,
@@ -185,7 +214,7 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             json!({
                 "place": Uuid::nil(), "agent": "scout", "phase": "paused", "microphone": "off",
-                "listens": "held", "isHeld": true, "connection": "lost",
+                "mode": "standard", "listens": "held", "everyone": "notTested", "isHeld": true, "connection": "lost",
                 "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
                 "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
                 "notice": null, "why": "phoneCall", "needsTap": true, "messages": [message],
@@ -222,6 +251,31 @@ mod tests {
         assert_eq!(
             named(&[super::Listening::Open, super::Listening::Held]),
             json!(["open", "held"])
+        );
+        let everyone = [
+            Everyone::Off,
+            Everyone::NotTaught,
+            Everyone::NoModels,
+            Everyone::NotTested,
+            Everyone::NotPassed,
+            Everyone::LosesThem,
+            Everyone::TooHot,
+            Everyone::Behind,
+            Everyone::NotStarted,
+        ];
+        assert_eq!(
+            named(&everyone),
+            json!([
+                "off",
+                "notTaught",
+                "noModels",
+                "notTested",
+                "notPassed",
+                "losesThem",
+                "tooHot",
+                "behind",
+                "notStarted",
+            ])
         );
         let ends = [
             End::Asked,
