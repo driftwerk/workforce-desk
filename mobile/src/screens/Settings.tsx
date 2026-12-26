@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { removeComputer, renameComputer, type Computer } from "../native";
 import { push } from "../nav";
 import { leftIn } from "../outbox";
-import { HAS_VOICE, setOf, useSpeech } from "../speech";
+import { setOf, useSpeech } from "../speech";
 import { chooseTheme, useLooks, type Choice } from "../theme";
 import { NO_MESSAGES, useChats } from "../chat";
 import { Bar, Button, NameField, Problem, Sheet } from "../ui";
@@ -61,7 +61,7 @@ export function Settings() {
       <section className="group">
         <h2 className="heading">This app</h2>
         <ul className="card rows">
-          {HAS_VOICE && <VoiceRow />}
+          <VoiceRow />
           <li>
             <button type="button" className="row" onClick={() => push({ page: "licences" })}>
               <Icon name="licences" />

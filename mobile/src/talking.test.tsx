@@ -1,0 +1,636 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { boss, computer, need, nobody, speech, workspace } from "../dev/data";
+import { SharedHub } from "../dev/hub";
+import { StubNative } from "../dev/native";
+import { RemoteHub } from "../dev/remote";
+import type { TalkEnd, TalkPause, TalkView } from "./native";
+import type { Outgoing } from "./outbox";
+
+let native: StubNative;
+let hub: SharedHub;
+let stop: () => void;
+
+const later = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
+const open = async (): Promise<void> => {
+  vi.resetModules();
+  const [{ App }, { listenToComputers, useComputers }, { followDesks }, { listenToWorkspaces }, { listenToModels }, { listenToTalk }] = await Promise.all([
+    import("./App"),
+    import("./computers"),
+    import("./live"),
+    import("./workspaces"),
+    import("./speech"),
+    import("./talking"),
+  ]);
+  stop = followDesks();
+  await Promise.all([listenToComputers(), listenToWorkspaces(), listenToModels()]);
+  await vi.waitFor(() => expect(useComputers.getState().list).toBeTruthy());
+  await listenToTalk();
+  await act(async () => void render(<App />));
+};
+const reopen = async (): Promise<void> => {
+  cleanup();
+  stop();
+  await open();
+};
+
+const over = () => within(document.querySelector<HTMLElement>(".over")!);
+/** What can be pressed on the screen in front. */
+const button = (name: string | RegExp) => (document.querySelector(".over") ? over() : screen).getByRole("button", { name });
+const press = (name: string | RegExp): boolean => fireEvent.click(button(name));
+const stage = () => document.querySelector(".talk-stage")!;
+const stand = () => stage().getAttribute("data-stand");
+const label = () => document.querySelector(".talk-stand")!.textContent;
+const microphone = () => document.querySelector(".talk-microphone")!.textContent;
+const spokenUp = () => over().getAllByRole("status").map((s) => s.textContent).join("");
+const bar = () => screen.queryByRole("complementary", { name: "Your conversation" });
+const started = () => native.talksStarted;
+const goesOn = (change: Partial<TalkView>) =>
+  act(async () => {
+    native.talks(change);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+const toChat = async (): Promise<void> => {
+  fireEvent.click(within(await screen.findByRole("navigation")).getByRole("button", { name: /Chat/ }));
+  await screen.findByRole("textbox");
+};
+/** Talks with the computer's boss, from its chat. */
+const talks = async (change: Partial<TalkView> = { phase: "listening", microphone: "on" }): Promise<void> => {
+  await toChat();
+  press("Talk with Desk");
+  await waitFor(() => expect(native.talk?.phase).toBe("starting"));
+  await goesOn(change);
+};
+const message = (text: string, change: Partial<Outgoing> = {}): Outgoing => ({ id: text, agent: "desk", text, at: new Date().toISOString(), state: "refused", tried: true, after: null, ...change });
+
+beforeEach(async () => {
+  localStorage.clear();
+  localStorage.setItem("talk-known", "1");
+  vi.stubGlobal("ResizeObserver", class {
+    observe(): void {}
+    disconnect(): void {}
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  native = new StubNative().install();
+  native.speech = speech(3, { type: "ready" });
+  hub = new SharedHub({ sam: { ...nobody(), bosses: [boss(), boss({ agent: "juno", name: "Juno", scope: { kind: "group", group: "web" } as never })] } });
+  native.add(computer("mac"), hub.as("sam"));
+});
+afterEach(() => {
+  cleanup();
+  stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("beginning to talk", () => {
+  it("is one tap from an agent’s chat, and once for two", async () => {
+    await open();
+    await toChat();
+    const talk = button("Talk with Desk");
+    fireEvent.click(talk);
+    fireEvent.click(talk);
+    expect(await screen.findByRole("heading", { name: "Talking with Desk" })).toBeDefined();
+    await later();
+    expect(started()).toBe(1);
+    expect([label(), microphone()]).toEqual(["Starting…", "Microphone off"]);
+    await goesOn({ microphone: "on" });
+    expect([label(), microphone()]).toEqual(["Almost ready…", "Microphone on"]);
+    await goesOn({ phase: "listening" });
+    expect([label(), microphone()]).toEqual(["Listening", "Microphone on"]);
+  });
+
+  it("is one tap from the agents too, which chooses that one", async () => {
+    await open();
+    await toChat();
+    press(/^Choose an agent/);
+    fireEvent.click(await over().findByRole("button", { name: "Talk with Juno" }));
+    await waitFor(() => expect(native.talk?.agent).toBe("juno"));
+    press("Chat");
+    expect(await screen.findByRole("textbox", { name: /Juno/ })).toBeDefined();
+  });
+
+  it("has the voice fetched first, by a tap", async () => {
+    native.speech = speech(0, { type: "missing" });
+    await open();
+    await toChat();
+    press("Talk with Desk");
+    expect(await screen.findByText(/Desk needs to fetch its voice first/)).toBeDefined();
+    expect(native.fetched).toEqual([]);
+    press(/^Fetch/);
+    await waitFor(() => expect(native.fetched).toHaveLength(1));
+    await act(async () => native.setSpeech({}, { step: { type: "ready" } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start talking" }));
+    await waitFor(() => expect(started()).toBe(1));
+  });
+
+  it("has the voice fetched where only the native side knows that it’s missing", async () => {
+    await open();
+    await toChat();
+    native.refuses = "missing";
+    press("Talk with Desk");
+    expect(await screen.findByRole("button", { name: /^Fetch/ })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Start talking" })).toBeNull();
+  });
+
+  it("says what the microphone is for once, before the iPhone asks", async () => {
+    localStorage.clear();
+    await open();
+    await toChat();
+    press("Talk with Desk");
+    expect(await screen.findByText(/only the words are sent/)).toBeDefined();
+    expect(started()).toBe(0);
+    press("Start talking");
+    await waitFor(() => expect(started()).toBe(1));
+    await goesOn({ microphone: "on", phase: "listening" });
+    press("End");
+    await screen.findByText("You ended it");
+    press("Back");
+    press("Talk with Desk");
+    await waitFor(() => expect(started()).toBe(2));
+  });
+
+  it.each([
+    ["notAllowed", "Desk may not use the microphone", "Open Settings"],
+    ["noSuch", "Desk is no longer there", "Choose an agent"],
+    ["another", "Another conversation is still going on", "End that, and talk with Desk"],
+    ["notConnected", "You can’t talk with Desk just now", "Try again"],
+    ["whatever", "It didn’t start", "Try again"],
+  ])("says why it couldn’t (%s), and what to do", async (code, title, does) => {
+    await open();
+    await toChat();
+    native.refuses = code;
+    press("Talk with Desk");
+    expect(await screen.findByRole("heading", { name: title })).toBeDefined();
+    expect(button(does)).toBeDefined();
+    expect(document.querySelector(".talk-stage")).toBeNull();
+  });
+
+  it("opens the phone’s Settings for the microphone, and tries again", async () => {
+    await open();
+    await toChat();
+    native.refuses = "notAllowed";
+    press("Talk with Desk");
+    fireEvent.click(await screen.findByRole("button", { name: "Open Settings" }));
+    expect(native.settingsOpened).toBe(1);
+    native.refuses = null;
+    press("Try again");
+    await waitFor(() => expect(native.talk?.phase).toBe("starting"));
+  });
+
+  it.each([
+    ["updateDesk", /is too old/],
+    ["asleep", /is asleep or off/],
+    ["refused", /isn’t accepting this phone/],
+    ["offline", /You’re offline/],
+  ] as const)("says what keeps the phone from the computer (%s), and goes on once it’s back", async (link, words) => {
+    await open();
+    await toChat();
+    act(() => native.set("mac", { link }));
+    await screen.findByText(words);
+    press("Talk with Desk");
+    expect(await screen.findByRole("heading", { name: "You can’t talk with Desk just now" })).toBeDefined();
+    expect(over().getByText(words)).toBeDefined();
+    expect(started()).toBe(0);
+    act(() => native.set("mac", { link: "online" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start talking" }));
+    await waitFor(() => expect(started()).toBe(1));
+  });
+
+  it("waits for the last one to close", async () => {
+    await open();
+    await talks();
+    let closes = (): void => undefined;
+    native.closesTalk = new Promise((resolve) => (closes = resolve));
+    press("End");
+    await waitFor(() => expect(label()).toBe("Ending…"));
+    expect(microphone()).toBe("Microphone off");
+    press("Back, and keep talking");
+    press("Back to talking with Desk");
+    await later();
+    expect(started()).toBe(1);
+    await act(async () => closes());
+    await waitFor(() => expect(started()).toBe(2));
+  });
+
+  it("tries again while the native side says that the last isn’t over", async () => {
+    await open();
+    await toChat();
+    native.refuses = "notOver";
+    press("Talk with Desk");
+    await later(100);
+    expect(label()).toBe("Starting…");
+    native.refuses = null;
+    await waitFor(() => expect(native.talk?.phase).toBe("starting"), { timeout: 2_000 });
+  });
+
+  it("says so when the last one takes too long to close", async () => {
+    await open();
+    await toChat();
+    native.refuses = "notOver";
+    press("Talk with Desk");
+    await waitFor(() => expect(started()).toBe(1));
+    const late = Date.now() + 9_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(late);
+    expect(await screen.findByRole("heading", { name: "The last conversation is still closing" })).toBeDefined();
+    expect(button("Try again")).toBeDefined();
+    clock.mockRestore();
+  });
+
+  it("ends one that was called off as it began, and begins anew when asked at once", async () => {
+    await open();
+    await toChat();
+    let begins = (): void => undefined;
+    native.opensTalk = new Promise((resolve) => (begins = resolve));
+    press("Talk with Desk");
+    await waitFor(() => expect(started()).toBe(1));
+    press("End");
+    expect(document.querySelector(".talking")).toBeNull();
+    press("Back to talking with Desk");
+    await act(async () => begins());
+    await waitFor(() => expect(started()).toBe(2));
+    await waitFor(() => expect(native.talk?.phase).toBe("starting"));
+  });
+
+  it("asks before it ends one with another agent", async () => {
+    await open();
+    await talks();
+    press("Back, and keep talking");
+    press(/^Choose an agent/);
+    fireEvent.click(await over().findByRole("button", { name: "Talk with Juno" }));
+    expect(await screen.findByRole("heading", { name: "You’re talking with Desk" })).toBeDefined();
+    await later();
+    expect(native.talk).toMatchObject({ agent: "desk", phase: "listening" });
+    press("End that, and talk with Juno");
+    await waitFor(() => expect(native.talk).toMatchObject({ agent: "juno", phase: "starting" }));
+  });
+});
+
+describe("while they talk", () => {
+  const ASKED = { text: "What’s waiting on me?", isFinal: true };
+
+  it.each<[string, Partial<TalkView>, string, string]>([
+    ["listening", {}, "Listening", "Microphone on"],
+    ["hearing", { hears: true }, "Hearing you", "Microphone on"],
+    ["thinking", { phase: "thinking" }, "Desk is thinking", "Microphone on"],
+    ["speaking", { phase: "speaking", saying: "Two things." }, "Desk is speaking", "Microphone on"],
+    ["speaking", { phase: "speaking", saying: "Two things.", microphone: "muted" }, "Desk is speaking", "Muted: Desk listens to nobody"],
+    ["asking", { phase: "thinking", asks: [{ what: "signIn", words: "" }] }, "Desk is waiting for you", "Microphone on"],
+    ["muted", { microphone: "muted" }, "You’re muted", "Desk listens to nobody"],
+    ["resting", { listens: "held" }, "Press and hold to talk", "Microphone on, used only while you press"],
+    ["listening", { listens: "held", isHeld: true }, "Listening. Let go to send", "Microphone on"],
+    ["starting", { microphone: "off" }, "Starting…", "Microphone off"],
+  ])("says that it is %s (%o)", async (is, change, words, mic) => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", ...change });
+    expect([stand(), label(), microphone()]).toEqual([is, words, mic]);
+  });
+
+  it("shows words still being made out as such, then the answer, which stays until they are heard again", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", hears: true, heard: { text: "What’s wai", isFinal: false } });
+    const large = () => document.querySelector(".talk-now")!;
+    expect(large().textContent).toBe("You: What’s wai…");
+    expect(large().hasAttribute("data-over")).toBe(true);
+    await goesOn({ phase: "speaking", heard: ASKED, saying: "Two things." });
+    expect(large().textContent).toBe("Desk: Two things.");
+    expect(document.querySelector(".talk-before")!.textContent).toBe("You: What’s waiting on me?");
+    await goesOn({ phase: "listening", saying: null });
+    expect(large().textContent).toBe("Desk: Two things.");
+    await goesOn({ heard: { text: "And th", isFinal: false } });
+    expect(large().textContent).toBe("You: And th…");
+  });
+
+  it("is interrupted by a tap, and never said to hear it while muted", async () => {
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "Two things." });
+    expect(stage().textContent).toContain("Talk or tap to interrupt");
+    await goesOn({ microphone: "muted" });
+    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to interrupt");
+    await goesOn({ microphone: "on", interrupts: "byTap" });
+    expect(stage().querySelector("[data-tap]")!.textContent).toBe("Tap to interrupt");
+    fireEvent.click(stage());
+    await waitFor(() => expect(native.talkAsked).toEqual(["talk_interrupt"]));
+  });
+
+  it("is muted and heard again", async () => {
+    await open();
+    await talks();
+    press("Mute");
+    await waitFor(() => expect(label()).toBe("You’re muted"));
+    press("Unmute");
+    await waitFor(() => expect(label()).toBe("Listening"));
+    expect(native.talkAsked).toEqual(["talk_mute true", "talk_mute false"]);
+  });
+
+  it.each<[TalkPause, string, boolean]>([
+    ["phoneCall", "Paused for your call", false],
+    ["unplugged", "Your headphones went away", true],
+    ["interrupted", "Something else has the sound", true],
+    ["noRoute", "There’s no microphone to use", false],
+    ["soundReset", "The iPhone’s sound stopped", false],
+    ["notAllowed", "Desk may not use the microphone", false],
+    ["microphoneSilent", "The microphone hears nothing", false],
+    ["microphoneDead", "The microphone isn’t answering", false],
+    ["notStarting", "The microphone won’t start", false],
+  ])("says why it is paused (%s)", async (why, words, needsTap) => {
+    await open();
+    await talks({ phase: "paused", microphone: "off", why, needsTap });
+    expect([stand(), label(), microphone()]).toEqual(["paused", words, "Microphone off"]);
+    expect(screen.queryByRole("button", { name: "Tap to carry on talking" }) !== null).toBe(needsTap);
+    expect(screen.queryByRole("button", { name: "Open Settings" }) !== null).toBe(why === "notAllowed" || why.startsWith("microphone"));
+    expect(button("Mute").hasAttribute("disabled")).toBe(true);
+  });
+
+  it("carries on by a tap, and begins anew once the microphone is allowed", async () => {
+    await open();
+    await talks({ phase: "paused", microphone: "off", why: "unplugged", needsTap: true });
+    press("Tap to carry on talking");
+    await waitFor(() => expect(label()).toBe("Listening"));
+    await goesOn({ phase: "paused", microphone: "off", why: "notAllowed" });
+    press("Try again");
+    await waitFor(() => expect(started()).toBe(2));
+    expect(native.talk?.phase).toBe("starting");
+  });
+
+  it("says that the connection is lost, and what else Desk has to say", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", connection: "lost", notice: "The phone is getting hot." });
+    expect(over().getByText(/Can’t reach .* just now/)).toBeDefined();
+    expect(over().getByText("The phone is getting hot.")).toBeDefined();
+  });
+
+  it("says that Desk hears everyone, but not while it hears nobody", async () => {
+    await open();
+    await talks();
+    expect(over().getByText("Desk hears everyone nearby for now, not only you.")).toBeDefined();
+    await goesOn({ microphone: "muted" });
+    expect(over().queryByText(/everyone nearby/)).toBeNull();
+  });
+
+  it("shows what wasn’t sent and what may have been, and sends it again", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "on", messages: [message("Not there"), message("Maybe", { state: "unsure" }), message("Got there", { state: "kept" })] });
+    const left = within(await over().findByRole("region", { name: "Didn’t get there" }));
+    expect(left.getByText("Not sent")).toBeDefined();
+    expect(left.getByText("May already have been sent")).toBeDefined();
+    expect(left.queryByText("Got there")).toBeNull();
+    fireEvent.click(left.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(native.talk!.messages.some((m) => m.text === "Maybe" && m.state === "waiting")).toBe(true));
+  });
+
+  it("tells VoiceOver only what nobody could mishear", async () => {
+    await open();
+    await talks();
+    expect(spokenUp()).toBe("");
+    await goesOn({ phase: "speaking", saying: "Two things.", microphone: "muted" });
+    expect(spokenUp()).toBe("");
+    await goesOn({ phase: "listening", saying: null });
+    expect(spokenUp()).toBe("You’re muted");
+    await goesOn({ phase: "paused", microphone: "off", why: "phoneCall" });
+    expect(spokenUp()).toBe("Paused for your call");
+    await goesOn({ phase: "ended", why: "idle" });
+    expect(spokenUp()).toBe("Ended. Nobody spoke for a while");
+  });
+});
+
+describe("what the agent asks for", () => {
+  const approval = [{ what: "approval", words: "archive 12 emails" }] as const;
+
+  it("is answered on the app’s own card, and is gone once it was", async () => {
+    hub.people.sam!.needs = [need("a", { ask: "archive 12 emails" }), need("b", { who: { kind: "agent", id: "juno", name: "Juno", engine: null }, ask: "do its own" })];
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    expect(await over().findByText("Wants to archive 12 emails")).toBeDefined();
+    expect(over().queryByText("Wants to do its own")).toBeNull();
+    hub.people.sam!.needs = [];
+    const { readNeeds } = await import("./live");
+    await act(() => readNeeds("mac"));
+    await waitFor(() => expect(over().queryByText("Wants to archive 12 emails")).toBeNull());
+    expect(over().queryByText("Desk needs your approval")).toBeNull();
+  });
+
+  it("is said in words where there is no card of it", async () => {
+    await open();
+    await talks({ phase: "thinking", microphone: "on", asks: [...approval] });
+    const said = within(await over().findByRole("region", { name: "Approval" }));
+    expect(said.getByText("archive 12 emails")).toBeDefined();
+    fireEvent.click(said.getByRole("button", { name: "See what needs you" }));
+    expect(document.querySelector(".talking")).toBeNull();
+    expect(within(bar()!).getByText("Microphone on · Needs you")).toBeDefined();
+  });
+
+  it("sends the person to their computer to sign in, or for a workspace’s approval", async () => {
+    const works = new RemoteHub("works", [{ id: "scout", name: "Scout", default: true }], () => undefined);
+    native.hubs.set("works", works.as());
+    native.setWorkspaces({ hubs: [workspace("works")] });
+    await open();
+    await toChat();
+    press(/^Choose an agent/);
+    fireEvent.click(await over().findByRole("button", { name: "Talk with Scout" }));
+    await waitFor(() => expect(native.talk?.place).toBe("works"));
+    await goesOn({ phase: "thinking", microphone: "on", asks: [...approval, { what: "signIn", words: "To read your calendar." }] });
+    expect(over().getByText("Answer it in Desk on your computer.")).toBeDefined();
+    expect(over().getByText("Do that in Desk on your computer.")).toBeDefined();
+    expect(over().getByText("To read your calendar.")).toBeDefined();
+  });
+});
+
+describe("leaving the screen", () => {
+  it("keeps the conversation going under a bar, and typed messages go into it", async () => {
+    await open();
+    await talks();
+    expect(bar()).toBeNull();
+    press("Chat");
+    expect(within(bar()!).getByText("Talking with Desk")).toBeDefined();
+    expect(within(bar()!).getByText("Microphone on")).toBeDefined();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Typed" } });
+    press("Send");
+    await waitFor(() => expect(native.talk!.messages.map((m) => m.text)).toEqual(["Typed"]));
+    expect(screen.getByRole("log").getAttribute("aria-live")).toBe("off");
+    const back = () => button("Back to talking with Desk").hasAttribute("data-lit");
+    expect(back()).toBe(true);
+    await goesOn({ microphone: "muted" });
+    expect(within(bar()!).getByText("Muted")).toBeDefined();
+    expect(back()).toBe(false);
+    fireEvent.click(within(bar()!).getByRole("button", { name: /Talking with Desk/ }));
+    expect(await screen.findByRole("heading", { name: "Talking with Desk" })).toBeDefined();
+    expect(bar()).toBeNull();
+    await later();
+    expect(started()).toBe(1);
+  });
+
+  it("ends it from the bar, and says nothing more of an end they asked for", async () => {
+    await open();
+    await talks();
+    press("Chat");
+    fireEvent.click(within(bar()!).getByRole("button", { name: "End" }));
+    await waitFor(() => expect(bar()).toBeNull());
+  });
+
+  it("says in the bar why it ended by itself, until that was seen", async () => {
+    await open();
+    await talks();
+    press("Chat");
+    await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+    expect(within(bar()!).getByText("The connection was lost")).toBeDefined();
+    fireEvent.click(within(bar()!).getByRole("button", { name: "Dismiss" }));
+    expect(bar()).toBeNull();
+  });
+
+  it("keeps the bar over an app that has nothing else to show", async () => {
+    await open();
+    await talks();
+    press("Chat");
+    act(() => native.set("mac", { link: "removed" }));
+    await waitFor(() => expect(screen.queryByRole("navigation")).toBeNull());
+    expect(within(bar()!).getByText("Microphone on")).toBeDefined();
+  });
+
+  it("is back in it at once after a reload, with what goes on now", async () => {
+    await open();
+    await talks({ phase: "speaking", microphone: "on", saying: "Two things." });
+    await reopen();
+    expect(label()).toBe("Desk is speaking");
+    await later();
+    expect(started()).toBe(1);
+    expect(native.talk?.phase).toBe("speaking");
+  });
+
+  it("isn’t brought back by one that is over", async () => {
+    await open();
+    await talks();
+    await goesOn({ phase: "ended", microphone: "off", why: "idle" });
+    await reopen();
+    expect(document.querySelector(".talking")).toBeNull();
+    expect(bar()).toBeNull();
+  });
+});
+
+describe("the end", () => {
+  it.each<[TalkEnd, string]>([
+    ["asked", "You ended it"],
+    ["idle", "Nobody spoke for a while"],
+    ["tooHot", "Your iPhone got too hot"],
+    ["lost", "The connection was lost"],
+    ["refusesPhone", "no longer lets this phone in"],
+    ["mayNotHear", "This phone may not listen to Desk"],
+    ["updateDesk", "is too old"],
+    ["tooOld", "is too old to talk with"],
+    ["noVoice", "Desk’s voice didn’t start"],
+    ["failed", "Something went wrong"],
+  ])("says why (%s), and talks again", async (why, words) => {
+    await open();
+    await talks();
+    await goesOn({ phase: "ended", microphone: "off", why });
+    expect(over().getByRole("heading", { level: 2 }).textContent).toContain(words);
+    expect(document.querySelector(".talk-stage")).toBeNull();
+    press("Talk again");
+    await waitFor(() => expect(started()).toBe(2));
+    expect(label()).toBe("Starting…");
+  });
+
+  it("offers no more talk with a place that is no longer here", async () => {
+    await open();
+    await talks();
+    await goesOn({ phase: "ended", microphone: "off", why: "removed" });
+    const { invoke } = await import("@tauri-apps/api/core");
+    await act(() => invoke("computer_remove", { id: "mac" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Talk again" })).toBeNull());
+    expect(button("Close")).toBeDefined();
+  });
+
+  it("shows what never got there", async () => {
+    await open();
+    await talks();
+    await goesOn({ phase: "ended", microphone: "off", why: "lost", messages: [message("Not there")] });
+    expect(await over().findByText("Not there")).toBeDefined();
+    expect(over().getByText("Not sent")).toBeDefined();
+  });
+});
+
+describe("holding to talk", () => {
+  const held = async (): Promise<HTMLElement> => {
+    await open();
+    await talks();
+    press("Hold to talk instead");
+    return screen.findByRole("button", { name: "Hold to talk" });
+  };
+  const holds = () => native.talkAsked.filter((a) => a.startsWith("talk_hold"));
+
+  it("is chosen on the screen, and still is the next time", async () => {
+    await held();
+    expect(native.talkAsked).toEqual(["talk_listen held"]);
+    press("End");
+    await screen.findByText("You ended it");
+    await reopen();
+    await talks();
+    expect(native.talk?.listens).toBe("held");
+    expect(native.talkAsked).toEqual(["talk_listen held"]);
+    press("Listen all the time");
+    await waitFor(() => expect(button("Mute")).toBeDefined());
+    expect(localStorage.getItem("talk-listens")).toBe("open");
+  });
+
+  it("listens to one who was muted as they press", async () => {
+    await open();
+    await talks({ phase: "listening", microphone: "muted" });
+    press("Hold to talk instead");
+    await waitFor(() => expect(native.talkAsked).toEqual(["talk_listen held", "talk_mute false"]));
+    expect(button("Hold to talk")).toBeDefined();
+  });
+
+  it.each<[string, (el: HTMLElement) => void]>([
+    ["the finger is lifted", (el) => fireEvent.pointerUp(el)],
+    ["the touch is cancelled", (el) => fireEvent.pointerCancel(el)],
+    ["the button loses it", (el) => fireEvent.lostPointerCapture(el)],
+    ["the page goes", () => fireEvent(window, new Event("pagehide"))],
+    ["something comes over the app", () => fireEvent.blur(window)],
+    [
+      "the page is hidden",
+      () => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+        vi.restoreAllMocks();
+      },
+    ],
+    ["they leave the screen", () => press("Back, and keep talking")],
+  ])("lets go once when %s", async (_, letsGo) => {
+    const el = await held();
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+    await waitFor(() => expect(label()).toBe("Listening. Let go to send"));
+    letsGo(el);
+    await later();
+    expect(holds()).toEqual(["talk_hold true", "talk_hold false"]);
+  });
+
+  it("lets go when a call comes in", async () => {
+    const el = await held();
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+    await waitFor(() => expect(holds()).toHaveLength(1));
+    await goesOn({ phase: "paused", microphone: "off", why: "phoneCall" });
+    await later();
+    expect(holds()).toEqual(["talk_hold true", "talk_hold false"]);
+  });
+
+  it("shows what the native side has, not the finger", async () => {
+    const el = await held();
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+    await waitFor(() => expect(label()).toBe("Listening. Let go to send"));
+    await goesOn({ isHeld: false });
+    expect(label()).toBe("Press and hold to talk");
+    expect(button("Hold to talk")).toBeDefined();
+  });
+
+  it("goes on by one press and off by another for who can’t hold", async () => {
+    const el = await held();
+    fireEvent.click(el, { detail: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Send what you said" }), { detail: 0 });
+    await waitFor(() => expect(holds()).toEqual(["talk_hold true", "talk_hold false"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Hold to talk" }), { detail: 1 });
+    await later();
+    expect(holds()).toHaveLength(2);
+  });
+});

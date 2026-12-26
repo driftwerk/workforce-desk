@@ -76,7 +76,7 @@ function Unknown({ computer, desk, fresh, none }: { computer: Computer; desk: De
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
  *  whole is read there first. */
-function Card({ waiting, computer, now }: { waiting: Waiting; computer: Computer; now: boolean }) {
+export function Card({ waiting, computer, now }: { waiting: Waiting; computer: Computer; now: boolean }) {
   const key = waiting.key;
   const how = useLive((s) => s.answers[`${computer.id}/${key}`]);
   const open = () => push({ page: "need", computer: waiting.computer, key });

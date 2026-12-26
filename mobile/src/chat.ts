@@ -777,7 +777,7 @@ export const startTalking = async (key: string, listens: TalkListening = "open")
     handing = null;
     if (isTaken(key)) await goesOnWith(key, waitingFor(key));
     if (!isRefusal(e)) throw e;
-    if (e.code === "missing") return e.missing;
+    if (e.missing.length > 0) return e.missing;
     throw new CantTalk(e.code, e.words);
   } finally {
     handing = null;

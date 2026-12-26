@@ -1,0 +1,140 @@
+import type { TalkEnd, TalkPause, TalkView } from "./native";
+import type { Refusal, Stand } from "./talking";
+
+/** What the person is told, and what they can do. */
+export interface Told {
+  title: string;
+  text: string;
+}
+
+const AGAIN = "Then try again.";
+
+/** Why talking with `name` at `place` couldn't begin. */
+export const refusalWords = (why: Refusal, name: string, place: string, remote: boolean): Told => {
+  switch (why) {
+    case "unreached":
+      return { title: `You can’t talk with ${name} just now`, text: "" };
+    case "notConnected":
+      return { title: `You can’t talk with ${name} just now`, text: `This phone isn’t connected to ${place} yet. Give it a moment. ${AGAIN}` };
+    case "another":
+      return { title: "Another conversation is still going on", text: "You can talk with one agent at a time." };
+    case "readOnly":
+      return { title: `${name} can’t take messages from a phone`, text: `Talk to it in Desk on ${remote ? "your computer" : place}.` };
+    case "gone":
+      return { title: `${name} is no longer there`, text: "Choose another agent to talk with." };
+    case "notOver":
+      return { title: "The last conversation is still closing", text: `Give it a moment. ${AGAIN}` };
+    case "notAllowed":
+      return PAUSES.notAllowed;
+    case "failed":
+      return { title: "It didn’t start", text: "Something went wrong on this phone. Try again." };
+  }
+};
+
+/** Why a conversation with `name` at `place` is over. */
+export const endWords = (why: TalkEnd | null, name: string, place: string): Told => {
+  switch (why) {
+    case "asked":
+    case null:
+      return { title: "You ended it", text: "The microphone is off." };
+    case "idle":
+      return { title: "Nobody spoke for a while", text: "So Desk stopped listening. The microphone is off." };
+    case "tooHot":
+      return { title: "Your iPhone got too hot", text: "Let it cool down before you talk again." };
+    case "lost":
+      return { title: "The connection was lost", text: `Desk kept trying to reach ${place}, then stopped. Check that it’s on and online.` };
+    case "refusesPhone":
+      return { title: `${place} no longer lets this phone in`, text: "Connect it again in Settings to talk with its agents." };
+    case "mayNotHear":
+      return { title: `This phone may not listen to ${name}`, text: "Allow it in Desk on your computer, then talk again." };
+    case "updateDesk":
+      return { title: `Desk on ${place} is too old`, text: "Update Desk there, then talk again." };
+    case "tooOld":
+      return { title: `${place} is too old to talk with`, text: "Ask its admin to update it. You can still write to its agents." };
+    case "removed":
+      return { title: `${place} is no longer on this phone`, text: "So the conversation ended. The microphone is off." };
+    case "noVoice":
+      return { title: "Desk’s voice didn’t start", text: "Try again. If it keeps happening, remove Desk’s voice in Settings, then fetch it again." };
+    case "failed":
+      return { title: "Something went wrong", text: "So this conversation ended. What was said is in the chat." };
+  }
+};
+
+/** Why a conversation is paused. */
+export const PAUSES: Record<TalkPause, Told> = {
+  phoneCall: { title: "Paused for your call", text: "Desk goes on once the call is over." },
+  unplugged: { title: "Your headphones went away", text: "Desk stopped, so that nobody else hears it." },
+  interrupted: { title: "Something else has the sound", text: "Another app, or the iPhone itself, is using it." },
+  noRoute: { title: "There’s no microphone to use", text: "Check what your iPhone is connected to." },
+  soundReset: { title: "The iPhone’s sound stopped", text: "It should be back in a moment." },
+  notAllowed: { title: "Desk may not use the microphone", text: "Turn it on in the iPhone’s Settings, then come back." },
+  microphoneSilent: { title: "The microphone hears nothing", text: "Check that nothing covers it, and that Desk may use it." },
+  microphoneDead: { title: "The microphone isn’t answering", text: "Desk keeps trying. If it stays like this, check that Desk may use it." },
+  notStarting: { title: "The microphone won’t start", text: "Desk keeps trying." },
+};
+
+/** The pauses that the iPhone's Settings may put right. */
+export const isForSettings = (why: TalkPause): boolean => ["notAllowed", "microphoneSilent", "microphoneDead"].includes(why);
+
+/** Where the microphone is, whatever else goes on. */
+export const microphoneWords = (view: TalkView | null): string => {
+  switch (view?.microphone) {
+    case "muted":
+      return "Muted";
+    case "on":
+      return "Microphone on";
+    default:
+      return "Microphone off";
+  }
+};
+
+/** The same, and what it means for whoever is near, under `stand`. */
+export const microphoneMeans = (view: TalkView | null, stand: Stand): string => {
+  if (view?.microphone === "muted") return stand === "muted" ? "Desk listens to nobody" : "Muted: Desk listens to nobody";
+  const isUnused = view?.microphone === "on" && view.listens === "held" && !view.isHeld;
+  return isUnused ? "Microphone on, used only while you press" : microphoneWords(view);
+};
+
+/** A stand in a few words. */
+export const standWords = (stand: Stand, view: TalkView | null, name: string): string => {
+  switch (stand) {
+    case "starting":
+      return view?.microphone === "on" ? "Almost ready…" : "Starting…";
+    case "listening":
+      return view?.isHeld ? "Listening. Let go to send" : "Listening";
+    case "hearing":
+      return view?.isHeld ? "Hearing you. Let go to send" : "Hearing you";
+    case "resting":
+      return "Press and hold to talk";
+    case "thinking":
+      return `${name} is thinking`;
+    case "asking":
+      return `${name} is waiting for you`;
+    case "speaking":
+      return `${name} is speaking`;
+    case "muted":
+      return "You’re muted";
+    case "paused":
+      return PAUSES[view!.why as TalkPause]?.title ?? "Paused";
+    case "ending":
+      return "Ending…";
+    case "ended":
+      return "Ended";
+  }
+};
+
+/** What VoiceOver says of itself. What it says aloud while the microphone
+ *  listens could be taken for the person's words, and would run over Desk's
+ *  voice: what goes on then, Desk's tone and voice say. */
+export const spokenUp = (stand: Stand, view: TalkView | null, name: string, place: string): string | null => {
+  if (view?.saying || view?.microphone === "on") return null;
+  switch (stand) {
+    case "ended":
+      return `Ended. ${endWords(view!.why as TalkEnd, name, place).title}`;
+    case "thinking":
+    case "speaking":
+      return null;
+    default:
+      return standWords(stand, view, name);
+  }
+};

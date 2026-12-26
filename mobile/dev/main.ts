@@ -4,6 +4,7 @@ import { computer, priya, sam, speech, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 import { RemoteHub } from "./remote";
+import { TALKS, TIMES } from "./talks";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
@@ -11,11 +12,16 @@ import { RemoteHub } from "./remote";
 // `?unanswered=1` or `?old=1` with a workspace, `?untold=1`,
 // `?unread=1`, `?connect=waiting`, `?connect=connected` or why it ended,
 // `?connect=expired`, and `?voice=missing`, or another of SPEECH, for the page
-// of Desk's voice.
+// of Desk's voice. `?talk=speaking`, or another of TALKS, talks with the
+// computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
+// `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
-const hub = new SharedHub({ sam: sam(), priya: priya() });
+const me = sam();
+if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
+if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
+const hub = new SharedHub({ sam: me, priya: priya() });
 hub.needFaceId.add("push");
 const look = BUILTIN.find((t) => t.id === asked.get("look"));
 if (look) hub.look({ chosen: look, night: NIGHT, day: DAY });
@@ -81,10 +87,35 @@ const SPEECH: Record<string, Speech> = {
   inUse: speech(3, { type: "ready" }, { inUse: true }),
 };
 const voice = asked.get("voice");
-native.speech = SPEECH[voice ?? "missing"] ?? SPEECH.missing!;
+const talk = asked.get("talk");
+native.times = asked.has("times") ? TIMES : [];
+native.speech = SPEECH[voice ?? asked.get("models") ?? (talk ? "ready" : "missing")] ?? SPEECH.missing!;
 
 Object.assign(window, { native, hub });
+
+const talks = async (state: string): Promise<void> => {
+  const [{ useChats }, { talkWith }] = await Promise.all([import("../src/chat"), import("../src/talking")]);
+  const isWorks = asked.has("workspace");
+  const at = isWorks ? "works/scout" : "mac/desk";
+  await new Promise<void>((resolve) => {
+    const look = () => (isWorks ? "works" : "mac") in useChats.getState().outboxes && resolve();
+    useChats.subscribe(look);
+    look();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  if (state !== "explain") localStorage.setItem("talk-known", "1");
+  if (state === "elsewhere") talkWith("mac/juno");
+  if (state === "refused") native.refuses = asked.get("why") ?? "failed";
+  if (state === "elsewhere") await new Promise((resolve) => setTimeout(resolve, 300));
+  talkWith(at);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const is = TALKS[state];
+  if (is) native.talks({ ...(is.phase && is.phase !== "ended" ? { microphone: "on" as const } : {}), ...is, messages: (is.messages ?? []).map((m) => ({ ...m, agent: native.talk!.agent })) });
+};
 await import("../src/main");
-const { push } = await import("../src/nav");
+const { push, show } = await import("../src/nav");
+if (talk) await talks(talk);
+if (asked.get("away") === "chat") show("chat");
+if (asked.get("away") === "needs") show("needs");
 if (voice) push({ page: "voice" });
 if (asked.has("licences")) push({ page: "licences" });
