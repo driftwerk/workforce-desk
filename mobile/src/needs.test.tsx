@@ -309,22 +309,50 @@ describe("a tap on an answer", () => {
     expect(given()).toEqual(["lint"]);
   });
 
-  it.each([-60_000, 60_000])("goes by the page’s own clock when its time is %i ms from it", async (off) => {
+  it.each([-60_000, -4_000, 4_000, 60_000])("is taken once it’s time, and none too early, when its own clock is %i ms from the page’s", async (off) => {
     await opened();
     vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() + off);
     tap();
-    await pass(1_000);
+    await pass(150);
+    tap();
+    await pass(850);
     expect(given()).toEqual(["lint"]);
+    tap();
+    await pass(100);
+    expect(given()).toEqual(["lint", "deploy"]);
   });
 
-  it("is taken from when the finger was there, when the page was too busy to hear it", async () => {
-    await opened();
-    vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() - 400);
-    fireEvent.click(screen.getByText("npm run lint"));
-    await still();
-    fireEvent.click(page().getByRole("button", { name: "Allow once" }));
+  it.each([1_000, 6_000])("isn’t taken when it was made too early and the page froze for %i ms before it was heard", async (frozen) => {
+    const hub = await opened();
+    act(() => hub.change("sam", () => ({ needs: two().slice(1) })));
+    await waitFor(() => expect(cards()).toEqual(["Run npm run deploy"]));
+    await pass(200);
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, "now").mockImplementation(() => now() + frozen);
+    tap();
     await pass(100);
     expect(given()).toEqual([]);
+    await still();
+    tap();
+    await pass(100);
+    expect(given()).toEqual(["deploy"]);
+  });
+
+  it("isn’t taken when the finger came down on what was there before", async () => {
+    const hub = await opened();
+    const allow = within(await card("Run npm run lint")).getByRole("button", { name: "Allow once" });
+    fireEvent.pointerDown(allow);
+    act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
+    await waitFor(() => expect(screen.getByText("rm -rf build")).toBeDefined());
+    await still();
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await pass(100);
+    expect(given()).toEqual([]);
+    const now = screen.getByRole("button", { name: "Allow once" });
+    fireEvent.pointerDown(now);
+    fireEvent.click(now);
+    await pass(100);
+    expect(given()).toEqual(["lint"]);
   });
 
   it("leaves VoiceOver on the next card, not on its answer", async () => {

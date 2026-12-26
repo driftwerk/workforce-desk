@@ -1,18 +1,17 @@
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 
-/** How long a button has to have stood still to take a tap: longer than the
- *  second tap of two comes after the first. */
-const STILL_MS = 600;
-
-/** How far a tap's own time may be from the page's clock to be believed: a
- *  phone that slept can leave the two apart for good. */
-const APART_MS = 5_000;
+/** How long a button has to have stood still to take a tap, longer than the
+ *  second tap of two comes after the first: counted in beats of the page, as
+ *  none passes while it's frozen and the taps made meanwhile wait. */
+const STILL_BEATS = 12;
+const BEAT_MS = 50;
 
 interface Stood {
   /** What it asked, and where it was. */
   at: string;
   /** How far its page could scroll. */
   end: number;
+  /** The beat it was first there at. */
   since: number;
 }
 
@@ -29,15 +28,19 @@ const scrollerOf = (el: Element): Element => {
 export function Still({ asks, className, children }: { asks: string; className: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const stood = useRef(new WeakMap<Element, Stood>());
+  /** The button a finger came down on, and what it was then: nothing it
+   *  takes, when it hadn't stood still. */
+  const pressed = useRef<{ button: Element; at: string | null } | null>(null);
+  const beats = useRef({ now: 0, timer: 0 });
   const latest = useRef(asks);
   latest.current = asks;
 
   const look = useRef((): void => {
-    const [answers, now] = [box.current!, performance.now()];
+    const [answers, beat] = [box.current!, beats.current];
     const page = scrollerOf(answers);
     const end = page.scrollHeight - page.clientHeight;
     const isCovered = !!answers.closest("[inert]");
-    answers.querySelectorAll("button").forEach((button) => {
+    const moved = [...answers.querySelectorAll("button")].filter((button) => {
       const { left, top, width, height } = button.getBoundingClientRect();
       const from = page.getBoundingClientRect().top;
       const down = button.closest(".foot") ? top : top - from + page.scrollTop;
@@ -46,8 +49,13 @@ export function Still({ asks, className, children }: { asks: string; className: 
       // What grows or shrinks around a page at its end moves all of it.
       const isAtEnd = !!was && was.end !== end && page.scrollTop >= Math.min(was.end, end) - 1;
       const isStill = !!was && was.at === at && !isAtEnd;
-      stood.current.set(button, { at, end, since: isStill ? was.since : now });
+      stood.current.set(button, { at, end, since: isStill ? was.since : beat.now });
+      return !isStill;
     });
+    if (moved.length === 0) return;
+    const until = beat.now + STILL_BEATS;
+    clearInterval(beat.timer);
+    beat.timer = window.setInterval(() => ++beat.now >= until && clearInterval(beat.timer), BEAT_MS);
   }).current;
 
   useLayoutEffect(look);
@@ -64,22 +72,34 @@ export function Still({ asks, className, children }: { asks: string; className: 
     return () => {
       sizes.disconnect();
       parts.disconnect();
+      clearInterval(beats.current.timer);
+      stood.current = new WeakMap();
     };
   }, [look]);
 
+  /** What `button` is; null while it hasn't stood still. */
+  const stillAt = (button: Element): string | null => {
+    look();
+    const { at, since } = stood.current.get(button)!;
+    return beats.current.now - since >= STILL_BEATS ? at : null;
+  };
+  const press = (e: PointerEvent): void => {
+    const button = (e.target as Element).closest("button");
+    pressed.current = button && { button, at: stillAt(button) };
+  };
   const take = (e: MouseEvent): void => {
     const button = (e.target as Element).closest("button");
     if (!button) return;
-    look();
-    const now = performance.now();
-    // A tap that waited for a busy page was made when the finger was there.
-    const tapped = Math.abs(now - e.timeStamp) < APART_MS ? Math.min(e.timeStamp, now) : now;
-    if (tapped - stood.current.get(button)!.since >= STILL_MS) return;
+    const at = stillAt(button);
+    // VoiceOver and a keyboard press with no finger.
+    const down = pressed.current?.button === button ? pressed.current.at : at;
+    pressed.current = null;
+    if (at !== null && at === down) return;
     e.stopPropagation();
     e.preventDefault();
   };
   return (
-    <div ref={box} className={className} onClickCapture={take}>
+    <div ref={box} className={className} onPointerDownCapture={press} onPointerCancelCapture={() => (pressed.current = null)} onClickCapture={take}>
       {children}
     </div>
   );
