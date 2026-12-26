@@ -817,7 +817,7 @@ async fn a_press_right_after_an_unmute_is_heard() {
 async fn only_the_page_there_is_is_listened_to() {
     let (test, _peer) = Test::talking(&["Hi"]).await;
     let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
-    let holds = |at, on| asked(json!([{ "at": at, "what": "hold", "on": on }]));
+    let holds = |at, on| asked(json!([{ "at": at, "what": "hold", "on": on, "drops": false }]));
     let is_held = |held: bool| (test.view().is_held == held).then_some(());
     test.talks.follows(old);
     test.talks.page_asks(old, holds(7, true)).unwrap();

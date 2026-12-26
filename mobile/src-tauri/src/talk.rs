@@ -70,7 +70,7 @@ pub fn talk_interrupt(talks: Shared<'_>) -> Command {
     talks.asks(Person::Interrupt)
 }
 
-/// `page` says the last of each it asked for, as what it says may come in
+/// `page` says again what wasn't answered yet, as what it says may come in
 /// another order, or not at all.
 #[tauri::command]
 pub fn talk_asks(talks: Shared<'_>, page: Uuid, asks: Vec<Asked>) -> Command {

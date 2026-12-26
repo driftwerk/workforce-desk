@@ -3,9 +3,9 @@ use uuid::Uuid;
 
 use crate::rules::{Listening, Person};
 
-/// Something the page asks for that only counts until it asks again, and the
-/// how manieth of all it asked for that is. It says the last of each kind each
-/// time, so that one that got lost, or came too late, changes nothing.
+/// Something the page asks for, and the how manieth of all it asked for that
+/// is. It says again each time what wasn't answered yet, so that nothing gets
+/// lost or comes in the wrong order.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Asked {
     at: u64,
@@ -22,7 +22,6 @@ enum What {
     /// Letting go sends what was said, unless it `drops` that.
     Hold {
         on: bool,
-        #[serde(default)]
         drops: bool,
     },
     Listen {
@@ -80,7 +79,7 @@ mod tests {
 
     use super::*;
 
-    /// What is done of what comes, of each `(at, ask)` with all before it.
+    /// What is done of what comes.
     fn done(comes: &[Value]) -> Vec<Person> {
         let mut page = Page::new(Uuid::new_v4());
         let done = RefCell::new(Vec::new());
@@ -97,30 +96,34 @@ mod tests {
 
     #[test]
     fn each_is_done_once_in_order_whichever_comes_first_or_gets_lost() {
-        let mute = |at| json!({ "at": at, "what": "mute", "on": false });
-        let hold = |at, on| json!({ "at": at, "what": "hold", "on": on });
-        let first = json!([mute(1)]);
-        let second = json!([mute(1), hold(2, true)]);
-        let third = json!([mute(1), hold(3, false)]);
-        let (unmutes, holds) = (Person::Mute(false), Person::Hold);
-        let (one, two, three) = (first.clone(), second.clone(), third.clone());
-        for (comes, does) in [
-            (
-                vec![one, two, three],
-                vec![unmutes.clone(), holds(true), holds(false)],
-            ),
-            // The press comes before the unmute it follows, or without it.
-            (
-                vec![second.clone(), first],
-                vec![unmutes.clone(), holds(true)],
-            ),
-            // One let go of already isn't pressed any more.
-            (vec![third, second], vec![unmutes, holds(false)]),
+        let holds = |at, on| json!({ "at": at, "what": "hold", "on": on, "drops": false });
+        let unmutes = json!({ "at": 1, "what": "mute", "on": false });
+        let drops = json!({ "at": 3, "what": "hold", "on": false, "drops": true });
+        let all = [
+            unmutes,
+            holds(2, true),
+            drops,
+            holds(4, true),
+            holds(5, false),
+        ];
+        let does = [
+            Person::Mute(false),
+            Person::Hold(true),
+            Person::LetGo,
+            Person::Hold(true),
+            Person::Hold(false),
+        ];
+        // Each says all before it that wasn't answered.
+        let says = |from: usize, to: usize| Value::from(&all[from..to]);
+        for comes in [
+            vec![says(0, 1), says(1, 2), says(2, 3), says(3, 4), says(4, 5)],
+            vec![says(0, 2), says(0, 1), says(1, 4), says(1, 3), says(1, 5)],
+            // What let go of the first press is lost, and the second press.
+            vec![says(0, 2), says(2, 5)],
+            vec![says(0, 5), says(0, 4), says(0, 3)],
         ] {
             assert_eq!(done(&comes), does);
         }
-        let drops = json!([{ "at": 1, "what": "hold", "on": false, "drops": true }]);
-        assert_eq!(done(&[drops]), [Person::LetGo]);
         let how = json!([{ "at": 1, "what": "listen", "how": "held" }]);
         assert_eq!(done(&[how]), [Person::Listen(Listening::Held)]);
     }
@@ -128,7 +131,7 @@ mod tests {
     #[test]
     fn what_couldnt_be_done_is_when_it_comes_again() {
         let mut page = Page::new(Uuid::new_v4());
-        let asks = json!([{ "at": 1, "what": "hold", "on": true }]);
+        let asks = json!([{ "at": 1, "what": "hold", "on": true, "drops": false }]);
         let asks: Vec<Asked> = serde_json::from_value(asks).unwrap();
         assert!(page.asks(asks.clone(), |_| Err(())).is_err());
         let is_done = std::cell::Cell::new(false);

@@ -306,17 +306,20 @@ export interface MissingModel {
 /** Which page this is, for the native side to tell it from one before it. */
 const PAGE = crypto.randomUUID();
 
-/** What of a spoken conversation only counts until it is asked for again. */
-export type TalkAsk = { what: "mute"; on: boolean } | { what: "hold"; on: boolean; drops?: true } | { what: "listen"; how: TalkListening };
+/** What is asked of a spoken conversation, in an order that matters. */
+export type TalkAsk = { what: "mute"; on: boolean } | { what: "hold"; on: boolean; drops: boolean } | { what: "listen"; how: TalkListening };
 
 let count = 0;
 let asked: (TalkAsk & { at: number })[] = [];
 
-/** Asks for `ask`, and says the last of each kind with it: what is asked for
- *  may arrive in another order, or not at all. None has to be waited for. */
-const asksTalk = (ask: TalkAsk): Promise<void> => {
-  asked = [...asked.filter((a) => a.what !== ask.what), { ...ask, at: ++count }];
-  return invoke("talk_asks", { page: PAGE, asks: asked }, { headers: once() });
+/** Asks for `ask`, and again for all that wasn't answered yet: what is asked
+ *  for may arrive in another order, or not at all. None has to be waited
+ *  for. */
+const asksTalk = async (ask: TalkAsk): Promise<void> => {
+  const at = ++count;
+  asked = [...asked, { ...ask, at }];
+  await invoke("talk_asks", { page: PAGE, asks: asked }, { headers: once() });
+  asked = asked.filter((a) => a.at > at);
 };
 
 /** The spoken conversation, now and each time it changes: null before any. */
@@ -350,12 +353,8 @@ export const muteTalk = (on: boolean): Promise<void> => asksTalk({ what: "mute",
 /** The person taps for a paused conversation to go on. */
 export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
 
-/** The person presses to talk, or lets go. */
-export const holdToTalk = (on: boolean): Promise<void> => asksTalk({ what: "hold", on });
-
-/** Lets go of holding to talk, and what was said since isn't sent: the person
- *  went elsewhere. */
-export const dropHeldTalk = (): Promise<void> => asksTalk({ what: "hold", on: false, drops: true });
+/** The person presses to talk, or lets go: `drops`, of what they said too. */
+export const holdToTalk = (on: boolean, drops: boolean): Promise<void> => asksTalk({ what: "hold", on, drops });
 
 /** Whether they are listened to all the while, or only as they press. */
 export const listenAs = (how: TalkListening): Promise<void> => asksTalk({ what: "listen", how });

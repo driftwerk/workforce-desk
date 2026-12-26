@@ -6,6 +6,9 @@ import { StubNative } from "../dev/native";
 import type { TalkView } from "./native";
 import type { Outbox, Outgoing } from "./outbox";
 
+// Each loads the whole app anew.
+vi.setConfig({ testTimeout: 20_000 });
+
 const DESK = "mac/desk";
 
 let native: StubNative;
@@ -347,19 +350,28 @@ it("listens as was asked for last, while it was still beginning", async () => {
   expect(native.talkHears.at(-1)).toEqual([{ at: 1, what: "listen", how: "held" }]);
 });
 
-it("says all it asked for each time, so that no answer has to be waited for", async () => {
+it("asks again for all that wasn’t answered, so that no answer has to be waited for", async () => {
   await open();
   await start();
-  const { dropHeldTalk, holdToTalk, muteTalk } = await import("./native");
-  await Promise.all([muteTalk(false), holdToTalk(true), holdToTalk(false)]);
+  const { holdToTalk, muteTalk } = await import("./native");
+  const last = () => native.talkHears.at(-1);
+  await Promise.all([muteTalk(false), holdToTalk(true, false)]);
   const unmutes = { at: 1, what: "mute", on: false };
-  expect(native.talkHears).toEqual([[unmutes], [unmutes, { at: 2, what: "hold", on: true }], [unmutes, { at: 3, what: "hold", on: false }]]);
-  await dropHeldTalk();
-  expect(native.talkHears.at(-1)).toEqual([unmutes, { at: 4, what: "hold", on: false, drops: true }]);
+  const presses = (at: number) => ({ at, what: "hold", on: true, drops: false });
+  expect(native.talkHears).toEqual([[unmutes], [unmutes, presses(2)]]);
+  native.talkCloses = true;
+  await expect(holdToTalk(false, true)).rejects.toBeDefined();
+  await expect(holdToTalk(true, false)).rejects.toBeDefined();
+  native.talkCloses = false;
+  await holdToTalk(false, false);
+  const drops = { at: 3, what: "hold", on: false, drops: true };
+  expect(last()).toEqual([drops, presses(4), { at: 5, what: "hold", on: false, drops: false }]);
+  native.talkCloses = true;
+  await expect(holdToTalk(true, false)).rejects.toBeDefined();
   await goesOn({ phase: "ended", why: "asked" });
   await start();
   await muteTalk(true);
-  expect(native.talkHears.at(-1)).toEqual([{ at: 5, what: "mute", on: true }]);
+  expect(last()).toEqual([{ at: 7, what: "mute", on: true }]);
 });
 
 it("doesn’t stop an agent whose messages aren’t given back, and says so", async () => {
