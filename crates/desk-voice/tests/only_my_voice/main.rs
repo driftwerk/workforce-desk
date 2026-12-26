@@ -496,6 +496,15 @@ fn load_corpus() -> Corpus {
 impl Corpus {
     /// Every speaker enrolled with `model`, and how their readings went.
     fn enrolled(&self, model: &'static Model) -> (Vec<Enrolled>, Readings) {
+        self.enrolled_of(&self.speakers, model)
+    }
+
+    /// `speakers` alone, just as among everyone.
+    fn enrolled_of(
+        &self,
+        speakers: &[Speaker],
+        model: &'static Model,
+    ) -> (Vec<Enrolled>, Readings) {
         let everyone: Vec<&[f32]> = self
             .speakers
             .iter()
@@ -505,16 +514,11 @@ impl Corpus {
             rooms: &self.rooms,
             others: &everyone,
         };
-        let enrolments = parallel(
-            &self.embeddings,
-            model,
-            &self.speakers,
-            |embedder, _, speaker| {
-                let mut readings = Readings::default();
-                let enrolled = enrol(&self.models, embedder, speaker, &around, &mut readings);
-                (enrolled, readings)
-            },
-        );
+        let enrolments = parallel(&self.embeddings, model, speakers, |embedder, _, speaker| {
+            let mut readings = Readings::default();
+            let enrolled = enrol(&self.models, embedder, speaker, &around, &mut readings);
+            (enrolled, readings)
+        });
         enrolments.into_iter().fold(
             (Vec::new(), Readings::default()),
             |(mut enrolled, mut acc), (e, r)| {

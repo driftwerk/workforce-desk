@@ -7,7 +7,7 @@ const Z: f64 = 1.645;
 
 /// The words as a speech recogniser's output and a transcript are compared:
 /// lower case, without punctuation.
-pub(crate) fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(|w| {
             w.chars()

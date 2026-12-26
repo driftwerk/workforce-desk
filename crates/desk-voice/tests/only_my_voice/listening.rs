@@ -15,8 +15,8 @@ use desk_voice::mix::scaled_under;
 use desk_voice::models::{ASR, VOXLOCK};
 use desk_voice::personal::{Judge, Judged, Personal, Thresholds, Weighed};
 use desk_voice::reading::{lost, replayed};
-use desk_voice::speech::{Heard, Listener, Transcriber};
-use desk_voice::trials::word_errors;
+use desk_voice::speech::{Heard, Listener, Transcriber, speech_spans};
+use desk_voice::trials::{word_errors, words};
 use desk_voice::voiceprint::sample::{clearest, wav};
 use desk_voice::{ListenMode, Pace};
 use rand::SeedableRng;
@@ -27,6 +27,8 @@ use super::sounds::car;
 use super::*;
 
 const SPEAKERS: usize = 10;
+/// Enough that half of them are as many, though a few can't be enrolled.
+const ENROLLED: usize = 2 * SPEAKERS + 4;
 /// What each says, and the pause after each.
 const SAID: usize = 5;
 const PAUSE: usize = SPEECH_RATE as usize * 4;
@@ -47,6 +49,7 @@ enum Around {
     Song(f32),
     Car(f32),
     CarRadio(f32),
+    CarTalker(f32),
 }
 
 impl Around {
@@ -57,6 +60,7 @@ impl Around {
             Self::Song(db) => format!("a song, {db} dB under"),
             Self::Car(db) => format!("a car, {db} dB under"),
             Self::CarRadio(db) => format!("a car and a song, {db} dB under each"),
+            Self::CarTalker(db) => format!("a car and someone talking, {db} dB under each"),
         }
     }
 
@@ -64,15 +68,17 @@ impl Around {
     fn over(self, speech: &[f32], quiet: &[f32], around: &Surroundings, seed: u64) -> Vec<f32> {
         let mut rng = StdRng::seed_from_u64(seed);
         let len = quiet.len();
+        let talks = |rng: &mut StdRng| {
+            let mut said = Vec::new();
+            while said.len() < len {
+                said.extend(talker(around, rng, SPEECH_RATE as usize * 6));
+            }
+            said
+        };
         let (sounds, db) = match self {
             Self::Quiet => return quiet.to_vec(),
-            Self::Talker(db) => {
-                let mut said = Vec::new();
-                while said.len() < len {
-                    said.extend(talker(around, &mut rng, SPEECH_RATE as usize * 6));
-                }
-                (vec![said], db)
-            }
+            Self::Talker(db) => (vec![talks(&mut rng)], db),
+            Self::CarTalker(db) => (vec![car(len, seed), talks(&mut rng)], db),
             Self::Song(db) => (vec![sung(around, &mut rng, len, seed)], db),
             Self::Car(db) => (vec![car(len, seed)], db),
             Self::CarRadio(db) => (vec![car(len, seed), sung(around, &mut rng, len, seed)], db),
@@ -229,6 +235,34 @@ fn seconds(at: usize) -> f32 {
     at as f32 / SPEECH_RATE as f32
 }
 
+/// What a turn may be transcribed from: what was separated, what was heard, and
+/// half of each.
+const WAYS: usize = 3;
+
+/// How many of the words `heard` that weren't `read` are among those of
+/// `others`.
+fn of_others(read: &str, heard: &str, others: &str) -> usize {
+    let takes = |from: &mut Vec<String>, word: &String| {
+        let at = from.iter().position(|of| of == word);
+        at.map(|at| from.swap_remove(at)).is_some()
+    };
+    let (mut read, mut others) = (words(read), words(others));
+    let more = words(heard)
+        .into_iter()
+        .filter(|word| !takes(&mut read, word));
+    let more: Vec<String> = more.collect();
+    more.iter().filter(|word| takes(&mut others, word)).count()
+}
+
+/// What is taken out of `heard` to come to `separated`, however loud that is.
+fn taken_out(heard: &[f32], separated: &[f32]) -> Vec<f32> {
+    let by = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let gain = by(heard, separated) / by(separated, separated).max(f32::MIN_POSITIVE);
+    let both = heard.iter().zip(separated);
+    both.map(|(heard, separated)| heard - gain * separated)
+        .collect()
+}
+
 /// What became of one person's sentences, and of Desk's.
 #[derive(Default)]
 struct Came {
@@ -246,9 +280,10 @@ struct Came {
     strangers: usize,
     /// How many it seems by the words of the turns alone, as in Test my room.
     seem_lost: usize,
-    errors: (usize, usize),
-    /// What the same turns come to with nothing taken out of them.
-    errors_as_heard: (usize, usize),
+    /// Wrong words of those that were read, in each of the [`WAYS`].
+    errors: [(usize, usize); WAYS],
+    /// Words of others in the person's turns, in each.
+    of_others: [usize; WAYS],
     /// From the end of a sentence to its turn, in seconds.
     after: Vec<f32>,
     interruptions: usize,
@@ -266,10 +301,12 @@ impl Came {
         self.unclear += other.unclear;
         self.strangers += other.strangers;
         self.seem_lost += other.seem_lost;
-        self.errors.0 += other.errors.0;
-        self.errors.1 += other.errors.1;
-        self.errors_as_heard.0 += other.errors_as_heard.0;
-        self.errors_as_heard.1 += other.errors_as_heard.1;
+        for (all, more) in self.errors.iter_mut().zip(other.errors) {
+            *all = (all.0 + more.0, all.1 + more.1);
+        }
+        for (all, more) in self.of_others.iter_mut().zip(other.of_others) {
+            *all += more;
+        }
         self.after.extend(other.after);
         self.interruptions += other.interruptions;
         self.spoken_over += other.spoken_over;
@@ -277,7 +314,7 @@ impl Came {
     }
 }
 
-fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
+fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around, seed: u64) -> Came {
     let person = half.group[index];
     let speaker = |id: &str| corpus.speakers.iter().find(|s| s.id == id).unwrap();
     let me = speaker(&person.tests.id);
@@ -306,8 +343,9 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
         talk.extend(vec![0.0; PAUSE]);
     }
     let speech: Vec<f32> = said.iter().flat_map(|(audio, _)| audio.to_vec()).collect();
-    let seed = 40_000 + index as u64;
+    let seed = seed + index as u64;
     let heard = around.over(&speech, &talk, &others, seed);
+    let without_them: Vec<f32> = heard.iter().zip(&talk).map(|(a, b)| a - b).collect();
 
     let folder = tempfile::tempdir().unwrap();
     let sample = folder.path().join("sample.wav");
@@ -423,20 +461,44 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
                 println!("  {:.1} s: {what}", seconds(*at));
             }
         } else {
-            let as_heard = of_it.iter().filter_map(|a| match &a.what {
+            let theirs = of_it.iter().filter_map(|a| match &a.what {
                 What::Turn {
+                    span,
                     weighed: Some(weighed),
-                    judged: Judged::You { .. },
-                    ..
-                } => Some(asr.transcribe(&weighed.audio)),
+                    judged: Judged::You { audio },
+                } => Some((span, &weighed.audio, audio)),
                 _ => None,
             });
-            let as_heard: Vec<String> = as_heard.collect();
-            let (errors, words) = word_errors(text, &turn.join(" "));
-            came.errors = (came.errors.0 + errors, came.errors.1 + words);
-            let (errors, words) = word_errors(text, &as_heard.join(" "));
-            came.errors_as_heard.0 += errors;
-            came.errors_as_heard.1 += words;
+            let mut said: [String; WAYS] = std::array::from_fn(|_| String::new());
+            let (mut others, mut out, mut len) = (String::new(), 0, 0);
+            for (span, heard, separated) in theirs {
+                let both = heard.iter().zip(separated).map(|(a, b)| (a + b) / 2.0);
+                let both: Vec<f32> = both.collect();
+                for (said, audio) in said.iter_mut().zip([separated, heard, &both]) {
+                    *said += &asr.transcribe(audio);
+                    said.push(' ');
+                }
+                let spoken = speech_spans(&corpus.models, &taken_out(heard, separated)).unwrap();
+                out += spoken.iter().map(Range::len).sum::<usize>();
+                len += heard.len();
+                others += &asr.transcribe(&without_them[span.clone()]);
+                others.push(' ');
+            }
+            println!(
+                "Heard of {} over {}: {:.2} of what was taken out is speech; wrong {:?}, of others {:?}, of {} words.",
+                me.id,
+                around.name(),
+                out as f32 / len.max(1) as f32,
+                said.each_ref().map(|said| word_errors(text, said).0),
+                said.each_ref().map(|said| of_others(text, said, &others)),
+                words(text).len(),
+            );
+            for (way, said) in said.iter().enumerate() {
+                let (errors, words) = word_errors(text, said);
+                came.errors[way].0 += errors;
+                came.errors[way].1 += words;
+                came.of_others[way] += of_others(text, said, &others);
+            }
         }
     }
 
@@ -454,25 +516,36 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
     came
 }
 
+/// Set, those are heard whom nothing was chosen on, over sounds that nothing
+/// was: what is found then is what counts.
+const HELD_OUT: &str = "DESK_VOICE_HELD_OUT";
+
 fn measured(name: &str, sounds: &[Around]) {
     let started = Instant::now();
+    let is_held_out = std::env::var_os(HELD_OUT).is_some();
+    let (which, seed) = if is_held_out {
+        (0, 60_000)
+    } else {
+        (1, 40_000)
+    };
+    let of = if is_held_out { ", held out" } else { "" };
     let corpus = load_corpus();
     corpus
         .models
         .ensure(&[&VOXLOCK, &ASR], &AtomicBool::new(false), &mut |_| {})
         .unwrap();
-    let (enrolled, _) = corpus.enrolled(&SPEAKER);
+    let (enrolled, _) = corpus.enrolled_of(&corpus.speakers[..ENROLLED], &SPEAKER);
     println!("Enrolled after {:.0} s.", started.elapsed().as_secs_f64());
     let halves = halves(&enrolled, &corpus.outsiders);
-    let half = &halves[1];
+    let half = &halves[which];
     let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors | With nothing taken out | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+        "# Listening over {name}{of}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors as separated, as heard, half of each | Of others' words in each | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         people.len()
     );
     for around in sounds {
         let came = parallel(&corpus.embeddings, &SPEAKER, &people, |_, _, index| {
-            listens(&corpus, half, *index, *around)
+            listens(&corpus, half, *index, *around, seed)
         });
         let of_each: Vec<String> = came.iter().map(|c| c.lost.to_string()).collect();
         let mut came = came.into_iter().fold(Came::default(), Came::and);
@@ -481,9 +554,11 @@ fn measured(name: &str, sounds: &[Around]) {
             let at = (came.after.len().saturating_sub(1) as f32 * share).round() as usize;
             came.after.get(at).copied().unwrap_or(f32::NAN)
         };
-        let share = |(errors, words): (usize, usize)| 100.0 * errors as f64 / words.max(1) as f64;
+        let share = |(errors, words): (usize, usize)| {
+            format!("{:.1}%", 100.0 * errors as f64 / words.max(1) as f64)
+        };
         let row = format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {:.1}% | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.1} s, {:.1} s | {} in {:.0} min |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
             came.seem_lost,
@@ -492,8 +567,8 @@ fn measured(name: &str, sounds: &[Around]) {
             came.theirs_alone,
             came.unclear,
             came.strangers,
-            share(came.errors),
-            share(came.errors_as_heard),
+            came.errors.map(share).join(", "),
+            came.of_others.map(|n| n.to_string()).join(", "),
             after(0.5),
             after(0.95),
             came.interruptions,
@@ -504,7 +579,10 @@ fn measured(name: &str, sounds: &[Around]) {
     }
     writeln!(out, "\nTook {:.0} s.", started.elapsed().as_secs_f64()).unwrap();
     println!("{out}");
-    let report = format!("report-listening-{}.md", name.replace(' ', "-"));
+    let report = format!(
+        "report-listening-{}.md",
+        format!("{name}{of}").replace([' ', ','], "-")
+    );
     std::fs::write(corpus.home.join(report), out).unwrap();
 }
 
@@ -517,7 +595,10 @@ fn listening_among_others_is_measured() {
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn listening_beside_someone_loud_is_measured() {
-    measured("someone loud", &[Around::Talker(5.0)]);
+    measured(
+        "someone loud",
+        &[Around::Talker(5.0), Around::CarTalker(5.0)],
+    );
 }
 
 #[test]
