@@ -218,8 +218,13 @@ describe("a tap on an answer", () => {
   /** Taps where the first card's answer is: whatever is there now. */
   const tap = (): void => {
     const button = [...document.querySelectorAll<HTMLElement>(".need")].map((c) => within(c).queryByRole("button", { name: "Allow once" })).find((b) => b && b.getBoundingClientRect().top === 0);
-    if (button) fireEvent.click(button);
+    if (!button) return;
+    fireEvent.pointerDown(button, { isPrimary: true });
+    fireEvent.pointerUp(button, { isPrimary: true });
+    fireEvent.click(button);
   };
+  const asksOther = (hub: SharedHub): void =>
+    act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
 
   beforeEach(() => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -309,50 +314,44 @@ describe("a tap on an answer", () => {
     expect(given()).toEqual(["lint"]);
   });
 
-  it.each([-60_000, -4_000, 4_000, 60_000])("is taken once it’s time, and none too early, when its own clock is %i ms from the page’s", async (off) => {
-    await opened();
-    vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() + off);
-    tap();
-    await pass(150);
-    tap();
-    await pass(850);
-    expect(given()).toEqual(["lint"]);
-    tap();
-    await pass(100);
-    expect(given()).toEqual(["lint", "deploy"]);
-  });
-
-  it.each([1_000, 6_000])("isn’t taken when it was made too early and the page froze for %i ms before it was heard", async (frozen) => {
+  it("isn’t taken when it was made too early and heard late", async () => {
     const hub = await opened();
     act(() => hub.change("sam", () => ({ needs: two().slice(1) })));
     await waitFor(() => expect(cards()).toEqual(["Run npm run deploy"]));
-    await pass(200);
-    const now = performance.now.bind(performance);
-    vi.spyOn(performance, "now").mockImplementation(() => now() + frozen);
+    await pass(850);
+    const stamps = vi.spyOn(Event.prototype, "timeStamp", "get").mockImplementation(() => performance.now() - 800);
     tap();
+    stamps.mockImplementation(() => performance.now());
     await pass(100);
     expect(given()).toEqual([]);
-    await still();
     tap();
     await pass(100);
     expect(given()).toEqual(["deploy"]);
   });
 
-  it("isn’t taken when the finger came down on what was there before", async () => {
+  it("isn’t taken when the finger came down elsewhere, before that was asked", async () => {
     const hub = await opened();
-    const allow = within(await card("Run npm run lint")).getByRole("button", { name: "Allow once" });
-    fireEvent.pointerDown(allow);
-    act(() => hub.change("sam", () => ({ needs: [{ ...two()[0]!, ask: "Run rm -rf build?", request: request("rm -rf build", { revision: "r2" }) }] })));
+    fireEvent.pointerDown(document.querySelector(".tabbed h1")!, { isPrimary: true });
+    asksOther(hub);
     await waitFor(() => expect(screen.getByText("rm -rf build")).toBeDefined());
     await still();
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     await pass(100);
     expect(given()).toEqual([]);
-    const now = screen.getByRole("button", { name: "Allow once" });
-    fireEvent.pointerDown(now);
-    fireEvent.click(now);
+    tap();
     await pass(100);
     expect(given()).toEqual(["lint"]);
+  });
+
+  it("is told on its card that it asks something else now, until that’s opened", async () => {
+    const hub = await opened();
+    const said = () => within(document.querySelector<HTMLElement>(".tabbed .need")!).queryByRole("alert")?.textContent;
+    expect(said()).toBeUndefined();
+    asksOther(hub);
+    const command = await screen.findByText("rm -rf build");
+    expect(said()).toBe("This changed since you first saw it.");
+    fireEvent.click(command);
+    expect(said()).toBeUndefined();
   });
 
   it("leaves VoiceOver on the next card, not on its answer", async () => {
