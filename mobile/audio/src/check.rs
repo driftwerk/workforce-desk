@@ -210,8 +210,11 @@ fn is_reset(voice: &Arc<Voice>) -> Checked {
 fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     let state = voice.state();
     let by = |wanted: Route| move |state| matches!(state, State::Running { route, .. } if route == wanted);
+    // Letting music be after speech sets the mode again, and would hide another.
+    std::thread::sleep(Duration::from_millis(2_500));
     pretend(Pretence::Routed, Some(HEADPHONES))?;
     is(&state, "headphones came", by(Route::Wired))?;
+    without_cancelling()?;
     // Interrupted there too, so that all that sets the session up has.
     pretend(Pretence::Interrupted, None)?;
     is(&state, "it was interrupted", |s| {
@@ -220,17 +223,7 @@ fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     pretend(Pretence::MayResume, None)?;
     is(&state, "it went on by headphones", by(Route::Wired))?;
     ended(&tone(voice, 1)?)?;
-    let without = described()?;
-    ensure(without.has("cancels=false"), || {
-        format!("echo is cancelled on headphones: {without:?}")
-    })?;
-    ensure(without.has("mode=AVAudioSessionModeDefault"), || {
-        format!("not the default mode: {without:?}")
-    })?;
-    let options = without.value("options").and_then(|o| o.parse::<u32>().ok());
-    ensure(options.is_some_and(|o| o & ALLOWS_HANDS_FREE == 0), || {
-        format!("a headset's own microphone is let in: {without:?}")
-    })?;
+    let without = without_cancelling()?;
 
     let cut_off = tone_begun(voice, 60);
     std::thread::sleep(Duration::from_millis(300));
@@ -243,17 +236,40 @@ fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
 
     pretend(Pretence::Routed, Some(HANDS_FREE))?;
     is(&state, "phone-call mode came", by(Route::HandsFree))?;
-    std::thread::sleep(Duration::from_secs(3));
-    let engines = described()?;
-    std::thread::sleep(Duration::from_secs(2));
-    let later = described()?;
-    ensure(engines.value("engines") == later.value("engines"), || {
-        format!("it is made anew without end: {engines:?}, {later:?}")
+    let before = engines()?;
+    std::thread::sleep(Duration::from_secs(10));
+    let made = engines()? - before;
+    // Two more tries at most, and one for the simulator's silent microphone.
+    // Each counts twice: as the last engine goes, and as the next is made.
+    ensure(made <= 6, || {
+        format!("it was made anew without end: {made} in ten seconds")
     })?;
     pretend(Pretence::Routed, Some(SPEAKER))?;
     is(&state, "phone-call mode went", |state| state == unplugged)?;
     carries_on(voice)?;
     Ok(without)
+}
+
+/// How the session is where echo isn't cancelled, which is to be as it was set.
+fn without_cancelling() -> Checked<Described> {
+    let without = described()?;
+    ensure(without.has("cancels=false"), || {
+        format!("echo is cancelled on headphones: {without:?}")
+    })?;
+    ensure(without.has("mode=AVAudioSessionModeDefault"), || {
+        format!("not the default mode: {without:?}")
+    })?;
+    let options = without.value("options").and_then(|o| o.parse::<u32>().ok());
+    ensure(options.is_some_and(|o| o & ALLOWS_HANDS_FREE == 0), || {
+        format!("a headset's own microphone is let in: {without:?}")
+    })?;
+    Ok(without)
+}
+
+fn engines() -> Checked<u32> {
+    let now = described()?;
+    let engines = now.value("engines").and_then(|made| made.parse().ok());
+    engines.ok_or_else(|| format!("no engines in {now:?}"))
 }
 
 /// How the session is, as the Swift says it.
