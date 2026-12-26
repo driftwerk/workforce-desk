@@ -588,6 +588,23 @@ describe("the page", () => {
       expect(useFloor.getState().moving).toEqual({});
     });
 
+    it("shows what its session asks by then instead, when its hub says that it changed", async () => {
+      const asks = (ask: string) => ({ "s-1": { id: "s-1", state: "asking", asked: { why: ask, ask } } });
+      const dismissAsked = vi.fn(() => {
+        floor.floor = view({ needs: [floorNeed("question:t2", session("s-1"), { ...lately, ask: "Which day?", revision: "r9" })] });
+        return Promise.reject(new HubError(409, "This changed since you read it: read it again, then answer.", "phone_request_changed"));
+      });
+      useDesk.setState({ sessions: asks("Which branch?"), hub: { dismissAsked } } as never);
+      const floor = await setUp({ floor: view({ needs: [bySession("question:t1")] }) });
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
+      await settled();
+      await settled();
+      expect(dismissAsked).toHaveBeenCalledExactlyOnceWith("s-1", "question:t1");
+      expect(titles()).toEqual(["Which day?"]);
+      expect(screen.getByText("1 waiting")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("keeps the row, and says why, when its session couldn't be told", async () => {
       useDesk.setState({ sessions: {}, hub: null as never });
       await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
