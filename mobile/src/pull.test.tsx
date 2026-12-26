@@ -246,4 +246,19 @@ describe("a page pulled down", () => {
     pull(title("Choose an agent"));
     await waitFor(() => expect(within(document.querySelector<HTMLElement>(".over")!).getByText("Juno")).toBeDefined());
   });
+
+  it("leaves the agents to be scrolled back up by a finger that goes down", async () => {
+    native.add(computer("mac"), hubOf().as("sam"));
+    await open(/Chat/);
+    fireEvent.click(await screen.findByRole("button", { name: /Choose an agent/ }));
+    await pass(50);
+    native.asked.length = 0;
+    document.querySelector(".over")!.scrollTop = 40;
+    const at = title("Choose an agent");
+    down(at, [200, 100]);
+    expect(move(at, [200, 260])).toBe(false);
+    up(at, [200, 260]);
+    await pass(600);
+    expect(asked()).toEqual([]);
+  });
 });

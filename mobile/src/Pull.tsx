@@ -55,7 +55,7 @@ export function Pull({ refresh }: { refresh: Refresh }) {
   latest.current = go;
 
   useEffect(() => {
-    const scroller = room.current?.closest<HTMLElement>(".over, .screen");
+    const scroller = room.current?.closest<HTMLElement>(".over") ?? room.current?.closest<HTMLElement>(".screen");
     if (!scroller) return;
     let touched: Touched | null = null;
     const letGo = (): void => {

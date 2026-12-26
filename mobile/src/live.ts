@@ -83,8 +83,9 @@ const NEEDS_EVERY_MS = 60_000;
 
 interface Followed {
   isWorkspace: boolean;
-  /** Whether a workspace says that it keeps a list of what needs its people. */
-  keepsList: boolean;
+  /** Whether a workspace keeps a list of what needs its people; null until
+   *  it has said. */
+  keepsList: boolean | null;
   /** Stops hearing it, while it can be reached. */
   stop: (() => void) | null;
   /** Until a workspace that can't be is asked again, and how often it was. */
@@ -149,7 +150,7 @@ const readStopped = reading("what waits on you in a workspace", async (hub) => {
     const { floor, offset } = await floorAt(hub);
     return { floor: { ...NO_WORK, asOf: floor.asOf, needs: floor.needs }, offset };
   } catch (e) {
-    if (isRefusedAs(e, 404, 405)) return { floor: undefined };
+    if (isRefusedAs(e, 404, 405)) return { floor: { ...NO_WORK, asOf: new Date().toISOString(), needs: [] }, offset: 0 };
     throw e;
   }
 });
@@ -173,7 +174,7 @@ export const readAgents = async (id: string): Promise<boolean> => {
 
 const readItems = reading("what needs you", async (hub) => {
   const { isWorkspace, keepsList } = following.get(hub.id) ?? {};
-  if (isWorkspace && !keepsList) return { items: [] };
+  if (isWorkspace && !keepsList) return keepsList === null ? {} : { items: [] };
   try {
     return { items: await needsOf(hub).list() };
   } catch (e) {
@@ -185,7 +186,9 @@ const readItems = reading("what needs you", async (hub) => {
 
 export const readNeeds = async (id: string, floor = readFloor(id)): Promise<boolean> => {
   const read = (await Promise.all([floor, readItems(id)])).every(Boolean);
-  freshen(id, { needs: read ? "read" : "failed" });
+  const { isWorkspace, keepsList } = following.get(id) ?? {};
+  // Until a workspace has said whether it keeps a list, there may be more.
+  freshen(id, { needs: !read ? "failed" : isWorkspace && keepsList === null ? "unread" : "read" });
   return read;
 };
 
@@ -234,24 +237,6 @@ export const refreshSessions = readingAgain((id) => both(readSessions(id), readN
 /** Reads who the person can talk to again. */
 export const refreshAgents = readingAgain((id) => (following.get(id)?.isWorkspace ? readAgents(id) : both(readFloor(id), readAgents(id))));
 
-/** How long the app may be out of sight before its connections are taken for
- *  dead: the iPhone suspends it. */
-const AWAY_MS = 5_000;
-
-/** Calls `back` when the app is in front again after a while. */
-const onReturn = (back: () => void): (() => void) => {
-  let left = Infinity;
-  const turned = (): void => {
-    if (document.visibilityState !== "visible") left = Math.min(left, Date.now());
-    else {
-      if (Date.now() - left >= AWAY_MS) back();
-      left = Infinity;
-    }
-  };
-  document.addEventListener("visibilitychange", turned);
-  return () => document.removeEventListener("visibilitychange", turned);
-};
-
 /** How long after the app is in front again a computer whose link stayed up
  *  is read: one made again has it read by then. */
 const RETURNED_MS = 1_000;
@@ -299,6 +284,24 @@ const hearComputer = (computer: Computer): (() => void) => {
   };
 };
 
+/** How long the app may be out of sight before its connections are taken for
+ *  dead: the iPhone suspends it. */
+const AWAY_MS = 5_000;
+
+/** Calls `back` when the app is in front again after a while. */
+const onReturn = (back: () => void): (() => void) => {
+  let left = Infinity;
+  const turned = (): void => {
+    if (document.visibilityState !== "visible") left = Math.min(left, Date.now());
+    else {
+      if (Date.now() - left >= AWAY_MS) back();
+      left = Infinity;
+    }
+  };
+  document.addEventListener("visibilitychange", turned);
+  return () => document.removeEventListener("visibilitychange", turned);
+};
+
 /** How long a workspace that has no link isn't asked for one: it may only
  *  have had none as it was brought up to date. */
 const NO_LINK_MS = 600_000;
@@ -327,6 +330,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
         closed: () => undefined,
         unavailable: () => {
           again = setTimeout(renew, NO_LINK_MS);
+          following.get(id)!.keepsList = false;
           void readNeeds(id);
           resumeChats(id);
         },
@@ -380,7 +384,7 @@ const askAgain = (id: string, entry: Followed): void => {
 };
 
 const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
-  const entry: Followed = { isWorkspace, keepsList: false, stop: null, again: null, asked: 0 };
+  const entry: Followed = { isWorkspace, keepsList: null, stop: null, again: null, asked: 0 };
   following.set(id, entry);
   const kept = await restore<Desk>(id, "desk");
   if (following.get(id) !== entry) return;

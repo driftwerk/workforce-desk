@@ -251,6 +251,25 @@ describe("what waits on the person in a workspace", () => {
     expect(native.checked).toEqual([]);
   });
 
+  it("keeps what it last listed until the workspace says whether it keeps a list", async () => {
+    const works = joins({ keepsList: true, items: [item("i", { title: "Pick a name" })] });
+    native.saved.set("works/desk", JSON.stringify({ items: works.items, agents: [] }));
+    const quiet = works.as();
+    native.hubs.set("works", { ...quiet, socket: (path, say) => (path === "/ws/desk" ? () => undefined : quiet.socket(path, say)) });
+    await open();
+    await pass(1_000);
+    expect(cards()).toEqual(["Pick a name"]);
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
+  });
+
+  it("is known to have been nothing in a workspace without a floor that is then away", async () => {
+    joins({ needs: null });
+    await open();
+    await pass(100);
+    act(() => native.setWorkspace("works", { state: "offline" }));
+    expect(await screen.findByText("Nothing waited on you there when it was last seen.")).toBeDefined();
+  });
+
   it("is said to be unknown when it couldn’t be read", async () => {
     adds(hubOf({}));
     const works = joins().as();
