@@ -181,7 +181,7 @@ const tellOf = (need: FloorNeed): Tell["tell"] | null => {
   return async () => {
     const hub = hubFor(how.asked);
     if (!hub) throw new Error("Desk isn’t connected to its computer just now.");
-    await hub.dismissAsked(how.asked.id);
+    await hub.dismissAsked(how.asked.id, need.id);
   };
 };
 
