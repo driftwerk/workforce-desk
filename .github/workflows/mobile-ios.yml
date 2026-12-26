@@ -120,6 +120,18 @@ jobs:
           [ -d "$voice/models" ] || { echo "::error::There is no folder for the speech models"; exit 1; }
           xattr "$voice"
           xattr "$voice" | grep -qE 'backup_excludeItem|MobileBackup' || { echo "::error::The speech models would be in backups"; exit 1; }
+      # The only run of what makes a picture ready to send (PictureCheck.swift).
+      - name: Its pictures say nothing of where they were taken
+        if: ${{ !cancelled() && (steps.debug.outcome == 'success' || steps.released.outcome == 'success') }}
+        timeout-minutes: 5
+        run: |
+          app=xyz.driftwerk.desk.mobile
+          SIMCTL_CHILD_DESK_PICTURE_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
+          came="$(xcrun simctl get_app_container booted "$app" data)/tmp/picture-check.txt"
+          until=$((SECONDS + 60))
+          until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
+          cat "$came"
+          grep -q '^passed' "$came"
       # The only run of the microphone and speaker's own code (audio/src/check.rs).
       # A simulator's microphone gives only silence, and simctl passes on nothing
       # the app writes, so it keeps a file of what came of it.

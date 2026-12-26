@@ -1,10 +1,11 @@
 import { create } from "zustand";
 import { startOfLocalDay } from "../../src/floor/time";
 import { DeskHub, HubError, hubCall } from "../../src/hub/client";
+import type { FloorNeed } from "../../src/floor/merge";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import type { AskedIn } from "../../src/needs/waiting";
@@ -19,9 +20,11 @@ import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
 import { reconnect, type Computer, type Workspace } from "./native";
 import { leaveComputer } from "./nav";
+import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
+import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
@@ -84,6 +87,9 @@ interface Live {
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
+
+/** The sessions' side of a computer's hub. */
+export const deskAt = (hub: HubRef): DeskHub => new DeskHub(pairedHub(hub));
 
 interface Followed {
   isWorkspace: boolean;
@@ -203,7 +209,7 @@ export const readNeeds = async (id: string, floor = readFloor(id)): Promise<bool
 const readSessions = reading("the sessions", async (hub) => {
   const known = () => useLive.getState().desks[hub.id]?.sessions;
   const before = known();
-  const sessions = await new DeskHub(pairedHub(hub)).sessions();
+  const sessions = await deskAt(hub).sessions();
   return known() === before ? { sessions: apply({}, { type: "snapshot", sessions, restore: [], rooms: [] }) } : {};
 });
 
@@ -254,11 +260,15 @@ const hearComputer = (computer: Computer): (() => void) => {
     clearTimeout(returned);
     const floor = readFloor(computer.id);
     void floor.then(() => resumeChats(computer.id));
+    resumeTells(computer.id);
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };
-  const stopEvents = new DeskHub(pairedHub(hub)).events(
-    (e) => patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) })),
+  const stopEvents = deskAt(hub).events(
+    (e) => {
+      if (e.type === "line") heardLine(computer.id, e.message, e.removed);
+      else patch(computer.id, ({ sessions }) => ({ sessions: apply(sessions ?? {}, e) }));
+    },
     (sessions) => freshen(computer.id, { sessions }),
   );
   const link = new HubLink(
@@ -398,14 +408,16 @@ const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
     desks: kept || isWorkspace ? { ...desks, [id]: { ...kept, ...desks[id], ...(isWorkspace ? { isWorkspace } : {}) } } : desks,
     restored: { ...restored, [id]: true },
   }));
-  await restoreChat(id, kept);
+  await Promise.all([restoreChat(id, kept), restoreTells(id)]);
   resumeChats(id);
+  resumeTells(id);
 };
 
 const rest = (id: string, entry: Followed): void => {
   if (!entry.stop) return;
   entry.stop();
   entry.stop = null;
+  goSoon(id);
   useLive.setState(({ fresh }) => ({ fresh: without(fresh, (k) => k === id) }));
 };
 
@@ -417,6 +429,7 @@ const forget = (id: string): void => {
   forgetSaves(id);
   forgetChats(id);
   forgetTalks(id);
+  forgetTells(id);
   leaveComputer(id);
   useLive.setState(({ desks, restored, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),
@@ -518,27 +531,25 @@ export const decide = (id: string, key: string, at: DecideRef, choice: Choice): 
 export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promise<boolean> =>
   giving(id, key, (c) => needsOf(hubOf(c)).act(item.id, { ...act, revision: item.revision }));
 
-/** A need as the person saw it. */
-export type Seen = Pick<Need, "id" | "revision">;
-
 const reworded = () => new HubError(409, "It asks something else now. Look at it again.", "item_reworded");
 
 /** Settles `item`, the list's copy of a `need` the person doesn't need, then
- *  the need: neither when it asks something else by then, and one whose copy
- *  couldn't be settled waits on. */
-const withCopy = (id: string, key: string, need: Seen, item: Item | null, settle: (hub: HubRef) => Promise<unknown>): Promise<boolean> =>
+ *  the need, as they saw it: neither when it asks something else by then, and
+ *  one whose copy couldn't be settled waits on. */
+const withCopy = (id: string, key: string, need: FloorNeed, item: Item | null, settle: (hub: HubRef) => Promise<unknown>): Promise<boolean> =>
   giving(id, key, async (c) => {
     const hub = hubOf(c);
     const { floor } = await floorAt(hub);
     const now = floor.needs.find((n) => n.id === need.id);
     if (now && now.revision !== need.revision) throw reworded();
+    if (!now && !item) throw new HubError(409, "already_answered");
     if (item) await needsOf(hub).act(item.id, { act: "dismiss", revision: item.revision });
     if (now) await settle(hub);
   });
 
 /** Sets `need` aside as not needed, as the person saw it, and its copy on the
  *  list with it. */
-export const setAside = (id: string, key: string, need: Seen & { revision: string }, item: Item | null): Promise<boolean> =>
+export const setAside = (id: string, key: string, need: FloorNeed & { revision: string }, item: Item | null): Promise<boolean> =>
   withCopy(id, key, need, item, async (hub) => {
     const [went] = await floorOf(hub).setAside([{ id: need.id, revision: need.revision }], "not_needed");
     if (went?.outcome === "changed" || went?.outcome === "not_offered") throw reworded();
@@ -546,7 +557,7 @@ export const setAside = (id: string, key: string, need: Seen & { revision: strin
 
 /** Dismisses `need`, which a session `asked`, unanswered, in it, and its copy
  *  on the list with it: the hub may have dismissed it with that. */
-export const dismissAsked = (id: string, key: string, need: Seen, asked: AskedIn, item: Item | null): Promise<boolean> =>
+export const dismissAsked = (id: string, key: string, need: FloorNeed, asked: AskedIn, item: Item | null): Promise<boolean> =>
   withCopy(id, key, need, item, async (hub) => {
     const desk = new DeskHub(pairedHub(hub));
     try {
@@ -558,5 +569,10 @@ export const dismissAsked = (id: string, key: string, need: Seen, asked: AskedIn
 
 /** Lists again what was set aside. */
 export const putBack = (id: string, key: string, need: string): Promise<boolean> => giving(id, key, (c) => floorOf(hubOf(c)).putBack([need]));
+
+/** Answers what a session asked on its line, the question `ask`: the first
+ *  answer it gets is the one that counts. */
+export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
+  giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
 
 export const heardNews = (): void => useLive.setState({ news: null });

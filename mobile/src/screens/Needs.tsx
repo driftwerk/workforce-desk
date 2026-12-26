@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import { groupsOf, type Group, type GroupId } from "../../../src/needs/page";
 import { backAt } from "../../../src/needs/words";
-import { paired, useComputers } from "../computers";
+import { mayRunOn, paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { ANSWERED_THERE, ItemAnswers, TakesComputer, Wake, type Giving } from "../ItemAnswers";
 import { putBack, refreshNeeds, STALE, useLive } from "../live";
@@ -13,7 +13,7 @@ import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../pla
 import { Pull } from "../Pull";
 import { Still } from "../Still";
 import { Button, Empty, goOnFrom, IconButton, Mark, NoComputer, Title } from "../ui";
-import { asideIn, askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
+import { asideIn, askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, repliesTo, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
 import { FloorAnswers, NotNeeded, shownWhole, useSawAsking } from "./Need";
 
 /** What every place said, as the person sees it. */
@@ -162,8 +162,8 @@ const useGoesOn = (card: RefObject<HTMLElement | null>, answered: RefObject<bool
   }, [card, answered]);
 
 /** What `waiting` is, in short: its kind and since when, its title and what
- *  else is said of it, and who asks, where. */
-function About({ waiting, place, when, children }: { waiting: Waiting; place: Place; when: string; children?: ReactNode }) {
+ *  else is said of it, and, unless `asker` is off, who asks, where. */
+function About({ waiting, place, when, asker = true, children }: { waiting: Waiting; place: Place; when: string; asker?: boolean; children?: ReactNode }) {
   const name = useNameOf(place);
   return (
     <>
@@ -175,12 +175,14 @@ function About({ waiting, place, when, children }: { waiting: Waiting; place: Pl
       </span>
       <b>{titleOf(waiting)}</b>
       {children}
-      <span className="who">
-        <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
-        <span className="muted">
-          {askedBy(waiting)} · {name}
+      {asker && (
+        <span className="who">
+          <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
+          <span className="muted">
+            {askedBy(waiting)} · {name}
+          </span>
         </span>
-      </span>
+      )}
     </>
   );
 }
@@ -233,8 +235,8 @@ function AsideCard({ waiting, computer: place, now }: CardProps) {
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
  *  whole is read there first. `alone`, no heading says that it was put
- *  off. */
-export function Card({ waiting, computer: place, now, alone = false }: CardProps & { alone?: boolean }) {
+ *  off; `inSession`, it stands over the conversation it was asked in. */
+export function Card({ waiting, computer: place, now, alone = false, inSession = false }: CardProps & { alone?: boolean; inSession?: boolean }) {
   const key = waiting.key;
   const how = useLive((s) => s.answers[`${place.id}/${key}`]);
   const card = useRef<HTMLElement>(null);
@@ -251,18 +253,20 @@ export function Card({ waiting, computer: place, now, alone = false }: CardProps
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
   const putOff = putOffBy(waiting);
+  const replies = waiting.from === "floor" ? repliesTo(waiting.need) : null;
+  const isAskedHere = inSession && !!replies && !isWorkspace(place);
   const back = putOff?.snoozedUntil && backAt(putOff.snoozedUntil);
   const age = back ? `Back ${back}` : since(waiting.since);
   const words = wordsOf(waiting, waiting.from === "floor" && waiting.command ? [waiting.command] : []);
   return (
     <section ref={card} className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
       <button type="button" className="need-open" onClick={open}>
-        <About waiting={waiting} place={place} when={putOff && alone ? ["Snoozed", back && `back ${back}`].filter(Boolean).join(" · ") : age}>
+        <About waiting={waiting} place={place} asker={!inSession} when={putOff && alone ? ["Snoozed", back && `back ${back}`].filter(Boolean).join(" · ") : age}>
           {words && <span className="own-words">{words}</span>}
           {waiting.from === "floor" && waiting.command && <code className={whole ? "command short" : "command one-line"}>{waiting.command}</code>}
           {waiting.from === "floor" && waiting.need.request?.cwd && <span className="muted">In {waiting.need.request.cwd}</span>}
           {waiting.from === "floor" && waiting.need.why && <span className="muted">{waiting.need.why}</span>}
-          {waiting.from === "floor" && !!waiting.need.options?.length && (
+          {!isAskedHere && waiting.from === "floor" && !!waiting.need.options?.length && (
             <span className="muted">
               Its options: {waiting.need.options.join(" · ")}
             </span>
@@ -279,6 +283,13 @@ export function Card({ waiting, computer: place, now, alone = false }: CardProps
           <Wake computer={place} item={putOff} at={key} giving={giving} />
         ) : waiting.from === "list" ? (
           <ItemAnswers computer={place} item={waiting.item} at={key} how={how} brief giving={giving} />
+        ) : replies && !inSession ? (
+          <>
+            <Button kind="main" onPress={open}>
+              Answer it
+            </Button>
+            <NotNeeded computer={place} waiting={waiting} at={key} giving={giving} inline />
+          </>
         ) : whole ? (
           <>
             <FloorAnswers computer={place} need={waiting.need} command={waiting.command} at={key} how={how} giving={giving} inline />
@@ -287,6 +298,7 @@ export function Card({ waiting, computer: place, now, alone = false }: CardProps
         ) : (
           <Button onPress={open}>Read it first</Button>
         )}
+        {isAskedHere && "ask" in replies && mayRunOn(place) && <Button onPress={open}>Answer in your own words</Button>}
       </Still>
     </section>
   );

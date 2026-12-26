@@ -30,3 +30,13 @@ describe("the dots of an agent thinking", () => {
     expect(frames("thinking-still")).toEqual({ opacity: new Set([".25", "1"]) });
   });
 });
+
+describe("an answer’s place", () => {
+  it("lets the writing box shrink with the page, however large the words", () => {
+    expect(css).toMatch(/\.foot > \.composer \{[^}]*min-width: 0/);
+  });
+
+  it("has an option’s words in the middle of its box", () => {
+    expect(css).toMatch(/\.choice \{[^}]*justify-content: center/);
+  });
+});

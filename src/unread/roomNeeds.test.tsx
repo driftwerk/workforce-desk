@@ -83,7 +83,7 @@ describe("an agent's question in a room", () => {
   });
 
   it("can be dismissed as not needed from its card, and the room's badge goes with it", () => {
-    const n = { ...asked(), hubId: "local", local: true, key: "local/q-1", stale: false };
+    const n = { ...asked(), askedAt: at(0), hubId: "local", local: true, key: "local/q-1", stale: false };
     render(
       <>
         <Probe />

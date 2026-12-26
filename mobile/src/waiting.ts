@@ -1,5 +1,5 @@
-import { needsOn } from "../../src/floor/merge";
-import type { Choice, DecideRef, Need, ShownRequest } from "../../src/hub/types";
+import { needsOn, type FloorNeed } from "../../src/floor/merge";
+import type { Choice, DecideRef, Need, PendingApproval, ShownRequest } from "../../src/hub/types";
 import type { Need as Item, NeedKind } from "../../src/needs/api";
 import { asideShown, shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
@@ -12,7 +12,7 @@ type Asks = { from: "floor"; need: Need } | { from: "list"; item: Item };
 /** Something waiting on the person, as Desk lists it (`shown`): what a
  *  session or agent stopped on, or an item of their boss's list. */
 export type Waiting = { key: string; computer: string; since: string; shown: Shown } & (
-  | { from: "floor"; need: Need; command: string | null }
+  | { from: "floor"; need: FloorNeed; command: string | null }
   | { from: "list"; item: Item }
 );
 
@@ -121,6 +121,35 @@ const isQuestion = (need: Need): boolean => need.kind === "question";
 /** Whether its answer is one of its own or in words, as an approval's may be
  *  too: allowing it would answer nothing. */
 const takesItsOwn = (need: Need): boolean => isQuestion(need) || !!need.options?.length;
+
+/** Whether `need` is the question that a session shows in its terminal
+ *  (`pending`): one to answer in words or by a choice of its own, unlike a
+ *  request to allow, a plan, or a form of another program's. */
+export const asksInTerminal = (need: Need, pending: PendingApproval | null | undefined): boolean =>
+  pending?.tool === "Question" && need.who.kind === "session" && need.answer.kind !== "reply" && need.id.endsWith(`:${pending.id}`);
+
+const LINE = "line:";
+/** What a session that ended its turn, or came to a stop, leaves open. */
+const ENDED = ["question:", "stalled:"];
+
+/** Where words answer `need`: a question on a session's line, by its id, or
+ *  the session itself, as it ended its turn on one. What its terminal still
+ *  waits on takes none, whatever it is. */
+export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { session: string } | null => {
+  if (answer.kind !== "reply" || who.kind !== "session") return null;
+  if (id.startsWith(LINE)) return { ask: id.slice(LINE.length) };
+  return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
+};
+
+const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
+
+/** One thing a session asked, by when it did on its computer's clock: it may
+ *  ask by one id again. */
+export const askId = ({ id, askedAt }: FloorNeed): string => named(id, askedAt);
+
+/** Whether what a session asked as `asked` is still open among what its
+ *  computer said waits. */
+export const isStillAsked = (desk: Known | undefined, asked: string): boolean => !!desk?.floor?.needs.some((n) => named(n.id, n.since) === asked);
 
 const isSessions = (at: DecideRef): at is Extract<DecideRef, { kind: "session" | "codex" }> => at.kind === "session" || at.kind === "codex";
 

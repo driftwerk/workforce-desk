@@ -139,7 +139,7 @@ describe("a session that stopped to ask", () => {
     useChat.setState({ hubs: [account("local")] });
     useFloor.setState({ deciding: {}, problems: {} });
     shown(session({ state: "asking", asked: denied }));
-    const n = { ...need("question:t1", who("s1", "keychain-check"), { ask: denied.ask }), hubId: "local", local: true, key: "local/question:t1", stale: false };
+    const n = { ...need("question:t1", who("s1", "keychain-check"), { ask: denied.ask }), askedAt: "", hubId: "local", local: true, key: "local/question:t1", stale: false };
     render(<NeedRow need={n} now={Date.now()} onDrop={() => dropNeed(n, [])} />);
     expect(screen.getByText(/auto mode refused Bash/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow this command for this session and continue: keychain-check" }));
@@ -210,6 +210,7 @@ describe("a question asked in the terminal", () => {
     const n = {
       ...need("wait:t1:p1", who("s1", "keychain-check"), { ask: `${pending.detail} ${pending.why}`, options: pending.options, answer: { kind: "terminal" } }),
       hubId: "local",
+      askedAt: "",
       local: true,
       key: "local/wait:t1:p1",
       stale: false,

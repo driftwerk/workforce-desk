@@ -61,8 +61,10 @@ pub struct Local {
 }
 
 impl Local {
-    async fn connect(&self, password: &str) -> Result<PgConnection> {
-        let options = PgConnectOptions::new()
+    /// How to sign in with `password`: given apart, never in a URL, where one
+    /// with a `/`, a `?` or a `#` in it would end the server's part early.
+    fn options(&self, password: &str) -> PgConnectOptions {
+        PgConnectOptions::new()
             .host("127.0.0.1")
             .port(self.port)
             .username(self.user)
@@ -70,8 +72,32 @@ impl Local {
             .database("postgres")
             // The statement that changes the password has it in it, and
             // sqlx logs a slow statement (and every one at debug).
-            .disable_statement_logging();
-        Ok(PgConnection::connect_with(&options).await?)
+            .disable_statement_logging()
+    }
+
+    async fn connect(&self, password: &str) -> Result<PgConnection> {
+        Ok(PgConnection::connect_with(&self.options(password)).await?)
+    }
+
+    /// Makes the databases of `names` that aren't there. Not left to
+    /// `postgresql_embedded`, which puts the password in a URL as it is.
+    pub async fn ensure_databases(&self, password: &str, names: &[&'static str]) -> Result<()> {
+        let mut conn = self.connect(password).await?;
+        for name in names {
+            let there: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
+                    .bind(*name)
+                    .fetch_one(&mut conn)
+                    .await?;
+            if !there {
+                // Audited: the names are Desk's own constants.
+                sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+                    .execute(&mut conn)
+                    .await?;
+            }
+        }
+        let _ = conn.close().await;
+        Ok(())
     }
 }
 

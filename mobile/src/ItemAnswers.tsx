@@ -20,7 +20,7 @@ export const useDrop = (id: string, at: string, shown: Shown | undefined): { ask
   const { revision } = need;
   const asked = askedIn(need, session);
   if (asked) return { asked: true, drop: () => dismissAsked(id, at, need, asked, shown.item) };
-  return isKept && revision ? { asked: false, drop: () => setAside(id, at, { id: need.id, revision }, shown.item) } : null;
+  return isKept && revision ? { asked: false, drop: () => setAside(id, at, { ...need, revision }, shown.item) } : null;
 };
 
 /** What stands in the way of an answer, and what follows one. */
