@@ -205,11 +205,8 @@ impl Test {
     }
 
     async fn has_part_of_a_model(&self) {
-        let is_begun = |name: &String| {
-            let file = self.voice.path().join("models").join(name);
-            name.ends_with(".download") && file.metadata().is_ok_and(|m| m.len() > 0)
-        };
-        while !self.folders().iter().any(is_begun) {
+        let models = Models::going_on(self.voice.path().join("models"));
+        while models.here(self.sets[0].parts[0].1) == 0 {
             std::thread::sleep(Duration::from_millis(1));
             tokio::task::yield_now().await;
         }
