@@ -3,7 +3,7 @@
 
 #![cfg(target_os = "ios")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,57 @@ type Result<T> = std::result::Result<T, PluginInvokeError>;
 pub enum Scan {
     Seen { text: String },
     Cancelled,
+    NoCamera,
+}
+
+/// Where the person attaches something from.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Source {
+    Photos,
+    Camera,
+    Files,
+    Paste,
+}
+
+/// Something the person chose, as it is to be sent: a picture is written anew,
+/// upright, of a sensible size, and without what else its file told.
+#[derive(Debug, Deserialize)]
+pub struct Chosen {
+    pub path: PathBuf,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A small picture of it, as a page shows one.
+    pub preview: Option<String>,
+}
+
+/// Something the person chose that can't be sent.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Refused {
+    pub name: String,
+    pub why: Unfit,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Unfit {
+    TooBig,
+    Empty,
+    Unreadable,
+    /// There were more than was asked for.
+    TooMany,
+}
+
+/// What came of the person choosing something to attach.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Picked {
+    /// Nothing, when they changed their mind.
+    Picked {
+        files: Vec<Chosen>,
+        refused: Vec<Refused>,
+    },
     NoCamera,
 }
 
@@ -75,6 +126,41 @@ impl<R: Runtime> Device<R> {
         self.0
             .run_mobile_plugin::<IgnoredAny>("stopScan", ())
             .map(drop)
+    }
+
+    /// Has the person choose at most `most` things to attach, each of no more
+    /// than `bytes`, and writes them to `folder`.
+    pub async fn pick(&self, from: Source, most: u32, bytes: u64, folder: &Path) -> Result<Picked> {
+        #[derive(Serialize)]
+        struct Args<'a> {
+            from: Source,
+            most: u32,
+            bytes: u64,
+            folder: &'a Path,
+        }
+        let args = Args {
+            from,
+            most,
+            bytes,
+            folder,
+        };
+        self.0.run_mobile_plugin_async("pick", args).await
+    }
+
+    /// Whether a picture or a file was copied, which iOS tells without asking
+    /// the person.
+    pub async fn can_paste(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Copied {
+            is: bool,
+        }
+        let copied: Copied = self.0.run_mobile_plugin_async("canPaste", ()).await?;
+        Ok(copied.is)
+    }
+
+    /// Shows the person the file at `path`, until they close it.
+    pub async fn show(&self, path: &Path) -> Result<()> {
+        self.does("show", Folder { path }).await
     }
 
     /// Tells `hears` what the phone is online over, or none, now and at each

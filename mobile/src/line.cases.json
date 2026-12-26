@@ -1,6 +1,7 @@
 {
   "path": {"agent": "a/b c", "path": "/ws?agent_id=a%2Fb+c&channel=desk&rich=tables%2Ccharts%2Cforms%2Cmaps%2Cdiagrams%2Cimages%2Clearning&desk=1&resync=1&accept=*%2F*"},
   "sent": {"agent": "scout", "session": "s", "id": "3f0c1e2a-0000-4000-8000-000000000001", "text": "Hi", "ref": "r", "frame": {"type": "chat", "content": "Hi", "session_id": "s", "channel": "desk", "agent_id": "scout", "desk": {"place": {"kind": "dm"}, "speaker": {"kind": "person"}, "hop": 0, "context": [], "message": "3f0c1e2a-0000-4000-8000-000000000001", "spoken": false}, "turn_ref": "r", "mode": "queue"}},
+  "carried": {"files": [{"artifact_id": "f1", "media_type": "image/jpeg", "filename": "Dog.jpeg", "size": 3}], "attachments": [{"filename": "Dog.jpeg", "mime_type": "image/jpeg", "artifact_id": "f1"}]},
   "words": [
     [{"type": "typing"}, null, null],
     [{"type": "turn_alive"}, "begun", null],

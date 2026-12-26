@@ -858,6 +858,15 @@ impl Hubs {
     /// before anything is. Nothing before the hub said whose it is: only by
     /// that is it told from the next person's.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
+        self.keeping(id, |saved, key| saved.write(id, name, key, value))
+    }
+
+    /// Has `keeps` save something of a hub, as [`Hubs::save`] does.
+    pub(crate) fn keeping(
+        &self,
+        id: Uuid,
+        keeps: impl FnOnce(&Saved, &DataKey) -> std::io::Result<()>,
+    ) -> Result<(), String> {
         let mut kept = self.kept();
         let entry = kept
             .entry(id)
@@ -879,9 +888,19 @@ impl Hubs {
                 key
             }
         };
-        self.saved
-            .write(id, name, &key, value)
-            .map_err(|why| why.to_string())
+        keeps(&self.saved, &key).map_err(|why| why.to_string())
+    }
+
+    /// What the person attached at a hub as `file`.
+    pub(crate) fn read_file(&self, id: Uuid, file: Uuid) -> Result<Option<Vec<u8>>, String> {
+        let mut kept = self.kept();
+        let key = kept.entry(id).and_then(|entry| entry.record.data.clone());
+        drop(kept);
+        key.map_or(Ok(None), |key| {
+            self.saved
+                .read_file(id, file, &key)
+                .map_err(|why| why.to_string())
+        })
     }
 
     pub(crate) fn has(&self, id: Uuid) -> bool {

@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use desk_mobile_link::{Code, Dial, Erase, Known, Link, NotPaired, State, pair};
 use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -239,23 +240,31 @@ impl Computers {
             #[serde(default)]
             tried: bool,
         }
+        let outbox: Vec<Outgoing> = self.waiting(record, Name::Outbox);
+        let left = |tried: bool| {
+            outbox
+                .iter()
+                .filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"))
+                .filter(|m| m.tried == tried)
+                .count()
+        };
+        let parcels: Vec<IgnoredAny> = self.waiting(record, Name::Parcels);
+        let count = |messages| u32::try_from(messages).unwrap_or(u32::MAX);
+        Unsent {
+            never: count(left(false) + parcels.len()),
+            unsure: count(left(true)),
+        }
+    }
+
+    /// What is saved of a computer as `name`, a list; empty when that can't be
+    /// read.
+    fn waiting<T: DeserializeOwned>(&self, record: &Record, name: Name) -> Vec<T> {
         self.saved
-            .read(record.id, Name::Outbox, &record.key)
+            .read(record.id, name, &record.key)
             .ok()
             .flatten()
-            .and_then(|outbox| serde_json::from_str::<Vec<Outgoing>>(&outbox).ok())
-            .map_or_else(Unsent::default, |outbox| {
-                let count = |tried: bool| {
-                    let left = outbox.iter();
-                    let left = left.filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"));
-                    let left = left.filter(|m| m.tried == tried).count();
-                    u32::try_from(left).unwrap_or(u32::MAX)
-                };
-                Unsent {
-                    never: count(false),
-                    unsure: count(true),
-                }
-            })
+            .and_then(|list| serde_json::from_str(&list).ok())
+            .unwrap_or_default()
     }
 
     fn count(&self, kept: &mut Kept) {
@@ -449,7 +458,7 @@ impl Computers {
             .collect();
         for old in &before {
             record.take_over(old);
-            self.move_outbox(old, &record)
+            self.move_unsent(old, &record)
                 .map_err(|why| why.to_string())?;
         }
         self.records
@@ -468,13 +477,18 @@ impl Computers {
     }
 
     /// What the person wrote before pairing again is still to be sent.
-    fn move_outbox(&self, from: &Record, to: &Record) -> std::io::Result<()> {
-        match self.saved.read(from.id, Name::Outbox, &from.key)? {
-            Some(outbox) => self
-                .saved
-                .write(to.id, Name::Outbox, &to.key, &doubted(outbox)),
-            None => Ok(()),
+    fn move_unsent(&self, from: &Record, to: &Record) -> std::io::Result<()> {
+        let saved = |name| self.saved.read(from.id, name, &from.key);
+        if let Some(outbox) = saved(Name::Outbox)? {
+            self.saved
+                .write(to.id, Name::Outbox, &to.key, &doubted(outbox))?;
         }
+        let Some(parcels) = saved(Name::Parcels)? else {
+            return Ok(());
+        };
+        self.saved
+            .copy_files((from.id, &from.key), (to.id, &to.key))?;
+        self.saved.write(to.id, Name::Parcels, &to.key, &parcels)
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -489,15 +503,32 @@ impl Computers {
 
     /// Saves something of a computer that hasn't removed this phone.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
+        self.keeping(id, |saved, key| saved.write(id, name, key, value))
+    }
+
+    /// Has `keeps` save something of a computer that hasn't removed this phone.
+    pub(crate) fn keeping(
+        &self,
+        id: Uuid,
+        keeps: impl FnOnce(&Saved, &DataKey) -> std::io::Result<()>,
+    ) -> Result<(), String> {
         let mut kept = self.kept();
         let record = kept
             .entry(id)
             .map(|entry| &entry.record)
             .filter(|record| record.unsent.is_none())
             .ok_or_else(|| Unknown.to_string())?;
-        self.saved
-            .write(id, name, &record.key, value)
-            .map_err(|why| why.to_string())
+        keeps(&self.saved, &record.key).map_err(|why| why.to_string())
+    }
+
+    /// What the person attached at a computer as `file`.
+    pub(crate) fn read_file(&self, id: Uuid, file: Uuid) -> Result<Option<Vec<u8>>, String> {
+        let key = self.kept().entry(id).map(|entry| entry.record.key.clone());
+        key.map_or(Ok(None), |key| {
+            self.saved
+                .read_file(id, file, &key)
+                .map_err(|why| why.to_string())
+        })
     }
 }
 

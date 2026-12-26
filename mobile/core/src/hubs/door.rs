@@ -3,9 +3,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use desk_mobile_link::{Answer, tls};
 use desk_net::pairing::{PairedAs, person, text};
-use desk_net::{Unanswered, at, read_capped};
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
-use reqwest::{Client, Method, StatusCode, Url};
+use desk_net::{READ_TIMEOUT, Unanswered, at, read_capped};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::net::TcpStream;
@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 use crate::page::MAX_MESSAGE;
 
 pub(super) const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// The slowest a file is let go, in bytes a second.
+const SLOWEST: u64 = 32 * 1024;
 /// The person waits for it.
 const REVOKED_WITHIN: Duration = Duration::from_secs(10);
 const OPENED_WITHIN: Duration = Duration::from_secs(10);
@@ -89,6 +91,7 @@ pub(super) enum Look {
 #[derive(Clone)]
 pub(crate) struct Door {
     pub(super) client: Client,
+    pub(super) uploads: Client,
     pub(super) hub: Url,
     pub(super) token: Token,
 }
@@ -103,26 +106,61 @@ impl Door {
         body: Option<(&str, Bytes)>,
     ) -> Result<Answer, Failed> {
         let method = Method::from_bytes(method.as_bytes()).map_err(|_| Failed::Unsendable)?;
-        let request = self
-            .client
-            .request(method, self.at(target)?)
-            .header(AUTHORIZATION, self.token.header()?)
-            .timeout(ANSWER_WITHIN);
+        let request = self.asks(&self.client, method, target)?;
         let request = match body {
             Some((kind, bytes)) => request.header(CONTENT_TYPE, kind).body(bytes),
             None => request,
         };
-        let mut response = request.send().await.map_err(|_| Failed::Unreachable)?;
-        let content_type = response
+        answer(sent(request.timeout(ANSWER_WITHIN)).await?, MAX_MESSAGE).await
+    }
+
+    /// Gives the hub a file, which may take as long as a slow network needs.
+    pub async fn upload(&self, target: &str, kind: &str, file: Bytes) -> Result<Answer, Failed> {
+        let goes_within = Duration::from_secs(file.len() as u64 / SLOWEST);
+        let request = self
+            .asks(&self.uploads, Method::POST, target)?
+            .timeout(ANSWER_WITHIN + goes_within)
+            .header(CONTENT_TYPE, kind)
+            .body(file);
+        answer(sent(request).await?, MAX_MESSAGE).await
+    }
+
+    /// A file of the hub's, of `most` bytes. One it keeps elsewhere is asked
+    /// for there, once and without the token.
+    pub async fn download(&self, target: &str, most: usize) -> Result<Answer, Failed> {
+        let request = self.asks(&self.client, Method::GET, target)?;
+        let response = sent(request.timeout(READ_TIMEOUT)).await?;
+        let response = match self.elsewhere(&response)? {
+            Some(url) => sent(self.client.get(url).timeout(READ_TIMEOUT)).await?,
+            None => response,
+        };
+        answer(response, most).await
+    }
+
+    fn asks(
+        &self,
+        client: &Client,
+        method: Method,
+        target: &str,
+    ) -> Result<RequestBuilder, Failed> {
+        Ok(client
+            .request(method, self.at(target)?)
+            .header(AUTHORIZATION, self.token.header()?))
+    }
+
+    /// Where `response` says that what was asked for is, if not here: only
+    /// where it is as safe to go as to the hub.
+    fn elsewhere(&self, response: &Response) -> Result<Option<Url>, Failed> {
+        if !response.status().is_redirection() {
+            return Ok(None);
+        }
+        response
             .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|kind| kind.to_str().ok())
-            .map(str::to_owned);
-        Ok(Answer {
-            status: response.status().as_u16(),
-            content_type,
-            body: read_capped(&mut response, MAX_MESSAGE).await?.into(),
-        })
+            .get(LOCATION)
+            .and_then(|to| response.url().join(to.to_str().ok()?).ok())
+            .filter(|to| to.scheme() == self.hub.scheme() || to.scheme() == "https")
+            .map(Some)
+            .ok_or(Failed::Lost)
     }
 
     /// Opens the hub's socket at `target`.
@@ -227,6 +265,23 @@ impl Door {
     }
 }
 
+async fn sent(request: RequestBuilder) -> Result<Response, Failed> {
+    request.send().await.map_err(|_| Failed::Unreachable)
+}
+
+async fn answer(mut response: Response, most: usize) -> Result<Answer, Failed> {
+    let content_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok())
+        .map(str::to_owned);
+    Ok(Answer {
+        status: response.status().as_u16(),
+        content_type,
+        body: read_capped(&mut response, most).await?.into(),
+    })
+}
+
 pub(super) enum Revoked {
     Yes,
     /// The token was nobody's there already.
@@ -246,6 +301,8 @@ pub(super) enum Renewal {
 #[derive(Clone)]
 pub(super) struct Reach {
     pub(super) client: Client,
+    /// For what takes longer to send than any answer may take.
+    pub(super) uploads: Client,
     pub(super) allows: fn(&Url) -> bool,
 }
 
@@ -255,6 +312,7 @@ impl Reach {
         tls::install();
         Self {
             client: desk_net::remote(),
+            uploads: desk_net::uploading(false),
             allows: |hub| hub.scheme() == "https",
         }
     }
@@ -262,6 +320,7 @@ impl Reach {
     pub(super) fn door(&self, hub: &Url, token: &Token) -> Door {
         Door {
             client: self.client.clone(),
+            uploads: self.uploads.clone(),
             hub: hub.clone(),
             token: token.clone(),
         }

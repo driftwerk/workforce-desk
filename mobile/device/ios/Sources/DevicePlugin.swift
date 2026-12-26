@@ -20,6 +20,8 @@ class DevicePlugin: Plugin {
   private var heat: Channel?
   private var asked: Invoke?
   private var scanner: Scanner?
+  private var picker: Picker?
+  private var viewer: Viewer?
 
   override func load(webview: WKWebView) {
     self.webview = webview
@@ -41,6 +43,7 @@ class DevicePlugin: Plugin {
     center.addObserver(
       self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
       object: nil)
+    DispatchQueue.global().async(execute: checkPicturesIfAsked)
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
@@ -129,6 +132,45 @@ class DevicePlugin: Plugin {
     scanner = nil
     asked?.resolve(outcome)
     asked = nil
+  }
+
+  /// What is in front, for something of iOS's to go over.
+  private var screen: UIViewController? {
+    var top = webview?.window?.rootViewController
+    while let over = top?.presentedViewController, !over.isBeingDismissed { top = over }
+    return top
+  }
+
+  @objc func pick(_ invoke: Invoke) throws {
+    let pick = try invoke.parseArgs(Pick.self)
+    DispatchQueue.main.async {
+      guard let screen = self.screen, self.picker == nil else {
+        return invoke.reject("Something else is being chosen.")
+      }
+      let picker = Picker(pick) { picked in
+        self.picker = nil
+        invoke.resolve(picked)
+      }
+      self.picker = picker
+      picker.begin(over: screen)
+    }
+  }
+
+  @objc func canPaste(_ invoke: Invoke) {
+    DispatchQueue.main.async { invoke.resolve(["is": Picker.canPaste]) }
+  }
+
+  @objc func show(_ invoke: Invoke) throws {
+    let file = URL(fileURLWithPath: try invoke.parseArgs(Path.self).path)
+    DispatchQueue.main.async {
+      guard let screen = self.screen, self.viewer == nil else {
+        return invoke.reject("Something else is being shown.")
+      }
+      self.viewer = Viewer(file, over: screen) {
+        self.viewer = nil
+        invoke.resolve()
+      }
+    }
   }
 
   @objc func followNetwork(_ invoke: Invoke) throws {

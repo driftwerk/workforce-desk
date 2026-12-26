@@ -4,17 +4,22 @@ import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
+import { AttachButton, AttachedList } from "../Attach";
+import { attach, cannotAttach, NOTHING, useAttaching } from "../attaching";
 import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, shownIn, stopAgent, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
 import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Composer } from "../Composer";
+import { Files } from "../Files";
 import { keyOf, partsOf } from "../keys";
 import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
 import { readFloor, useLive } from "../live";
 import { push, useNav } from "../nav";
-import { isBehind, isTheirs, leftIn, type Outbox, type Outgoing } from "../outbox";
+import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
+import { OnTheWay } from "../OnTheWay";
+import { isGivenBackElsewhere, leftWith, NO_PARCELS, useParcels, type Parcel } from "../parcels";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -34,6 +39,13 @@ const REPLY_WITHIN_MS = 120_000;
 const chooseAgent = (): void => push({ page: "agents" });
 
 const UNSETTLED = "A message to another agent wasn’t sent, or may not have been";
+
+/** Whether a message is the person's to settle in a conversation that isn't
+ *  `shown`. */
+const useUnsettledElsewhere = (shown: (key: string) => boolean): boolean => {
+  const isUnsettled = useChats((s) => isUnsettledElsewhere(s.outboxes, shown));
+  return useParcels((all) => isGivenBackElsewhere(all, shown)) || isUnsettled;
+};
 
 /** Takes the person to the agents, and says when a message to one that
  *  isn't shown is theirs to settle. */
@@ -70,7 +82,8 @@ function Nobody({ place }: { place: Place }) {
   const desk = useLive((s) => s.desks[place.id]);
   const name = useNameOf(place);
   const outbox = useChats((s) => s.outboxes[place.id] ?? NO_MESSAGES);
-  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => partsOf(key).place === place.id));
+  const elsewhere = useUnsettledElsewhere((key) => partsOf(key).place === place.id);
+  const parcels = useParcels((s) => s[place.id] ?? NO_PARCELS);
   const offers = !!(isWorkspace(place) ? desk?.agents : desk?.floor) && agentsOn(desk).length > 0;
   return (
     <main className="screen">
@@ -88,6 +101,7 @@ function Nobody({ place }: { place: Place }) {
         <NoAgents place={place} desk={desk} />
       )}
       <Unsent place={place} box={outbox} named />
+      <OnTheWay place={place} parcels={parcels} />
     </main>
   );
 }
@@ -195,6 +209,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
   const agentId = partsOf(at).id;
   const box = outbox.filter((m) => m.agent === agentId);
+  const parcels = useParcels((s) => s[id] ?? NO_PARCELS).filter((p) => p.agent === agentId);
   const desk = useLive((s) => s.desks[id]);
   const agent = agentOn(desk, agentId, chat.name);
   const { boss, reach } = agent;
@@ -206,7 +221,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   const idle = useOfLine(at, isIdle);
   const confirming = useOfLine(at, (line) => !line.features || confirms(line));
   const isRead = useLive((s) => s.fresh[id]?.floor === "read");
-  const elsewhere = useChats((s) => isUnsettledElsewhere(s.outboxes, (key) => key === at));
+  const elsewhere = useUnsettledElsewhere((key) => key === at);
   const isTalking = useSpoken((s) => runningIn(s) === at);
   const online = isReached(place);
   const read = chat.read ?? NOTHING_READ;
@@ -265,9 +280,9 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         }
       />
       <PlaceTrouble place={place} />
-      <Log quiet={isTalking} label={`Conversation with ${name}`} own={box.at(-1)?.id} onEnd={setAtEnd}>
+      <Log quiet={isTalking} label={`Conversation with ${name}`} own={parcels.at(-1)?.id ?? box.at(-1)?.id} onEnd={setAtEnd}>
         {read.before && online && <Button onPress={() => void readEarlier(at)}>Earlier messages</Button>}
-        {messages.length === 0 && box.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
+        {messages.length === 0 && box.length === 0 && parcels.length === 0 && chat.asides.length === 0 && <Quiet agent={agent} name={name} chat={chat} online={online} remote={remote} />}
         <Asides at={at} asides={chat.asides.filter((a) => a.after === null || !ids.has(a.after))} />
         <Unsent quiet={isTalking} place={place} box={placed.filter((m) => m.after === null || !ids.has(m.after!))} />
         {messages.map((m, i) => (
@@ -293,6 +308,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
           </div>
         )}
         <Unsent quiet={isTalking} place={place} box={left} />
+        <OnTheWay quiet={isTalking} place={place} parcels={parcels} />
         <Written at={at} shown={ids} />
         {shows === "thinking" && <Thinking name={name} step={step} />}
         {shows === "unsure" && (
@@ -316,7 +332,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
       <p className="heard" role="status">
         {isTalking ? null : shows === "thinking" ? `${name} is thinking` : shows === "unsure" ? unsure(name) : null}
       </p>
-      {canWrite ? <Writing to={name} at={at} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} />}
+      {canWrite ? <Writing to={name} at={at} place={place} /> : <Unreached at={at} name={name} place={place} reach={reach} box={box} parcels={parcels} />}
       {stopAsked && (
         <Sheet title={`Stop ${name}?`} onClose={() => askStop(false)}>
           <p>It stops what it’s doing now.{!remote && " Its sessions carry on."}</p>
@@ -392,7 +408,7 @@ function Quiet({ agent: { boss, reach }, name, chat, online, remote }: { agent: 
 
 /** Why there is nowhere to write to an agent, and letting go of one that is
  *  gone. */
-function Unreached({ at, name, place, reach, box }: { at: string; name: string; place: Place; reach: Agent["reach"]; box: Outbox }) {
+function Unreached({ at, name, place, reach, box, parcels }: { at: string; name: string; place: Place; reach: Agent["reach"]; box: Outbox; parcels: readonly Parcel[] }) {
   const [asked, ask] = useState(false);
   const placeName = useNameOf(place);
   const remote = isWorkspace(place);
@@ -416,7 +432,7 @@ function Unreached({ at, name, place, reach, box }: { at: string; name: string; 
       <Button onPress={() => ask(true)}>Remove from this phone</Button>
       {asked && (
         <Sheet title={`Remove ${name}?`} onClose={() => ask(false)}>
-          <p>What this phone kept of your conversation is deleted. {lostWords(leftIn(box))}</p>
+          <p>What this phone kept of your conversation is deleted. {lostWords(leftWith(box, parcels))}</p>
           <Button kind="danger" onPress={() => void forgetAgent(at)}>
             Remove
           </Button>
@@ -449,11 +465,16 @@ const Message = memo(function Message({ at, place, card, missing, message: m, an
     <article data-message-id={m.id} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
-      {m.attachments?.map((a) => (
-        <p key={a.artifact_id} className="muted">
-          {a.filename || "A file"} · open it on your computer
-        </p>
-      ))}
+      {!!m.attachments?.length &&
+        (cannotAttach(place) === null ? (
+          <Files at={at} files={m.attachments} online={isReached(place)} />
+        ) : (
+          m.attachments.map((a) => (
+            <p key={a.artifact_id} className="muted">
+              {a.filename || "A file"} · open it on your computer
+            </p>
+          ))
+        ))}
     </article>
   );
 });
@@ -462,7 +483,23 @@ const Message = memo(function Message({ at, place, card, missing, message: m, an
  *  past it: not one that others wait for, which is shown with them. */
 const isPlaced = (box: Outbox, m: Outgoing): boolean => m.after !== undefined && (m.state === "stopped" || (isTheirs(m) && !box.some((o) => isBehind(box, o))));
 
-function Writing({ to, at }: { to: string; at: string }) {
+function Writing({ to, at, place }: { to: string; at: string; place: Place }) {
   const text = useChats((s) => s.drafts[at] ?? "");
-  return <Composer label={`Message ${to}`} text={text} onText={(words) => draft(at, words)} onSend={() => void say(at)} />;
+  const { files, isChoosing } = useAttaching((s) => s[at] ?? NOTHING);
+  const cannot = cannotAttach(place);
+  return (
+    <>
+      <AttachedList at={at} />
+      <Composer
+        label={`Message ${to}`}
+        text={text}
+        onText={(words) => draft(at, words)}
+        onSend={() => void say(at)}
+        onFiles={cannot === null ? () => void attach(at, "paste") : undefined}
+        beside={<AttachButton at={at} cannot={cannot} />}
+        carries={files.length > 0}
+        holds={isChoosing}
+      />
+    </>
+  );
 }

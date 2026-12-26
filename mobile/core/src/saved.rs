@@ -15,16 +15,20 @@ pub enum Name {
     Desk,
     Chat,
     Outbox,
+    /// The messages whose files are still going up.
+    Parcels,
 }
 
 impl Name {
-    const ALL: [Self; 3] = [Self::Desk, Self::Chat, Self::Outbox];
+    /// What came from the place, rather than from the person.
+    const RECEIVED: [Self; 2] = [Self::Desk, Self::Chat];
 
     fn file(self) -> &'static str {
         match self {
             Self::Desk => "desk",
             Self::Chat => "chat",
             Self::Outbox => "outbox",
+            Self::Parcels => "parcels",
         }
     }
 }
@@ -76,12 +80,12 @@ impl Saved {
         &self.0
     }
 
-    fn path(&self, place: Uuid, name: Name) -> PathBuf {
-        self.0.join(place.to_string()).join(name.file())
+    fn path(&self, place: Uuid, name: &str) -> PathBuf {
+        self.0.join(place.to_string()).join(name)
     }
 
-    fn bound_to(place: Uuid, name: Name) -> Aad<Vec<u8>> {
-        Aad::from(format!("{place}/{}", name.file()).into_bytes())
+    fn bound_to(place: Uuid, name: &str) -> Aad<Vec<u8>> {
+        Aad::from(format!("{place}/{name}").into_bytes())
     }
 
     /// What was saved, or none: a file cut short or changed is as good as
@@ -92,19 +96,8 @@ impl Saved {
         name: Name,
         key: &DataKey,
     ) -> io::Result<Option<String>> {
-        let file = match fs::read(self.path(place, name)) {
-            Ok(file) => file,
-            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(why) => return Err(why),
-        };
-        let opened = decrypted(file, Self::bound_to(place, name), key);
-        if opened.is_none() {
-            tracing::warn!(
-                file = name.file(),
-                "what was saved can't be read, and is let go"
-            );
-        }
-        Ok(opened)
+        let opened = self.opened(place, name.file(), key)?;
+        Ok(opened.and_then(|bytes| String::from_utf8(bytes).ok()))
     }
 
     pub(crate) fn write(
@@ -114,19 +107,84 @@ impl Saved {
         key: &DataKey,
         value: &str,
     ) -> io::Result<()> {
+        self.seal(place, name.file(), key, value.as_bytes().to_vec())
+    }
+
+    /// The bytes of what the person attached as `file`, or none.
+    pub(crate) fn read_file(
+        &self,
+        place: Uuid,
+        file: Uuid,
+        key: &DataKey,
+    ) -> io::Result<Option<Vec<u8>>> {
+        self.opened(place, &in_files(file), key)
+    }
+
+    pub(crate) fn write_file(
+        &self,
+        place: Uuid,
+        file: Uuid,
+        key: &DataKey,
+        bytes: Vec<u8>,
+    ) -> io::Result<()> {
+        self.seal(place, &in_files(file), key, bytes)
+    }
+
+    pub(crate) fn drop_file(&self, place: Uuid, file: Uuid) -> io::Result<()> {
+        gone(fs::remove_file(self.path(place, &in_files(file))))
+    }
+
+    /// Deletes what was attached at `place` but for `files`.
+    pub(crate) fn keep_only(&self, place: Uuid, files: &[Uuid]) -> io::Result<()> {
+        folders(&self.path(place, FILES))?
+            .into_iter()
+            .filter(|(id, _)| id.is_none_or(|id| !files.contains(&id)))
+            .try_for_each(|(_, path)| gone(fs::remove_file(path)))
+    }
+
+    /// Has what was attached at `from` at `to` too.
+    pub(crate) fn copy_files(
+        &self,
+        (from, old): (Uuid, &DataKey),
+        (to, new): (Uuid, &DataKey),
+    ) -> io::Result<()> {
+        folders(&self.path(from, FILES))?
+            .into_iter()
+            .filter_map(|(id, _)| id)
+            .try_for_each(|id| match self.read_file(from, id, old)? {
+                Some(bytes) => self.write_file(to, id, new, bytes),
+                None => Ok(()),
+            })
+    }
+
+    fn opened(&self, place: Uuid, name: &str, key: &DataKey) -> io::Result<Option<Vec<u8>>> {
+        let file = match fs::read(self.path(place, name)) {
+            Ok(file) => file,
+            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(why) => return Err(why),
+        };
+        let opened = decrypted(file, Self::bound_to(place, name), key);
+        if opened.is_none() {
+            tracing::warn!(file = name, "what was saved can't be read, and is let go");
+        }
+        Ok(opened)
+    }
+
+    fn seal(&self, place: Uuid, name: &str, key: &DataKey, mut bytes: Vec<u8>) -> io::Result<()> {
         let nonce: [u8; NONCE_LEN] = rand::random();
-        let mut sealed = value.as_bytes().to_vec();
         key.cipher()?
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
                 Self::bound_to(place, name),
-                &mut sealed,
+                &mut bytes,
             )
             .map_err(|_| unreadable())?;
         let path = self.path(place, name);
         let writing = path.with_extension("new");
-        fs::create_dir_all(self.0.join(place.to_string()))?;
-        fs::write(&writing, [nonce.as_slice(), &sealed].concat())?;
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&writing, [nonce.as_slice(), &bytes].concat())?;
         fs::rename(writing, path)
     }
 
@@ -138,10 +196,9 @@ impl Saved {
     /// Deletes what came from `place`, but not what the person wrote and
     /// is still to be sent.
     pub(crate) fn forget_received(&self, place: Uuid) -> io::Result<()> {
-        Name::ALL
+        Name::RECEIVED
             .into_iter()
-            .filter(|name| *name != Name::Outbox)
-            .try_for_each(|name| gone(fs::remove_file(self.path(place, name))))
+            .try_for_each(|name| gone(fs::remove_file(self.path(place, name.file()))))
     }
 
     fn aside(&self) -> PathBuf {
@@ -176,7 +233,14 @@ impl Saved {
     }
 }
 
-/// What is in `folder`, by the place each is of.
+/// The folder of what the person attached at a place.
+const FILES: &str = "files";
+
+fn in_files(file: Uuid) -> String {
+    format!("{FILES}/{file}")
+}
+
+/// What is in `folder`, each with the id it is named by.
 fn folders(folder: &Path) -> io::Result<Vec<(Option<Uuid>, PathBuf)>> {
     let entries = match fs::read_dir(folder) {
         Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -198,7 +262,7 @@ fn gone(removed: io::Result<()>) -> io::Result<()> {
     }
 }
 
-fn decrypted(mut file: Vec<u8>, place: Aad<Vec<u8>>, key: &DataKey) -> Option<String> {
+fn decrypted(mut file: Vec<u8>, place: Aad<Vec<u8>>, key: &DataKey) -> Option<Vec<u8>> {
     let (nonce, sealed) = file.split_at_mut_checked(NONCE_LEN)?;
     let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
     let opened = key
@@ -206,7 +270,7 @@ fn decrypted(mut file: Vec<u8>, place: Aad<Vec<u8>>, key: &DataKey) -> Option<St
         .ok()?
         .open_in_place(nonce, place, sealed)
         .ok()?;
-    String::from_utf8(opened.to_vec()).ok()
+    Some(opened.to_vec())
 }
 
 #[cfg(test)]
@@ -240,14 +304,14 @@ mod tests {
         saved
             .write(MAC, Name::Chat, &key, "a plain secret")
             .unwrap();
-        let file = fs::read(saved.path(MAC, Name::Chat)).unwrap();
+        let file = fs::read(saved.path(MAC, "chat")).unwrap();
         assert!(!file.windows(6).any(|bytes| bytes == b"secret"));
     }
 
     #[test]
     fn a_file_changed_cut_moved_or_under_another_key_is_none() {
         let (_folder, saved, key) = saved();
-        let path = saved.path(MAC, Name::Chat);
+        let path = saved.path(MAC, "chat");
         saved.write(MAC, Name::Chat, &key, "hello").unwrap();
         let file = fs::read(&path).unwrap();
         assert_eq!(
@@ -255,10 +319,10 @@ mod tests {
             None
         );
 
-        fs::copy(&path, saved.path(MAC, Name::Desk)).unwrap();
+        fs::copy(&path, saved.path(MAC, "desk")).unwrap();
         assert_eq!(saved.read(MAC, Name::Desk, &key).unwrap(), None);
         fs::create_dir_all(saved.0.join(OTHER.to_string())).unwrap();
-        fs::copy(&path, saved.path(OTHER, Name::Chat)).unwrap();
+        fs::copy(&path, saved.path(OTHER, "chat")).unwrap();
         assert_eq!(saved.read(OTHER, Name::Chat, &key).unwrap(), None);
 
         for length in [0, 5, NONCE_LEN, file.len() - 1] {
@@ -283,6 +347,41 @@ mod tests {
         saved.forget_all().unwrap();
         saved.forget_all().unwrap();
         assert_eq!(saved.read(OTHER, Name::Desk, &key).unwrap(), None);
+    }
+
+    #[test]
+    fn a_file_is_kept_apart_from_the_rest_until_it_is_dropped() {
+        let (_folder, saved, key) = saved();
+        let [photo, notes, left] = [10, 11, 12].map(Uuid::from_u128);
+        let read = |file| saved.read_file(MAC, file, &key).unwrap();
+        for file in [photo, notes, left] {
+            saved
+                .write_file(MAC, file, &key, vec![0, 159, 146, 150])
+                .unwrap();
+        }
+        saved.write(MAC, Name::Parcels, &key, "[]").unwrap();
+        saved.forget_received(MAC).unwrap();
+        assert_eq!(read(photo), Some(vec![0, 159, 146, 150]));
+        assert!(saved.read(MAC, Name::Parcels, &key).unwrap().is_some());
+
+        fs::write(saved.path(MAC, "files/half.new"), "half of one").unwrap();
+        fs::copy(
+            saved.path(MAC, &in_files(photo)),
+            saved.path(MAC, &in_files(notes)),
+        )
+        .unwrap();
+        assert_eq!(read(notes), None);
+        saved.keep_only(MAC, &[photo]).unwrap();
+        let left = fs::read_dir(saved.path(MAC, FILES)).unwrap().count();
+        assert_eq!((left, read(photo).is_some()), (1, true));
+
+        let new = DataKey::generate();
+        saved.copy_files((MAC, &key), (OTHER, &new)).unwrap();
+        saved.drop_file(MAC, photo).unwrap();
+        saved.drop_file(MAC, photo).unwrap();
+        assert_eq!(read(photo), None);
+        assert!(saved.read_file(OTHER, photo, &new).unwrap().is_some());
+        saved.keep_only(Uuid::from_u128(3), &[]).unwrap();
     }
 
     #[test]

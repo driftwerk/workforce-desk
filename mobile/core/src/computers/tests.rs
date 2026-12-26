@@ -166,6 +166,15 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
     let before = app.pair(&phone).await;
     app.save_all(before);
     app.computers.rename(before, "Work").unwrap();
+    let photo = Uuid::from_u128(1);
+    app.computers
+        .save(before, Name::Parcels, r#"[{"id":"p"}]"#)
+        .unwrap();
+    app.computers
+        .keeping(before, |saved, key| {
+            saved.write_file(before, photo, key, vec![1, 2])
+        })
+        .unwrap();
     let again = app.pair(&phone).await;
     assert_ne!(before, again);
     let all = app.until(|all| all.len() == 1 && all[0].id == again).await;
@@ -178,6 +187,9 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
         ["waiting", "kept", "stopped", "unsure", "unsure"]
     );
     assert!(outbox.iter().all(|m| m.get("why").is_none()));
+    assert!(app.has(again, Name::Parcels));
+    let moved = app.computers.read_file(again, photo).unwrap();
+    assert_eq!(moved, Some(vec![1, 2]));
     assert!(!app.has(again, Name::Chat));
     let introduced = phone.desk.introduced.lock().unwrap().clone();
     assert_eq!(introduced[0], introduced[1]);
@@ -231,10 +243,11 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
     let id = app.pair(&phone).await;
     app.until_link(LinkState::Online).await;
     app.save_all(id);
+    app.computers.save(id, Name::Parcels, "[{}]").unwrap();
     app.computers.reconnect(id).unwrap();
     let computer = app.until_link(LinkState::Removed).await;
-    assert_eq!((computer.unsent, computer.unsure), (1, 2));
-    for name in [Name::Desk, Name::Chat, Name::Outbox] {
+    assert_eq!((computer.unsent, computer.unsure), (2, 2));
+    for name in [Name::Desk, Name::Chat, Name::Outbox, Name::Parcels] {
         assert!(!app.has(id, name), "{name:?}");
     }
 }

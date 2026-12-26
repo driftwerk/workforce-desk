@@ -4,7 +4,7 @@ import { useChange } from "../change";
 import { Icon } from "../icons";
 import { disconnectWorkspace, openApproval, openKeys, renameWorkspace, untoldSeen, type Connecting, type Workspace } from "../native";
 import { push } from "../nav";
-import { leftIn } from "../outbox";
+import { leftWith, NO_PARCELS, useParcels } from "../parcels";
 import { usePhoneName } from "../phone";
 import { ConnectAgain } from "../Place";
 import { nameAmong, usePlaces, workspaceName } from "../places";
@@ -74,12 +74,13 @@ function WorkspaceSheet({ workspace, onClose }: { workspace: Workspace; onClose:
   const { id, address, state } = workspace;
   const name = workspaceName(workspace);
   const outbox = useChats((s) => s.outboxes[id] ?? NO_MESSAGES);
+  const parcels = useParcels((s) => s[id] ?? NO_PARCELS);
   const [leaving, setLeaving] = useState(false);
   const { busy, problem, change } = useChange(onClose);
   if (leaving)
     return (
       <Sheet title={`Disconnect ${name}?`} onClose={onClose}>
-        <p>It’s told to forget this phone, and everything from it is deleted here. {lostWords(leftIn(outbox))} You can connect it again.</p>
+        <p>It’s told to forget this phone, and everything from it is deleted here. {lostWords(leftWith(outbox, parcels))} You can connect it again.</p>
         <Problem>{problem}</Problem>
         <Button kind="danger" busy={busy} onPress={() => void change(disconnectWorkspace(id))}>
           {busy ? "Disconnecting…" : "Disconnect"}

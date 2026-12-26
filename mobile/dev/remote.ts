@@ -1,7 +1,7 @@
 import type { HubMessage } from "../../src/chat/history";
 import type { Need } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
-import type { Reply, Say, StubHub } from "./native";
+import type { Reply, Say, StubFile, StubHub } from "./native";
 
 /** What the workspace does with the next message it's sent, in place of
  *  answering it. */
@@ -28,6 +28,7 @@ interface Chat {
   agent_id: string;
   turn_ref: string;
   desk: { message: string };
+  attachments?: { filename: string; mime_type: string; artifact_id: string }[];
 }
 
 interface Socket {
@@ -80,6 +81,12 @@ export class RemoteHub {
   /** How often a conversation was begun anew. */
   private begun = 0;
   turn: Turn | null = null;
+  /** What it does with the next files it's given, in place of taking them. */
+  readonly takes: (Reply | "lost" | "lostAfter")[] = [];
+  /** What taking a file waits for. */
+  opensFiles: Promise<void> = Promise.resolve();
+  /** The files it has, by their ids. */
+  readonly files = new Map<string, StubFile>();
   private readonly sockets = new Set<Socket>();
   private rows = 0;
 
@@ -100,6 +107,15 @@ export class RemoteHub {
   as(): StubHub {
     return {
       fetch: (method, path) => this.answer(method, new URL(path, "https://hub.example.com")),
+      upload: async (_agent, { name, type, size, preview }) => {
+        await this.opensFiles;
+        const does = this.takes.shift();
+        if (does && does !== "lostAfter") return does;
+        const id = `${this.name}-file-${this.files.size + 1}`;
+        this.files.set(id, { type, data: preview ?? "words" });
+        return does ? "lost" : { status: 201, body: { artifact_id: id, media_type: type, filename: name, size, thumbnail_url: null, session_id: "s" } };
+      },
+      file: (id) => this.files.get(id) ?? null,
       lacks: (path) => path === "/ws/desk" && !this.hasLink,
       socket: (path, say) => {
         const url = new URL(path, "https://hub.example.com");
@@ -170,8 +186,9 @@ export class RemoteHub {
     this.dms[agent] = [...this.saidWith(agent), { id, from: "assistant", text: "", at: new Date().toISOString(), ...row }];
   }
 
-  private keepAsked(agent: string, { content, desk: { message } }: Chat): void {
-    if (!this.saidWith(agent).some((m) => m.client_id === message)) this.keep(agent, { from: "user", text: content, client_id: message });
+  private keepAsked(agent: string, { content, desk: { message }, attachments = [] }: Chat): void {
+    const files = attachments.map((f) => ({ artifact_id: f.artifact_id, media_type: f.mime_type, filename: f.filename, size: 1_000 }));
+    if (!this.saidWith(agent).some((m) => m.client_id === message)) this.keep(agent, { from: "user", text: content, client_id: message, ...(files.length > 0 && { attachments: files }) });
   }
 
   /** Says `frame` to every connection to `agent`. */
