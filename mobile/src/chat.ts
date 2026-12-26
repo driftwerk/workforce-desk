@@ -813,7 +813,10 @@ const isBegun = (key: string, start: Promise<void>, last: TalkView | null): Prom
       settles();
       resolve();
     });
-    tookEnd = () => void (isEnded = true);
+    tookEnd = () => {
+      isEnded = true;
+      void finds();
+    };
     start.then(
       () => {
         settles();

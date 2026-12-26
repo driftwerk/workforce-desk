@@ -552,6 +552,21 @@ describe("what the native side doesn’t say", () => {
       expect(bar()).toBeNull();
     });
 
+    it("is over at once when it was ended early and there is none", async () => {
+      await open();
+      await toChat();
+      answers("talk_start", () => never);
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      press("Talk with Desk");
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(started()).toBe(0);
+      press("End");
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      const { useSpoken } = await import("./spoken");
+      expect(useSpoken.getState().taken).toBeNull();
+      expect(bar()).toBeNull();
+    });
+
     it("tells of another that runs, and doesn’t begin", async () => {
       await open();
       await toChat();
