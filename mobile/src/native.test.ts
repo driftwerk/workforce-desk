@@ -107,6 +107,20 @@ it("settles what was asked once a repeat is answered, it is over, or the next be
   await unmutes;
 });
 
+it("ends with all that wasn’t answered, or it could come too late", async () => {
+  await page.holdToTalk(true, false);
+  native.losesAsks = 9;
+  void page.holdToTalk(false, true);
+  await page.endTalk();
+  expect(native.talkEndsWith).toEqual([holds(2, false, true)]);
+  await passes(0);
+  expect(vi.getTimerCount()).toBe(0);
+  native.losesAsks = 0;
+  await starts();
+  await page.endTalk();
+  expect(native.talkEndsWith).toEqual([]);
+});
+
 it("asks no more once the conversation is over, nor of the next one", async () => {
   native.losesAsks = 9;
   void page.holdToTalk(false, false);

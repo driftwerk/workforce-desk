@@ -105,6 +105,8 @@ export class StubNative {
   losesAsks = 0;
   /** What it was asked for each time, with what it was asked for before. */
   readonly talkHears: { at: number; what: string }[][] = [];
+  /** What the last end said wasn’t answered yet. */
+  talkEndsWith: { at: number; what: string }[] = [];
   /** The last that was done of what a page asked for. */
   private heardOf = { page: "", at: 0 };
   private readonly callbacks = new Map<number, (said: unknown) => void>();
@@ -436,6 +438,7 @@ export class StubNative {
       case "talk_typed":
         return this.typed(args.message as Outgoing);
       case "talk_end":
+        this.talkEndsWith = args.asks as { at: number; what: string }[];
         void this.closes();
         return;
       case "talk_carry_on":
