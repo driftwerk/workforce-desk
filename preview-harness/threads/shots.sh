@@ -32,6 +32,7 @@ W=1440 node shoot.mjs "$out" \
 # Search (DW-1231 D3): results by thread, a match opened at its reply, and
 # the search inside a thread, with messy data and an older hub.
 jump='document.querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 1500));'
+room='[...document.querySelectorAll(".found-thread")].find(t => /field-ops|releases/.test(t.textContent)).querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 2500));'
 for theme in night day; do
   for w in 1440 1100 800; do
     W=$w node shoot.mjs "$out" "search-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "" "jump-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "$jump"
@@ -58,4 +59,8 @@ W=1440 node shoot.mjs "$out" \
   search-older-more-1440 "hub=old&page=3&open=1&find=rate%20limit" "$more" \
   search-older-in-thread-1440 "hub=old&open=1&pick=t-desk-0&find=rate%20limit" "$within" \
   search-stem-1440 "open=1&find=limits" "$jump" \
-  search-header-long-1440 "open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 2500));' 
+  search-header-long-1440 "open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 4000));' \
+  jump-long-1440 "open=1&find=quokka" 'document.querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 5000));' \
+  search-room-1440 "open=1&find=metadata" "" \
+  jump-room-1440 "open=1&find=metadata" "$room" \
+  search-room-in-thread-1440 "open=1&pick=rp-0&in=metadata" 'await new Promise(r => setTimeout(r, 2500));' 

@@ -306,8 +306,18 @@ export const summaryOf = (found: readonly FoundThread[], more: boolean): string 
     .join(" · ");
 };
 
-/** Words a full-text search of English text leaves out. */
-const STOP_WORDS = new Set(["the", "an", "and", "of", "to", "in", "is", "it", "its", "for", "on", "at", "by", "with", "be", "are", "was", "this", "that", "as", "from", "or"]);
+/** Words a full-text search of English text leaves out: Postgres's
+ *  `english` stop words. */
+const STOP_WORDS = new Set(
+  (
+    "i me my myself we our ours ourselves you your yours yourself yourselves he him his himself she her hers herself it its itself they them their theirs themselves " +
+    "what which who whom this that these those am is are was were be been being have has had having do does did doing a an the and but if or because as until while " +
+    "of at by for with about against between into through during before after above below to from up down in out on off over under again further then once here there " +
+    "when where why how all any both each few more most other some such no nor not only own same so than too very s t can will just don should now"
+  ).split(" "),
+);
+/** How long naming room threads may hold up their results. */
+const NAMING_MS = 3_000;
 
 /** `word` cut to its stem as plain English endings go: "limits",
  *  "limited" and "limiting" to "limit", but never "status" or "string". */
@@ -445,7 +455,7 @@ const planOf = (ask: FindAsk): Plan => {
     const features = hubFeatures[hub.id];
     const owners = owned(roster, hub.id);
     if (open && (open.kind !== "dm" || open.hub !== hub.id)) continue;
-    if (!features || rosterErrors[hub.id] !== undefined) {
+    if (!features || (!owners.size && rosterErrors[hub.id] !== undefined)) {
       reads.push({ key: `threads:${hub.id}`, kind: "threads", label: hub.label, read: unanswered });
       continue;
     }
@@ -497,7 +507,7 @@ const planOf = (ask: FindAsk): Plan => {
           },
           ROOM_FOUND,
         );
-        await readParents(hits.map((h) => h.message)).catch(() => undefined);
+        await withDeadline(readParents(hits.map((h) => h.message)), NAMING_MS).catch(() => undefined);
         const { rooms, timelines } = useDesk.getState();
         const { parents } = useThreads.getState();
         const { roster: agents, hubs: accounts } = useChat.getState();

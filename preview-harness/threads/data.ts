@@ -152,8 +152,9 @@ const SAID = [
 const BETWEEN = ["Looking at it now.", "ok, go ahead", "Done, the checks are green.", "Can you say which one?"];
 
 /** The thread the long-thread shots open: far down the list, with a match
- *  only in its first reply, many pages back. */
-export const LONG = { parent: "t-desk-180", replies: 260, said: "The quokka migration needs the old export kept for a week." };
+ *  only in its `at`th reply from the newest, pages back with a page more
+ *  above it. */
+export const LONG = { parent: "t-desk-180", replies: 460, at: 300, said: "The quokka migration needs the old export kept for a week." };
 
 /** The replies of the `i`th thread of its agent as the search shots tell
  *  them, newest first, as many as the list says, so a match opened is found
@@ -162,7 +163,7 @@ export const saidIn = (t: Listed, i: number) => {
   const n = t.parent === LONG.parent ? LONG.replies : t.replies;
   return Array.from({ length: n }, (_, k) => ({
     id: `${t.parent}-${k}`,
-    text: t.parent === LONG.parent ? (k === n - 1 ? LONG.said : BETWEEN[k % BETWEEN.length]!) : k % 2 ? BETWEEN[k % BETWEEN.length]! : SAID[(i + k / 2) % SAID.length]!,
+    text: t.parent === LONG.parent ? (k === LONG.at ? LONG.said : BETWEEN[k % BETWEEN.length]!) : k % 2 ? BETWEEN[k % BETWEEN.length]! : SAID[(i + k / 2) % SAID.length]!,
     at: new Date(Date.parse(t.last_at) - k * 11 * 60_000).toISOString(),
     you: (i + k) % 3 === 1,
   }));
@@ -186,7 +187,7 @@ export const searchThreads = (lists: Record<string, Listed[]>, p: URLSearchParam
       if (i >= 60 && t.parent !== LONG.parent) return [];
       if (p.get("in") && p.get("in") !== t.parent) return [];
       if (p.get("finished") === "false" && t.mark === "done") return [];
-      const replies = saidIn(t, i).slice(0, 12).concat(t.parent === LONG.parent ? saidIn(t, i).slice(-1) : []);
+      const replies = saidIn(t, i).slice(0, 12).concat(t.parent === LONG.parent ? saidIn(t, i).slice(LONG.at, LONG.at + 1) : []);
       const matches = replies
         .filter((r) => fits(r.text, words) && (!from || (from === "you") === r.you))
         .map((r) => ({ id: r.id, who: r.you ? { kind: "you", id: "you", name: "You" } : { kind: "agent", id: agent, name: AGENTS.find((a) => a.id === agent)!.name }, at: r.at, kind: "reply", excerpt: marked(r.text, words) }));

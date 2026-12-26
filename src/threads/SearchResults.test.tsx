@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
-import { NO_FILTERS, useThreadFind } from "./search";
-import { ThreadFindBar, type Unread } from "./SearchResults";
-import { useThreads } from "./store";
+import { NO_FILTERS, useThreadFind, type FoundMatch, type FoundThread } from "./search";
+import { openMatch, ThreadFindBar, type Unloaded } from "./SearchResults";
+import { selectThread, useThreads } from "./store";
 import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
 
 // The Threads view's search, as the person meets it: results for what's
@@ -145,7 +145,7 @@ describe("searching threads", () => {
   });
 });
 
-const ALL_READ: Unread = { state: "done", read: () => undefined };
+const ALL_READ: Unloaded = { state: "done", read: () => undefined };
 
 /** A thread's messages, as the pane draws them. */
 const pane = (said: [string, string][]): HTMLElement => {
@@ -171,7 +171,7 @@ describe("searching inside a thread", () => {
       ["c", "nothing here"],
       ["d", "no rate limit errors. Closing this."],
     ]);
-    render(<ThreadFindBar find={{ q: "rate limit", at: "d" }} pane={el} unread={ALL_READ} />);
+    render(<ThreadFindBar find={{ q: "rate limit", at: "d" }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
     expect(screen.getByText("2 of 2")).toBeTruthy();
     expect(el.querySelector("[data-found]")?.getAttribute("data-message-id")).toBe("d");
@@ -192,7 +192,7 @@ describe("searching inside a thread", () => {
 
   it("says when nothing in the thread holds the words", async () => {
     const el = pane([["a", "hello"]]);
-    render(<ThreadFindBar find={{ q: "rate", at: null }} pane={el} unread={ALL_READ} />);
+    render(<ThreadFindBar find={{ q: "rate", at: null }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
     expect(screen.getByText("No matches")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Later match" }).hasAttribute("disabled")).toBe(true);
@@ -205,7 +205,7 @@ describe("searching inside a thread", () => {
       ["b", "it hits the rate limit"],
       ["c", "the vendor limited us"],
     ]);
-    render(<ThreadFindBar find={{ q: '"rate limits"', at: "c" }} pane={el} unread={ALL_READ} />);
+    render(<ThreadFindBar find={{ q: '"rate limits"', at: "c" }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
     expect(screen.getByText("2 of 2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Earlier match" }));
@@ -218,18 +218,18 @@ describe("searching inside a thread", () => {
     const read = vi.fn(() => {
       if (!el.querySelector('[data-message-id="old"]')) pane([["old", "the first rate limit reply"]]).childNodes.forEach((n) => el.prepend(n));
     });
-    const { rerender } = render(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unread={{ state: "reading", read }} />);
+    const { rerender } = render(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unloaded={{ state: "reading", read }} />);
     await act(async () => undefined);
     expect(screen.getByText("1+ matches")).toBeTruthy();
-    rerender(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unread={{ state: "more", read }} />);
+    rerender(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unloaded={{ state: "more", read }} />);
     await act(async () => new Promise((r) => setTimeout(r, 400)));
-    expect(read).toHaveBeenCalled();
-    rerender(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unread={{ state: "done", read }} />);
+    expect(read).toHaveBeenCalledTimes(1);
+    rerender(<ThreadFindBar find={{ q: "rate limit", at: "old" }} pane={el} unloaded={{ state: "done", read }} />);
     await act(async () => new Promise((r) => setTimeout(r, 400)));
     expect(el.querySelector("[data-found]")?.getAttribute("data-message-id")).toBe("old");
     expect(screen.getByText("1 of 2")).toBeTruthy();
     cleanup();
-    render(<ThreadFindBar find={{ q: "rate limit", at: "gone" }} pane={el} unread={ALL_READ} />);
+    render(<ThreadFindBar find={{ q: "rate limit", at: "gone" }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
     expect(screen.getByText("Not in this thread now")).toBeTruthy();
     el.remove();
@@ -238,10 +238,18 @@ describe("searching inside a thread", () => {
   it("reads the rest of a thread searched from its header, and looks until it's read", async () => {
     const el = pane([["a", "hello"]]);
     const read = vi.fn();
-    render(<ThreadFindBar find={{ q: "quokka", at: null }} pane={el} unread={{ state: "more", read }} />);
+    render(<ThreadFindBar find={{ q: "quokka", at: null }} pane={el} unloaded={{ state: "more", read }} />);
     await act(async () => undefined);
     expect(read).toHaveBeenCalled();
     expect(screen.getByText("Looking…")).toBeTruthy();
+    el.remove();
+  });
+
+  it("says when the rest of the thread couldn't be read, not that nothing matches", async () => {
+    const el = pane([["a", "hello"]]);
+    render(<ThreadFindBar find={{ q: "quokka", at: null }} pane={el} unloaded={{ state: "failed", read: () => undefined }} />);
+    await act(async () => undefined);
+    expect(screen.getByText("Couldn’t read the rest of this thread")).toBeTruthy();
     el.remove();
   });
 
@@ -251,7 +259,7 @@ describe("searching inside a thread", () => {
       ["b", "a quokka"],
       ["c", "nothing"],
     ]);
-    render(<ThreadFindBar find={{ q: "vendor or quokka", at: null }} pane={el} unread={ALL_READ} />);
+    render(<ThreadFindBar find={{ q: "vendor or quokka", at: null }} pane={el} unloaded={ALL_READ} />);
     await act(async () => undefined);
     expect(screen.getByText("2 matches")).toBeTruthy();
     el.remove();
@@ -274,5 +282,25 @@ describe("a room thread's match", () => {
     await act(async () => undefined);
     expect(page).toHaveBeenCalledWith("r1", "t1", { around: "m9" });
     expect(useThreads.getState()).toMatchObject({ selected: { kind: "room", room: "r1", thread: "t1" }, find: { q: "rate limit", at: "m9" } });
+  });
+
+  it("opens only if nothing else was opened while its replies were read", async () => {
+    let done = () => undefined as void;
+    useDesk.setState({ page: vi.fn(() => new Promise<void>((r) => (done = r))) } as never);
+    selectThread(null);
+    const thread = (room: string) => ({ name: room, target: { kind: "thread", ref: { kind: "room", room, thread: "t" } } }) as FoundThread;
+    const match = { id: "m" } as FoundMatch;
+    const slow = openMatch(thread("slow"), match, "q");
+    selectThread({ kind: "dm", hub: "h", agent: "a", parent: "p" });
+    done();
+    await slow;
+    expect(useThreads.getState().selected).toMatchObject({ kind: "dm" });
+    const first = openMatch(thread("first"), match, "q");
+    const firstDone = done;
+    const second = openMatch(thread("second"), match, "q");
+    done();
+    firstDone();
+    await Promise.all([first, second]);
+    expect(useThreads.getState().selected).toMatchObject({ room: "second" });
   });
 });

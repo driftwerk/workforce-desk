@@ -509,15 +509,22 @@ export const useListing = (): Listing => {
 };
 
 /** Whether thread `ref` is gone for good: its agent or room is no more, or
- *  every page of its listing is read without it. Unknown while that isn't
+ *  every page of its listing is read without it, unless a search `found`
+ *  it (a finished thread the listing leaves out). Unknown while that isn't
  *  settled. */
-export const goneFrom = (ref: ThreadRef, s: Pick<ThreadsState, "dms" | "rooms">, known: { agents: ReadonlySet<string> | null; rooms: ReadonlySet<string> | null }, rows: readonly ThreadRow[]): boolean => {
+export const goneFrom = (
+  ref: ThreadRef,
+  s: Pick<ThreadsState, "dms" | "rooms">,
+  known: { agents: ReadonlySet<string> | null; rooms: ReadonlySet<string> | null },
+  rows: readonly ThreadRow[],
+  found = false,
+): boolean => {
   if (rows.some((r) => sameRef(r.ref, ref))) return false;
   if (ref.kind === "dm") {
     const key = `${ref.hub}/${ref.agent}`;
     if (known.agents && !known.agents.has(key)) return true;
     const f = s.dms[key];
-    return !!f && f.state === "ready" && !f.more && !f.threads.some((t) => t.parent === ref.parent);
+    return !found && !!f && f.state === "ready" && !f.more && !f.threads.some((t) => t.parent === ref.parent);
   }
   if (known.rooms && !known.rooms.has(ref.room)) return true;
   return false;

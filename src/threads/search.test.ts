@@ -211,10 +211,11 @@ describe("a later page", () => {
 describe("the words marked", () => {
   it("are the words a full-text query reads: phrases unquoted, stop words and excluded words left out, stems cut", () => {
     expect(findTerms('"rate limit" -vendor or 429')).toEqual(["limit", "rate", "429"]);
-    expect(findTerms("Retry-After, please")).toEqual(["please", "retry", "after"]);
+    expect(findTerms("Retry-After, please")).toEqual(["please", "retry"]);
     expect(findTerms("limits limited limiting rates")).toEqual(["limit", "rate"]);
     expect(findTerms("string speed status process access proceed errors").sort()).toEqual(["access", "error", "proceed", "process", "speed", "status", "string"]);
     expect(findTerms("the rate limit is this")).toEqual(["limit", "rate"]);
+    expect(findTerms("why did ci fail")).toEqual(["fail", "ci"]);
     expect(findTerms("a")).toEqual([]);
     expect([anyOf("rate or limit"), anyOf("rate limit"), anyOf('"this or that" rate')]).toEqual([true, false, false]);
   });

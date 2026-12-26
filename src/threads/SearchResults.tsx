@@ -49,7 +49,9 @@ export function useFindFeed(): string {
   const filters = useThreadFind((s) => s.filters);
   const open = useThreads((s) => s.selected);
   const within = filters.within === "open" ? open : null;
-  const agents = useChat((s) => `${s.roster.map(agentKey).join(" ")}|${s.hubs.map((h) => `${h.id}:${[...(s.hubFeatures[h.id] ?? [])].sort().join(",")}`).join(" ")}`);
+  const agents = useChat(
+    (s) => `${s.roster.map(agentKey).join(" ")}|${Object.keys(s.rosterErrors).join(" ")}|${s.hubs.map((h) => `${h.id}:${[...(s.hubFeatures[h.id] ?? [])].sort().join(",")}`).join(" ")}`,
+  );
   const local = useDesk((s) => !!s.hub);
   const q = text.trim();
   const openKey = within ? refKey(within) : "";
@@ -87,14 +89,21 @@ const KIND_WORDS: Readonly<Record<FoundMatch["kind"], string>> = {
   message: "message",
 };
 
+/** Counts each match opened, so only the latest one clicked opens. */
+let opening = 0;
+
 /** Opens match `m` of thread `t`: its thread beside the list, searched
  *  inside for `q` and shown at `m`, a room thread's replies read around `m`
- *  first; an older hub's DM in main, around it. */
-const openMatch = async (t: FoundThread, m: FoundMatch, q: string): Promise<void> => {
+ *  first, unless another match or thread was opened meanwhile; an older
+ *  hub's DM in main, around it. */
+export const openMatch = async (t: FoundThread, m: FoundMatch, q: string): Promise<void> => {
+  const asked = ++opening;
   if (t.target.kind === "thread") {
     const ref = t.target.ref;
+    const was = useThreads.getState().selected;
     if (ref.kind === "room") await withDeadline(useDesk.getState().page(ref.room, ref.thread, { around: m.id }), FOUND_DEADLINE_MS).catch(() => undefined);
-    return selectThread(ref, { q, at: m.id }, t.name);
+    if (asked === opening && useThreads.getState().selected === was) selectThread(ref, { q, at: m.id }, t.name);
+    return;
   }
   const key = agentOf(t.target.hub, t.target.agent);
   stageWanted();
@@ -262,9 +271,9 @@ const showRow = (pane: HTMLElement, id: string): boolean => {
 };
 
 /** What of the thread open is yet to be read: some is being read, more
- *  can be (by `read`), or all of it is. */
-export interface Unread {
-  state: "reading" | "more" | "done";
+ *  can be (by `read`), all of it is, or the rest couldn't be read. */
+export interface Unloaded {
+  state: "reading" | "more" | "done" | "failed";
   read: () => void;
 }
 
@@ -272,7 +281,7 @@ export interface Unread {
  *  the messages that hold them, the rest of the thread read by `unread`
  *  while it has words. A match a search opened at is shown first, or said
  *  to be no longer there once all of the thread is read. */
-export function ThreadFindBar({ find, pane, unread }: { find: ThreadFind; pane: HTMLElement | null; unread: Unread }) {
+export function ThreadFindBar({ find, pane, unloaded }: { find: ThreadFind; pane: HTMLElement | null; unloaded: Unloaded }) {
   const [q, setQ] = useState(find.q);
   const terms = useMemo(() => findTerms(q), [q]);
   const any = anyOf(q);
@@ -289,10 +298,11 @@ export function ThreadFindBar({ find, pane, unread }: { find: ThreadFind; pane: 
       setCurrent(wanted);
     }
   }, [pane, changed, wanted, find]);
-  const { state, read } = unread;
+  const { state, read } = unloaded;
+  const reading = !!wanted || terms.length > 0;
   useEffect(() => {
-    if (state === "more" && (wanted || terms.length)) read();
-  }, [state, read, wanted, terms.length]);
+    if (state === "more" && reading) read();
+  }, [state, read, reading]);
   const missing = !!wanted && state === "done" && !!pane && !pane.querySelector(`[data-message-id="${CSS.escape(wanted)}"]`);
   const plus = state === "done" ? "" : "+";
   useSearchMarks(pane, terms, current, ids.length, FIND_MARKS);
@@ -337,7 +347,9 @@ export function ThreadFindBar({ find, pane, unread }: { find: ThreadFind; pane: 
         <span className="thread-find-count faint small" aria-live="polite">
           {missing
             ? "Not in this thread now"
-            : !terms.length
+            : state === "failed" && (!ids.length || (!!wanted && reading))
+              ? "Couldn’t read the rest of this thread"
+              : !terms.length
               ? ""
               : !ids.length
                 ? plus
