@@ -4,9 +4,9 @@ import { NOT_TAUGHT } from "./native";
 
 const ago = (hours: number): number => Math.floor(Date.now() / 1000) - hours * 3_600;
 
-const PASSED = { setup: { spot: "hand", route: "phone" }, made: ago(26), verdict: verdict(0, 2) } as const;
-const FAILED = { setup: { spot: "car", route: "bluetooth" }, made: ago(2), verdict: verdict(1, 14) } as const;
-const MISSES = { setup: { spot: "table", route: "phone" }, made: ago(1), verdict: verdict(6, 11) } as const;
+const PASSED = { setup: { spot: "hand", route: "phone", mode: "standard" }, made: ago(26), verdict: verdict(0, 2) } as const;
+const FAILED = { setup: { spot: "car", route: "bluetooth", mode: "without" }, made: ago(2), verdict: verdict(1, 14) } as const;
+const MISSES = { setup: { spot: "table", route: "phone", mode: "voiceIsolation" }, made: ago(1), verdict: verdict(6, 11) } as const;
 
 const TAUGHT: MyVoice = { ...NOT_TAUGHT, isWanted: true, taughtAt: ago(27) };
 const TESTS: MyVoice = { ...TAUGHT, setups: [PASSED, FAILED, MISSES] };
@@ -14,7 +14,7 @@ const heard = (trials: number, next: TestPart) => ({ trials, more: Math.max(0, 1
 const testing = (parts: NonNullable<MyVoice["test"]>["parts"], trials: number, spot: MyVoice["spot"] = "hand"): MyVoice => ({
   ...TAUGHT,
   spot,
-  test: { setup: { spot, route: "phone" }, parts, heard: heard(trials, "read-over-music") },
+  test: { setup: { spot, route: "phone", mode: "standard" }, parts, heard: heard(trials, "read-over-music") },
 });
 
 interface State {
@@ -50,7 +50,11 @@ export const MINE: Record<string, State> = {
   testReading: { mine: { ...testing(["quiet", "quiet-over-music", "read"], 38), doing: { type: "recording", seconds: 90 } } },
   testMore: { mine: testing(["quiet", "quiet-over-music", "read", "read-over-music"], 71) },
   tested: { mine: testing(["quiet", "quiet-over-music", "read", "read-over-music"], 108) },
+  tries: { mine: { ...testing(["quiet", "quiet-over-music", "read", "read-over-music"], 108), doing: { type: "working" } } },
   results: { mine: TESTS },
+  loses: { mine: { ...TAUGHT, setups: [{ ...PASSED, verdict: verdict(0, 2, 7) }] } },
+  isolates: { mine: { ...TESTS, mode: "standard", doing: { type: "choosing" } } },
+  isolated: { mine: { ...TESTS, mode: "voiceIsolation" } },
   off: { mine: { ...TESTS, isWanted: false } },
   noModels: { mine: TESTS, step: { type: "missing" } },
 };

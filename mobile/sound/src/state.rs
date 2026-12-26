@@ -22,6 +22,7 @@ pub enum State {
         muted: bool,
         /// iOS keeps other apps' music low, whether Desk speaks or not.
         music_stays_low: bool,
+        mode: Mode,
     },
     Paused {
         why: Why,
@@ -119,6 +120,41 @@ impl Route {
             Self::Wired => false,
             _ => true,
         }
+    }
+}
+
+/// The microphone mode the person chose for Desk in the Control Center, as far
+/// as it applies: iOS has them only where it cancels echo. No app can choose
+/// it for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// There are none here.
+    #[default]
+    Without,
+    Standard,
+    /// All that goes on around is kept.
+    WideSpectrum,
+    /// iOS takes out what isn't a voice.
+    VoiceIsolation,
+}
+
+impl Mode {
+    /// In the order the phone numbers them.
+    const ALL: [Self; 4] = [
+        Self::Without,
+        Self::Standard,
+        Self::WideSpectrum,
+        Self::VoiceIsolation,
+    ];
+
+    pub fn read(code: u32) -> Self {
+        Self::ALL.get(code as usize).copied().unwrap_or_default()
+    }
+
+    /// Whether the person could have iOS take out more.
+    pub fn may_isolate(self) -> bool {
+        matches!(self, Self::Standard | Self::WideSpectrum)
     }
 }
 

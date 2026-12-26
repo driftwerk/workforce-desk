@@ -45,7 +45,7 @@ const parsed = (bytes: unknown): unknown => {
   return text ? (JSON.parse(text) as unknown) : undefined;
 };
 
-export const NOT_TAUGHT: MyVoice = { isRead: true, isWanted: false, spot: "hand", taughtAt: null, setups: [], steps: [], test: null, doing: { type: "nothing" } };
+export const NOT_TAUGHT: MyVoice = { isRead: true, isWanted: false, spot: "hand", taughtAt: null, setups: [], steps: [], test: null, mode: null, doing: { type: "nothing" } };
 
 export class StubNative {
   readonly hubs = new Map<string, StubHub>();
@@ -273,6 +273,7 @@ export class StubNative {
       agent,
       phase: "starting",
       microphone: "off",
+      mode: "standard",
       listens,
       everyone: this.everyone,
       isHeld: false,
@@ -495,7 +496,7 @@ export class StubNative {
           const { bare, music } = this.readings;
           const more = Math.max(100 - bare - music, 40 - bare, 40 - music, 0);
           const next = more === 0 ? null : bare <= music ? "read" : "read-over-music";
-          return { test: { setup: { spot: this.mine.spot, route: "phone" }, parts: [...new Set([...parts, part])], heard: { trials: bare + music, more, next } } };
+          return { test: { setup: { spot: this.mine.spot, route: "phone", mode: this.mine.mode ?? "standard" }, parts: [...new Set([...parts, part])], heard: { trials: bare + music, more, next } } };
         });
       }
       case "my_voice_measure": {
@@ -503,6 +504,13 @@ export class StubNative {
         const { setup } = this.mine.test!;
         return this.setMine({ test: null, setups: [...this.mine.setups.filter((s) => JSON.stringify(s.setup) !== JSON.stringify(setup)), { setup: setup!, made: Math.floor(Date.now() / 1000), verdict: this.verdict! }] });
       }
+      case "my_voice_mode":
+        this.mineAsked.push("mode");
+        this.setMine({ doing: { type: "choosing" } });
+        await Promise.race([this.records, new Promise<void>((stops) => (this.stops = stops))]);
+        return this.setMine({ doing: { type: "nothing" }, mode: "voiceIsolation" });
+      case "talk_modes":
+        return this.talks({ mode: "voiceIsolation" });
       case "my_voice_stop":
         return this.stops();
       case "my_voice_cancel":

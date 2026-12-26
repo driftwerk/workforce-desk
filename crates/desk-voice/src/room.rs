@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::Models;
 use crate::mix::{levels, mixed, percentile, ratio_db};
 use crate::personal::{Judge, Personal, Thresholds, bucket};
+use crate::reading::{COMMANDS, MOST_LOST, lost};
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::speech_spans;
 use crate::trials::{Rate, Scores};
@@ -102,9 +103,32 @@ pub struct Verdict {
     pub room_level: Option<f32>,
     /// How loud the person was above the room, in dB.
     pub speech_above_room: Option<f32>,
+    /// What they read that didn't come through a whole listener, the way they
+    /// read of which most didn't; `None` where that wasn't tried.
+    #[serde(default)]
+    pub lost: Option<Counted>,
 }
 
 impl Verdict {
+    /// Whether more of what the person says is lost than may be.
+    pub fn loses_them(&self) -> bool {
+        self.lost.is_some_and(|lost| lost.fraction() > MOST_LOST)
+    }
+
+    /// With what `turns` came of each way they read, in as many seconds.
+    pub fn with_turns(self, turns: &[(String, f32)]) -> Self {
+        let lost = turns.iter().map(|(heard, seconds)| lost(&COMMANDS, heard, *seconds));
+        let worst = lost.max_by(|a, b| a.fraction().total_cmp(&b.fraction()));
+        let tried = Self {
+            lost: worst.map(Counted::from),
+            ..self
+        };
+        Self {
+            passed: tried.passed && !tried.loses_them(),
+            ..tried
+        }
+    }
+
     /// Why it didn't pass, in the person's words; `None` when it did.
     pub fn shortfall(&self) -> Option<String> {
         if self.passed {
@@ -260,6 +284,13 @@ impl Session {
             .filter(|part| part.is_read() && self.has(*part))
             .map(|part| (part, heard(part).map(|(_, heard)| heard.trials()).sum()))
             .collect()
+    }
+
+    /// The last round of each way the person read.
+    pub fn last_read(&self) -> impl Iterator<Item = &Heard> {
+        let last = |part| self.parts.iter().rev().find(move |(of, _)| *of == part);
+        let read = Part::ALL.into_iter().filter(|part| part.is_read());
+        read.filter_map(last).map(|(_, heard)| heard)
     }
 
     /// The microphone it is heard on.
@@ -579,6 +610,7 @@ pub fn run(
             overlap,
             room_level: room_level(rec.quiet),
             speech_above_room: level_of_speech,
+            lost: None,
         },
         thresholds,
     }
@@ -698,9 +730,9 @@ mod tests {
         let mut session = Session::default();
         let mut passes = |part, n: usize| {
             let spans: Vec<_> = (0..n)
-                .map(|i| 4 * i * RATE..(4 * i + 3) * RATE)
+                .map(|i| 2 * i * RATE..(2 * i + 1) * RATE)
                 .collect();
-            let speech = vec![0.0; 4 * n * RATE];
+            let speech = vec![0.0; 2 * n * RATE];
             session.takes("USB", part, Heard { speech, spans }).unwrap();
             let measured = session.measured(&OneVoice, Some(&print), 0).unwrap();
             (measured.verdict.missed.trials, measured.verdict.passed)
@@ -708,6 +740,16 @@ mod tests {
         assert_eq!(passes(Part::Read, 110), (110, true));
         assert_eq!(passes(Part::ReadOverMusic, 10), (120, false));
         assert_eq!(passes(Part::ReadOverMusic, 30), (150, true));
+
+        let read = session.last_read().map(|heard| heard.spans.len());
+        assert_eq!(read.collect::<Vec<_>>(), [110, 30]);
+        let verdict = session.measured(&OneVoice, Some(&print), 0).unwrap().verdict;
+        let turns = |sentences: usize| (COMMANDS[..sentences].join(" "), 100.0);
+        let came = verdict.clone().with_turns(&[turns(16), turns(16)]);
+        assert!(came.passed && came.lost.is_some_and(|lost| lost.errors == 0));
+        let lost = verdict.with_turns(&[turns(16), turns(4)]);
+        assert!(!lost.passed && lost.loses_them());
+        assert_eq!(lost.lost.map(|lost| (lost.errors, lost.trials)), Some((9, 13)));
     }
 
     #[test]

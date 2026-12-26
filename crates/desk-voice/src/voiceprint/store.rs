@@ -283,6 +283,7 @@ mod tests {
                 overlap: None,
                 room_level: None,
                 speech_above_room: None,
+                lost: None,
             },
         };
         assert!(

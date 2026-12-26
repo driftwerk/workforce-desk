@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_core::Name;
-use desk_mobile_sound::{Route, State};
+use desk_mobile_sound::{Mode, Route, State};
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::personal::Thresholds;
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
@@ -109,8 +109,8 @@ pub struct Start {
 /// Whether only the person can be listened to.
 pub trait Knows: Send + Sync + 'static {
     /// How they are told from others where the phone is, as it is heard and
-    /// speaks by `route`, or why they aren't.
-    fn at(&self, route: Route) -> Result<Thresholds, Everyone>;
+    /// speaks by `route` with the microphone in `mode`, or why they aren't.
+    fn at(&self, route: Route, mode: Mode) -> Result<Thresholds, Everyone>;
 
     /// Told each time that may have changed.
     fn changed(&self) -> watch::Receiver<()>;
@@ -227,7 +227,7 @@ impl Talks {
             ear,
             voice: None,
             knows,
-            route: None,
+            by: None,
             beats: Arc::clone(&beats),
             spoken: HashSet::new(),
             left: Vec::new(),
@@ -418,7 +418,7 @@ struct Shell {
     voice: Option<Loaded>,
     knows: Arc<dyn Knows>,
     /// What the sound last went by.
-    route: Option<Route>,
+    by: Option<(Route, Mode)>,
     beats: Arc<Mutex<Beats>>,
     /// The messages that were said aloud here.
     spoken: HashSet<Uuid>,
@@ -497,7 +497,7 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
-                Ok(()) = changed.changed() => self.knows_at(self.route),
+                Ok(()) = changed.changed() => self.knows_at(),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
@@ -525,16 +525,17 @@ impl Shell {
 
     /// Whom it can listen to goes before what it hears there.
     async fn sounds(&mut self, state: State) -> bool {
-        if let State::Running { route, .. } = state
-            && self.route.replace(route) != Some(route)
+        if let State::Running { route, mode, .. } = state
+            && self.by.replace((route, mode)) != Some((route, mode))
         {
-            self.takes(self.knows_at(Some(route))).await;
+            self.takes(self.knows_at()).await;
         }
         self.takes(Input::Sound(state)).await
     }
 
-    fn knows_at(&self, route: Option<Route>) -> Input {
-        Input::Knows(self.knows.at(route.unwrap_or_default()))
+    fn knows_at(&self) -> Input {
+        let (route, mode) = self.by.unwrap_or_default();
+        Input::Knows(self.knows.at(route, mode))
     }
 
     fn has(&mut self, voice: Result<Loaded>) -> Input {

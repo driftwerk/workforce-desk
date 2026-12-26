@@ -272,7 +272,7 @@ export type TalkListening = "open" | "held";
  *  that; Desk doesn't know their voice; what tells voices apart isn't here;
  *  where the phone is wasn't tested, or didn't pass; the phone is too hot for
  *  it, or falls behind; or it wasn't there as the conversation began. */
-export type Everyone = "off" | "notTaught" | "noModels" | "notTested" | "notPassed" | "tooHot" | "behind" | "notStarted";
+export type Everyone = "off" | "notTaught" | "noModels" | "notTested" | "notPassed" | "losesThem" | "tooHot" | "behind" | "notStarted";
 
 /** A spoken conversation as it is now. */
 export interface TalkView {
@@ -280,6 +280,7 @@ export interface TalkView {
   agent: string;
   phase: "starting" | "listening" | "thinking" | "speaking" | "paused" | "ended";
   microphone: "on" | "muted" | "off";
+  mode: MicrophoneMode;
   listens: TalkListening;
   /** Null while only the person is heard. */
   everyone: Everyone | null;
@@ -418,9 +419,14 @@ export type Spot = "hand" | "table" | "car";
 
 /** Where the phone is, and what its sound goes by; `spot` is null where a
  *  headset's or a car's own microphone hears. */
+/** What iOS makes of the microphone's sound before Desk hears it, as the person
+ *  chose for Desk; `without` where iOS has no such modes. */
+export type MicrophoneMode = "without" | "standard" | "wideSpectrum" | "voiceIsolation";
+
 export interface Setup {
   spot: Spot | null;
   route: "nowhere" | "phone" | "wired" | "bluetooth" | "car" | "other" | "handsFree" | "plugged";
+  mode: MicrophoneMode;
 }
 
 /** A part of the test of a setup: whoever else is there, and the person
@@ -446,7 +452,9 @@ export interface MyVoice {
    *  times it takes at the least, reading as `next`, which is null once it is
    *  enough. */
   test: { setup: Setup | null; parts: TestPart[]; heard: { trials: number; more: number; next: TestPart | null } } | null;
-  doing: { type: "nothing" } | { type: "opening" } | { type: "recording"; seconds: number } | { type: "working" };
+  /** The microphone mode it last heard by, where iOS has any. */
+  mode: MicrophoneMode | null;
+  doing: { type: "nothing" } | { type: "opening" } | { type: "choosing" } | { type: "recording"; seconds: number } | { type: "working" };
 }
 
 export const followMyVoice = (heard: (mine: MyVoice) => void): Promise<void> => invoke("my_voice_follow", { events: listening(heard) }, { headers: once() });
@@ -454,6 +462,13 @@ export const followMyVoice = (heard: (mine: MyVoice) => void): Promise<void> => 
 export const wantMyVoice = (on: boolean): Promise<void> => invoke("my_voice_want", { on }, { headers: once() });
 
 export const placePhone = (spot: Spot): Promise<void> => invoke("my_voice_spot", { spot }, { headers: once() });
+
+/** Has iOS show its microphone modes, with the microphone on until the person
+ *  chose one, or `stopVoice`. */
+export const chooseMode = (): Promise<void> => invoke("my_voice_mode", {}, { headers: once() });
+
+/** The same in a conversation, which has the microphone on. */
+export const chooseTalkMode = (): Promise<void> => invoke("talk_modes");
 
 /** Records a step of teaching: how many seconds of speech it had. This, and
  *  what follows it, rejects with what to tell the person, with "cancelled" once

@@ -60,6 +60,7 @@ const GOING: Facts = Facts {
     behind: false,
     music_stays_low: false,
     route: Route::Phone,
+    mode: Mode::Standard,
     latency: Duration::from_millis(10),
 };
 

@@ -28,6 +28,7 @@ pub mod models;
 pub mod only;
 pub mod pace;
 pub mod personal;
+pub mod reading;
 pub mod realtime;
 pub mod resample;
 pub mod room;

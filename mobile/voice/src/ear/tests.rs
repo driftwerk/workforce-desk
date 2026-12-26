@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use desk_mobile_sound::Route;
+use desk_mobile_sound::{Mode, Route};
 
 use super::*;
 use crate::scripted::{BLOCK, LOUD, Phone, RATE, paused, running};
@@ -76,6 +76,7 @@ fn aloud() -> State {
         hears_desk: true,
         muted: false,
         music_stays_low: false,
+        mode: Mode::Without,
     }
 }
 

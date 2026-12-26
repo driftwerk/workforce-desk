@@ -6,13 +6,15 @@
 
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use desk_voice::conversation::Timing;
-use desk_voice::extract::{Denoiser, Extractor, Voxlock};
+use desk_voice::extract::{Extractor, Unhurried, Voxlock};
 use desk_voice::mix::scaled_under;
 use desk_voice::models::{ASR, VOXLOCK};
-use desk_voice::personal::{Judge, Judged, Personal, Thresholds};
+use desk_voice::personal::{Judge, Judged, Personal, Thresholds, Weighed};
+use desk_voice::reading::{lost, replayed};
 use desk_voice::speech::{Heard, Listener, Transcriber};
 use desk_voice::trials::word_errors;
 use desk_voice::voiceprint::sample::{clearest, wav};
@@ -32,8 +34,6 @@ const PAUSE: usize = SPEECH_RATE as usize * 4;
 const LONGEST: usize = SPEECH_RATE as usize * 9;
 /// How long Desk speaks over the sound alone, in samples.
 const SPOKEN_OVER: usize = SPEECH_RATE as usize * 40;
-/// As the phone's microphone gives it.
-const BLOCK: usize = SPEECH_RATE as usize / 50;
 /// A turn that comes later than this after the person stopped isn't of what
 /// they said.
 const COMES_WITHIN: usize = SPEECH_RATE as usize * 4;
@@ -84,19 +84,144 @@ impl Around {
     }
 }
 
-/// Runs as fast as it can, however slow this machine is for a phone.
-struct Timeless(Voxlock);
+/// Something the judge was told or asked, `at` how many samples in.
+struct Asked {
+    at: usize,
+    what: What,
+}
 
-impl Denoiser for Timeless {
-    fn run(&mut self, samples: &[f32]) -> Vec<f32> {
-        self.0.run(samples)
+enum What {
+    /// Speech was found, or is over.
+    Speech(bool),
+    /// Speech like the person's was found, that ended there.
+    Like(usize),
+    /// Whether a turn is theirs.
+    Turn {
+        span: Range<usize>,
+        weighed: Option<Weighed>,
+        judged: Judged,
+    },
+}
+
+/// The judge, with all that it was asked written down.
+struct Follows {
+    judge: Personal,
+    heard: usize,
+    like: Mutex<Option<u64>>,
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+impl Follows {
+    fn notes(&self, what: What) {
+        let at = self.heard;
+        self.asked.lock().unwrap().push(Asked { at, what });
     }
-    fn reset(&mut self) {
-        self.0.reset();
+}
+
+impl Judge for Follows {
+    fn hear(&mut self, samples: &[f32]) {
+        self.heard += samples.len();
+        self.judge.hear(samples);
     }
-    fn timed_run(&mut self, samples: &[f32]) -> (Vec<f32>, Duration) {
-        (self.run(samples), Duration::ZERO)
+    fn speaking(&mut self, on: bool) {
+        self.notes(What::Speech(on));
+        self.judge.speaking(on);
     }
+    fn verify(&mut self, from: u64, to: u64, lead: Option<u64>, commit: bool) -> Judged {
+        let weighed = self.judge.weigh(from, to, lead, Thresholds::MEASURED.frame());
+        let judged = self.judge.verify(from, to, lead, commit);
+        if commit {
+            self.notes(What::Turn {
+                span: from as usize..to as usize,
+                weighed,
+                judged: judged.clone(),
+            });
+        }
+        judged
+    }
+    fn heard_you(&self, since: u64) -> Option<u64> {
+        let like = self.judge.heard_you(since);
+        if let Some(until) = like
+            && self.like.lock().unwrap().replace(until) != like
+        {
+            self.notes(What::Like(until as usize));
+        }
+        like
+    }
+}
+
+/// Where a sentence no turn came of was lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LostAt {
+    /// No speech was found.
+    Speech,
+    /// None of it was like the person's.
+    Like,
+    /// It was, and nobody asked whose turn it is.
+    Turn,
+    /// It was taken for someone else's.
+    Judge,
+    Separating,
+    /// It was theirs, with no words in it.
+    Words,
+}
+
+impl LostAt {
+    const ALL: [Self; 6] = [
+        Self::Speech,
+        Self::Like,
+        Self::Turn,
+        Self::Judge,
+        Self::Separating,
+        Self::Words,
+    ];
+
+    fn of(span: &Range<usize>, asked: &[Asked]) -> Self {
+        let overlaps = |of: &Range<usize>| of.start < span.end && span.start < of.end;
+        let judged = asked.iter().filter_map(|a| match &a.what {
+            What::Turn { span, judged, .. } if overlaps(span) => Some(judged),
+            _ => None,
+        });
+        let judged: Vec<&Judged> = judged.collect();
+        if judged.iter().any(|j| matches!(j, Judged::You { .. })) {
+            return Self::Words;
+        }
+        if judged.iter().any(|j| matches!(j, Judged::Mixed { .. })) {
+            return Self::Separating;
+        }
+        if !judged.is_empty() {
+            return Self::Judge;
+        }
+        let like = |a: &Asked| matches!(a.what, What::Like(until) if span.contains(&until));
+        if asked.iter().any(like) {
+            return Self::Turn;
+        }
+        let edges = asked.iter().filter_map(|a| match a.what {
+            What::Speech(on) => Some((a.at, on)),
+            _ => None,
+        });
+        let (before, within): (Vec<_>, Vec<_>) = edges
+            .filter(|(at, _)| *at < span.end)
+            .partition(|(at, _)| *at < span.start);
+        let is_found = before.last().is_some_and(|(_, on)| *on) || within.iter().any(|(_, on)| *on);
+        if is_found { Self::Like } else { Self::Speech }
+    }
+}
+
+/// `weighed` in words, next to what it had to be.
+fn scored(weighed: Option<&Weighed>) -> String {
+    weighed.map_or("nothing like the person".into(), |w| {
+        format!(
+            "{:.2} of {:.2} needed, {:.1} s kept",
+            w.score,
+            Thresholds::MEASURED.utterance_for(w.seconds),
+            w.audio.len() as f32 / SPEECH_RATE as f32
+        )
+    })
+}
+
+fn seconds(at: usize) -> f32 {
+    at as f32 / SPEECH_RATE as f32
 }
 
 /// What became of one person's sentences, and of Desk's.
@@ -105,15 +230,19 @@ struct Came {
     said: usize,
     /// Sentences no turn came of.
     lost: usize,
-    /// Those of them that the judge takes for someone else's though it is told
+    /// At which step each of them was, in the order of [`LostAt::ALL`].
+    lost_at: [usize; LostAt::ALL.len()],
+    /// Those of them that the judge takes for the person's once it is told
     /// where they begin and end.
-    not_theirs: usize,
+    theirs_alone: usize,
     /// Sentences that were asked to be said again.
     unclear: usize,
     /// Turns of what the person didn't say.
     strangers: usize,
+    /// How many it seems by the words of the turns alone, as in Test my room.
+    seem_lost: usize,
     errors: (usize, usize),
-    /// What the same sentences come to with nothing taken out of them.
+    /// What the same turns come to with nothing taken out of them.
     errors_as_heard: (usize, usize),
     /// From the end of a sentence to its turn, in seconds.
     after: Vec<f32>,
@@ -125,9 +254,13 @@ impl Came {
     fn and(mut self, other: Self) -> Self {
         self.said += other.said;
         self.lost += other.lost;
-        self.not_theirs += other.not_theirs;
+        for (at, more) in self.lost_at.iter_mut().zip(other.lost_at) {
+            *at += more;
+        }
+        self.theirs_alone += other.theirs_alone;
         self.unclear += other.unclear;
         self.strangers += other.strangers;
+        self.seem_lost += other.seem_lost;
         self.errors.0 += other.errors.0;
         self.errors.1 += other.errors.1;
         self.errors_as_heard.0 += other.errors_as_heard.0;
@@ -137,23 +270,6 @@ impl Came {
         self.spoken_over += other.spoken_over;
         self
     }
-}
-
-/// Feeds `audio`, and tells where in it each thing was heard.
-fn feeds(
-    listener: &mut Listener,
-    is_idle: &dyn Fn() -> bool,
-    audio: &[f32],
-) -> Vec<(usize, Heard)> {
-    let mut told = Vec::new();
-    for (i, block) in audio.chunks(BLOCK).enumerate() {
-        let at = (i + 1) * BLOCK;
-        listener.feed(block, Instant::now(), &mut |heard| told.push((at, heard)));
-        while !is_idle() {
-            std::thread::sleep(Duration::from_micros(200));
-        }
-    }
-    told
 }
 
 fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
@@ -196,7 +312,7 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
     )
     .unwrap();
     let voxlock = Voxlock::new(&corpus.models, &sample, 1).unwrap();
-    let extractor = Extractor::start(Box::new(Timeless(voxlock)));
+    let extractor = Extractor::start(Box::new(Unhurried(voxlock)));
     let is_idle = extractor.is_idle();
     let judges = || {
         Personal::new(
@@ -206,14 +322,20 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
             Thresholds::MEASURED,
         )
     };
-    let personal = judges().only_extracted(extractor);
+    let asked = Arc::default();
+    let personal = Follows {
+        judge: judges().only_extracted(extractor),
+        heard: 0,
+        like: Mutex::default(),
+        asked: Arc::clone(&asked),
+    };
     let now = Instant::now();
     let mut listener = Listener::held_open(&corpus.models, Pace::TALK, Timing::default(), now)
         .unwrap()
         .with_judge(Box::new(personal));
     listener.set_mode(ListenMode::Open, now);
 
-    let told = feeds(&mut listener, &is_idle, &heard);
+    let told = replayed(&mut listener, &is_idle, &heard);
     let mut came = Came {
         said: said.len(),
         ..Came::default()
@@ -236,18 +358,78 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
             _ => {}
         }
     }
+    let read: Vec<&str> = said.iter().map(|(_, text)| *text).collect();
+    let all: Vec<&str> = turns.iter().flatten().copied().collect();
+    came.seem_lost = lost(&read, &all.join(" "), 0.0).errors;
     let asr = Transcriber::new(&corpus.models).unwrap();
+    let asked = std::mem::take(&mut *asked.lock().unwrap());
     for ((turn, (_, text)), span) in turns.iter().zip(&said).zip(&spans) {
+        let of_it: Vec<&Asked> = asked
+            .iter()
+            .filter(|a| match &a.what {
+                What::Turn { span: of, .. } => of.start < span.end && span.start < of.end,
+                What::Speech(_) | What::Like(_) => {
+                    (span.start..span.end + COMES_WITHIN).contains(&a.at)
+                }
+            })
+            .collect();
         if turn.is_empty() {
+            let at = LostAt::of(span, &asked);
             came.lost += 1;
+            came.lost_at[at as usize] += 1;
             let mut judge = judges();
             judge.hear(&heard[..span.end]);
-            let whose = judge.verify(span.start as u64, span.end as u64, None, false);
-            came.not_theirs += usize::from(whose == Judged::Someone);
+            let (from, to) = (span.start as u64, span.end as u64);
+            let alone = judge.weigh(from, to, None, Thresholds::MEASURED.frame());
+            let is_theirs = judge.admits(from, to, None);
+            came.theirs_alone += usize::from(is_theirs);
+            println!(
+                "Lost at {at:?}, of {} over {}: said {:.1} to {:.1} s, \"{text}\". Told where it is: {}{}.",
+                me.id,
+                around.name(),
+                seconds(span.start),
+                seconds(span.end),
+                scored(alone.as_ref()),
+                if is_theirs { ", theirs" } else { "" },
+            );
+            for Asked { at, what } in of_it {
+                let what = match what {
+                    What::Speech(on) => format!("speech {}", if *on { "found" } else { "over" }),
+                    What::Like(until) => format!("like the person until {:.1} s", seconds(*until)),
+                    What::Turn {
+                        span,
+                        weighed,
+                        judged,
+                    } => {
+                        let judged = match judged {
+                            Judged::You { audio } => {
+                                format!("theirs, heard as \"{}\"", asr.transcribe(audio))
+                            }
+                            Judged::Someone => "someone else's".into(),
+                            Judged::Mixed { .. } => "not separated".into(),
+                        };
+                        let (from, to) = (seconds(span.start), seconds(span.end));
+                        format!(
+                            "a turn from {from:.1} to {to:.1} s: {}; {judged}",
+                            scored(weighed.as_ref())
+                        )
+                    }
+                };
+                println!("  {:.1} s: {what}", seconds(*at));
+            }
         } else {
+            let as_heard = of_it.iter().filter_map(|a| match &a.what {
+                What::Turn {
+                    weighed: Some(weighed),
+                    judged: Judged::You { .. },
+                    ..
+                } => Some(asr.transcribe(&weighed.audio)),
+                _ => None,
+            });
+            let as_heard: Vec<String> = as_heard.collect();
             let (errors, words) = word_errors(text, &turn.join(" "));
             came.errors = (came.errors.0 + errors, came.errors.1 + words);
-            let (errors, words) = word_errors(text, &asr.transcribe(&heard[span.clone()]));
+            let (errors, words) = word_errors(text, &as_heard.join(" "));
             came.errors_as_heard.0 += errors;
             came.errors_as_heard.1 += words;
         }
@@ -255,10 +437,10 @@ fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
 
     if around != Around::Quiet {
         let alone = around.over(&speech, &vec![0.0; SPOKEN_OVER], &others, seed + 500);
-        for stretch in alone.chunks(BLOCK * 25) {
+        for stretch in alone.chunks(SPEECH_RATE as usize / 2) {
             listener.speaking();
             listener.playing("The build is green, and two of the tickets are done.");
-            let told = feeds(&mut listener, &is_idle, stretch);
+            let told = replayed(&mut listener, &is_idle, stretch);
             let stopped = told.iter().filter(|(_, h)| *h == Heard::BargeIn).count();
             came.interruptions += stopped;
         }
@@ -280,7 +462,7 @@ fn measured(name: &str, sounds: &[Around]) {
     let half = &halves[1];
     let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
     let mut out = format!(
-        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Of each person | Of them not the person's to the judge | Asked again | Turns of others' words | Word errors | With nothing taken out | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|\n",
+        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | By their words alone | Of each person | At speech, like, turn, judge, separating, words | Theirs once told where they are | Asked again | Turns of others' words | Word errors | With nothing taken out | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         people.len()
     );
     for around in sounds {
@@ -296,11 +478,13 @@ fn measured(name: &str, sounds: &[Around]) {
         };
         let share = |(errors, words): (usize, usize)| 100.0 * errors as f64 / words.max(1) as f64;
         let row = format!(
-            "| {} | {} | {} | {} | {} | {} | {:.1}% | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {:.1}% | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
+            came.seem_lost,
             of_each.join(" "),
-            came.not_theirs,
+            came.lost_at.map(|n| n.to_string()).join(" "),
+            came.theirs_alone,
             came.unclear,
             came.strangers,
             share(came.errors),

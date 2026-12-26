@@ -6,9 +6,9 @@ import { FetchVoice } from "../FetchVoice";
 import { Icon } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
-import { useMyVoice } from "../myVoice";
+import { mayIsolate, useMyVoice } from "../myVoice";
 import { everyoneWords, setupWords } from "../myVoiceWords";
-import { carryOnTalk, interruptTalk, openSettings, placePhone, type TalkEnd, type TalkPause, type TalkView } from "../native";
+import { carryOnTalk, chooseTalkMode, interruptTalk, openSettings, placePhone, type TalkEnd, type TalkPause, type TalkView } from "../native";
 import { push, show } from "../nav";
 import { isTheirs, type Outgoing } from "../outbox";
 import { PlaceTrouble } from "../Place";
@@ -388,7 +388,7 @@ const Ask = ({ tag, title, words, children }: { tag: string; title: string; word
 );
 
 /** Whom Desk hears, and the other way of being heard. */
-function How({ view: { listens, microphone, everyone } }: { view: TalkView }) {
+function How({ view: { listens, microphone, everyone, mode } }: { view: TalkView }) {
   const mine = useMyVoice((s) => s.mine);
   const [moving, setMoving] = useState(false);
   const isHeld = listens === "held";
@@ -405,6 +405,11 @@ function How({ view: { listens, microphone, everyone } }: { view: TalkView }) {
       ) : (
         <button type="button" className="link" onClick={() => push({ page: "myVoice" })}>
           Only my voice
+        </button>
+      )}
+      {microphone === "on" && everyone && mayIsolate(mode) && (
+        <button type="button" className="link" onClick={() => void chooseTalkMode().catch((e: unknown) => console.warn("the microphone modes didn’t show:", e))}>
+          Turn on Voice Isolation
         </button>
       )}
       {moving && mine && (

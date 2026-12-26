@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use desk_mobile_sound::State;
+use desk_mobile_sound::{Mode, State};
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
 use desk_voice::personal::Thresholds;
 use desk_voice::{ListenMode, StopReason};
@@ -1196,6 +1196,10 @@ impl Loop {
                 State::Running { muted: true, .. } if !is_over => Microphone::Muted,
                 State::Running { .. } if !is_over => Microphone::On,
                 _ => Microphone::Off,
+            },
+            mode: match self.sound {
+                State::Running { mode, .. } => mode,
+                _ => Mode::Without,
             },
             listens: self.listening(),
             everyone: self.everyone(),

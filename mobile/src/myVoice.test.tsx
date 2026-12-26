@@ -13,7 +13,7 @@ const button = (name: string | RegExp) => over().getByRole("button", { name });
 const press = (name: string | RegExp): boolean => fireEvent.click(button(name));
 const heading = (name: string | RegExp) => over().findByRole("heading", { name });
 const TAUGHT: MyVoice = { ...NOT_TAUGHT, isWanted: true, taughtAt: Math.floor(Date.now() / 1000) };
-const PASSED: MyVoice = { ...TAUGHT, setups: [{ setup: { spot: "hand", route: "phone" }, made: TAUGHT.taughtAt!, verdict: verdict(0, 2) }] };
+const PASSED: MyVoice = { ...TAUGHT, setups: [{ setup: { spot: "hand", route: "phone", mode: "standard" }, made: TAUGHT.taughtAt!, verdict: verdict(0, 2) }] };
 
 const open = async (mine: MyVoice): Promise<void> => {
   native.mine = mine;
@@ -157,11 +157,19 @@ describe("testing where the phone is", () => {
   });
 
   it("says what didn’t pass, with its numbers", async () => {
-    await open({ ...TAUGHT, setups: [{ setup: { spot: "car", route: "bluetooth" }, made: TAUGHT.taughtAt!, verdict: verdict(6, 14) }] });
+    await open({ ...TAUGHT, setups: [{ setup: { spot: "car", route: "bluetooth", mode: "without" }, made: TAUGHT.taughtAt!, verdict: verdict(6, 14) }] });
     const card = within(over().getByRole("region", { name: "In your car, with the sound on Bluetooth" }));
     expect(card.getByText("Didn’t pass")).toBeDefined();
     expect(card.getByText("Desk missed you too often, and took others for you too often.")).toBeDefined();
     expect(card.getByText(/^14 of 380 \(3.7%/)).toBeDefined();
+  });
+
+  it("doesn’t pass where too much of what the person says would be lost, and offers to hold to talk", async () => {
+    await open({ ...TAUGHT, setups: [{ ...PASSED.setups[0]!, verdict: verdict(0, 2, 7) }] });
+    const card = within(over().getByRole("region", { name: "In your hand" }));
+    expect(card.getByText("Didn’t pass")).toBeDefined();
+    expect(card.getByText(/more than 1 in 10 of the things you said didn’t come through\. Hold to talk here instead\.$/)).toBeDefined();
+    expect(card.getByText(/^7 of 24 \(29%/)).toBeDefined();
   });
 
   it("is never done as the person drives", async () => {
@@ -176,6 +184,21 @@ describe("testing where the phone is", () => {
 });
 
 describe("whom Desk listens to", () => {
+  it("goes by the microphone mode the person has iOS use, and its tests are its own", async () => {
+    await open(PASSED);
+    const { ends } = holdsOn();
+    press("Turn on Voice Isolation");
+    expect(await over().findByText("Choose Voice Isolation in what your iPhone shows.")).toBeDefined();
+    expect(button("Test it in your hand")).toHaveProperty("disabled", true);
+    await ends();
+    expect(await over().findByText(/It was on when Desk last listened/)).toBeDefined();
+    expect(button("Change it")).toBeDefined();
+    cleanup();
+    await open({ ...PASSED, setups: [...PASSED.setups, { ...PASSED.setups[0]!, setup: { spot: "hand", route: "phone", mode: "voiceIsolation" } }] });
+    expect(over().getByRole("region", { name: "In your hand, with Voice Isolation" })).toBeDefined();
+    expect(over().getByRole("region", { name: "In your hand" })).toBeDefined();
+  });
+
   it("is everyone again by one tap, and the phone is where the person says", async () => {
     await open(PASSED);
     press("Everyone nearby");

@@ -12,17 +12,22 @@ mod words;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use desk_mobile_core::Private;
 use desk_mobile_models::Held;
-use desk_mobile_sound::Route;
-use desk_voice::extract::Extractor;
+use desk_mobile_sound::{Mode, Route};
+use desk_voice::conversation::Timing;
+use desk_voice::extract::{Extractor, Unhurried, Voxlock};
 use desk_voice::only::{Status, Why, decide};
 use desk_voice::personal::{Judge, Personal, Thresholds};
+use desk_voice::reading::replayed;
 use desk_voice::room::{Heard, Part, PartHeard, Session, Verdict};
+use desk_voice::resample::SPEECH_RATE;
+use desk_voice::speech::{self, Listener};
 use desk_voice::voiceprint::sample::{clearest, wav};
-use desk_voice::voiceprint::{Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
+use desk_voice::voiceprint::{Calibration, Cohort, Embedder, Embedding, Enrolment, Speakers, Step, Voiceprint};
+use desk_voice::{ListenMode, Pace};
 use eyre::{Result, eyre};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -32,16 +37,18 @@ pub use self::setup::{Setup, Spot};
 use crate::shell::Knows;
 use crate::sound::SharedSound;
 use crate::view::Everyone;
-use record::records;
+use record::{chooses, records};
 
 /// How long each passage is recorded, in seconds.
 const STEP_SECONDS: f32 = 25.0;
+/// The quiet that ends whatever turn a recording broke off, in samples.
+const ENDS: usize = SPEECH_RATE as usize * 3;
 /// What the voice is separated on, besides what transcribes and speaks.
 const THREADS: i32 = 1;
 
 /// What the voice is told from others by.
-#[derive(Serialize, Deserialize)]
-struct Voice {
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Voice {
     print: Voiceprint,
     /// The clearest stretch of it, for taking others out of what is heard.
     sample: Vec<f32>,
@@ -60,13 +67,22 @@ struct Kept {
 pub trait Tells: Send + Sync + 'static {
     fn hears(&self, samples: &[f32], rate: u32) -> Result<Heard>;
     fn speakers(&self) -> Arc<dyn Speakers>;
+    /// All that comes through of `speech` as only `voice` is listened to, judged
+    /// at `thresholds`. `sample` is where the separator reads that voice.
+    fn comes_through(
+        &self,
+        voice: &Voice,
+        thresholds: Thresholds,
+        sample: &Path,
+        speech: &[f32],
+    ) -> Result<String>;
 }
 
 /// The models that do.
 pub struct Models {
     embedder: Arc<Embedder>,
     talk: Held,
-    _mine: Held,
+    mine: Held,
 }
 
 impl Models {
@@ -75,7 +91,7 @@ impl Models {
         Ok(Self {
             embedder: Arc::new(Embedder::new(mine.models())?),
             talk,
-            _mine: mine,
+            mine,
         })
     }
 }
@@ -87,6 +103,36 @@ impl Tells for Models {
 
     fn speakers(&self) -> Arc<dyn Speakers> {
         Arc::clone(&self.embedder) as Arc<dyn Speakers>
+    }
+
+    fn comes_through(
+        &self,
+        voice: &Voice,
+        thresholds: Thresholds,
+        sample: &Path,
+        speech: &[f32],
+    ) -> Result<String> {
+        let models = self.mine.models();
+        let separates = |file: &Path| {
+            let voxlock = Voxlock::new(models, file, THREADS)?;
+            Ok(Extractor::start(Box::new(Unhurried(voxlock))))
+        };
+        let extractor = separator(&voice.sample, sample, separates)?;
+        let is_idle = extractor.is_idle();
+        let judge = judge(models, voice.print.centroid(), thresholds)?.only_extracted(extractor);
+        let now = Instant::now();
+        let talk = self.talk.models();
+        let mut listener = Listener::held_open(talk, Pace::TALK, Timing::default(), now)?
+            .with_judge(Box::new(judge));
+        listener.set_mode(ListenMode::Open, now);
+        // What was being said as it ended is a turn too.
+        let speech = [speech, &[0.0; ENDS]].concat();
+        let told = replayed(&mut listener, &is_idle, &speech);
+        let turns = told.into_iter().filter_map(|(_, heard)| match heard {
+            speech::Heard::Utterance(turn) => Some(turn.text),
+            _ => None,
+        });
+        Ok(turns.collect::<Vec<_>>().join(" "))
     }
 }
 
@@ -113,6 +159,8 @@ pub struct Shown {
     /// The passages read so far, of a voice being taught.
     pub steps: Vec<Step>,
     pub test: Option<Test>,
+    /// The microphone mode it last heard by, where there are any.
+    pub mode: Option<Mode>,
     pub doing: Doing,
 }
 
@@ -141,6 +189,8 @@ pub enum Doing {
     Nothing,
     /// The microphone is being turned on.
     Opening,
+    /// The person chooses a microphone mode.
+    Choosing,
     Recording {
         seconds: f32,
     },
@@ -156,6 +206,7 @@ pub struct Mine {
     /// None until it could be read.
     kept: Mutex<Option<Kept>>,
     work: Mutex<Work>,
+    mode: Mutex<Option<Mode>>,
     /// What is being done is stopped by each change.
     stop: watch::Sender<u64>,
     doing: watch::Sender<Doing>,
@@ -204,9 +255,10 @@ impl Mine {
             has_models: Box::new(has_models),
             kept: Mutex::default(),
             work: Mutex::default(),
+            mode: Mutex::default(),
             stop: watch::Sender::default(),
             doing: watch::Sender::default(),
-            shown: watch::Sender::new(shown(None, &Work::default(), Doing::Nothing)),
+            shown: watch::Sender::new(shown(None, &Work::default(), None, Doing::Nothing)),
             changed: watch::Sender::default(),
         };
         mine.open();
@@ -238,6 +290,7 @@ impl Mine {
         let now = shown(
             locked(&self.kept).as_ref(),
             &locked(&self.work),
+            *locked(&self.mode),
             *self.doing.borrow(),
         );
         self.shown.send_if_modified(|shown| {
@@ -383,12 +436,17 @@ impl Mine {
             };
             let is_whole = Part::ALL.into_iter().all(|part| session.has(part));
             let tells = tells.filter(|_| is_whole).ok_or(words::NOT_ALL_HEARD)?;
-            let print = locked(&mine.kept)
-                .as_ref()
-                .and_then(|kept| kept.voice.as_ref())
-                .map(|voice| voice.print.clone());
-            let measured = session.measured(&tells.speakers(), print.as_ref(), now());
+            let voice = {
+                let kept = locked(&mine.kept);
+                let voice = kept.as_ref().and_then(|kept| kept.voice.clone());
+                voice.ok_or(words::NO_VOICE)?
+            };
+            let measured = session.measured(&tells.speakers(), Some(&voice.print), now());
             let room = measured.map_err(words::unmeasured)?;
+            let room = match room.verdict.passed {
+                true => mine.tries(room, &session, &*tells, &voice, began)?,
+                false => room,
+            };
             mine.keeps(|kept| {
                 mine.goes_on(began)?;
                 let voice = kept.voice.as_mut().ok_or(words::NO_VOICE)?;
@@ -403,6 +461,49 @@ impl Mine {
             Ok(())
         })
         .await
+    }
+
+    /// `room`, which passed, with how much of what the person read in it comes
+    /// through a conversation.
+    fn tries(
+        &self,
+        room: Calibration,
+        session: &Session,
+        tells: &dyn Tells,
+        voice: &Voice,
+        began: u64,
+    ) -> Result<Calibration, String> {
+        let reads = session.last_read().map(|Heard { speech, .. }| {
+            self.goes_on(began)?;
+            let came = tells.comes_through(voice, room.thresholds, &self.sample, speech);
+            let seconds = speech.len() as f32 / SPEECH_RATE as f32;
+            Ok((came.map_err(failed)?, seconds))
+        });
+        let turns = reads.collect::<Result<Vec<_>, String>>()?;
+        Ok(Calibration {
+            verdict: room.verdict.with_turns(&turns),
+            ..room
+        })
+    }
+
+    /// Has the person choose a microphone mode by what `asks` shows, with the
+    /// microphone that `opens` turns on.
+    pub async fn chooses(
+        &self,
+        opens: impl FnOnce() -> Result<SharedSound, String>,
+        asks: impl FnOnce(),
+    ) -> Result<(), String> {
+        let _busy = self.begins(Doing::Opening)?;
+        let mut stop = self.stop.subscribe();
+        stop.borrow_and_update();
+        let sound = opens()?;
+        let asks = || {
+            self.is_doing(Doing::Choosing);
+            asks();
+        };
+        let mode = chooses(&sound, &mut stop, asks).await?;
+        *locked(&self.mode) = Some(mode);
+        Ok(())
     }
 
     /// Says that it is busy until what this gives is dropped; none if it was.
@@ -460,6 +561,9 @@ impl Mine {
         let sound = opens()?;
         let begins = || self.is_doing(Doing::Recording { seconds });
         let recorded = records(&sound, seconds, &mut stop, begins).await?;
+        if recorded.mode != Mode::Without {
+            *locked(&self.mode) = Some(recorded.mode);
+        }
         self.is_doing(Doing::Working);
         let mine = Arc::clone(self);
         let came = spawn_blocking(move || {
@@ -468,7 +572,7 @@ impl Mine {
             let heard = tells.hears(&recorded.samples, recorded.rate);
             let heard = heard.map_err(failed)?;
             let spot = locked(&mine.kept).as_ref().map(|kept| kept.spot);
-            let setup = Setup::of(spot.ok_or(words::LOCKED)?, recorded.route);
+            let setup = Setup::of(spot.ok_or(words::LOCKED)?, recorded.route, recorded.mode);
             let mut work = locked(&mine.work);
             mine.goes_on(began)?;
             work.tells = Some(Arc::clone(&tells));
@@ -498,10 +602,10 @@ impl Mine {
 }
 
 impl Knows for Mine {
-    fn at(&self, route: Route) -> Result<Thresholds, Everyone> {
+    fn at(&self, route: Route, mode: Mode) -> Result<Thresholds, Everyone> {
         let kept = locked(&self.kept);
         let kept = kept.as_ref().ok_or(Everyone::NotTaught)?;
-        let key = Setup::of(kept.spot, route).key();
+        let key = Setup::of(kept.spot, route, mode).key();
         let print = kept.voice.as_ref().map(|voice| &voice.print);
         match decide(kept.is_wanted, Some(&key), print) {
             (Status::Off, _) => Err(Everyone::Off),
@@ -510,6 +614,7 @@ impl Knows for Mine {
             (Status::Paused { why, tried, .. }, _) => Err(match (why, tried) {
                 (Why::NoVoiceprint, _) => Everyone::NotTaught,
                 (Why::NotTested, None) => Everyone::NotTested,
+                (Why::NotTested, Some(tried)) if tried.loses_them() => Everyone::LosesThem,
                 (Why::NotTested, Some(_)) => Everyone::NotPassed,
             }),
             (Status::On { .. }, None) => Err(Everyone::NotTested),
@@ -534,20 +639,33 @@ impl Telling {
     /// It, and what it needs for as long as it is there.
     pub fn loads(self) -> Result<(Box<dyn Judge>, Held)> {
         let models = self.held.models();
-        let extractor = {
-            let file = Sample(&self.mine.sample);
-            std::fs::write(file.0, wav(&self.sample))?;
-            Extractor::voxlock(models, file.0, THREADS)
-        };
-        let personal = Personal::new(
-            Box::new(Embedder::new(models)?),
-            self.centroid,
-            Cohort::pinned().norm,
-            Thresholds::MEASURED,
-        );
-        let judge = personal.only_extracted(extractor.map_err(|why| eyre!("{why:#}"))?);
+        let separates = |file: &Path| Extractor::voxlock(models, file, THREADS);
+        let extractor = separator(&self.sample, &self.mine.sample, separates)?;
+        let judge = judge(models, self.centroid, Thresholds::MEASURED)?.only_extracted(extractor);
         Ok((Box::new(judge), self.held))
     }
+}
+
+/// What takes others out of what is heard, as `separates` makes it of the voice
+/// in `sample`, which is in `file` meanwhile.
+fn separator(
+    sample: &[f32],
+    file: &Path,
+    separates: impl FnOnce(&Path) -> Result<Extractor>,
+) -> Result<Extractor> {
+    let file = Sample(file);
+    std::fs::write(file.0, wav(sample))?;
+    separates(file.0).map_err(|why| eyre!("{why:#}"))
+}
+
+fn judge(
+    models: &desk_voice::Models,
+    centroid: Embedding,
+    thresholds: Thresholds,
+) -> Result<Personal> {
+    let embedder = Box::new(Embedder::new(models)?);
+    let cohort = Cohort::pinned().norm;
+    Ok(Personal::new(embedder, centroid, cohort, thresholds))
 }
 
 /// The sample of the voice, on the disk for no longer than this is there.
@@ -568,7 +686,7 @@ fn removes(file: &Path) {
     }
 }
 
-fn shown(kept: Option<&Kept>, work: &Work, doing: Doing) -> Shown {
+fn shown(kept: Option<&Kept>, work: &Work, mode: Option<Mode>, doing: Doing) -> Shown {
     let voice = kept.and_then(|kept| kept.voice.as_ref());
     let rooms = voice.map(|voice| voice.print.rooms.as_slice());
     let setups = rooms.unwrap_or_default().iter().filter_map(|room| {
@@ -591,6 +709,7 @@ fn shown(kept: Option<&Kept>, work: &Work, doing: Doing) -> Shown {
             parts: parts.collect(),
             heard,
         }),
+        mode,
         doing,
     }
 }

@@ -1,4 +1,4 @@
-use desk_mobile_sound::{Route, Why};
+use desk_mobile_sound::{Mode, Route, Why};
 use desk_mobile_talk::{OnScreen, Standing, Step};
 
 use super::*;
@@ -9,21 +9,16 @@ fn running() -> State {
         hears_desk: false,
         muted: false,
         music_stays_low: false,
+        mode: Mode::Standard,
     }
 }
 
 fn muted() -> State {
-    match running() {
-        State::Running {
-            route, hears_desk, ..
-        } => State::Running {
-            route,
-            hears_desk,
-            muted: true,
-            music_stays_low: false,
-        },
-        state => state,
+    let mut now = running();
+    if let State::Running { muted, .. } = &mut now {
+        *muted = true;
     }
+    now
 }
 
 fn paused() -> State {

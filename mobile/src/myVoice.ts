@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { dropVoice, followMyVoice, learnVoice, measureVoice, stopVoice, teachVoice, testVoice, type MyVoice, type Setup, type TeachStep, type TestPart } from "./native";
+import { dropVoice, followMyVoice, learnVoice, measureVoice, stopVoice, teachVoice, testVoice, type MicrophoneMode, type MyVoice, type Setup, type TeachStep, type TestPart } from "./native";
 
 /** What the last recording came to, for the person. */
 export type Said = { type: "kept"; seconds: number } | { type: "heard" } | { type: "learned" } | { type: "measured" } | { type: "stopped" } | { type: "notAllowed" } | { type: "refused"; why: string };
@@ -37,6 +37,9 @@ export const passes = (mine: MyVoice | null): boolean => !!mine?.setups.some(isP
 
 /** Whether a setup hears by the phone's own microphone at `spot`. */
 export const isAt = (setup: Setup, spot: MyVoice["spot"]): boolean => setup.spot === spot;
+
+/** Whether iOS could take out more of what the microphone hears. */
+export const mayIsolate = (mode: MicrophoneMode | null): boolean => mode === "standard" || mode === "wideSpectrum";
 
 const failed = (e: unknown): Said => {
   switch (e) {

@@ -43,20 +43,20 @@ impl Keeps for Files {
     }
 }
 
-/// The routes on which the person can be told from others.
+/// What the phone is heard by where the person can be told from others.
 #[derive(Default)]
-struct Tested(Mutex<Vec<Route>>, watch::Sender<()>);
+struct Tested(Mutex<Vec<(Route, Mode)>>, watch::Sender<()>);
 
 impl Tested {
-    fn are(&self, routes: &[Route]) {
-        *self.0.lock().unwrap() = routes.to_vec();
+    fn are(&self, by: &[(Route, Mode)]) {
+        *self.0.lock().unwrap() = by.to_vec();
         self.1.send_replace(());
     }
 }
 
 impl Knows for Tested {
-    fn at(&self, route: Route) -> Result<Thresholds, Everyone> {
-        match self.0.lock().unwrap().contains(&route) {
+    fn at(&self, route: Route, mode: Mode) -> Result<Thresholds, Everyone> {
+        match self.0.lock().unwrap().contains(&(route, mode)) {
             true => Ok(Thresholds::MEASURED),
             false => Err(Everyone::NotTested),
         }
@@ -1017,26 +1017,18 @@ async fn whom_it_listens_to_follows_the_sound_and_what_was_tested() {
         until("another", is).await;
     };
     comes_to(Some(Everyone::NotTested)).await;
-    test.knows.are(&[Route::Phone]);
+    test.knows.are(&[(Route::Phone, Mode::Standard)]);
     comes_to(None).await;
-    let State::Running {
-        hears_desk,
-        muted,
-        music_stays_low,
-        ..
-    } = running()
-    else {
-        unreachable!()
-    };
-    test.phone.is(State::Running {
-        route: Route::Bluetooth,
-        hears_desk,
-        muted,
-        music_stays_low,
-    });
-    comes_to(Some(Everyone::NotTested)).await;
-    assert_eq!(test.view().listens, Listening::Held);
-    test.phone.is(running());
-    comes_to(None).await;
-    assert_eq!(test.view().listens, Listening::Open);
+    let others = [
+        running_by(Route::Bluetooth, Mode::Without),
+        running_by(Route::Phone, Mode::VoiceIsolation),
+    ];
+    for other in others {
+        test.phone.is(other);
+        comes_to(Some(Everyone::NotTested)).await;
+        assert_eq!(test.view().listens, Listening::Held);
+        test.phone.is(running());
+        comes_to(None).await;
+        assert_eq!(test.view().listens, Listening::Open);
+    }
 }

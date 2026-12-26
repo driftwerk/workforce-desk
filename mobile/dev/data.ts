@@ -246,9 +246,9 @@ export const withMine = (speech: Speech, step: SpeechModels["step"], here = 0): 
 };
 
 /** What a test came to, with so many times that Desk missed the person and
- *  took others for them. */
-export const verdict = (missed: number, accepted: number): RoomVerdict => ({
-  passed: missed <= 1 && accepted <= 3,
+ *  took others for them, and how much was lost of what they read. */
+export const verdict = (missed: number, accepted: number, lost = 1): RoomVerdict => ({
+  passed: missed <= 1 && accepted <= 3 && lost <= 2,
   missed: { errors: missed, trials: 124, upper: (missed + 3) / 124 },
   accepted: { errors: accepted, trials: 380, upper: (accepted + 3) / 380 },
   missedShort: { errors: missed, trials: 31, upper: (missed + 3) / 31 },
@@ -258,4 +258,5 @@ export const verdict = (missed: number, accepted: number): RoomVerdict => ({
   overlap: null,
   roomLevel: -44,
   speechAboveRoom: 18,
+  lost: missed <= 1 && accepted <= 3 ? { errors: lost, trials: 24, upper: (lost + 3) / 24 } : null,
 });

@@ -1,4 +1,4 @@
-use desk_mobile_sound::Why;
+use desk_mobile_sound::{Mode, Why};
 use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
@@ -13,6 +13,7 @@ pub struct View {
     pub agent: String,
     pub phase: Phase,
     pub microphone: Microphone,
+    pub mode: Mode,
     /// Whether the person is listened to all the while, or only as they hold.
     pub listens: Listening,
     /// Why everyone nearby is heard, as they talk or hold to; null while only
@@ -82,6 +83,8 @@ pub enum Everyone {
     NotTested,
     /// It was, and voices couldn't be told apart well enough there.
     NotPassed,
+    /// They could, and too much of what the person says would be lost.
+    LosesThem,
     TooHot,
     /// Telling voices apart takes this phone too long.
     Behind,

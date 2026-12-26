@@ -94,7 +94,17 @@ pub async fn my_voice_listen(app: AppHandle, part: Part) -> Command {
 
 #[tauri::command]
 pub async fn my_voice_measure(app: AppHandle) -> Command {
+    let screen = app.state::<Screen>();
+    let _awake = Awake::keep(&screen);
     mine(&app).measures().await
+}
+
+/// Has iOS show its microphone modes, with the microphone on while the person
+/// chooses.
+#[tauri::command]
+pub async fn my_voice_mode(app: AppHandle) -> Command {
+    let asks = || app.state::<Audio>().shows_modes();
+    mine(&app).chooses(opens(&app), asks).await
 }
 
 /// Ends a recording at once. What was recorded before it stays.

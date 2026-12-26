@@ -5,14 +5,14 @@ use std::time::Duration;
 use desk_mobile_core::{Unreadable, Vault};
 use desk_mobile_sound::State;
 use desk_voice::models::SPEAKER;
+use desk_voice::reading::COMMANDS;
 use desk_voice::resample::SPEECH_RATE;
-use desk_voice::voiceprint::Calibration;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::scripted::{LOUD, Phone, paused, running};
+use crate::scripted::{LOUD, Phone, paused, running, running_by};
 use crate::sound::Sound;
 
 #[derive(Clone, Default)]
@@ -67,6 +67,17 @@ impl Tells for ByLoudness {
 
     fn speakers(&self) -> Arc<dyn Speakers> {
         Arc::new(Self)
+    }
+
+    fn comes_through(
+        &self,
+        _: &Voice,
+        _: Thresholds,
+        _: &Path,
+        speech: &[f32],
+    ) -> Result<String> {
+        let is_heard = speech.iter().any(|sample| *sample > LOUD * 2.0);
+        Ok(is_heard.then(|| COMMANDS.join(" ")).unwrap_or_default())
     }
 }
 
@@ -152,34 +163,47 @@ impl Test {
 
     /// `setup` was tested, and `passed`.
     fn tested(&self, setup: Setup, passed: bool) {
+        self.came_to(setup, |room| Verdict { passed, ..room });
+    }
+
+    /// `setup` passed its test, which comes to what `makes` of that.
+    fn came_to(&self, setup: Setup, makes: impl FnOnce(Verdict) -> Verdict) {
         let keeps = self.mine.keeps(|kept| {
             let print = &mut kept.voice.as_mut().unwrap().print;
-            let counted = desk_voice::room::Counted {
-                errors: 0,
-                trials: 120,
-                upper: 0.02,
-            };
-            assert!(print.calibrated(Calibration {
-                device: setup.key(),
-                made: 5,
-                centroid: print.centroid(),
-                thresholds: Thresholds::MEASURED,
-                verdict: Verdict {
-                    passed,
-                    missed: counted,
-                    accepted: counted,
-                    missed_short: counted,
-                    accepted_short: counted,
-                    room_voices: 0,
-                    reference_voices: 0,
-                    overlap: None,
-                    room_level: None,
-                    speech_above_room: None,
-                },
-            }));
+            let mut room = passed(setup, print);
+            room.verdict = makes(room.verdict);
+            assert!(print.calibrated(room));
             Ok(())
         });
         keeps.unwrap();
+    }
+}
+
+/// A test of `setup` with the voice of `print` that passed.
+fn passed(setup: Setup, print: &Voiceprint) -> Calibration {
+    let counted = desk_voice::room::Counted {
+        errors: 0,
+        trials: 120,
+        upper: 0.02,
+    };
+    Calibration {
+        device: setup.key(),
+        made: 5,
+        centroid: print.centroid(),
+        thresholds: Thresholds::MEASURED,
+        verdict: Verdict {
+            passed: true,
+            missed: counted,
+            accepted: counted,
+            missed_short: counted,
+            accepted_short: counted,
+            room_voices: 0,
+            reference_voices: 0,
+            overlap: None,
+            room_level: None,
+            speech_above_room: None,
+            lost: None,
+        },
     }
 }
 
@@ -190,13 +214,13 @@ async fn a_voice_is_taught_kept_and_forgotten() {
     test.learns().await;
     let shown = test.shown();
     assert!(shown.taught_at.is_some() && shown.is_wanted && shown.steps.is_empty());
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotTested));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
 
     let again = of(&test.vault, test.folder.path());
     assert_eq!(*again.shown().borrow(), shown);
     test.mine.forget().unwrap();
     assert_eq!(test.shown().taught_at, None);
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::Off));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::Off));
     let left = std::fs::read_dir(test.folder.path()).unwrap();
     assert_eq!(left.count(), 0);
     assert!(locked(&test.vault.items).is_empty());
@@ -206,18 +230,18 @@ async fn a_voice_is_taught_kept_and_forgotten() {
 async fn the_page_is_told_nothing_of_the_voice_itself() {
     let test = Test::new();
     test.learns().await;
-    test.tested(Setup::of(Spot::Hand, Route::Phone), true);
+    test.tested(Setup::of(Spot::Hand, Route::Phone, Mode::Standard), true);
     let shown = serde_json::to_value(test.shown()).unwrap();
     let mut keys: Vec<_> = shown.as_object().unwrap().keys().cloned().collect();
     keys.sort();
     let told = [
-        "doing", "isRead", "isWanted", "setups", "spot", "steps", "taughtAt", "test",
+        "doing", "isRead", "isWanted", "mode", "setups", "spot", "steps", "taughtAt", "test",
     ];
     assert_eq!(keys, told);
     let setup = &shown["setups"][0];
     assert_eq!(
         setup["setup"],
-        serde_json::json!({ "spot": "hand", "route": "phone" })
+        serde_json::json!({ "spot": "hand", "route": "phone", "mode": "standard" })
     );
     assert!(setup.get("centroid").is_none() && setup.get("thresholds").is_none());
 }
@@ -250,22 +274,14 @@ async fn a_recording_ends_as_it_is_stopped_and_as_the_sound_goes() {
     assert_eq!(came.await.unwrap(), Err(words::CANCELLED.into()));
     assert_eq!(*test.phone.state().borrow(), State::Off);
 
-    let State::Running {
-        hears_desk,
-        muted,
-        music_stays_low,
-        ..
-    } = running()
-    else {
-        unreachable!()
-    };
-    let elsewhere = State::Running {
-        route: Route::Bluetooth,
-        hears_desk,
-        muted,
-        music_stays_low,
-    };
-    for (state, says) in [(paused(), words::TAKEN), (elsewhere, words::ANOTHER_WAY)] {
+    let ends = [
+        (paused(), words::TAKEN),
+        (
+            running_by(Route::Bluetooth, Mode::Without),
+            words::ANOTHER_WAY,
+        ),
+    ];
+    for (state, says) in ends {
         let came = test.begins_step(Step::QuietClose);
         test.is_recording().await;
         test.phone.is(state);
@@ -276,23 +292,78 @@ async fn a_recording_ends_as_it_is_stopped_and_as_the_sound_goes() {
 }
 
 #[tokio::test]
+async fn a_recording_goes_by_one_microphone_mode_once_it_is_known() {
+    let test = Test::new();
+    let isolated = running_by(Route::Phone, Mode::VoiceIsolation);
+    let came = test.begins_step(Step::QuietClose);
+    test.is_recording().await;
+    test.phone.is(isolated);
+    test.reads(LOUD).await;
+    assert_eq!(came.await.unwrap(), Ok(20.0));
+    assert_eq!(test.shown().mode, Some(Mode::VoiceIsolation));
+
+    let came = test.begins_step(Step::QuietFar);
+    test.is_recording().await;
+    sleep(Duration::from_millis(2_100)).await;
+    test.phone.is(isolated);
+    assert_eq!(came.await.unwrap(), Err(words::ANOTHER_WAY.into()));
+}
+
+#[tokio::test]
+async fn the_person_chooses_a_microphone_mode_while_the_microphone_is_on() {
+    let test = Test::new();
+    let begins = |by: State| {
+        let (mine, phone) = (Arc::clone(&test.mine), test.phone.clone());
+        tokio::spawn(async move {
+            let opens = || {
+                phone.is(by);
+                Ok(phone as SharedSound)
+            };
+            mine.chooses(opens, || {}).await
+        })
+    };
+    let is_choosing = || test.shown().doing == Doing::Choosing;
+    let came = begins(running());
+    until(is_choosing).await;
+    test.phone.is(running_by(Route::Phone, Mode::VoiceIsolation));
+    assert_eq!(came.await.unwrap(), Ok(()));
+    assert_eq!(test.shown().mode, Some(Mode::VoiceIsolation));
+    assert_eq!(test.shown().doing, Doing::Nothing);
+    assert_eq!(*test.phone.state().borrow(), State::Off);
+
+    let came = begins(running());
+    until(is_choosing).await;
+    test.mine.stop();
+    assert_eq!(came.await.unwrap(), Ok(()));
+    assert_eq!(test.shown().mode, Some(Mode::Standard));
+
+    let came = begins(running_by(Route::Bluetooth, Mode::Without));
+    assert_eq!(came.await.unwrap(), Err(words::NO_MODES.into()));
+    assert_eq!(*test.phone.state().borrow(), State::Off);
+}
+
+#[tokio::test]
 async fn a_pass_counts_only_where_the_phone_was_tested() {
     let test = Test::new();
     test.learns().await;
-    let table = Setup::of(Spot::Table, Route::Phone);
+    let table = Setup::of(Spot::Table, Route::Phone, Mode::Standard);
     test.tested(table, true);
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotTested));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
     test.mine.is_at(Spot::Table).unwrap();
-    assert_eq!(test.mine.at(Route::Phone), Ok(Thresholds::MEASURED));
-    assert_eq!(test.mine.at(Route::Bluetooth), Err(Everyone::NotTested));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Ok(Thresholds::MEASURED));
+    assert_eq!(test.mine.at(Route::Bluetooth, Mode::Without), Err(Everyone::NotTested));
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::VoiceIsolation),
+        Err(Everyone::NotTested)
+    );
     test.mine.wants(false).unwrap();
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::Off));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::Off));
     test.mine.wants(true).unwrap();
     test.tested(table, false);
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotPassed));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotPassed));
     test.tested(table, true);
     test.learns().await;
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotTested));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotTested));
 }
 
 #[tokio::test]
@@ -308,7 +379,7 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         assert_eq!(came.await.unwrap(), Ok(()));
         let shown = test.shown().test.unwrap();
         assert_eq!(shown.parts.last(), Some(&part));
-        assert_eq!(shown.setup, Some(Setup::of(Spot::Hand, Route::Phone)));
+        assert_eq!(shown.setup, Some(Setup::of(Spot::Hand, Route::Phone, Mode::Standard)));
         let is_asked_for = shown.heard.next == Some(Part::Read) && shown.heard.more > 0;
         assert_eq!(is_asked_for, part.is_read());
     }
@@ -319,7 +390,45 @@ async fn a_test_needs_every_part_and_is_kept_whatever_it_comes_to() {
         !shown.setups[0].verdict.passed,
         "it was read far too little"
     );
-    assert_eq!(test.mine.at(Route::Phone), Err(Everyone::NotPassed));
+    assert_eq!(test.mine.at(Route::Phone, Mode::Standard), Err(Everyone::NotPassed));
+}
+
+/// Voices are told apart where it passed; what a conversation makes of what the
+/// person says is another matter.
+#[tokio::test]
+async fn a_setup_that_loses_what_the_person_says_doesnt_pass() {
+    let test = Test::new();
+    test.learns().await;
+    let voice = locked(&test.mine.kept)
+        .as_ref()
+        .and_then(|kept| kept.voice.clone());
+    let voice = voice.unwrap();
+    let hand = Setup::of(Spot::Hand, Route::Phone, Mode::Standard);
+    let tries = |levels: [f32; 2], began| {
+        let mut session = Session::default();
+        for (part, level) in [Part::Read, Part::ReadOverMusic].into_iter().zip(levels) {
+            let speech = vec![level; 90 * SPEECH_RATE as usize];
+            let spans = Vec::new();
+            session.takes("here", part, Heard { speech, spans });
+        }
+        let room = passed(hand, &voice.print);
+        test.mine.tries(room, &session, &ByLoudness, &voice, began)
+    };
+    let began = *test.mine.stop.borrow();
+    let came = tries([1.0, 1.0], began).unwrap().verdict;
+    assert!(came.passed && came.lost.is_some_and(|lost| lost.errors == 0));
+    let lost = tries([1.0, 0.0], began).unwrap().verdict;
+    assert!(!lost.passed);
+    test.came_to(hand, |_| lost);
+    assert_eq!(
+        test.mine.at(Route::Phone, Mode::Standard),
+        Err(Everyone::LosesThem)
+    );
+    test.mine.stop();
+    assert_eq!(
+        tries([1.0, 1.0], began).err(),
+        Some(words::CANCELLED.to_owned())
+    );
 }
 
 #[tokio::test]

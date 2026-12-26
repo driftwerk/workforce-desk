@@ -73,6 +73,13 @@ pub fn talk_interrupt(talks: Shared<'_>) -> Command {
     talks.asks(Person::Interrupt)
 }
 
+/// Has iOS show its microphone modes. It offers them for the conversation that
+/// goes on.
+#[tauri::command]
+pub fn talk_modes(audio: State<'_, Audio>) {
+    audio.shows_modes();
+}
+
 /// `page` says again what wasn't answered yet, as what it says may come in
 /// another order, or not at all.
 #[tauri::command]

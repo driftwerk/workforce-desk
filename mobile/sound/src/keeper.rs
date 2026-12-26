@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::ear::Heard;
-use crate::state::{Route, State, Why};
+use crate::state::{Mode, Route, State, Why};
 
 /// How long the microphone may give nothing before it is taken for dead.
 const DEAD: Duration = Duration::from_secs(2);
@@ -103,6 +103,7 @@ pub struct Facts {
     pub behind: bool,
     pub music_stays_low: bool,
     pub route: Route,
+    pub mode: Mode,
     /// How long sound takes from the microphone to the app.
     pub latency: Duration,
 }
@@ -599,6 +600,7 @@ impl Keeper {
             hears_desk: seen.facts.route.is_heard(seen.facts.cancels_echo),
             muted: self.muted,
             music_stays_low: seen.facts.music_stays_low,
+            mode: seen.facts.mode,
         };
     }
 }

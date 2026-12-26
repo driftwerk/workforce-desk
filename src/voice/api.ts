@@ -316,6 +316,8 @@ export interface RoomVerdict {
   roomLevel: number | null;
   /** How loud the person was above the room, in dB. */
   speechAboveRoom: number | null;
+  /** What the person read that didn't come through, where that was tried. */
+  lost?: Counted | null;
 }
 
 /** What Test my room made of a microphone, and when (Unix seconds). */

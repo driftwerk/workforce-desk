@@ -102,6 +102,24 @@ impl Denoiser for Voxlock {
     }
 }
 
+/// Takes no time, for audio given faster than it was said: it would seem to
+/// fall behind.
+pub struct Unhurried<D>(pub D);
+
+impl<D: Denoiser> Denoiser for Unhurried<D> {
+    fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.0.run(samples)
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn timed_run(&mut self, samples: &[f32]) -> (Vec<f32>, Duration) {
+        (self.run(samples), Duration::ZERO)
+    }
+}
+
 /// What extraction has made, by where in the microphone's audio it is.
 #[derive(Debug, Default)]
 pub struct Extracted {

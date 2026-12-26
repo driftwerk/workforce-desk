@@ -13,6 +13,7 @@ pub const TAKEN: &str = "Something else took the microphone. Record it again.";
 pub const ANOTHER_WAY: &str =
     "The phone’s sound changed while it recorded. Leave it as it is, and record it again.";
 pub const ANOTHER_SETUP: &str = "This is another setup than what was recorded so far, so the test begins again. Start with the quiet part.";
+pub const NO_MODES: &str = "Your iPhone has Voice Isolation only for its own microphone and speaker. Disconnect what else you hear Desk by, then try again.";
 pub const BUSY: &str = "Desk is still busy with what was recorded last. Try again in a moment.";
 pub const LOCKED: &str = "Unlock the phone, then try again.";
 pub const NO_VOICE: &str = "Teach Desk your voice first.";

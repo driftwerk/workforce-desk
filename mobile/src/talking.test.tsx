@@ -676,6 +676,19 @@ describe("while they talk", () => {
     expect(foot.closest(".talk-body")).toBeNull();
   });
 
+  it("offers Voice Isolation while everyone is heard, where the iPhone has it and it is off", async () => {
+    const isolates = () => screen.queryByRole("button", { name: "Turn on Voice Isolation" });
+    await open();
+    await talks({ phase: "listening", microphone: "on", everyone: null });
+    expect(isolates()).toBeNull();
+    await goesOn({ everyone: "notPassed", mode: "without" });
+    expect(isolates()).toBeNull();
+    await goesOn({ mode: "standard" });
+    press("Turn on Voice Isolation");
+    await waitFor(() => expect(native.talk!.mode).toBe("voiceIsolation"));
+    await waitFor(() => expect(isolates()).toBeNull());
+  });
+
   it("says that only what got there is in the chat, once the app itself failed", async () => {
     await open();
     await talks();

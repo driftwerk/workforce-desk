@@ -23,7 +23,7 @@ import {
   type Said,
 } from "../myVoice";
 import { partWords, setupWords, SPOTS, TEACH_WORDS, titled, verdictWords } from "../myVoiceWords";
-import { forgetVoice, openSettings, placePhone, removeModels, wantMyVoice, type MyVoice as Mine, type Spot } from "../native";
+import { chooseMode, forgetVoice, openSettings, placePhone, removeModels, wantMyVoice, type MyVoice as Mine, type Spot } from "../native";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
 import { PAUSES } from "../talkWords";
@@ -86,6 +86,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
   const [forgetting, setForgetting] = useState(false);
   const isTaught = mine.taughtAt !== null;
   const inUse = isTalking && <p className="space muted">{IN_USE}</p>;
+  const isBusy = isTalking || mine.doing.type !== "nothing";
   const change = useChange(() => undefined);
   return (
     <>
@@ -98,7 +99,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
             <h2>Teach Desk your voice</h2>
             <p className="muted">You read five short passages aloud, which takes about two minutes. Then you test it where you use it.</p>
           </div>
-          <Button kind="main" disabled={isTalking} onPress={startTeaching}>
+          <Button kind="main" disabled={isBusy} onPress={startTeaching}>
             Start
           </Button>
           {inUse}
@@ -117,6 +118,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
             <p className="space muted">Desk can’t tell, so change it here or as you talk. It doesn’t matter with a headset’s microphone.</p>
             <Problem>{change.problem}</Problem>
           </section>
+          <Isolation mine={mine} isTalking={isTalking} />
           <section className="group">
             <h2 className="heading">Tests</h2>
             {mine.setups.length === 0 && <p className="space muted">Nothing is tested yet.</p>}
@@ -128,7 +130,7 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
             {isHere && (
               <>
                 <p className="space muted">A test takes five to ten minutes of listening and reading, some of it over music. Hold or place the phone, and connect what you talk with, as you will use it.</p>
-                <Button kind={mine.setups.some((s) => isAt(s.setup, mine.spot)) ? "plain" : "main"} disabled={isTalking} onPress={startTesting}>
+                <Button kind={mine.setups.some((s) => isAt(s.setup, mine.spot)) ? "plain" : "main"} disabled={isBusy} onPress={startTesting}>
                   Test it {setupWords({ spot: mine.spot, route: "phone" })}
                 </Button>
               </>
@@ -141,11 +143,11 @@ function Rests({ mine, isHere }: { mine: Mine; isHere: boolean }) {
               You taught it {on(mine.taughtAt!)}. It stays on this phone, and isn’t in its backups.
             </p>
             {isHere && (
-              <Button disabled={isTalking} onPress={startTeaching}>
+              <Button disabled={isBusy} onPress={startTeaching}>
                 Teach it again
               </Button>
             )}
-            <Button kind="danger" disabled={isTalking} onPress={() => setForgetting(true)}>
+            <Button kind="danger" disabled={isBusy} onPress={() => setForgetting(true)}>
               Forget my voice
             </Button>
           </section>
@@ -168,6 +170,33 @@ const Chips = <T extends string>({ label, of, chosen, onChoose }: { label: strin
 
 /** Where the phone is, for the person to change. */
 export const Spots = ({ spot, onChoose }: { spot: Spot; onChoose: (spot: Spot) => void }) => <Chips label="Where the phone is" of={SPOTS} chosen={spot} onChoose={onChoose} />;
+
+/** The microphone mode iOS has for Desk, which only the person can choose. */
+function Isolation({ mine: { mode, doing }, isTalking }: { mine: Mine; isTalking: boolean }) {
+  const { problem, change } = useChange(() => undefined);
+  const isChoosing = doing.type === "choosing";
+  const isOn = mode === "voiceIsolation";
+  return (
+    <section className="group">
+      <h2 className="heading">Voice Isolation</h2>
+      <p className="space muted" role="status">
+        {isChoosing
+          ? "Choose Voice Isolation in what your iPhone shows."
+          : `Your iPhone can take out noise before Desk hears it, when you talk with nothing connected. ${isOn ? "It was on when Desk last listened." : "Turn it on before you test."} A test counts only with this as it was.`}
+      </p>
+      <Problem>{problem}</Problem>
+      {isChoosing ? (
+        <Button kind="main" onPress={stopRecording}>
+          Done
+        </Button>
+      ) : (
+        <Button disabled={isTalking || doing.type !== "nothing"} onPress={() => void change(chooseMode())}>
+          {isOn ? "Change it" : "Turn on Voice Isolation"}
+        </Button>
+      )}
+    </section>
+  );
+}
 
 function Tested({ setup, made, verdict: v }: Mine["setups"][number]) {
   return (
@@ -196,6 +225,12 @@ function Tested({ setup, made, verdict: v }: Mine["setups"][number]) {
           <dd>
             missed you {counted(v.missedShort)}; took others for you {counted(v.acceptedShort)}
           </dd>
+          {v.lost && (
+            <>
+              <dt>Lost of what you read</dt>
+              <dd>{counted(v.lost)}</dd>
+            </>
+          )}
           <dt>The others were</dt>
           <dd>
             {v.roomVoices} heard around you, and {v.referenceVoices} that Desk brought
@@ -252,9 +287,11 @@ const saidWords = (said: Said): string => {
   }
 };
 
+const WORKS = "Desk works through what it heard…";
+
 /** What is recorded now or next, and the buttons for it. `record` is none once
  *  all of it is recorded, and `finish` makes something of it. */
-function Recorder({ mine, said, record, finish, children }: { mine: Mine; said: Said | null; record: { label: string; does: () => void } | null; finish: { label: string; does: () => void }; children: ReactNode }) {
+function Recorder({ mine, said, record, finish, children }: { mine: Mine; said: Said | null; record: { label: string; does: () => void } | null; finish: { label: string; works: string; does: () => void }; children: ReactNode }) {
   const { doing } = mine;
   const isBusy = doing.type !== "nothing";
   const isRefused = said?.type === "refused" || said?.type === "notAllowed";
@@ -265,7 +302,7 @@ function Recorder({ mine, said, record, finish, children }: { mine: Mine; said: 
         {doing.type === "recording" && <Countdown seconds={doing.seconds} />}
         <p className={isRefused ? "problem" : "muted"} role="status">
           {doing.type === "opening" && "Turning the microphone on…"}
-          {doing.type === "working" && "Desk works through what it heard…"}
+          {doing.type === "working" && (record ? WORKS : finish.works)}
           {!isBusy && said && saidWords(said)}
         </p>
         {!isBusy && said?.type === "notAllowed" && <Button onPress={() => void openSettings()}>Open Settings</Button>}
@@ -294,7 +331,7 @@ function Teaching({ mine, said }: { mine: Mine; said: Said | null }) {
       mine={mine}
       said={said}
       record={step && { label: "Record this", does: () => void teach(step) }}
-      finish={{ label: "Learn my voice", does: () => void finishTeaching() }}
+      finish={{ label: "Learn my voice", works: WORKS, does: () => void finishTeaching() }}
     >
       {step ? (
         <>
@@ -326,7 +363,7 @@ function Testing({ mine, said }: { mine: Mine; said: Said | null }) {
       mine={mine}
       said={said}
       record={part && { label: isRead ? "Record a round" : "Record it", does: () => void test(part) }}
-      finish={{ label: "See the result", does: () => void finishTesting() }}
+      finish={{ label: "See the result", works: "Desk works through all it heard, which can take a few minutes…", does: () => void finishTesting() }}
     >
       <div>
         <p className="muted">{titled(setupWords(mine.test?.setup ?? { spot, route: "phone" }))}</p>
