@@ -4,7 +4,7 @@ use desk_mobile_core::{Front, Hubs, Places};
 use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
 use desk_mobile_voice::{
-    Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
+    Heat, Listening, Mine, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
 };
 use tauri::async_runtime::spawn;
 use tauri::ipc::Channel;
@@ -13,7 +13,7 @@ use tauri_plugin_desk_audio::Audio;
 use tauri_plugin_desk_device::Heat as OfPhone;
 use uuid::Uuid;
 
-use super::{Command, Following, said};
+use super::{Command, Following, myvoice, said};
 
 pub type Shared<'a> = State<'a, Arc<Talks>>;
 
@@ -51,12 +51,14 @@ pub fn talk_start(
         agent,
         listens: listens.unwrap_or_default(),
         held,
+        knows: app.state::<Arc<Mine>>().inner().clone(),
     };
+    let telling = myvoice::telling(&app);
     app.state::<Arc<Talks>>().start(
         start,
         Arc::new(Reached { places, id: place }),
         || audio.open().map(|sound| sound as SharedSound).map_err(said),
-        move |events, opens| load(models, events, opens),
+        move |events, opens| load(models, telling, events, opens),
     )
 }
 

@@ -69,6 +69,10 @@ impl VoiceEvents for Hears {
         self.tells(Voice::Early(text.to_owned()));
     }
 
+    fn lost(&self) {
+        self.tells(Voice::Lost);
+    }
+
     fn unclear(&self) {
         self.tells(Voice::Unclear);
     }

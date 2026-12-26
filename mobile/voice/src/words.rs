@@ -2,6 +2,8 @@
 
 use desk_voice::barge::{Cut, Verdict, judge};
 
+use crate::view::Everyone;
+
 pub const LOST: &str = "I've lost the connection. I'll keep trying.";
 pub const NOT_REACHED: &str = "I can't reach it yet. I'll keep trying.";
 pub const BACK: &str = "Back.";
@@ -35,6 +37,21 @@ pub const IS_HOT: &str = "The phone is getting hot.";
 pub const NOT_MADE_OUT: &str = "I heard something, but couldn’t make out any words.";
 pub const NOT_KEPT: &str =
     "This phone couldn’t save your message. Keep the app open until it’s sent.";
+
+/// That Desk no longer tells the person from others, and so listens only while
+/// they hold to talk.
+pub fn cant_tell(why: Everyone) -> &'static str {
+    match why {
+        Everyone::TooHot => "The phone is hot, so I can't tell your voice. Hold to talk.",
+        Everyone::Behind => "I can't keep up with telling your voice. Hold to talk.",
+        Everyone::NotTested | Everyone::NotPassed => {
+            "I can't tell your voice in this setup. Hold to talk."
+        }
+        Everyone::Off | Everyone::NotTaught | Everyone::NoModels | Everyone::NotStarted => {
+            "I can't tell your voice now. Hold to talk."
+        }
+    }
+}
 
 /// What a tool does: what its agent is doing with it, and what it wants to do.
 struct Does {

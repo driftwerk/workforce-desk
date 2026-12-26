@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_core::Name;
+use desk_mobile_sound::{Route, State};
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
@@ -25,7 +26,8 @@ use crate::refusal::{Refusal, Refused};
 use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
 use crate::times::{Times, TimesKept};
-use crate::view::{Phase, View};
+use crate::view::{Everyone, Phase, View};
+use desk_voice::personal::Thresholds;
 
 const BEATS_EVERY: Duration = Duration::from_secs(1);
 /// A gap longer than this between two beats is one in which the phone slept, or
@@ -97,6 +99,17 @@ pub struct Start {
     pub agent: String,
     pub listens: Listening,
     pub held: Vec<Outgoing>,
+    pub knows: Arc<dyn Knows>,
+}
+
+/// Whether only the person can be listened to.
+pub trait Knows: Send + Sync + 'static {
+    /// How they are told from others where the phone is, as it is heard and
+    /// speaks by `route`, or why they aren't.
+    fn at(&self, route: Route) -> Result<Thresholds, Everyone>;
+
+    /// Told each time that may have changed.
+    fn changed(&self) -> watch::Receiver<()>;
 }
 
 /// The spoken conversations of this phone, one at a time.
@@ -148,6 +161,7 @@ impl Talks {
             agent,
             listens,
             held,
+            knows,
         } = start;
         let mut open = locked(&self.open);
         if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
@@ -184,7 +198,7 @@ impl Talks {
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
-        let mut rules = Loop::new(place, &agent, listens, false, now);
+        let mut rules = Loop::new(place, &agent, listens, now);
         rules.takes(Input::Messages(held, true), locked(&beats).last);
         self.shown.send_replace(Some(rules.view()));
         let shell = Shell {
@@ -196,6 +210,8 @@ impl Talks {
             sound: Sounding(Arc::clone(&sound)),
             ear,
             voice: None,
+            knows,
+            route: None,
             beats: Arc::clone(&beats),
             spoken: HashSet::new(),
             left: Vec::new(),
@@ -349,6 +365,9 @@ struct Shell {
     sound: Sounding,
     ear: Arc<Ear>,
     voice: Option<Loaded>,
+    knows: Arc<dyn Knows>,
+    /// What the sound last went by.
+    route: Option<Route>,
     beats: Arc<Mutex<Beats>>,
     /// The messages that were said aloud here.
     spoken: HashSet<Uuid>,
@@ -396,8 +415,9 @@ impl Shell {
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
+        let mut changed = self.knows.changed();
         let first = *state.borrow_and_update();
-        let mut goes_on = self.takes(Input::Sound(first)).await;
+        let mut goes_on = self.sounds(first).await;
         while goes_on {
             let due = {
                 let clock = &locked(&self.beats).clock;
@@ -419,7 +439,12 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
-                Ok(()) = state.changed() => Input::Sound(*state.borrow_and_update()),
+                Ok(()) = state.changed() => {
+                    let now = *state.borrow_and_update();
+                    goes_on = self.sounds(now).await;
+                    continue;
+                }
+                Ok(()) = changed.changed() => self.knows_at(self.route),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
@@ -445,11 +470,26 @@ impl Shell {
         self.closes(given, heard, loading).await;
     }
 
+    /// Whom it can listen to goes before what it hears there.
+    async fn sounds(&mut self, state: State) -> bool {
+        if let State::Running { route, .. } = state
+            && self.route.replace(route) != Some(route)
+        {
+            self.takes(self.knows_at(Some(route))).await;
+        }
+        self.takes(Input::Sound(state)).await
+    }
+
+    fn knows_at(&self, route: Option<Route>) -> Input {
+        Input::Knows(self.knows.at(route.unwrap_or_default()))
+    }
+
     fn has(&mut self, voice: Result<Loaded>) -> Input {
         match voice {
             Ok(voice) => {
+                let judges = voice.judges;
                 self.voice = Some(voice);
-                Input::Ready
+                Input::Ready { judges }
             }
             Err(why) => {
                 tracing::warn!(error = %why, "the voice couldn't be loaded");
@@ -522,6 +562,7 @@ impl Shell {
             }),
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
+            Act::Judge(judging) => self.tells_voice(|voice| voice.set_judging(judging)),
             Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
             Act::LetGo => self.tells_voice(Cascade::let_go),
             Act::End => {}

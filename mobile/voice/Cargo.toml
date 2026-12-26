@@ -27,3 +27,4 @@ uuid = { workspace = true }
 desk-mobile-talk = { workspace = true, features = ["scripted"] }
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["test-util"] }
+zeroize = { workspace = true }

@@ -44,6 +44,30 @@ impl Keeps for Files {
     }
 }
 
+/// The routes on which the person can be told from others.
+#[derive(Default)]
+struct Tested(Mutex<Vec<Route>>, watch::Sender<()>);
+
+impl Tested {
+    fn are(&self, routes: &[Route]) {
+        *self.0.lock().unwrap() = routes.to_vec();
+        self.1.send_replace(());
+    }
+}
+
+impl Knows for Tested {
+    fn at(&self, route: Route) -> Result<Thresholds, Everyone> {
+        match self.0.lock().unwrap().contains(&route) {
+            true => Ok(Thresholds::MEASURED),
+            false => Err(Everyone::NotTested),
+        }
+    }
+
+    fn changed(&self) -> watch::Receiver<()> {
+        self.1.subscribe()
+    }
+}
+
 /// A conversation with `scout` on a scripted phone, at a scripted computer.
 struct Test {
     talks: Arc<Talks>,
@@ -55,6 +79,7 @@ struct Test {
     id: Uuid,
     /// What each voice needs while it is there.
     models: Arc<()>,
+    knows: Arc<Tested>,
     _folder: tempfile::TempDir,
 }
 
@@ -112,6 +137,7 @@ impl Test {
             lines,
             id: Uuid::new_v4(),
             models: Arc::default(),
+            knows: Arc::default(),
             _folder: folder,
         }
     }
@@ -122,6 +148,7 @@ impl Test {
             agent: agent.to_owned(),
             listens: Listening::Open,
             held,
+            knows: self.knows.clone(),
         };
         self.phone.is(running());
         let sound: SharedSound = self.phone.clone();
@@ -134,7 +161,7 @@ impl Test {
             move |events, opens| {
                 let says: Vec<_> = says.split('|').collect();
                 let voice = loads(&says, &reader, events, opens)?;
-                Ok(Loaded::new(voice, models))
+                Ok(Loaded::new(voice, true, models))
             },
         )
     }
@@ -457,6 +484,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         agent: agent.to_owned(),
         listens: Listening::Open,
         held: vec![typed("Held.")],
+        knows: test.knows.clone(),
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
     let loads = Arc::clone(&is_loaded);
@@ -689,11 +717,18 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         agent: "scout".to_owned(),
         listens: Listening::Open,
         held: vec![typed("Held.")],
+        knows: test.knows.clone(),
     };
     let (breaks, at) = std::sync::mpsc::channel();
     let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
     let reader = Arc::clone(&test.reader);
-    let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
+    let loads = move |events, opens| {
+        Ok(Loaded::new(
+            loads(&["Hi"], &reader, events, opens)?,
+            false,
+            (),
+        ))
+    };
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
     test.comes_to(Phase::Listening).await;
@@ -745,11 +780,12 @@ async fn none_begins_until_the_last_is_let_go_of() {
         agent: "scout".to_owned(),
         listens: Listening::Open,
         held: Vec::new(),
+        knows: test.knows.clone(),
     };
     let (sound, reader): (SharedSound, _) = (test.phone.clone(), Arc::clone(&test.reader));
     let loads = move |events, opens| {
         let voice = loads(&["Hi"], &reader, events, opens)?;
-        Ok(Loaded::new(voice, Mutex::new(Slow(slow))))
+        Ok(Loaded::new(voice, false, Mutex::new(Slow(slow))))
     };
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
@@ -816,4 +852,36 @@ fn of_what_was_kept_only_the_last_are_told_of() {
         .chain(["waits".to_owned()])
         .collect();
     assert_eq!(left, expected);
+}
+
+#[tokio::test]
+async fn whom_it_listens_to_follows_the_sound_and_what_was_tested() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let comes_to = async |everyone| {
+        let is = || (test.view().everyone == everyone).then_some(());
+        until("another", is).await;
+    };
+    comes_to(Some(Everyone::NotTested)).await;
+    test.knows.are(&[Route::Phone]);
+    comes_to(None).await;
+    let State::Running {
+        hears_desk,
+        muted,
+        music_stays_low,
+        ..
+    } = running()
+    else {
+        unreachable!()
+    };
+    test.phone.is(State::Running {
+        route: Route::Bluetooth,
+        hears_desk,
+        muted,
+        music_stays_low,
+    });
+    comes_to(Some(Everyone::NotTested)).await;
+    assert_eq!(test.view().listens, Listening::Held);
+    test.phone.is(running());
+    comes_to(None).await;
+    assert_eq!(test.view().listens, Listening::Open);
 }
