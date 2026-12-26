@@ -334,6 +334,7 @@ describe("while the computer can’t be asked", () => {
     expect(await screen.findByText("Too many agents have a voice of their own.")).toBeDefined();
     expect((await now()).getByText("Energetic Male")).toBeDefined();
     expect((await now()).queryByText(/Desk keeps trying/)).toBeNull();
+    expect(screen.queryByText(/sounds wasn’t changed/)).toBeNull();
   });
 
   it("says nothing of a choice on its way", async () => {

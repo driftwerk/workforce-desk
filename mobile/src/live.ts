@@ -9,7 +9,7 @@ import type { Choice, DecideRef, DialogAnswer, DialogQuestion, FloorView, Need, 
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
-import type { Listed } from "./agents";
+import { agentOn, type Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
 import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
@@ -18,14 +18,13 @@ import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
 import { reconnect, type Computer, type Workspace } from "./native";
-import { leaveComputer } from "./nav";
+import { leaveComputer, useNav } from "./nav";
 import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
-import { agentOn } from "./agents";
 import { forgetVoices, hearVoices, MAKES_VOICES, OWN_AGENTS, placeAt, readVoices, restoreVoices, sendChoices, useVoices, type Refusal } from "./voices";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
@@ -494,10 +493,14 @@ const follow = (computers: Computer[] | null, workspaces: Workspace[] | null): v
   places.forEach(followOne);
 };
 
-/** Says that a voice the person chose, maybe long ago, isn't used after all. */
+/** Says that a voice the person chose, maybe long ago, isn't used after all,
+ *  unless they are on the screen that says it. */
 const tellRefusal = ({ computer, whose, why }: Refusal): void => {
   const workspaces = useWorkspaces.getState().all?.hubs ?? [];
   const at = whose?.place === OWN_AGENTS ? computer : workspaces.find((w) => placeAt(w.address) === whose?.place)?.id;
+  const top = useNav.getState().over.at(-1);
+  const isShown = whose ? top?.page === "sounds" && top.at === keyOf(at ?? "", whose.agent) : top?.page === "defaultVoice" && top.computer === computer;
+  if (isShown) return;
   const name = whose && (agentOn(useLive.getState().desks[at ?? ""], whose.agent).name ?? "your agent");
   useLive.setState({ news: `${name ? `How ${name} sounds` : "The default voice"} wasn’t changed. ${why}` });
 };

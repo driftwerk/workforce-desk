@@ -154,7 +154,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .rows li + li { border-top: 1px solid var(--border); }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 12px 14px; }
 .with-talk { display: flex; align-items: center; padding-right: 10px; }
-.with-talk > .row { flex: 1; min-width: 0; }
+.with-talk > .row { flex: 1; min-width: 0; gap: 8px; padding-right: 4px; }
 .with-talk:has(.problem) { flex-wrap: wrap; }
 .with-talk > .problem { flex-basis: 100%; padding: 0 4px 12px 14px; }
 .with-talk > .row b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
