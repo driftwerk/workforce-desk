@@ -97,7 +97,7 @@ impl Desk for Mac {
         let is_lost = |left: u32| left.checked_sub(1);
         match self
             .loses
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, is_lost)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, is_lost)
         {
             Ok(_) => Err(Failed::Lost),
             Err(_) => said,
@@ -222,7 +222,7 @@ async fn each_workspace_comes_to_its_own_end() {
     );
     let shown = phone.until_connected(2).await;
     let person = shown.hubs[1].person.as_deref();
-    assert_eq!((person, shown.joining), (Some("Ada Example"), None));
+    assert_eq!((person, &shown.joining), (Some("Ada Example"), &None));
     assert_eq!((acme.times(JOIN), old.times(JOIN)), (1, 0));
 
     // Only the workspace is told the secret, and no one the token.
