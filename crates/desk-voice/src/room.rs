@@ -12,14 +12,17 @@
 
 use std::ops::Range;
 
+use eyre::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::Models;
 use crate::mix::{levels, mixed, percentile, ratio_db};
 use crate::personal::{Judge, Personal, Thresholds, bucket};
-use crate::resample::SPEECH_RATE;
+use crate::resample::{Resampler, SPEECH_RATE};
+use crate::speech::speech_spans;
 use crate::trials::{Rate, Scores};
-use crate::voiceprint::Scorer;
 use crate::voiceprint::cohort::Reference;
+use crate::voiceprint::{Calibration, Cohort, Scorer, Speakers, Voiceprint};
 
 /// How long the room is heard without the person, in seconds.
 pub const QUIET_SECONDS: f32 = 30.0;
@@ -121,6 +124,181 @@ pub struct Calibrated {
     /// speech.
     pub thresholds: Thresholds,
     pub verdict: Verdict,
+}
+
+/// A part of the test: the room without the person, or the person reading in
+/// it, as it is or over music.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Part {
+    Quiet,
+    QuietOverMusic,
+    Read,
+    ReadOverMusic,
+}
+
+impl Part {
+    pub const ALL: [Part; 4] = [
+        Part::Quiet,
+        Part::QuietOverMusic,
+        Part::Read,
+        Part::ReadOverMusic,
+    ];
+
+    /// How long it is heard for, in seconds.
+    pub fn seconds(self) -> f32 {
+        match self.is_read() {
+            true => ROUND_SECONDS,
+            false => QUIET_SECONDS,
+        }
+    }
+
+    /// The person reads in it.
+    pub fn is_read(self) -> bool {
+        matches!(self, Self::Read | Self::ReadOverMusic)
+    }
+}
+
+/// Sound at 16 kHz, and where in it is speech.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Heard {
+    pub speech: Vec<f32>,
+    pub spans: Vec<Range<usize>>,
+}
+
+impl Heard {
+    /// `samples` at `rate`, as `models` hear speech in them.
+    pub fn of(models: &Models, samples: &[f32], rate: u32) -> Result<Self> {
+        let speech = Resampler::new(rate, SPEECH_RATE).process(samples);
+        let spans = speech_spans(models, &speech)?;
+        Ok(Self { speech, spans })
+    }
+
+    /// `all` as one recording.
+    fn joined<'a>(all: impl Iterator<Item = &'a Heard>) -> Self {
+        all.fold(Self::default(), |mut joined, heard| {
+            let at = joined.speech.len();
+            joined.speech.extend_from_slice(&heard.speech);
+            let spans = heard.spans.iter().map(|s| s.start + at..s.end + at);
+            joined.spans.extend(spans);
+            joined
+        })
+    }
+
+    /// How many trials it holds.
+    fn trials(&self) -> usize {
+        clips(&self.speech, &self.spans).len()
+    }
+}
+
+/// What the test has heard so far, all on one microphone.
+#[derive(Debug, Default, Clone)]
+pub struct Session {
+    device: Option<String>,
+    parts: Vec<(Part, Heard)>,
+}
+
+/// What a part came to, for the page to say how much is still needed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartHeard {
+    /// Stretches of the person's reading heard so far, over all rounds.
+    pub trials: usize,
+    /// Stretches of speech the room itself had.
+    pub room_voices: usize,
+    pub needed: usize,
+}
+
+/// Why a room couldn't be measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmeasured {
+    NothingHeard,
+    NotRead,
+    /// The voiceprint isn't the model's.
+    NoVoiceprint,
+}
+
+impl Session {
+    /// Keeps `heard`: a round of reading with those before it, the room in
+    /// place of what it was heard as before. None if it was heard on another
+    /// microphone than what is here, which is dropped then.
+    pub fn takes(&mut self, device: &str, part: Part, heard: Heard) -> Option<PartHeard> {
+        if self.device.as_ref().is_some_and(|d| d != device) {
+            *self = Self::default();
+            return None;
+        }
+        self.device = Some(device.to_owned());
+        if !part.is_read() {
+            self.parts.retain(|(before, _)| *before != part);
+        }
+        self.parts.push((part, heard));
+        let trials = |is_read| self.of(is_read).map(Heard::trials).sum();
+        Some(PartHeard {
+            trials: trials(true),
+            room_voices: trials(false),
+            needed: MIN_TARGET,
+        })
+    }
+
+    /// The microphone it is heard on.
+    pub fn device(&self) -> Option<&str> {
+        self.device.as_deref()
+    }
+
+    pub fn has(&self, part: Part) -> bool {
+        self.parts.iter().any(|(heard, _)| *heard == part)
+    }
+
+    fn of(&self, is_read: bool) -> impl Iterator<Item = &Heard> {
+        let ours = move |(part, _): &&(Part, Heard)| part.is_read() == is_read;
+        self.parts.iter().filter(ours).map(|(_, heard)| heard)
+    }
+
+    /// What all of it comes to for the voice of `print`, as made at `made`.
+    pub fn measured<S>(
+        &self,
+        speakers: &S,
+        print: Option<&Voiceprint>,
+        made: u64,
+    ) -> Result<Calibration, Unmeasured>
+    where
+        S: Speakers + Clone + 'static,
+    {
+        let device = self.device.clone().ok_or(Unmeasured::NothingHeard)?;
+        let (quiet, read) = (Heard::joined(self.of(false)), Heard::joined(self.of(true)));
+        if read.spans.is_empty() {
+            return Err(Unmeasured::NotRead);
+        }
+        let print = print.filter(|print| print.model == speakers.model());
+        let centroid = print.ok_or(Unmeasured::NoVoiceprint)?.centroid();
+        let cohort = Cohort::pinned();
+        let make = || {
+            Personal::new(
+                Box::new(speakers.clone()),
+                centroid.clone(),
+                cohort.norm.clone(),
+                Thresholds::MEASURED,
+            )
+        };
+        let heard = run(
+            &Recordings {
+                quiet: &quiet.speech,
+                quiet_spans: &quiet.spans,
+                read: &read.speech,
+                read_spans: &read.spans,
+            },
+            make,
+            &Scorer::new(centroid.clone(), cohort.norm.clone()),
+            &cohort.reference,
+        );
+        Ok(Calibration {
+            device,
+            made,
+            centroid,
+            thresholds: heard.thresholds,
+            verdict: heard.verdict,
+        })
+    }
 }
 
 /// The audio of Test my room's two parts, 16 kHz, with where Silero heard
@@ -417,6 +595,69 @@ mod tests {
 
     fn scorer() -> Scorer {
         Scorer::new(ByLevel.embed(&[0.0]).unwrap(), Vec::new())
+    }
+
+    fn part(spans: &[Range<usize>], len: usize) -> Heard {
+        Heard {
+            speech: vec![0.1; len],
+            spans: spans.to_vec(),
+        }
+    }
+
+    #[test]
+    fn rounds_are_one_reading_and_each_stretch_counts_once() {
+        let mut session = Session::default();
+        let first = part(&[0..2 * RATE, 3 * RATE..5 * RATE], 6 * RATE);
+        session.takes("USB", Part::Read, first).unwrap();
+        let second = part(&[RATE..3 * RATE], 4 * RATE);
+        let heard = session.takes("USB", Part::ReadOverMusic, second);
+        assert_eq!(heard.map(|h| (h.trials, h.room_voices)), Some((3, 0)));
+        let all = Heard::joined(session.of(true));
+        assert_eq!(all.speech.len(), 10 * RATE);
+        assert_eq!(
+            all.spans,
+            [0..2 * RATE, 3 * RATE..5 * RATE, 7 * RATE..9 * RATE]
+        );
+    }
+
+    #[test]
+    fn the_room_is_heard_anew_each_time_and_another_microphone_starts_again() {
+        let mut session = Session::default();
+        let voices = |n: usize| {
+            let spans: Vec<_> = (0..n).map(|i| 2 * i * RATE..(2 * i + 1) * RATE).collect();
+            part(&spans, 2 * n * RATE)
+        };
+        let room = |heard: Option<PartHeard>| heard.unwrap().room_voices;
+        assert_eq!(room(session.takes("USB", Part::Quiet, voices(3))), 3);
+        assert_eq!(room(session.takes("USB", Part::Quiet, voices(1))), 1);
+        assert_eq!(
+            room(session.takes("USB", Part::QuietOverMusic, voices(2))),
+            3
+        );
+        assert_eq!(session.takes("Built-in", Part::Read, voices(1)), None);
+        assert!(!session.has(Part::Quiet));
+    }
+
+    #[test]
+    fn nothing_is_measured_without_a_reading_or_a_voice() {
+        #[derive(Clone)]
+        struct Model;
+        impl Speakers for Model {
+            fn model(&self) -> &str {
+                "by-level"
+            }
+            fn embed(&self, samples: &[f32]) -> Option<crate::voiceprint::Embedding> {
+                ByLevel.embed(samples)
+            }
+        }
+        let mut session = Session::default();
+        let why = |session: &Session| session.measured(&Model, None, 0).unwrap_err();
+        assert_eq!(why(&session), Unmeasured::NothingHeard);
+        let quiet = part(&[0..RATE], RATE);
+        session.takes("USB", Part::Quiet, quiet.clone()).unwrap();
+        assert_eq!(why(&session), Unmeasured::NotRead);
+        session.takes("USB", Part::Read, quiet).unwrap();
+        assert_eq!(why(&session), Unmeasured::NoVoiceprint);
     }
 
     fn reference(speaker: u8, level: f32, tenths: u8) -> Reference {

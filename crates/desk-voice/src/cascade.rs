@@ -17,6 +17,7 @@ use eyre::Result;
 use crate::conversation::{ListenMode, Timing};
 use crate::decode::Audio;
 use crate::hub::CloudSpeech;
+use crate::personal::Thresholds;
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Heard, Listener, LocalSpeech};
 use crate::voices::{Hearing, Member, VoiceSpec};
@@ -42,6 +43,8 @@ enum Input {
         reply: Sender<Option<String>>,
     },
     Mode(ListenMode),
+    /// Whether only the person is heard, and how that is judged.
+    Judging(Option<Thresholds>),
     PushToTalk(bool),
     /// Push-to-talk ends, and what was held isn't wanted.
     LetGo,
@@ -204,6 +207,12 @@ impl Cascade {
         self.send(Input::Mode(mode));
     }
 
+    /// Hears only the person from now on, or with none everyone: see
+    /// [`Listener::set_judging`].
+    pub fn set_judging(&self, judging: Option<Thresholds>) {
+        self.send(Input::Judging(judging));
+    }
+
     /// Ends what is being said now, for one who gives it no more audio: its
     /// turn is over, whatever it breaks off on.
     pub fn cut_off(&self) {
@@ -354,6 +363,7 @@ impl Worker {
                 let _ = reply.send(said);
             }
             Input::Mode(mode) => self.listener.set_mode(mode, now),
+            Input::Judging(judging) => self.listen(|l, out| l.set_judging(judging, now, out)),
             Input::PushToTalk(true) => {
                 if self.listener.start_push_to_talk(now) {
                     self.silence(StopReason::PushToTalk);
@@ -457,6 +467,7 @@ impl Worker {
             Heard::Nothing => events.unheard(),
             Heard::You => events.heard(Who::You),
             Heard::Ignored => events.heard(Who::Someone),
+            Heard::Lost => events.lost(),
             Heard::Notice(message) => events.notice(&message),
         });
     }

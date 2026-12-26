@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 
 use eyre::{Context, Result};
 
-use super::sample::clearest;
+use super::sample::{clearest, wav};
 use super::{Calibration, Take, VERSION, Voiceprint};
-use crate::resample::SPEECH_RATE;
 
 const PRINT: &str = "voiceprint.json";
 const SAMPLE: &str = "sample.wav";
@@ -87,11 +86,9 @@ impl Store {
         let Some(mut print) = self.read()? else {
             return Ok(false);
         };
-        if room.centroid.cosine(&print.centroid()) <= super::SAME_CENTROID {
+        if !print.calibrated(room) {
             return Ok(false);
         }
-        print.rooms.retain(|r| r.device != room.device);
-        print.rooms.push(room);
         let partial = self.dir.join(".voiceprint.partial");
         written(&partial, &serde_json::to_vec_pretty(&print)?)?;
         std::fs::rename(&partial, self.dir.join(PRINT))?;
@@ -159,30 +156,6 @@ fn written(path: &Path, bytes: &[u8]) -> Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
-}
-
-/// `samples` as a 16 kHz mono 16-bit PCM WAV file.
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let header = [
-        b"RIFF".as_slice(),
-        &(36 + data).to_le_bytes(),
-        b"WAVEfmt ",
-        &16u32.to_le_bytes(),
-        &1u16.to_le_bytes(),
-        &1u16.to_le_bytes(),
-        &SPEECH_RATE.to_le_bytes(),
-        &(SPEECH_RATE * 2).to_le_bytes(),
-        &2u16.to_le_bytes(),
-        &16u16.to_le_bytes(),
-        b"data",
-        &data.to_le_bytes(),
-    ]
-    .concat();
-    let pcm = samples
-        .iter()
-        .flat_map(|s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
-    header.into_iter().chain(pcm).collect()
 }
 
 #[cfg(test)]

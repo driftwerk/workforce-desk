@@ -16,9 +16,11 @@
 
 mod corpus;
 mod extraction;
+mod listening;
 mod personal;
 mod room;
 mod rooms;
+mod sounds;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -256,7 +258,7 @@ fn halves<'a>(enrolled: &'a [Enrolled], outsiders: &'a [Voice]) -> [Half<'a>; 2]
 type Each<'a> = dyn FnMut(&[f32], f32, Condition, bool) + 'a;
 
 /// Hands `each` the audio of every trial of the `index`th of `half`'s group
-/// at `lengths`, heard in every condition: up to `own` of their own
+/// at `lengths`, heard in each of `conditions`: up to `own` of their own
 /// utterances, and one recording of each other speaker in the half and of
 /// each of its outsiders (the first `impostors` of them). Each is given with
 /// its length, condition and whether it is the person.
@@ -265,6 +267,7 @@ fn heard_trials(
     half: &Half,
     rooms: &[(&'static str, Vec<f32>)],
     lengths: &[f32],
+    conditions: &[Condition],
     (own, impostors): (usize, usize),
     each: &mut Each,
 ) {
@@ -300,7 +303,7 @@ fn heard_trials(
             let Some(speech) = utterance.get(..len) else {
                 continue;
             };
-            for condition in Condition::REPORTED {
+            for &condition in conditions {
                 let audio = heard(speech, condition, &around, base + n as u64);
                 each(&audio, length, condition, is_target);
             }
@@ -322,6 +325,7 @@ fn trials(
         half,
         rooms,
         lengths,
+        &Condition::REPORTED,
         (OWN_TRIALS, usize::MAX),
         &mut |audio, length, condition, target| {
             if let Some(embedding) = speakers.embed(audio) {

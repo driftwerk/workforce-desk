@@ -1,0 +1,318 @@
+//! The whole listener, as the phone runs it: turns that end at a pace, only
+//! the person judged to have them, and nothing transcribed that wasn't
+//! separated. What is measured is what it does over sound that doesn't stop.
+//! The person says sentences with others, a song or a car going on all the
+//! while; then Desk speaks over the same, and nobody means to stop it.
+
+use std::ops::Range;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use desk_voice::conversation::Timing;
+use desk_voice::extract::{Denoiser, Extractor, Voxlock};
+use desk_voice::mix::scaled_under;
+use desk_voice::models::{ASR, VOXLOCK};
+use desk_voice::personal::{Personal, Thresholds};
+use desk_voice::speech::{Heard, Listener};
+use desk_voice::trials::word_errors;
+use desk_voice::voiceprint::sample::{clearest, wav};
+use desk_voice::{ListenMode, Pace};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+
+use super::rooms::{sung, talker};
+use super::sounds::car;
+use super::*;
+
+const SPEAKERS: usize = 10;
+/// What each says, and the pause after each.
+const SAID: usize = 5;
+const PAUSE: usize = SPEECH_RATE as usize * 4;
+/// The longest sentence, in samples.
+const LONGEST: usize = SPEECH_RATE as usize * 9;
+/// How long Desk speaks over the sound alone, in samples.
+const SPOKEN_OVER: usize = SPEECH_RATE as usize * 40;
+/// As the phone's microphone gives it.
+const BLOCK: usize = SPEECH_RATE as usize / 50;
+/// A turn that comes later than this after the person stopped isn't of what
+/// they said.
+const COMES_WITHIN: usize = SPEECH_RATE as usize * 4;
+
+/// What goes on all the while.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Around {
+    Quiet,
+    /// The person is so far above it, in dB.
+    Talker(f32),
+    Song(f32),
+    Car(f32),
+    CarRadio(f32),
+}
+
+impl Around {
+    fn name(self) -> String {
+        match self {
+            Self::Quiet => "nothing".into(),
+            Self::Talker(db) => format!("someone else talking, {db} dB under"),
+            Self::Song(db) => format!("a song, {db} dB under"),
+            Self::Car(db) => format!("a car, {db} dB under"),
+            Self::CarRadio(db) => format!("a car and a song, {db} dB under each"),
+        }
+    }
+
+    /// `quiet` with it going on, at its level under `speech`.
+    fn over(self, speech: &[f32], quiet: &[f32], around: &Surroundings, seed: u64) -> Vec<f32> {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let len = quiet.len();
+        let (sounds, db) = match self {
+            Self::Quiet => return quiet.to_vec(),
+            Self::Talker(db) => {
+                let mut said = Vec::new();
+                while said.len() < len {
+                    said.extend(talker(around, &mut rng, SPEECH_RATE as usize * 6));
+                }
+                (vec![said], db)
+            }
+            Self::Song(db) => (vec![sung(around, &mut rng, len, seed)], db),
+            Self::Car(db) => (vec![car(len, seed)], db),
+            Self::CarRadio(db) => (vec![car(len, seed), sung(around, &mut rng, len, seed)], db),
+        };
+        sounds.iter().fold(quiet.to_vec(), |heard, sound| {
+            let under = scaled_under(speech, sound, db);
+            heard.iter().zip(&under).map(|(a, b)| a + b).collect()
+        })
+    }
+}
+
+/// Runs as fast as it can, however slow this machine is for a phone.
+struct Timeless(Voxlock);
+
+impl Denoiser for Timeless {
+    fn run(&mut self, samples: &[f32]) -> Vec<f32> {
+        self.0.run(samples)
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn timed_run(&mut self, samples: &[f32]) -> (Vec<f32>, Duration) {
+        (self.run(samples), Duration::ZERO)
+    }
+}
+
+/// What became of one person's sentences, and of Desk's.
+#[derive(Default)]
+struct Came {
+    said: usize,
+    /// Sentences no turn came of.
+    lost: usize,
+    /// Sentences that were asked to be said again.
+    unclear: usize,
+    /// Turns of what the person didn't say.
+    strangers: usize,
+    errors: (usize, usize),
+    /// From the end of a sentence to its turn, in seconds.
+    after: Vec<f32>,
+    interruptions: usize,
+    spoken_over: f32,
+}
+
+impl Came {
+    fn and(mut self, other: Self) -> Self {
+        self.said += other.said;
+        self.lost += other.lost;
+        self.unclear += other.unclear;
+        self.strangers += other.strangers;
+        self.errors.0 += other.errors.0;
+        self.errors.1 += other.errors.1;
+        self.after.extend(other.after);
+        self.interruptions += other.interruptions;
+        self.spoken_over += other.spoken_over;
+        self
+    }
+}
+
+/// Feeds `audio`, and tells where in it each thing was heard.
+fn feeds(
+    listener: &mut Listener,
+    is_idle: &dyn Fn() -> bool,
+    audio: &[f32],
+) -> Vec<(usize, Heard)> {
+    let mut told = Vec::new();
+    for (i, block) in audio.chunks(BLOCK).enumerate() {
+        let at = (i + 1) * BLOCK;
+        listener.feed(block, Instant::now(), &mut |heard| told.push((at, heard)));
+        while !is_idle() {
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+    told
+}
+
+fn listens(corpus: &Corpus, half: &Half, index: usize, around: Around) -> Came {
+    let person = half.group[index];
+    let speaker = |id: &str| corpus.speakers.iter().find(|s| s.id == id).unwrap();
+    let me = speaker(&person.tests.id);
+    let others: Vec<&[f32]> = half
+        .outsiders
+        .iter()
+        .flat_map(|v| v.utterances.iter().map(Vec::as_slice))
+        .collect();
+    let others = Surroundings {
+        rooms: &corpus.rooms,
+        others: &others,
+    };
+    let said: Vec<(&[f32], &str)> = me.utterances[person.used..]
+        .iter()
+        .zip(&me.texts[person.used..])
+        .filter(|(audio, _)| audio.len() < LONGEST)
+        .map(|(audio, text)| (audio.as_slice(), text.as_str()))
+        .take(SAID)
+        .collect();
+    let mut talk = vec![0.0; PAUSE];
+    let mut spans: Vec<Range<usize>> = Vec::new();
+    for (audio, _) in &said {
+        let from = talk.len();
+        talk.extend_from_slice(audio);
+        spans.push(from..talk.len());
+        talk.extend(vec![0.0; PAUSE]);
+    }
+    let speech: Vec<f32> = said.iter().flat_map(|(audio, _)| audio.to_vec()).collect();
+    let seed = 40_000 + index as u64;
+    let heard = around.over(&speech, &talk, &others, seed);
+
+    let folder = tempfile::tempdir().unwrap();
+    let sample = folder.path().join("sample.wav");
+    std::fs::write(
+        &sample,
+        wav(&clearest(&person.print, &person.takes).unwrap()),
+    )
+    .unwrap();
+    let voxlock = Voxlock::new(&corpus.models, &sample, 1).unwrap();
+    let extractor = Extractor::start(Box::new(Timeless(voxlock)));
+    let is_idle = extractor.is_idle();
+    let personal = Personal::new(
+        Box::new(Embedder::with(&corpus.embeddings, &SPEAKER).unwrap()),
+        person.print.centroid(),
+        Cohort::pinned().norm,
+        Thresholds::MEASURED,
+    )
+    .only_extracted(extractor);
+    let now = Instant::now();
+    let mut listener = Listener::held_open(&corpus.models, Pace::TALK, Timing::default(), now)
+        .unwrap()
+        .with_judge(Box::new(personal));
+    listener.set_mode(ListenMode::Open, now);
+
+    let told = feeds(&mut listener, &is_idle, &heard);
+    let mut came = Came {
+        said: said.len(),
+        ..Came::default()
+    };
+    let mut turns: Vec<Vec<&str>> = vec![Vec::new(); said.len()];
+    for (at, heard) in &told {
+        // A sentence with a pause in it may come as two turns.
+        let of = spans.iter().rposition(|span| span.start < *at);
+        let of = of.filter(|i| *at < spans[*i].end + COMES_WITHIN);
+        match (heard, of) {
+            (Heard::Utterance(turn), Some(i)) => {
+                if turns[i].is_empty() || *at >= spans[i].end {
+                    came.after
+                        .push((*at as f32 - spans[i].end as f32) / SPEECH_RATE as f32);
+                }
+                turns[i].push(&turn.text);
+            }
+            (Heard::Utterance(_), None) => came.strangers += 1,
+            (Heard::Unclear, Some(_)) => came.unclear += 1,
+            _ => {}
+        }
+    }
+    for (turn, (_, text)) in turns.iter().zip(&said) {
+        if turn.is_empty() {
+            came.lost += 1;
+        } else {
+            let (errors, words) = word_errors(text, &turn.join(" "));
+            came.errors = (came.errors.0 + errors, came.errors.1 + words);
+        }
+    }
+
+    if around != Around::Quiet {
+        let alone = around.over(&speech, &vec![0.0; SPOKEN_OVER], &others, seed + 500);
+        for stretch in alone.chunks(BLOCK * 25) {
+            listener.speaking();
+            listener.playing("The build is green, and two of the tickets are done.");
+            let told = feeds(&mut listener, &is_idle, stretch);
+            let stopped = told.iter().filter(|(_, h)| *h == Heard::BargeIn).count();
+            came.interruptions += stopped;
+        }
+        came.spoken_over = alone.len() as f32 / SPEECH_RATE as f32;
+    }
+    came
+}
+
+fn measured(name: &str, sounds: &[Around]) {
+    let started = Instant::now();
+    let corpus = load_corpus();
+    corpus
+        .models
+        .ensure(&[&VOXLOCK, &ASR], &AtomicBool::new(false), &mut |_| {})
+        .unwrap();
+    let (enrolled, _) = corpus.enrolled(&SPEAKER);
+    println!("Enrolled after {:.0} s.", started.elapsed().as_secs_f64());
+    let halves = halves(&enrolled, &corpus.outsiders);
+    let half = &halves[1];
+    let people: Vec<usize> = (0..SPEAKERS.min(half.group.len())).collect();
+    let mut out = format!(
+        "# Listening over {name}\n\n{} people, {SAID} sentences each, at the measured thresholds.\n\n| Goes on all the while | Sentences lost | Asked again | Turns of others' words | Word errors | A turn ends after, median and 95% | Stopped Desk |\n|---|---|---|---|---|---|---|\n",
+        people.len()
+    );
+    for around in sounds {
+        let came = parallel(&corpus.embeddings, &SPEAKER, &people, |_, _, index| {
+            listens(&corpus, half, *index, *around)
+        });
+        let mut came = came.into_iter().fold(Came::default(), Came::and);
+        came.after.sort_by(f32::total_cmp);
+        let after = |share: f32| {
+            let at = (came.after.len().saturating_sub(1) as f32 * share).round() as usize;
+            came.after.get(at).copied().unwrap_or(f32::NAN)
+        };
+        let row = format!(
+            "| {} | {} | {} | {} | {:.1}% | {:.1} s, {:.1} s | {} in {:.0} min |",
+            around.name(),
+            rate(Rate::of(came.lost, came.said)),
+            came.unclear,
+            came.strangers,
+            100.0 * came.errors.0 as f64 / came.errors.1.max(1) as f64,
+            after(0.5),
+            after(0.95),
+            came.interruptions,
+            came.spoken_over / 60.0,
+        );
+        println!("{row}");
+        writeln!(out, "{row}").unwrap();
+    }
+    writeln!(out, "\nTook {:.0} s.", started.elapsed().as_secs_f64()).unwrap();
+    println!("{out}");
+    let report = format!("report-listening-{}.md", name.replace(' ', "-"));
+    std::fs::write(corpus.home.join(report), out).unwrap();
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_among_others_is_measured() {
+    let sounds = [Around::Quiet, Around::Talker(10.0), Around::Talker(5.0)];
+    measured("others", &sounds);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_over_songs_is_measured() {
+    let songs = [Around::Song(10.0), Around::Song(5.0), Around::Song(0.0)];
+    measured("songs", &songs);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn listening_in_a_car_is_measured() {
+    let cars = [Around::Car(5.0), Around::Car(0.0), Around::CarRadio(5.0)];
+    measured("a car", &cars);
+}

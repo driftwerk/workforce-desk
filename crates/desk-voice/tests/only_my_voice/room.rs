@@ -4,6 +4,9 @@
 //! against what the same thresholds do on a separate held-out stretch of
 //! the same room: other recordings of the person, and other people, heard in
 //! the same noise. This shows the calibration's estimate is honest.
+//!
+//! The same is asked of a room, and of a car, in which half of it is read over
+//! a song, as the phone's test has it, by people who read enough of it.
 
 use std::fmt::Write as _;
 
@@ -15,7 +18,8 @@ use desk_voice::voiceprint::{Cohort, Embedder, Scorer};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
-use super::rooms::noise;
+use super::rooms::{noise, sung};
+use super::sounds::car;
 use super::*;
 use desk_voice::personal::Thresholds;
 
@@ -27,6 +31,11 @@ const SAID: [f32; 6] = [1.2, 2.0, 0.8, 1.5, 2.5, 1.1];
 const PAUSE: usize = SPEECH_RATE as usize;
 /// How many of the person's recordings the test reads; the rest are held out.
 const READ_FROM: usize = 45;
+/// How many stretches are read where half of them are over a song.
+const READ: usize = 160;
+/// How far the person is above the song, and above the car, in dB.
+const SONG_DB: f32 = 10.0;
+const CAR_DB: f32 = 5.0;
 /// How many held-out stretches of the person and of others are tried.
 const HELD_OUT: (usize, usize) = (120, 240);
 
@@ -49,12 +58,72 @@ fn stretches(utterances: &[Vec<f32>]) -> Vec<Vec<f32>> {
     all
 }
 
-/// `stretches` one after another with a pause between, in a room.
-fn recorded(stretches: &[Vec<f32>], room: &Surroundings, db: f32, seed: u64) -> Vec<f32> {
-    let signal: Vec<f32> = stretches
+/// Where it is tested, and what is read there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    Room,
+    RoomWithSong,
+    CarWithSong,
+}
+
+impl Place {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Room => "DEMAND noise at 10 dB SNR",
+            Self::RoomWithSong => "DEMAND noise at 10 dB SNR, half of it over a song at 10 dB",
+            Self::CarWithSong => "a car at 5 dB SNR, half of it over a song at 10 dB",
+        }
+    }
+
+    fn report(self) -> &'static str {
+        match self {
+            Self::Room => "report-phase-4.md",
+            Self::RoomWithSong => "report-room-with-a-song.md",
+            Self::CarWithSong => "report-car-with-a-song.md",
+        }
+    }
+
+    /// What the person reads of `utterances`, and what is held out.
+    fn read(self, utterances: &[Vec<f32>]) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+        if self == Self::Room {
+            let (read, rest) = utterances.split_at(READ_FROM.min(utterances.len()));
+            return (stretches(read), stretches(rest));
+        }
+        let mut read = stretches(utterances);
+        let rest = read.split_off(READ.min(read.len()));
+        (read, rest)
+    }
+
+    /// `stretches` said there, `db` above the room.
+    fn records(self, stretches: &[Vec<f32>], room: &Surroundings, db: f32, seed: u64) -> Vec<f32> {
+        if self == Self::Room {
+            return recorded(stretches, room, db, seed);
+        }
+        let (bare, over_song) = stretches.split_at(stretches.len() / 2);
+        let [bare, sung_over] = [bare, over_song].map(|stretches| match self {
+            Self::CarWithSong => {
+                let signal = in_turn(stretches);
+                mixed(&signal, &car(signal.len(), seed), CAR_DB)
+            }
+            _ => recorded(stretches, room, db, seed),
+        });
+        let mut rng = StdRng::seed_from_u64(seed + 1);
+        let song = sung(room, &mut rng, sung_over.len(), seed);
+        [bare, mixed(&sung_over, &song, SONG_DB)].concat()
+    }
+}
+
+/// `stretches` one after another with a pause between.
+fn in_turn(stretches: &[Vec<f32>]) -> Vec<f32> {
+    stretches
         .iter()
         .flat_map(|s| s.iter().copied().chain(vec![0.0; PAUSE]))
-        .collect();
+        .collect()
+}
+
+/// `stretches` one after another with a pause between, in a room.
+fn recorded(stretches: &[Vec<f32>], room: &Surroundings, db: f32, seed: u64) -> Vec<f32> {
+    let signal = in_turn(stretches);
     let mut rng = StdRng::seed_from_u64(seed);
     mixed(&signal, &noise(room, &mut rng, signal.len()), db)
 }
@@ -70,6 +139,22 @@ struct Tried {
 #[test]
 #[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
 fn test_my_room_is_honest() {
+    tested(Place::Room);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn test_my_room_is_honest_over_a_song() {
+    tested(Place::RoomWithSong);
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn test_my_room_is_honest_in_a_car() {
+    tested(Place::CarWithSong);
+}
+
+fn tested(place: Place) {
     let started = Instant::now();
     let corpus = load_corpus();
     let (enrolled, _) = corpus.enrolled(&SPEAKER);
@@ -97,14 +182,14 @@ fn test_my_room_is_honest() {
         let (in_room, elsewhere) = voices.split_at(2);
         let seed = 7_000 + i as u64;
 
-        let said = stretches(&e.tests.utterances[..READ_FROM.min(e.tests.utterances.len())]);
-        let read = recorded(&said, &around, 10.0, seed);
+        let (said, rest) = place.read(&e.tests.utterances);
+        let read = place.records(&said, &around, 10.0, seed);
         let talkers: Vec<Vec<f32>> = in_room
             .iter()
             .flat_map(|v| stretches(&v.utterances[..4.min(v.utterances.len())]))
             .take(6)
             .collect();
-        let quiet = recorded(&talkers, &around, 5.0, seed + 1);
+        let quiet = place.records(&talkers, &around, 5.0, seed + 1);
         let spans = |audio: &[f32]| speech_spans(&corpus.models, audio).unwrap();
         let (read_spans, quiet_spans) = (spans(&read), spans(&quiet));
         let scorer = Scorer::new(e.print.centroid(), cohort.norm.clone());
@@ -123,7 +208,7 @@ fn test_my_room_is_honest() {
         // The held-out stretches are heard the way the room's were: recorded
         // in one go, cut by Silero, and taken a stretch at a time.
         let held_out = |stretches: Vec<Vec<f32>>, seed: u64| -> Vec<bool> {
-            let audio = recorded(&stretches, &around, 10.0, seed);
+            let audio = place.records(&stretches, &around, 10.0, seed);
             let spans = speech_spans(&corpus.models, &audio).unwrap();
             let clips: Vec<&[f32]> = room::clips(&audio, &spans)
                 .into_iter()
@@ -131,13 +216,7 @@ fn test_my_room_is_honest() {
                 .collect();
             room::accepted(&mut make(), &calibrated.thresholds, &clips)
         };
-        let theirs = held_out(
-            stretches(&e.tests.utterances[READ_FROM.min(e.tests.utterances.len())..])
-                .into_iter()
-                .take(HELD_OUT.0)
-                .collect(),
-            seed + 100,
-        );
+        let theirs = held_out(rest.into_iter().take(HELD_OUT.0).collect(), seed + 100);
         let strangers = held_out(
             elsewhere
                 .iter()
@@ -159,10 +238,14 @@ fn test_my_room_is_honest() {
     let mut out = String::new();
     writeln!(
         out,
-        "# Test my room on synthetic rooms (phase 4)\n\nModel `{}`. {} enrolled speakers, each reading {} recordings in DEMAND noise at 10 dB SNR after the room was heard with two other voices over it at 5 dB. Reference impostors: {} committed. Held-out: up to {} stretches of the person and {} of others, from recordings the test never read, in the same noise.\n",
+        "# Test my room on synthetic rooms (phase 4)\n\nModel `{}`. {} enrolled speakers, each reading {} in {} after the room was heard with two other voices over it at 5 dB. Reference impostors: {} committed. Held-out: up to {} stretches of the person and {} of others, from recordings the test never read, in the same noise.\n",
         tries.first().map_or("", |t| t.id.as_str()),
         tries.len(),
-        READ_FROM,
+        match place {
+            Place::Room => format!("{READ_FROM} recordings"),
+            _ => format!("up to {READ} stretches"),
+        },
+        place.name(),
         cohort.reference.len(),
         HELD_OUT.0,
         HELD_OUT.1,
@@ -216,6 +299,6 @@ fn test_my_room_is_honest() {
     )
     .unwrap();
     println!("{out}");
-    std::fs::write(corpus.home.join("report-phase-4.md"), &out).unwrap();
+    std::fs::write(corpus.home.join(place.report()), &out).unwrap();
     assert!(!tries.is_empty());
 }

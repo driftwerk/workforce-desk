@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::extract::Extractor;
+use crate::extract::{Extractor, WAIT, WAIT_NEEDED};
 use crate::resample::SPEECH_RATE;
 use crate::speech::Recent;
 use crate::voiceprint::enrol::SAME_VOICE;
@@ -95,6 +95,10 @@ pub enum Judged {
     You { audio: Vec<f32> },
     /// Someone else, or too little to say.
     Someone,
+    /// The person, but not what is theirs of the audio: it wasn't separated
+    /// from what others said, as separating has fallen `behind` or was cut
+    /// off.
+    Mixed { behind: bool },
 }
 
 /// A stretch of speech, weighed but not yet decided.
@@ -131,6 +135,13 @@ pub trait Judge: Send {
     fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
         matches!(self.verify(from, to, lead, true), Judged::You { .. })
     }
+    /// Where the last speech like the person's ended that began at `since` or
+    /// after, while speech goes on: known a second and a half after it began.
+    fn heard_you(&self, _since: u64) -> Option<u64> {
+        None
+    }
+    /// Judges at `thresholds` from now on.
+    fn retune(&mut self, _thresholds: Thresholds) {}
     /// Something the person should hear about, once: what is no longer
     /// working.
     fn notice(&mut self) -> Option<String> {
@@ -268,6 +279,8 @@ struct Extraction {
     extractor: Extractor,
     running: Running,
     told: bool,
+    /// What it hasn't made is told to be missing, not taken as it was heard.
+    is_needed: bool,
 }
 
 pub struct Personal {
@@ -311,18 +324,31 @@ impl Personal {
 
     /// Transcribes what `extractor` makes of the person's speech, instead of
     /// the raw audio; who is speaking is still judged on the raw audio.
-    pub fn with_extractor(mut self, extractor: Extractor) -> Self {
+    pub fn with_extractor(self, extractor: Extractor) -> Self {
+        self.extracting(extractor, false)
+    }
+
+    /// [`with_extractor`](Self::with_extractor), and never the raw audio: what
+    /// can't be extracted is [`Judged::Mixed`].
+    pub fn only_extracted(self, extractor: Extractor) -> Self {
+        self.extracting(extractor, true)
+    }
+
+    fn extracting(mut self, extractor: Extractor, is_needed: bool) -> Self {
         self.extraction = Some(Extraction {
             extractor,
             running: Running::Idle,
             told: false,
+            is_needed,
         });
         self
     }
 
     /// The audio of `spans` of `[from, to)` as extraction made it, if it did.
     fn extracted(&self, from: u64, to: u64, spans: &[Range<usize>]) -> Option<Vec<f32>> {
-        let made = self.extraction.as_ref()?.extractor.extracted(from, to)?;
+        let e = self.extraction.as_ref()?;
+        let wait = if e.is_needed { WAIT_NEEDED } else { WAIT };
+        let made = e.extractor.extracted(from, to, wait)?;
         Some(
             spans
                 .iter()
@@ -531,12 +557,29 @@ impl Judge for Personal {
         let Some(w) = self.judge(from, to, lead, commit) else {
             return Judged::Someone;
         };
-        let audio = if commit {
-            self.extracted(from, to, &w.spans).unwrap_or(w.audio)
-        } else {
-            w.audio
-        };
-        Judged::You { audio }
+        if !commit {
+            return Judged::You { audio: w.audio };
+        }
+        match (self.extracted(from, to, &w.spans), &self.extraction) {
+            (Some(audio), _) => Judged::You { audio },
+            (None, Some(e)) if e.is_needed => Judged::Mixed {
+                behind: e.extractor.behind(),
+            },
+            (None, _) => Judged::You { audio: w.audio },
+        }
+    }
+
+    fn heard_you(&self, since: u64) -> Option<u64> {
+        let theirs = |score: &Option<f32>| score.is_some_and(|s| s >= self.thresholds.frame());
+        let mut scored = self.windows.range(since..).rev();
+        scored
+            .find(|(_, score)| theirs(score))
+            .map(|(at, _)| at + WINDOW as u64)
+    }
+
+    fn retune(&mut self, thresholds: Thresholds) {
+        // Every stretch is weighed anew: windows keep their scores.
+        self.thresholds = thresholds;
     }
 
     fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
@@ -544,7 +587,7 @@ impl Judge for Personal {
     }
 
     fn notice(&mut self) -> Option<String> {
-        let e = self.extraction.as_mut()?;
+        let e = self.extraction.as_mut().filter(|e| !e.is_needed)?;
         (e.extractor.has_given_up() && !std::mem::replace(&mut e.told, true)).then(|| {
             "Only my voice couldn't keep up with separating voices, so it is listening without for now."
                 .to_string()
@@ -734,6 +777,54 @@ mod tests {
         let nines = audio.iter().filter(|s| **s == 9.0).count();
         assert_eq!(nines, audio.len(), "extracted, not raw");
         assert_eq!(p.notice(), None);
+    }
+
+    #[test]
+    fn what_must_be_extracted_and_wasnt_is_never_taken_as_it_was_heard() {
+        let mut p = personal().only_extracted(Extractor::start(Box::new(Marks)));
+        assert!(marked(says(&mut p, 0.0)));
+        feed(&mut p, 0.0, 2.0);
+        let end = p.heard.end();
+        let unseparated = p.verify(end - SECOND as u64, end, None, true);
+        assert_eq!(unseparated, Judged::Mixed { behind: false });
+
+        p.speaking(true);
+        feed(&mut p, 0.0, 11.0);
+        let end = p.heard.end();
+        let behind = p.verify(end - 3 * SECOND as u64, end, None, true);
+        assert_eq!(behind, Judged::Mixed { behind: true });
+        assert_eq!(p.notice(), None, "it isn't listening without");
+        feed(&mut p, 0.8, 3.0);
+        let end = p.heard.end();
+        let someone = p.verify(end - 3 * SECOND as u64, end, None, true);
+        assert_eq!(someone, Judged::Someone);
+    }
+
+    #[test]
+    fn where_the_person_last_talked_is_known_while_someone_else_goes_on() {
+        let mut p = personal();
+        p.speaking(true);
+        feed(&mut p, 0.8, 3.0);
+        assert_eq!(p.heard_you(0), None);
+        feed(&mut p, 0.0, 3.0);
+        assert_eq!(p.heard_you(0), Some(6 * SECOND as u64));
+        feed(&mut p, 0.8, 5.0);
+        let ended = p.heard_you(0).unwrap();
+        assert!((6 * SECOND as u64..7 * SECOND as u64).contains(&ended));
+        assert_eq!(p.heard_you(ended), None);
+    }
+
+    #[test]
+    fn it_judges_at_the_thresholds_it_was_last_given() {
+        let mut p = personal();
+        feed(&mut p, 0.3, 3.0);
+        let to = 3 * SECOND as u64;
+        assert!(matches!(p.verify(0, to, None, false), Judged::You { .. }));
+        p.retune(Thresholds {
+            utterance: [0.99; 4],
+            ..p.thresholds
+        });
+        assert_eq!(p.verify(0, to, None, false), Judged::Someone);
     }
 
     #[test]

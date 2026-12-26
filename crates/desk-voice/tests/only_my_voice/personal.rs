@@ -61,7 +61,7 @@ fn measure(
     half: &Half,
     cohort: &[Embedding],
     frame: f32,
-    lengths: &[f32],
+    (lengths, conditions): (&[f32], &[Condition]),
     trials: (usize, usize),
 ) -> Vec<Segment> {
     parallel(
@@ -78,6 +78,7 @@ fn measure(
                 half,
                 &corpus.rooms,
                 lengths,
+                conditions,
                 trials,
                 &mut |audio, length, condition, target| {
                     let quiet = vec![0.0; SPEECH_RATE as usize / 2];
@@ -139,6 +140,17 @@ fn thresholds_of(segments: &[Segment]) -> [f32; BUCKETS] {
     std::array::from_fn(|b| scores[b].best_threshold())
 }
 
+/// How often `segments` that are the person's (`target`) or aren't are taken
+/// for the other at `thresholds`.
+fn rate_at(thresholds: &Thresholds, segments: &[&Segment], target: bool) -> Rate {
+    let scored: Vec<&&Segment> = segments.iter().filter(|s| s.target == target).collect();
+    let errors = scored
+        .iter()
+        .filter(|s| (s.score >= thresholds.utterance[s.bucket]) != target)
+        .count();
+    Rate::of(errors, scored.len())
+}
+
 fn recall_of(segments: &[&Segment]) -> String {
     let mut r: Vec<f32> = segments.iter().map(|s| s.recall).collect();
     r.sort_by(f32::total_cmp);
@@ -186,7 +198,14 @@ fn personal_is_measured() {
     let swept: Vec<(f32, f64)> = FRAMES
         .iter()
         .map(|&frame| {
-            let segments = measure(&corpus, tune, &cohort, frame, &SWEEP_LENGTHS, SWEEP_TRIALS);
+            let segments = measure(
+                &corpus,
+                tune,
+                &cohort,
+                frame,
+                (&SWEEP_LENGTHS, &Condition::REPORTED),
+                SWEEP_TRIALS,
+            );
             (frame, cost(&segments))
         })
         .collect();
@@ -200,7 +219,7 @@ fn personal_is_measured() {
         tune,
         &cohort,
         frame,
-        &LENGTHS,
+        (&LENGTHS, &Condition::REPORTED),
         (OWN_TRIALS, usize::MAX),
     );
     let utterance = thresholds_of(&chosen);
@@ -231,7 +250,7 @@ fn personal_is_measured() {
         report,
         &cohort,
         frame,
-        &LENGTHS,
+        (&LENGTHS, &Condition::REPORTED),
         (OWN_TRIALS, usize::MAX),
     );
     let mut out = String::new();
@@ -293,14 +312,7 @@ fn personal_is_measured() {
             .or_default()
             .push(s);
     }
-    let rate_of = |segments: &[&Segment], target: bool| {
-        let scored: Vec<&&Segment> = segments.iter().filter(|s| s.target == target).collect();
-        let errors = scored
-            .iter()
-            .filter(|s| (s.score >= thresholds.utterance[s.bucket]) != target)
-            .count();
-        Rate::of(errors, scored.len())
-    };
+    let rate_of = |segments: &[&Segment], target| rate_at(&thresholds, segments, target);
     for ((b, condition), segments) in &cells {
         let people: Vec<&Segment> = segments.iter().copied().filter(|s| s.target).collect();
         writeln!(
@@ -369,6 +381,41 @@ fn personal_is_measured() {
     writeln!(out, "\nTook {:.0} s.", started.elapsed().as_secs_f64()).unwrap();
     println!("{out}");
     std::fs::write(corpus.home.join("report-phase-2.md"), &out).unwrap();
+}
+
+#[test]
+#[ignore = "downloads the corpus and models; run by hand with DESK_VOICE_EVAL"]
+fn songs_and_cars_are_measured() {
+    let corpus = load_corpus();
+    let (enrolled, _) = corpus.enrolled(&SPEAKER);
+    let halves = halves(&enrolled, &corpus.outsiders);
+    let thresholds = Thresholds::MEASURED;
+    let segments = measure(
+        &corpus,
+        &halves[1],
+        &Cohort::pinned().norm,
+        thresholds.frame(),
+        (&LENGTHS, &Condition::ON_THE_WAY),
+        (OWN_TRIALS, usize::MAX),
+    );
+    let mut out = format!(
+        "## Songs and cars made here, at the measured thresholds\n\n{} speakers. One utterance is heard at several lengths, so pooled counts carry no bound.\n\n| Condition | Kept speech | Missed the person | Accepted someone else |\n|---|---|---|---|\n",
+        halves[1].group.len()
+    );
+    for condition in Condition::ON_THE_WAY.map(Condition::name) {
+        for b in 0..BUCKETS {
+            let here: Vec<&Segment> = segments
+                .iter()
+                .filter(|s| s.condition == condition && s.bucket == b)
+                .collect();
+            let [missed, accepted] =
+                [true, false].map(|target| count(rate_at(&thresholds, &here, target)));
+            let length = bucket_name(b);
+            writeln!(out, "| {condition} | {length} | {missed} | {accepted} |").unwrap();
+        }
+    }
+    println!("{out}");
+    std::fs::write(corpus.home.join("report-songs-and-cars.md"), &out).unwrap();
 }
 
 fn bucket_name(b: usize) -> String {
@@ -511,6 +558,7 @@ fn adaptation(
                 half,
                 &corpus.rooms,
                 &[3.0, 6.0],
+                &Condition::REPORTED,
                 (OWN_TRIALS, 0),
                 &mut |audio, _, _, _| {
                     p.hear(&vec![0.0; SPEECH_RATE as usize / 2]);
@@ -545,6 +593,7 @@ fn adaptation_by_others(
                 half,
                 &corpus.rooms,
                 &[3.0, 6.0],
+                &Condition::REPORTED,
                 (0, usize::MAX),
                 &mut |audio, _, _, _| {
                     p.hear(&vec![0.0; SPEECH_RATE as usize / 2]);

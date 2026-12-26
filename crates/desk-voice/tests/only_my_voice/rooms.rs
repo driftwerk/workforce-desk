@@ -2,23 +2,55 @@
 //! from across a reverberant room, over another speaker, or in babble.
 //! Every mix is made from a seed, so a run is repeatable.
 
-use desk_voice::mix::mixed;
+use desk_voice::mix::{mixed, scaled_under};
 use desk_voice::resample::SPEECH_RATE;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
+use super::sounds::{car, song};
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Condition {
     Clean,
-    Noise { db: f32 },
-    Far { rt60: f32, db: f32 },
-    Over { db: f32 },
-    Babble { db: f32 },
+    Noise {
+        db: f32,
+    },
+    Far {
+        rt60: f32,
+        db: f32,
+    },
+    Over {
+        db: f32,
+    },
+    Babble {
+        db: f32,
+    },
+    Song {
+        db: f32,
+    },
+    Car {
+        db: f32,
+    },
+    /// A car with its radio on, each so far under the speech.
+    CarRadio {
+        db: f32,
+    },
 }
 
 impl Condition {
+    /// Heard besides those of [`REPORTED`](Self::REPORTED), which the committed
+    /// cohort was made in.
+    pub const ON_THE_WAY: [Condition; 6] = [
+        Condition::Song { db: 10.0 },
+        Condition::Song { db: 5.0 },
+        Condition::Song { db: 0.0 },
+        Condition::Car { db: 10.0 },
+        Condition::Car { db: 0.0 },
+        Condition::CarRadio { db: 5.0 },
+    ];
+
     pub const REPORTED: [Condition; 9] = [
         Condition::Clean,
         Condition::Noise { db: 10.0 },
@@ -41,6 +73,9 @@ impl Condition {
             Condition::Far { rt60, db } => format!("far (RT60 {rt60} s), noise {db} dB"),
             Condition::Over { db } => format!("another talker, {db} dB SIR"),
             Condition::Babble { db } => format!("babble of 4, {db} dB"),
+            Condition::Song { db } => format!("a song, {db} dB"),
+            Condition::Car { db } => format!("a car, {db} dB"),
+            Condition::CarRadio { db } => format!("a car and a song, {db} dB each"),
         }
     }
 }
@@ -55,7 +90,15 @@ pub struct Surroundings<'a> {
 /// `speech` heard in `condition`.
 pub fn heard(speech: &[f32], condition: Condition, around: &Surroundings, seed: u64) -> Vec<f32> {
     let mut rng = StdRng::seed_from_u64(seed);
+    let len = speech.len();
     match condition {
+        Condition::Song { db } => mixed(speech, &sung(around, &mut rng, len, seed), db),
+        Condition::Car { db } => mixed(speech, &car(len, seed), db),
+        Condition::CarRadio { db } => {
+            let driving = mixed(speech, &car(len, seed), db);
+            let radio = scaled_under(speech, &sung(around, &mut rng, len, seed), db);
+            driving.iter().zip(&radio).map(|(a, b)| a + b).collect()
+        }
         Condition::Clean => speech.to_vec(),
         Condition::Noise { db } => mixed(speech, &noise(around, &mut rng, speech.len()), db),
         Condition::Far { rt60, db } => {
@@ -81,8 +124,14 @@ pub fn noise(around: &Surroundings, rng: &mut StdRng, len: usize) -> Vec<f32> {
     room[start..].iter().copied().cycle().take(len).collect()
 }
 
+/// `len` samples of a song, sung by someone else.
+pub fn sung(around: &Surroundings, rng: &mut StdRng, len: usize, seed: u64) -> Vec<f32> {
+    let voice = around.others[rng.random_range(0..around.others.len())];
+    song(len, voice, seed)
+}
+
 /// `len` samples of someone else talking, looped if shorter.
-fn talker(around: &Surroundings, rng: &mut StdRng, len: usize) -> Vec<f32> {
+pub fn talker(around: &Surroundings, rng: &mut StdRng, len: usize) -> Vec<f32> {
     let other = around.others[rng.random_range(0..around.others.len())];
     let start = rng.random_range(0..other.len().saturating_sub(len).max(1));
     other[start..].iter().copied().cycle().take(len).collect()
