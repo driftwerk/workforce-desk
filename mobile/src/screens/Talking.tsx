@@ -431,22 +431,23 @@ const TAPS_MS = 300;
 
 /** The button the person holds to talk, or taps to begin and taps again to
  *  send. It shows what the native side has, and lets go whatever takes the
- *  finger away. What was said goes nowhere once the page is hidden or left. */
+ *  finger, or the page, away. What was said is sent only when they let go
+ *  themselves. */
 function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
   const isOn = useRef(false);
   const finger = useRef<{ id: number; since: number } | null>(null);
   const touched = useRef(-Infinity);
   const [isTapped, setIsTapped] = useState(false);
-  const [letGo] = useState(() => (drops = false): void => {
+  const [letGo] = useState(() => (sends = false): void => {
     finger.current = null;
     setIsTapped(false);
     if (!isOn.current) return;
     isOn.current = false;
-    hold(false, drops);
+    hold(false, !sends);
   });
   const press = (): void => {
     // The native side may have let go by itself.
-    if (isOn.current && isHeld) return letGo();
+    if (isOn.current && isHeld) return letGo(true);
     setIsTapped(false);
     isOn.current = true;
     hold(true);
@@ -455,7 +456,7 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     if (e.pointerId !== finger.current?.id) return;
     const isTap = performance.now() - finger.current.since < TAPS_MS;
     touched.current = performance.now();
-    if (!isTap) return letGo();
+    if (!isTap) return letGo(true);
     finger.current = null;
     setIsTapped(true);
   };
@@ -466,7 +467,7 @@ function Hold({ isHeld, disabled }: { isHeld: boolean; disabled: boolean }) {
     if (disabled) letGo();
   }, [disabled, letGo]);
   useEffect(() => {
-    const drop = (): void => letGo(true);
+    const drop = (): void => letGo();
     const hides = (): void => void (document.visibilityState === "hidden" && drop());
     document.addEventListener("visibilitychange", hides);
     window.addEventListener("pagehide", drop);

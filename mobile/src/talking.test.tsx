@@ -919,8 +919,8 @@ describe("holding to talk", () => {
 
   it.each<[string, "sends" | "drops", (el: HTMLElement) => void]>([
     ["the finger is lifted", "sends", (el) => fireEvent.pointerUp(el, { pointerId: 1 })],
-    ["the touch is cancelled", "sends", (el) => fireEvent.pointerCancel(el, { pointerId: 1 })],
-    ["the button loses it", "sends", (el) => fireEvent.lostPointerCapture(el, { pointerId: 1 })],
+    ["the touch is cancelled", "drops", (el) => fireEvent.pointerCancel(el, { pointerId: 1 })],
+    ["the button loses it", "drops", (el) => fireEvent.lostPointerCapture(el, { pointerId: 1 })],
     ["the page goes", "drops", () => fireEvent(window, new Event("pagehide"))],
     ["something comes over the app", "drops", () => fireEvent.blur(window)],
     [
@@ -943,13 +943,23 @@ describe("holding to talk", () => {
     expect(holds()).toEqual(["talk_hold true", does === "drops" ? "talk_hold false drops" : "talk_hold false"]);
   });
 
+  it("sends nothing when the touch is taken away before the app is said to be covered", async () => {
+    const el = await held();
+    fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+    await later(320);
+    fireEvent.pointerCancel(el, { pointerId: 1 });
+    fireEvent.blur(window);
+    await later();
+    expect(holds()).toEqual(["talk_hold true", "talk_hold false drops"]);
+  });
+
   it("lets go when a call comes in", async () => {
     const el = await held();
     fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
     await waitFor(() => expect(holds()).toHaveLength(1));
     await goesOn({ phase: "paused", microphone: "off", why: "phoneCall" });
     await later();
-    expect(holds()).toEqual(["talk_hold true", "talk_hold false"]);
+    expect(holds()).toEqual(["talk_hold true", "talk_hold false drops"]);
   });
 
   it("can’t be pressed until Desk can hear it", async () => {
