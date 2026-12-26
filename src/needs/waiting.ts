@@ -51,10 +51,13 @@ export const isLineNeed = (need: Pick<Need, "id">): boolean => need.id.startsWit
  *  asking. */
 export type AskedIn = { line: string } | { asked: Session };
 
-/** `session`, if `need` is the question its turn ended on: never what else
+/** Whether `need` is the question a session's turn ended on: never what else
  *  it waits on, such as having stopped, while it asks. */
+export const isTurnsQuestion = (need: Pick<Need, "id">): boolean => need.id.startsWith("question:");
+
+/** `session`, while it asks `need`. */
 export const askingOf = (need: Pick<Need, "id">, session: Session | undefined): Session | null =>
-  session?.state === "asking" && need.id.startsWith("question:") ? session : null;
+  session?.state === "asking" && isTurnsQuestion(need) ? session : null;
 
 /** Where what `need`, of `session`, asks is dismissed, if it is. */
 export const askedIn = (need: Need, session: Session | undefined): AskedIn | null => {

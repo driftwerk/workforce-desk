@@ -8,7 +8,7 @@ import { apply } from "../../src/hub/sessions";
 import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
-import type { AskedIn } from "../../src/needs/waiting";
+import { isTurnsQuestion, type AskedIn } from "../../src/needs/waiting";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM, FEATURES } from "../../src/chat/types";
@@ -538,7 +538,7 @@ const reworded = () => new HubError(409, "It asks something else now. Look at it
 /** Why `need`, which no longer waits on the person, can't be set aside: a boss
  *  took over the session that still asks it, or it was answered. */
 const goneBy = async (hub: HubRef, need: FloorNeed): Promise<HubError> => {
-  const sessions = need.id.startsWith("question:") ? await deskAt(hub).sessions() : [];
+  const sessions = isTurnsQuestion(need) ? await deskAt(hub).sessions() : [];
   const boss = sessions.find((s) => s.id === need.who.id && s.state === "asking")?.bossHas;
   return boss ? new HubError(409, `${boss} has it now. What it can’t settle, it brings to you.`, BOSS_HAS) : new HubError(409, "already_answered");
 };

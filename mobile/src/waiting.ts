@@ -4,6 +4,7 @@ import type { Need as Item, NeedKind } from "../../src/needs/api";
 import { asideShown, shownOf, type Shown } from "../../src/needs/list";
 import { kindOf as shownKind, rawTitleOf, titleOf as shownTitle } from "../../src/needs/page";
 import { commandIn, plainLine } from "../../src/needs/title";
+import { isLineNeed, isTurnsQuestion } from "../../src/needs/waiting";
 import { KIND_LABEL } from "../../src/needs/words";
 import type { Answered, Desk } from "./live";
 
@@ -129,17 +130,21 @@ export const asksInTerminal = (need: Need, pending: PendingApproval | null | und
   pending?.tool === "Question" && need.who.kind === "session" && need.answer.kind !== "reply" && need.id.endsWith(`:${pending.id}`);
 
 const LINE = "line:";
-/** What a session that ended its turn, or came to a stop, leaves open. */
-const ENDED = ["question:", "stalled:"];
+const STALLED = "stalled:";
 
 /** Where words answer `need`: a question on a session's line, by its id, or
  *  the session itself, as it ended its turn on one. What its terminal still
  *  waits on takes none, whatever it is. */
-export const repliesTo = ({ id, who, answer }: Need): { ask: string } | { session: string } | null => {
+export const repliesTo = (need: Need): { ask: string } | { session: string } | null => {
+  const { id, who, answer } = need;
   if (answer.kind !== "reply" || who.kind !== "session") return null;
   if (id.startsWith(LINE)) return { ask: id.slice(LINE.length) };
-  return ENDED.some((kind) => id.startsWith(kind)) ? { session: who.id } : null;
+  return isTurnsQuestion(need) || id.startsWith(STALLED) ? { session: who.id } : null;
 };
+
+/** Whether `need` is a session's question, to be answered or dismissed as one:
+ *  a session that came to a stop may ask something else meanwhile. */
+export const isAsked = (need: Need): boolean => isLineNeed(need) || isTurnsQuestion(need);
 
 const named = (id: string, at: string): string => `${id}@${Date.parse(at)}`;
 

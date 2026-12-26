@@ -9,7 +9,7 @@ import type { Computer } from "./native";
 import { showSession } from "./nav";
 import { askedRef, draftAt, draftTell, isAnswered, mayNotRun, readLine, tell, useTells } from "./tell";
 import { Foot } from "./ui";
-import { repliesTo } from "./waiting";
+import { isAsked, repliesTo } from "./waiting";
 
 interface Asked {
   computer: Computer;
@@ -49,6 +49,7 @@ export function ReplyOptions(asked: Asked) {
     if (!away) void readLine(keyOf(computer.id, session));
   }, [computer.id, session, away]);
   if ("session" in to && !mayRunOn(computer)) return <TakesComputer inline>{mayNotRun(computer.name)}</TakesComputer>;
+  if (!isAsked(need)) return null;
   return (
     <>
       {isLonger && <p className="muted">There’s more to this question. Read all of it in Desk on {computer.name}.</p>}
