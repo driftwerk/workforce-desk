@@ -193,7 +193,9 @@ async fn ensure_owner(hub: &Hub, paths: &Paths, person: &Person) -> Result<Owner
     Ok(owner)
 }
 
-fn urlencode(s: &str) -> String {
+/// `s` percent-encoded, all but the characters any part of a URL may hold
+/// as they are.
+pub(crate) fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
