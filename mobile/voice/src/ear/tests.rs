@@ -1,0 +1,158 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use desk_mobile_sound::Route;
+
+use super::*;
+use crate::scripted::{BLOCK, LOUD, Phone, RATE, paused, running};
+
+const ONE: Duration = Duration::from_millis(20);
+
+struct Test {
+    phone: Arc<Phone>,
+    ear: Arc<Ear>,
+    heard: Arc<Mutex<Vec<Vec<f32>>>>,
+    cuts: Arc<AtomicUsize>,
+    done: Arc<AtomicUsize>,
+}
+
+impl Test {
+    fn listening() -> Self {
+        let phone = Phone::new();
+        let cuts = Arc::new(AtomicUsize::new(0));
+        let ear = Ear::on(phone.clone(), {
+            let cuts = Arc::clone(&cuts);
+            move || {
+                cuts.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        ear.gives({
+            let heard = Arc::clone(&heard);
+            Box::new(move |samples, rate| {
+                assert_eq!(rate, RATE);
+                heard.lock().unwrap().push(samples.to_vec());
+            })
+        });
+        ear.listens(true);
+        Self {
+            phone,
+            ear,
+            heard,
+            cuts,
+            done: Arc::default(),
+        }
+    }
+
+    fn says(&self) {
+        let done = Arc::clone(&self.done);
+        let done = move || {
+            done.fetch_add(1, Ordering::SeqCst);
+        };
+        self.ear.play(&[1.0; 10], RATE, Box::new(done));
+    }
+
+    /// Whether what is heard now gets through as it is.
+    fn hears(&self) -> bool {
+        self.heard.lock().unwrap().clear();
+        self.phone.hears(LOUD, ONE);
+        match &self.heard.lock().unwrap()[..] {
+            [heard] => {
+                assert_eq!(heard.len(), BLOCK);
+                heard[0] == LOUD
+            }
+            heard => panic!("{} blocks were heard", heard.len()),
+        }
+    }
+
+    fn counts(&self) -> (usize, usize) {
+        let [done, cuts] = [&self.done, &self.cuts].map(|n| n.load(Ordering::SeqCst));
+        (done, cuts)
+    }
+}
+
+fn aloud() -> State {
+    State::Running {
+        route: Route::Bluetooth,
+        hears_desk: true,
+        muted: false,
+        music_stays_low: false,
+    }
+}
+
+#[test]
+fn where_it_would_hear_desk_the_microphone_gives_silence_through_the_tail() {
+    let test = Test::listening();
+    test.phone.is(aloud());
+    *test.phone.lag.lock().unwrap() = Duration::from_millis(600);
+    assert!(test.hears());
+    test.says();
+    test.says();
+    assert!(!test.hears());
+    test.phone.plays_out();
+    test.phone.plays_out();
+    assert!(!test.hears(), "it is still in the air");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !test.hears(),
+        "it takes longer to be heard than the room does"
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(test.hears());
+}
+
+#[test]
+fn where_the_phone_takes_desk_out_it_is_always_heard_as_the_route_is_now() {
+    let test = Test::listening();
+    test.says();
+    assert!(test.hears());
+    test.phone.is(aloud());
+    assert!(!test.hears(), "it goes out another way mid-sentence");
+    test.phone.is(running());
+    assert!(test.hears());
+}
+
+#[test]
+fn silence_ends_what_was_being_said_as_it_stops_listening() {
+    let test = Test::listening();
+    test.phone.hears(LOUD, ONE);
+    test.heard.lock().unwrap().clear();
+    test.ear.listens(false);
+    test.ear.listens(false);
+    {
+        let heard = test.heard.lock().unwrap();
+        assert_eq!(heard.len(), 65, "1.3 s, as the microphone gives it");
+        assert!(heard.iter().all(|block| block == &[0.0; BLOCK]));
+    }
+    test.phone.hears(LOUD, ONE);
+    assert_eq!(test.heard.lock().unwrap().len(), 65);
+    test.ear.listens(true);
+    assert!(test.hears());
+}
+
+#[test]
+fn what_a_pause_cuts_is_told_of_and_never_said_to_be_done() {
+    let test = Test::listening();
+    test.says();
+    test.says();
+    test.phone.plays_out();
+    test.phone.pauses();
+    assert_eq!(test.counts(), (1, 1));
+    test.says();
+    assert_eq!(test.counts(), (1, 2), "refused at once");
+    test.phone.is(running());
+    test.says();
+    test.ear.stop();
+    assert_eq!(test.counts(), (2, 2), "one that is stopped is over");
+    test.phone.is(paused());
+    test.phone.is(aloud());
+    std::thread::sleep(ECHO_TAIL * 2);
+    assert!(test.hears(), "none is thought to be said still");
+}
+
+#[test]
+fn the_sound_is_let_go_of_with_the_ear() {
+    let test = Test::listening();
+    let sound = Arc::downgrade(&test.phone);
+    drop(test);
+    assert_eq!(sound.strong_count(), 0);
+}

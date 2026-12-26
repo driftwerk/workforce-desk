@@ -9,6 +9,7 @@ links = "tauri-plugin-desk-audio"
 
 [dependencies]
 desk-mobile-sound = { workspace = true }
+desk-mobile-voice = { workspace = true }
 desk-voice = { workspace = true }
 tauri = { workspace = true }
 tokio = { workspace = true }

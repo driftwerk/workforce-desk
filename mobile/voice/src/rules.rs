@@ -24,6 +24,8 @@ const WAITS_FOR: Duration = Duration::from_secs(10);
 /// How long a lost connection goes unsaid, and how long it is waited for.
 const LOST_AFTER: Duration = Duration::from_secs(5);
 const LOST_FOR: Duration = Duration::from_secs(5 * 60);
+/// How long what someone said may take to come to anything.
+const HEARD_WITHIN: Duration = Duration::from_secs(10);
 /// How long neither the person nor Desk need say anything.
 const IDLE_FOR: Duration = Duration::from_secs(15 * 60);
 /// How long what is said at the end may take.
@@ -65,8 +67,8 @@ pub enum Voice {
     Said(Uuid, String, Option<Spoken>),
     /// What was said came to nothing.
     Unclear,
-    /// It wasn't the person who talked.
-    Someone,
+    /// It wasn't the person who talked, or they pressed to and said nothing.
+    Nothing,
     Speaks {
         lag: Duration,
     },
@@ -107,9 +109,9 @@ pub enum Listening {
     Held,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Heat {
+    #[default]
     Fine,
     Serious,
     Critical,
@@ -126,8 +128,6 @@ pub enum Act {
     Leave(String),
     /// Has the agent stop.
     Stop,
-    /// Keeps the messages as they now stand.
-    Save,
     /// Gives the voice something to say.
     Speak(Say),
     /// Has the voice drop all it was given.
@@ -146,6 +146,8 @@ pub enum Act {
 #[derive(Debug, Default)]
 struct Talking {
     so_far: String,
+    /// When they were last heard to stop.
+    quiet_at: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +168,7 @@ pub struct Loop {
     sound: State,
     paused_at: Option<Instant>,
     lost_at: Option<Instant>,
+    was_connected: bool,
     mode: Listening,
     is_held: bool,
     /// Whether the voice is given what the microphone hears.
@@ -184,7 +187,6 @@ pub struct Loop {
     spoke_at: Instant,
     once: HashSet<&'static str>,
     asked_again: usize,
-    is_hot: bool,
     heard: Option<Heard>,
     doing: Option<String>,
     asks: Vec<Waits>,
@@ -204,6 +206,7 @@ impl Loop {
             sound: State::Starting,
             paused_at: None,
             lost_at: Some(now),
+            was_connected: false,
             mode: Listening::Open,
             is_held: false,
             is_hearing: false,
@@ -217,7 +220,6 @@ impl Loop {
             spoke_at: now,
             once: HashSet::new(),
             asked_again: 0,
-            is_hot: false,
             heard: None,
             doing: None,
             asks: Vec::new(),
@@ -252,12 +254,11 @@ impl Loop {
             Input::Voice(voice) => self.hears_of(voice, now),
             Input::Sound(state) => self.sounds(state, now),
             Input::Person(asks) => self.is_asked(asks, now),
-            Input::Heat(heat) => {
-                self.is_hot = heat != Heat::Fine;
-                if heat == Heat::Critical {
-                    self.ends(End::TooHot, words::TOO_HOT, now);
-                }
-            }
+            Input::Heat(heat) => match heat {
+                Heat::Fine => {}
+                Heat::Serious => self.notice = Some(words::IS_HOT.to_owned()),
+                Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
+            },
             Input::Ready => {
                 self.is_ready = true;
                 self.does(Act::Mode(ListenMode::Open));
@@ -280,7 +281,6 @@ impl Loop {
                 }
             }
             Input::Voice(Voice::Dropped(count)) => self.dropped(count),
-            Input::Talk(_) => self.does(Act::Save),
             Input::Person(Person::End)
             | Input::Removed
             | Input::Voice(Voice::Cut)
@@ -303,9 +303,15 @@ impl Loop {
                 if hears {
                     self.talking.get_or_insert_default();
                 }
+                if let Some(talking) = &mut self.talking {
+                    talking.quiet_at = (!hears).then_some(now);
+                }
             }
             Voice::Early(text) => {
-                self.talking.get_or_insert_default().so_far.clone_from(&text);
+                self.talking
+                    .get_or_insert_default()
+                    .so_far
+                    .clone_from(&text);
                 self.heard = Some(Heard {
                     text,
                     is_final: false,
@@ -313,7 +319,7 @@ impl Loop {
             }
             Voice::Said(id, text, spoken) => self.is_said(id, text, spoken, now),
             Voice::Unclear => self.is_unclear(now),
-            Voice::Someone => self.is_nothing(now),
+            Voice::Nothing => self.is_nothing(now),
             Voice::Speaks { lag } => self.speaks(now + lag),
             Voice::Spoke => {
                 if self.spoke() {
@@ -431,10 +437,10 @@ impl Loop {
         let is_cut = self.is_interrupted;
         let answered = if is_cut { self.drops() } else { Vec::new() };
         self.goes_on_at = None;
-        let is_at = |stage| move |turn: &&Turn| turn.stage == stage;
-        let mut open = self.turns.iter().filter(is_at(Stage::Open));
-        let is_running = open.any(|turn| answered.contains(&turn.id));
-        if is_theirs && is_running && !self.turns.iter().any(|turn| is_at(Stage::Waits)(&turn)) {
+        let runs = |turn: &Turn| turn.stage == Stage::Open && answered.contains(&turn.id);
+        let is_running = self.turns.iter().any(runs);
+        let do_any_wait = self.turns.iter().any(|turn| turn.stage == Stage::Waits);
+        if is_theirs && is_running && !do_any_wait {
             self.stops(true);
         }
         let ago = spoken.map(|spoken| spoken.ago).unwrap_or_default();
@@ -575,10 +581,13 @@ impl Loop {
         match event {
             Event::Connected => {
                 self.lost_at = None;
-                let is_unsaid = [words::LOST, words::NOT_REACHED].map(|w| self.queue.takes_back(w));
-                let was_said = [words::LOST, words::NOT_REACHED].map(|w| self.once.contains(w));
-                if was_said.contains(&true) && !is_unsaid.contains(&true) {
-                    self.says_once(words::BACK);
+                self.was_connected = true;
+                for says in [words::LOST, words::NOT_REACHED] {
+                    if self.queue.takes_back(says) {
+                        self.once.remove(says);
+                    } else if self.once.contains(says) {
+                        self.says_once(words::BACK);
+                    }
                 }
             }
             Event::Lost => self.lost_at = Some(now),
@@ -590,12 +599,10 @@ impl Loop {
                 if let Some(turn) = self.turn(id).filter(|turn| turn.stage == Stage::Waits) {
                     turn.stage = Stage::Open;
                 }
-                self.does(Act::Save);
             }
             Event::Busy { id } => {
                 self.comes_to(id, Stage::Waits);
                 self.says(words::BUSY);
-                self.does(Act::Save);
             }
             Event::Refused { id, why } => {
                 self.is_left(id, words::NOT_THERE);
@@ -630,10 +637,10 @@ impl Loop {
                     self.queue.push(Rank::InTurn, Whose::Agent(Some(id)), &text);
                 }
             }
-            Event::Asks { what, words } => {
+            Event::Asks { what, tool, words } => {
                 self.turns.iter_mut().for_each(Turn::is_heard_of);
                 match what {
-                    Asked::Approval => self.says(&words::needs_approval(&words)),
+                    Asked::Approval => self.says(&words::needs_approval(tool.as_deref())),
                     Asked::SignIn => self.says(words::SIGN_IN),
                 }
                 self.asks.push(Waits { what, words });
@@ -650,7 +657,6 @@ impl Loop {
                     }
                     (Ends::Command, ..) => self.says(words::DONE),
                 }
-                self.does(Act::Save);
             }
             Event::Failed { id, why } => {
                 if !self.is_done(id).is_hushed {
@@ -664,17 +670,12 @@ impl Loop {
                     turns.for_each(|turn| turn.is_known_stopped = true);
                     self.says(words::STOPPED);
                 }
-                self.does(Act::Save);
             }
             Event::NotStopped { id } => {
                 self.is_done(id).is_hushed = true;
                 self.says(words::NOT_STOPPED);
-                self.does(Act::Save);
             }
-            Event::GoneOn { id } => {
-                self.turns.retain(|turn| turn.id != id);
-                self.does(Act::Save);
-            }
+            Event::GoneOn { id } => self.turns.retain(|turn| turn.id != id),
             Event::Timed { id, step, after } => {
                 if let Some((ended, times)) = self.turn(id).and_then(|turn| turn.times.as_mut()) {
                     let before = millis(now.duration_since(*ended)).saturating_sub(millis(after));
@@ -702,7 +703,6 @@ impl Loop {
     fn is_left(&mut self, id: Uuid, says: &str) {
         self.comes_to(id, Stage::Over);
         self.says(says);
-        self.does(Act::Save);
     }
 
     /// The agent is done with the message `id`.
@@ -733,8 +733,7 @@ impl Loop {
     /// Whether it is Desk's turn.
     fn may_speak(&self) -> bool {
         self.can_speak()
-            && (self.course != Course::Goes
-                || self.talking.is_none() && self.goes_on_at.is_none())
+            && (self.course != Course::Goes || self.talking.is_none() && self.goes_on_at.is_none())
     }
 
     /// Whether a wait for an answer may be filled.
@@ -762,6 +761,9 @@ impl Loop {
         if now >= self.spoke_at + IDLE_FOR {
             return self.ends(End::Idle, words::IDLE, now);
         }
+        if self.heard_by().is_some_and(|by| now >= by) {
+            self.is_nothing(now);
+        }
         if self.goes_on().is_some_and(|at| now >= at) {
             self.goes_on_at = None;
             self.is_interrupted = false;
@@ -775,13 +777,19 @@ impl Loop {
         }
     }
 
+    /// When what someone said must have come to nothing.
+    fn heard_by(&self) -> Option<Instant> {
+        let talking = self.talking.as_ref().filter(|_| !self.is_held)?;
+        talking.quiet_at.map(|at| at + HEARD_WITHIN)
+    }
+
     /// When Desk goes on by itself.
     fn goes_on(&self) -> Option<Instant> {
         self.goes_on_at.filter(|_| self.talking.is_none())
     }
 
     fn lost_words(&self) -> &'static str {
-        match self.is_connected_before() {
+        match self.was_connected {
             true => words::LOST,
             false => words::NOT_REACHED,
         }
@@ -802,7 +810,8 @@ impl Loop {
                     .may_fill()
                     .then(|| self.turns.iter().filter_map(Turn::due).min())
                     .flatten();
-                [lost, fills, self.goes_on(), Some(self.spoke_at + IDLE_FOR)]
+                let idle = Some(self.spoke_at + IDLE_FOR);
+                [lost, fills, self.heard_by(), self.goes_on(), idle]
                     .into_iter()
                     .flatten()
                     .min()
@@ -834,7 +843,7 @@ impl Loop {
 
     /// Ends it once `says` was said, if it can be.
     fn ends(&mut self, why: End, says: &str, now: Instant) {
-        if !self.can_speak() && !self.is_hushing {
+        if !self.is_ready || !matches!(self.sound, State::Running { .. }) {
             return self.is_over(why);
         }
         self.leaves_what_was_begun();

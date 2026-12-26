@@ -131,7 +131,9 @@ impl Queue {
             .chain(self.given.iter().filter(|line| !line.is_unwanted))
             .filter_map(Line::answers)
             .collect();
-        self.given.iter_mut().for_each(|line| line.is_unwanted = true);
+        self.given
+            .iter_mut()
+            .for_each(|line| line.is_unwanted = true);
         answered
     }
 
@@ -198,7 +200,10 @@ mod tests {
         assert_eq!(queue.give(), None);
         queue.said();
         queue.said();
-        assert_eq!(texts(&mut queue), ["Three of it here.", "By the way it rains."]);
+        assert_eq!(
+            texts(&mut queue),
+            ["Three of it here.", "By the way it rains."]
+        );
         assert!(queue.is_empty());
     }
 
@@ -220,7 +225,11 @@ mod tests {
     fn what_isnt_wanted_or_only_filled_a_wait_isnt_said_again() {
         let mut queue = Queue::default();
         let id = Uuid::new_v4();
-        queue.push(Rank::InTurn, Whose::Agent(Some(id)), "An answer of some length.");
+        queue.push(
+            Rank::InTurn,
+            Whose::Agent(Some(id)),
+            "An answer of some length.",
+        );
         queue.give();
         assert_eq!(queue.clear(), [id]);
         assert_eq!(queue.clear(), []);

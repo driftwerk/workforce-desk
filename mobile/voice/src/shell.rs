@@ -1,0 +1,498 @@
+use std::collections::HashSet;
+use std::future::pending;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use desk_mobile_core::Name;
+use desk_mobile_sound::State;
+use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
+use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
+use eyre::Result;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
+use tokio::task::{JoinHandle, spawn_blocking};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use uuid::Uuid;
+
+use crate::ear::Ear;
+use crate::engine::Opens;
+use crate::hears::Hears;
+use crate::outbox::{Held, Keeps};
+use crate::queue::Say;
+use crate::rules::{Act, Heat, Input, Loop, Person, Voice};
+use crate::sound::SharedSound;
+use crate::times::{Times, TimesKept};
+use crate::view::{Phase, View};
+
+const BEATS_EVERY: Duration = Duration::from_secs(1);
+/// A gap longer than this between two beats is one in which the phone slept, or
+/// iOS held the app.
+const HELD_AFTER: Duration = Duration::from_secs(5);
+
+const ANOTHER: &str = "Another conversation is going on.";
+const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
+const NONE: &str = "No conversation is going on.";
+
+/// Whether the app has run all along.
+struct Beats {
+    clock: Clock,
+    last: Instant,
+    was_held: bool,
+}
+
+impl Beats {
+    fn new() -> Self {
+        let clock = Clock::default();
+        Self {
+            last: clock.now(),
+            clock,
+            was_held: false,
+        }
+    }
+
+    /// Whether it was held since the last beat.
+    fn beat(&mut self) -> bool {
+        let now = self.clock.now();
+        let is_held = now.duration_since(self.last) > HELD_AFTER;
+        self.last = now;
+        self.was_held |= is_held;
+        is_held
+    }
+}
+
+/// A conversation that is open, or closing.
+struct Open {
+    place: Uuid,
+    agent: String,
+    inputs: mpsc::UnboundedSender<Input>,
+    sound: SharedSound,
+    beats: Arc<Mutex<Beats>>,
+    runs: JoinHandle<()>,
+}
+
+/// Whom to talk with, and what the page's outbox `held` for them.
+pub struct Start {
+    pub place: Uuid,
+    pub agent: String,
+    pub held: Vec<Outgoing>,
+}
+
+/// The spoken conversations of this phone, one at a time.
+pub struct Talks {
+    held: Held,
+    times: Arc<TimesKept>,
+    open: Mutex<Option<Open>>,
+    heat: Mutex<Heat>,
+    shown: watch::Sender<Option<View>>,
+    runtime: Handle,
+}
+
+fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Talks {
+    /// `times` is the file that how long each message took is kept in. What
+    /// takes long is done on `runtime`.
+    pub fn new(keeps: Arc<dyn Keeps>, times: PathBuf, runtime: Handle) -> Arc<Self> {
+        Arc::new(Self {
+            held: Held::new(keeps),
+            times: Arc::new(TimesKept::at(times)),
+            open: Mutex::default(),
+            heat: Mutex::default(),
+            shown: watch::Sender::new(None),
+            runtime,
+        })
+    }
+
+    /// The conversation there is, or the last there was; none before any.
+    pub fn shown(&self) -> watch::Receiver<Option<View>> {
+        self.shown.subscribe()
+    }
+
+    /// Begins to talk, `way` being how the agent is reached. The microphone is
+    /// opened first, by `opens` and before this is back, as iOS lets only an app
+    /// in front do that; then `loads` loads the voice, on a thread of its own.
+    /// One with the same agent that goes on already just does.
+    pub fn start(
+        self: &Arc<Self>,
+        start: Start,
+        way: Arc<dyn Way>,
+        opens: impl FnOnce() -> Result<SharedSound, String>,
+        loads: impl FnOnce(Arc<dyn VoiceEvents>, Opens) -> Result<Cascade> + Send + 'static,
+    ) -> Result<(), String> {
+        let Start { place, agent, held } = start;
+        let mut open = locked(&self.open);
+        if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
+            return match open.place == place && open.agent == agent {
+                _ if open.inputs.is_closed() => Err(NOT_OVER_YET.to_owned()),
+                true => Ok(()),
+                false => Err(ANOTHER.to_owned()),
+            };
+        }
+        let _in = self.runtime.enter();
+        let sound = opens()?;
+        let (inputs, given) = mpsc::unbounded_channel();
+        let cuts = inputs.clone();
+        let ear = Ear::on(Arc::clone(&sound), move || {
+            let _ = cuts.send(Input::Voice(Voice::Cut));
+        });
+        let events = Arc::new(Hears::new(inputs.clone(), Arc::clone(&ear)));
+        let out = Arc::clone(&ear);
+        let loading = spawn_blocking(move || {
+            let opens: Opens = Box::new(move |input| {
+                out.gives(input);
+                Ok(out)
+            });
+            loads(events, opens)
+        });
+
+        let heat = *locked(&self.heat);
+        if heat != Heat::Fine {
+            let _ = inputs.send(Input::Heat(heat));
+        }
+        let held = self.held.takes(place, &agent, held);
+        let (conversation, told) = Conversation::open(way, &agent, held.clone());
+        let beats = Arc::new(Mutex::new(Beats::new()));
+        let mut rules = Loop::new(place, &agent, false, locked(&beats).clock.now());
+        rules.takes(Input::Messages(held, true), locked(&beats).last);
+        self.shown.send_replace(Some(rules.view()));
+        let shell = Shell {
+            talks: Arc::clone(self),
+            place,
+            agent: agent.clone(),
+            rules,
+            conversation,
+            sound: Arc::clone(&sound),
+            ear,
+            voice: None,
+            beats: Arc::clone(&beats),
+            spoken: HashSet::new(),
+            left: Vec::new(),
+            shown: Vec::new(),
+            saved: None,
+        };
+        *open = Some(Open {
+            place,
+            agent,
+            inputs,
+            sound,
+            beats,
+            runs: self.runtime.spawn(shell.runs(given, told, loading)),
+        });
+        Ok(())
+    }
+
+    fn tells(&self, input: Input) -> Result<(), String> {
+        let open = locked(&self.open);
+        let open = open.as_ref().ok_or(NONE)?;
+        open.inputs.send(input).map_err(|_| NONE.to_owned())
+    }
+
+    pub fn asks(&self, person: Person) -> Result<(), String> {
+        self.tells(Input::Person(person))
+    }
+
+    /// Ends the conversation, if there is one. The microphone is off once this
+    /// is back, whatever still runs.
+    pub fn end(&self) {
+        let sound = locked(&self.open).as_ref().map(|open| open.sound.clone());
+        if let Some(sound) = sound {
+            sound.end();
+            let _ = self.asks(Person::End);
+        }
+    }
+
+    /// How hot the phone is, whether there is a conversation or not.
+    pub fn is_heated(&self, heat: Heat) {
+        *locked(&self.heat) = heat;
+        let _ = self.tells(Input::Heat(heat));
+    }
+
+    /// The person lets `place` go, with all that is kept of it.
+    pub fn removes(&self, place: Uuid) {
+        self.held.forgets(place);
+        if locked(&self.open)
+            .as_ref()
+            .is_some_and(|open| open.place == place)
+        {
+            let _ = self.tells(Input::Removed);
+        }
+    }
+
+    /// Whether a conversation has gone on all the while the app was away, so
+    /// that its connection is as good as it was.
+    pub fn went_on(&self) -> bool {
+        let open = locked(&self.open);
+        let Some(open) = open.as_ref().filter(|open| !open.inputs.is_closed()) else {
+            return false;
+        };
+        let mut beats = locked(&open.beats);
+        let is_held = beats.clock.now().duration_since(beats.last) > HELD_AFTER;
+        !std::mem::take(&mut beats.was_held) && !is_held
+    }
+
+    pub fn read(&self, place: Uuid, name: Name) -> Result<Option<String>, String> {
+        self.held.read(place, name)
+    }
+
+    pub fn save(&self, place: Uuid, name: Name, value: &str) -> Result<(), String> {
+        self.held.save(place, name, value)
+    }
+
+    /// The page has the messages back that the last conversation left.
+    pub fn taken_back(&self) {
+        self.held.taken_back();
+    }
+
+    /// How long the last messages took, the latest last.
+    pub fn times(&self) -> Vec<Times> {
+        self.times.all().into()
+    }
+}
+
+/// `message` as it should be found if the app is killed now: nothing that was
+/// said aloud goes out by itself long after.
+fn as_found(message: &Outgoing, spoken: &HashSet<Uuid>) -> Outgoing {
+    let is_on_its_way = matches!(
+        message.state,
+        Standing::Waiting | Standing::Sending | Standing::Held
+    );
+    match is_on_its_way && spoken.contains(&message.id) {
+        true => message.clone().unsure(),
+        false => message.clone(),
+    }
+}
+
+struct Shell {
+    talks: Arc<Talks>,
+    place: Uuid,
+    agent: String,
+    rules: Loop,
+    conversation: Conversation,
+    sound: SharedSound,
+    ear: Arc<Ear>,
+    voice: Option<Cascade>,
+    beats: Arc<Mutex<Beats>>,
+    /// The messages that were said aloud here.
+    spoken: HashSet<Uuid>,
+    /// What the person said that was never sent, for them to settle.
+    left: Vec<Outgoing>,
+    shown: Vec<Outgoing>,
+    /// None while what is saved isn't what it should be.
+    saved: Option<Vec<Outgoing>>,
+}
+
+impl Shell {
+    async fn runs(
+        mut self,
+        mut given: mpsc::UnboundedReceiver<Input>,
+        mut told: mpsc::UnboundedReceiver<Event>,
+        loading: JoinHandle<Result<Cascade>>,
+    ) {
+        let mut loading = Some(loading);
+        let mut state = self.sound.state();
+        let mut beats = interval(BEATS_EVERY);
+        beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        self.stands(None).await;
+        let first = *state.borrow_and_update();
+        let mut goes_on = self.takes(Input::Sound(first)).await;
+        while goes_on {
+            let due = {
+                let clock = &locked(&self.beats).clock;
+                self.rules.due().map(|due| clock.timer(due))
+            };
+            let wakes = async {
+                match due {
+                    Some(due) => sleep_until(due).await,
+                    None => pending().await,
+                }
+            };
+            let loaded = async {
+                match &mut loading {
+                    Some(loading) => loading.await,
+                    None => pending().await,
+                }
+            };
+            let input = tokio::select! {
+                Some(input) = given.recv() => input,
+                Some(event) = told.recv() => Input::Talk(event),
+                Ok(()) = state.changed() => Input::Sound(*state.borrow_and_update()),
+                loaded = loaded => {
+                    loading = None;
+                    self.has(loaded.map_err(eyre::Report::from).flatten())
+                }
+                _ = beats.tick() => {
+                    if locked(&self.beats).beat() {
+                        self.conversation.wake();
+                    }
+                    Input::Woken
+                }
+                () = wakes => Input::Woken,
+            };
+            goes_on = self.takes(input).await;
+        }
+        self.closes(given, loading).await;
+    }
+
+    fn has(&mut self, voice: Result<Cascade>) -> Input {
+        match voice {
+            Ok(voice) => {
+                self.voice = Some(voice);
+                Input::Ready
+            }
+            Err(why) => {
+                tracing::warn!(error = %why, "the voice couldn't be loaded");
+                Input::NoVoice
+            }
+        }
+    }
+
+    /// Does what follows of `input`; whether the conversation goes on.
+    async fn takes(&mut self, input: Input) -> bool {
+        let is_told = matches!(input, Input::Talk(_));
+        let now = locked(&self.beats).clock.now();
+        for act in self.rules.takes(input, now) {
+            if act == Act::End {
+                return false;
+            }
+            self.does(act).await;
+        }
+        if is_told {
+            self.stands(None).await;
+        }
+        self.shows(self.rules.view());
+        true
+    }
+
+    fn shows(&self, view: View) {
+        self.talks.shown.send_if_modified(|shown| {
+            let differs = shown.as_ref() != Some(&view);
+            *shown = Some(view);
+            differs
+        });
+    }
+
+    async fn does(&mut self, act: Act) {
+        match act {
+            Act::Say(id, text) => {
+                self.spoken.insert(id);
+                // Kept before it may leave, or it could go twice.
+                self.stands(Some(Outgoing::said(id, &self.agent, &text)))
+                    .await;
+                self.conversation.say(id, &text);
+                self.stands(None).await;
+            }
+            Act::Type(message) => {
+                self.conversation.typed(message);
+                self.stands(None).await;
+            }
+            Act::Leave(text) => {
+                let left = Outgoing::said(Uuid::new_v4(), &self.agent, &text);
+                self.left.push(left.not_sent());
+                self.stands(None).await;
+            }
+            Act::Stop => self.conversation.stop(),
+            Act::Hear(on) => self.ear.listens(on),
+            Act::Mute(on) => self.sound.mute(on),
+            Act::CarryOn => self.sound.carry_on(),
+            Act::Time(times) => {
+                let kept = Arc::clone(&self.talks.times);
+                spawn_blocking(move || kept.keep(times));
+            }
+            Act::Speak(say) => self.tells_voice(|voice| match say {
+                Say::Words(words) => voice.speak(words, None),
+                Say::Tone => voice.play(tones::soft()),
+            }),
+            Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
+            Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
+            Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
+            Act::End => {}
+        }
+    }
+
+    fn tells_voice(&self, tells: impl FnOnce(&Cascade)) {
+        if let Some(voice) = &self.voice {
+            tells(voice);
+        }
+    }
+
+    /// Shows and keeps how the messages stand, with `next`, which is about to
+    /// be sent.
+    async fn stands(&mut self, next: Option<Outgoing>) {
+        let now = self.conversation.outbox().await;
+        let now: Vec<Outgoing> = now
+            .into_iter()
+            .chain(next)
+            .chain(self.left.clone())
+            .collect();
+        let saved: Vec<Outgoing> = now.iter().map(|m| as_found(m, &self.spoken)).collect();
+        let mut is_kept = true;
+        if self.saved.as_ref() != Some(&saved) {
+            let keeps = self
+                .talks
+                .held
+                .stands(self.place, &self.agent, saved.clone());
+            is_kept = was_kept(&keeps);
+            self.saved = is_kept.then_some(saved);
+        }
+        if self.shown != now || !is_kept {
+            self.shown.clone_from(&now);
+            let at = locked(&self.beats).last;
+            self.rules.takes(Input::Messages(now, is_kept), at);
+        }
+    }
+
+    /// Ends all of it: the microphone first, and the page has the messages back
+    /// before it is told.
+    async fn closes(
+        mut self,
+        mut given: mpsc::UnboundedReceiver<Input>,
+        loading: Option<JoinHandle<Result<Cascade>>>,
+    ) {
+        self.sound.end();
+        given.close();
+        let ending = View {
+            phase: self
+                .talks
+                .shown
+                .borrow()
+                .as_ref()
+                .map_or(Phase::Ended, |view| view.phase),
+            ..self.rules.view()
+        };
+        self.shows(ending);
+        // It waits for its threads, and one that still loads has to be whole.
+        let voice = self.voice.take();
+        let voice = tokio::spawn(async move {
+            let loaded = match loading {
+                Some(loading) => loading.await.ok().and_then(Result::ok),
+                None => voice,
+            };
+            let _ = spawn_blocking(move || drop(loaded)).await;
+        });
+        let mut now = self.conversation.close().await;
+        now.append(&mut self.left);
+        while let Some(input) = given.recv().await {
+            if let Input::Person(Person::Typed(message)) = input {
+                now.push(message);
+            }
+        }
+        was_kept(&self.talks.held.leaves(self.place, &self.agent, now.clone()));
+        let at = locked(&self.beats).last;
+        self.rules.takes(Input::Messages(now, true), at);
+        self.talks.shown.send_replace(Some(self.rules.view()));
+        let _ = voice.await;
+    }
+}
+
+fn was_kept(saved: &Result<(), String>) -> bool {
+    if let Err(why) = saved {
+        tracing::warn!(error = %why, "the messages of a conversation weren't kept");
+    }
+    saved.is_ok()
+}
+
+#[cfg(test)]
+mod tests;

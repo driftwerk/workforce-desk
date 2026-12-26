@@ -15,6 +15,7 @@ class DevicePlugin: Plugin {
   private let cover = UIView()
   private let network = NWPathMonitor()
   private var active: Channel?
+  private var heat: Channel?
   private var asked: Invoke?
   private var scanner: Scanner?
 
@@ -35,6 +36,9 @@ class DevicePlugin: Plugin {
     center.addObserver(
       self, selector: #selector(activated), name: UIApplication.didBecomeActiveNotification,
       object: nil)
+    center.addObserver(
+      self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil)
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
@@ -54,6 +58,24 @@ class DevicePlugin: Plugin {
   @objc func followActive(_ invoke: Invoke) throws {
     let events = try invoke.parseArgs(Follow.self).events
     DispatchQueue.main.async { self.active = events }
+    invoke.resolve()
+  }
+
+  /// iOS tells of it on a thread of its own.
+  @objc private func heated() { DispatchQueue.main.async { self.tellHeat() } }
+
+  private func tellHeat() {
+    let states: [ProcessInfo.ThermalState: String] = [.serious: "serious", .critical: "critical"]
+    let now: JsonObject = ["heat": states[ProcessInfo.processInfo.thermalState] ?? "fine"]
+    heat?.send(now)
+  }
+
+  @objc func followHeat(_ invoke: Invoke) throws {
+    let events = try invoke.parseArgs(Follow.self).events
+    DispatchQueue.main.async {
+      self.heat = events
+      self.tellHeat()
+    }
     invoke.resolve()
   }
 

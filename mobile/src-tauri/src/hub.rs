@@ -1,6 +1,8 @@
 //! The page's requests and sockets to its computers' hubs and the person's
 //! own, asked as Desk's page asks them.
 
+use std::sync::Arc;
+
 use bytes::Bytes;
 use desk_mobile_core::{Frame, Places, Sockets, framed, listed_bytes};
 use percent_encoding::percent_decode_str;
@@ -29,7 +31,7 @@ fn body(request: &Request<'_>) -> Command<Vec<u8>> {
 }
 
 #[tauri::command]
-pub async fn hub_fetch(places: State<'_, Places>, request: Request<'_>) -> Command<Response> {
+pub async fn hub_fetch(places: State<'_, Arc<Places>>, request: Request<'_>) -> Command<Response> {
     let hub: Uuid = asked(&request, "x-desk-hub")?.parse().map_err(said)?;
     let method = asked(&request, "x-desk-method")?;
     let path = asked(&request, "x-desk-path")?;
@@ -43,7 +45,7 @@ pub async fn hub_fetch(places: State<'_, Places>, request: Request<'_>) -> Comma
 
 #[tauri::command]
 pub async fn hub_socket_open(
-    places: State<'_, Places>,
+    places: State<'_, Arc<Places>>,
     sockets: State<'_, Sockets>,
     hub: Uuid,
     path: String,

@@ -1,5 +1,5 @@
 use desk_mobile_sound::Why;
-use desk_mobile_talk::{Asked, Outgoing};
+use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -69,7 +69,7 @@ pub struct Heard {
 pub struct Waits {
     #[serde(serialize_with = "asked")]
     pub what: Asked,
-    pub words: String,
+    pub words: OnScreen,
 }
 
 fn asked<S: serde::Serializer>(what: &Asked, s: S) -> Result<S::Ok, S::Error> {

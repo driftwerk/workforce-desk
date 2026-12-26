@@ -20,9 +20,19 @@ pub const FAILED: &str = "Something went wrong with that one.";
 pub const STOPPED: &str = "Stopped.";
 pub const NOT_STOPPED: &str = "It may still be working on that.";
 pub const SAY_AGAIN: &str = "Say that again?";
+pub const REFUSES_PHONE: &str = "This phone isn't allowed in there any more.";
+pub const MAY_NOT_HEAR: &str =
+    "This phone may not listen to this agent. Allow it in Desk on your computer.";
+pub const UPDATE_DESK: &str = "Desk on that computer needs an update first.";
+pub const TOO_OLD: &str = "That workspace is too old to talk with.";
+pub const GIVES_UP: &str = "I still can't reach it, so I'll stop here.";
+pub const IDLE: &str = "Nobody has spoken for a while, so I'll stop listening.";
+pub const TOO_HOT: &str = "The phone is too hot. I'll stop here.";
 /// Shown, not said.
+pub const IS_HOT: &str = "The phone is getting hot.";
 pub const NOT_MADE_OUT: &str = "I heard something, but couldn’t make out any words.";
-pub const NOT_KEPT: &str = "This phone couldn’t save your message. Keep the app open until it’s sent.";
+pub const NOT_KEPT: &str =
+    "This phone couldn’t save your message. Keep the app open until it’s sent.";
 
 /// What a tool does: what its agent is doing with it, and what it wants to do.
 struct Does {
@@ -33,7 +43,14 @@ struct Does {
 
 const DOES: [Does; 7] = [
     Does {
-        tools: &["bash", "exec.run", "shell", "code.build", "code.cargo", "code.git"],
+        tools: &[
+            "bash",
+            "exec.run",
+            "shell",
+            "code.build",
+            "code.cargo",
+            "code.git",
+        ],
         doing: "running a command",
         wants: "run a command",
     },
@@ -43,7 +60,14 @@ const DOES: [Does; 7] = [
         wants: "read files",
     },
     Does {
-        tools: &["edit", "multiedit", "write", "notebookedit", "apply_patch", "code.edit"],
+        tools: &[
+            "edit",
+            "multiedit",
+            "write",
+            "notebookedit",
+            "apply_patch",
+            "code.edit",
+        ],
         doing: "changing files",
         wants: "change files",
     },
@@ -87,8 +111,8 @@ pub fn still_on_it(tool: Option<&str>) -> String {
 }
 
 /// That it needs an approval: never what for, but by the kind of `tool`.
-pub fn needs_approval(tool: &str) -> String {
-    match does(tool) {
+pub fn needs_approval(tool: Option<&str>) -> String {
+    match tool.and_then(does) {
         Some(Does { wants, .. }) => {
             format!("It wants to {wants}, and needs your approval. It's on the screen.")
         }
@@ -127,12 +151,25 @@ const COMMANDS: [(Meaning, &[&str]); 4] = [
     ),
     (
         Meaning::Quiet,
-        &["be quiet", "quiet", "stop talking", "shush", "that's enough"],
+        &[
+            "be quiet",
+            "quiet",
+            "stop talking",
+            "shush",
+            "that's enough",
+        ],
     ),
     (Meaning::Stop, &["stop", "stop it", "stop that"]),
     (
         Meaning::Cancel,
-        &["cancel", "cancel it", "cancel that", "never mind", "nevermind", "forget it"],
+        &[
+            "cancel",
+            "cancel it",
+            "cancel that",
+            "never mind",
+            "nevermind",
+            "forget it",
+        ],
     ),
 ];
 /// What may be said around a command and changes nothing of it.
@@ -154,7 +191,9 @@ pub fn meaning(said: &str) -> Meaning {
         words.truncate(half);
     }
     let said = words.join(" ");
-    let command = COMMANDS.iter().find(|(_, all)| all.contains(&said.as_str()));
+    let command = COMMANDS
+        .iter()
+        .find(|(_, all)| all.contains(&said.as_str()));
     command.map_or(Meaning::Message, |(meaning, _)| *meaning)
 }
 
@@ -185,13 +224,16 @@ mod tests {
 
     #[test]
     fn a_tool_is_named_by_what_it_does_or_not_at_all() {
-        assert_eq!(still_on_it(Some("Read")), "Still on it. It's reading files.");
+        assert_eq!(
+            still_on_it(Some("Read")),
+            "Still on it. It's reading files."
+        );
         for tool in [None, Some("mcp__x__y")] {
             assert_eq!(still_on_it(tool), "Still on it.");
         }
-        assert!(needs_approval("Bash").starts_with("It wants to run a command,"));
+        assert!(needs_approval(Some("Bash")).starts_with("It wants to run a command,"));
         assert_eq!(
-            needs_approval("Run rm -rf build?"),
+            needs_approval(Some("mcp__x__y")),
             "It needs your approval. It's on the screen."
         );
     }
