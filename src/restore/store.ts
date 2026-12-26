@@ -277,7 +277,7 @@ export class DeskStateStore {
           if (!this.pending.has(key)) await this.take(key, value, updatedAt);
         } catch (e) {
           if (!refused(e)) throw e;
-          this.set(key, value);
+          if (!this.entries.has(key)) this.set(key, value);
         }
       }
       return true;

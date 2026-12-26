@@ -334,6 +334,22 @@ describe("moving the voices to the hub", () => {
     expect(file.entries[`${LOCAL}nova`]).toMatchObject({ value: { voice: fish("nova"), speed: 1.25 }, dirty: true });
   });
 
+  it("keeps a voice chosen while the hub refuses the settings' one", async () => {
+    const store = await open();
+    const hub = fakeHub();
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    let refusals = 0;
+    vi.mocked(hub.put).mockImplementation(async (k, v) => {
+      if (k !== `${LOCAL}nova` || refusals++) return put(k, v);
+      chooseVoice("local/nova", fish("newer"), store);
+      throw new HubError(400, "no");
+    });
+    await store.connect(hub);
+    await settle();
+    expect(shown().agentVoices["local/nova"]).toEqual(fish("newer"));
+    expect(kept(hub)).toMatchObject({ [`${LOCAL}nova`]: { voice: fish("newer"), speed: 1.25 }, "voice.moved": true });
+  });
+
   it("stays in Desk's file with a hub that has no state store", async () => {
     const store = await open();
     await store.connect(fakeHub({}, true));
