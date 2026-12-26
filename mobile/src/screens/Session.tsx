@@ -1,11 +1,13 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { FloorNeed } from "../../../src/floor/merge";
 import { heldFor, lookOf } from "../../../src/floor/background";
 import { clock, dayClock } from "../../../src/floor/time";
-import type { LineMessage, Need, Session } from "../../../src/hub/types";
+import type { LineMessage, Session } from "../../../src/hub/types";
 import { deliveryText } from "../../../src/line/rows";
 import { Composer } from "../Composer";
 import { mayRunOn, useComputer } from "../computers";
 import { Icon } from "../icons";
+import { Beside } from "../ItemAnswers";
 import { keyOf } from "../keys";
 import { useLive } from "../live";
 import { Day, daysOver, Log } from "../Log";
@@ -38,6 +40,7 @@ import {
   useTells,
   whyNotTold,
 } from "../tell";
+import { Still } from "../Still";
 import { Bar, Button, Empty, IconButton, Mark, Sheet, TroubleCard } from "../ui";
 import { LinkButton, OutgoingWords, STANDS } from "../Unsent";
 import { repliesTo, waitingOn } from "../waiting";
@@ -149,7 +152,7 @@ function AskedHere({ children }: { children: ReactNode }) {
 
 /** Stops what a session does now (`stops`), once the person has said so of
  *  just that: another one asks anew. */
-function StopButton({ at, name, need, stops }: { at: string; name: string; need: Need | undefined; stops: string }) {
+function StopButton({ at, name, need, stops }: { at: string; name: string; need: FloorNeed | undefined; stops: string }) {
   const [asked, ask] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -175,9 +178,15 @@ function StopButton({ at, name, need, stops }: { at: string; name: string; need:
   );
 }
 
+/** Why words begun for one thing don't go to what is asked now. */
+const noticeOf = (begunFor: string | undefined, answers: string | undefined): string => {
+  if (!answers) return "It isn’t asking that any more.";
+  return begunFor ? "It asked something new since you began writing." : "It asked something since you began writing.";
+};
+
 /** Where the person writes to a session, which answers what it ended its
  *  turn on (`need`); or why they can't. */
-function Writing({ computer, session: s, need }: { computer: Computer; session: Session; need: Need | undefined }) {
+function Writing({ computer, session: s, need }: { computer: Computer; session: Session; need: FloorNeed | undefined }) {
   const key = keyOf(computer.id, s.id);
   const { text, answers: begunFor } = useTells((t) => draftAt(t.drafts, key));
   const problem = useTells((t) => t.problems[key]);
@@ -214,23 +223,28 @@ function Writing({ computer, session: s, need }: { computer: Computer; session: 
         <p className="strip" role="status">
           {why}
         </p>
-      ) : isForOther ? (
-        <div className="strip">
-          <p role="alert">{answers ? "It asked something new since you began writing:" : "It isn’t asking that any more. You were writing:"}</p>
-          <p className="own-words">{text}</p>
-          <Button onPress={() => keepDraft(key, answers)}>Keep my words</Button>
-          <Button onPress={() => draftTell(key, "")}>Start over</Button>
-        </div>
       ) : (
-        <Composer
-          label={`${answers ? "Answer" : "Message"} ${nameOf(s)}`}
-          text={text}
-          onText={(words) => draftTell(key, words, answers)}
-          onSend={() => {
-            draftTell(key, "");
-            void tell(key, text, answers);
-          }}
-        />
+        <>
+          {isForOther && (
+            <Still asks={answers ?? "nothing"} className="strip">
+              <p role="alert">{noticeOf(begunFor, answers)}</p>
+              <Beside>
+                <Button onPress={() => draftTell(key, "")}>Start over</Button>
+                <Button onPress={() => keepDraft(key, answers)}>Keep my words</Button>
+              </Beside>
+            </Still>
+          )}
+          <Composer
+            label={`${answers ? "Answer" : "Message"} ${nameOf(s)}`}
+            text={text}
+            onText={(words) => draftTell(key, words, answers)}
+            onSend={() => {
+              draftTell(key, "");
+              void tell(key, text, answers);
+            }}
+            holds={isForOther}
+          />
+        </>
       )}
     </>
   );

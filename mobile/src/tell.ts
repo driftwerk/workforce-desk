@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { HubError, type DeskHub } from "../../src/hub/client";
+import type { FloorNeed } from "../../src/floor/merge";
 import { floorOf } from "../../src/hub/floor";
 import type { LineMessage, Need, Session } from "../../src/hub/types";
 import { lineOf, merged } from "../../src/line/rows";
@@ -54,6 +55,8 @@ const NO_IDS: readonly string[] = [];
 const ARRIVES_MS = 5_000;
 const RETRY_MS = 5_000;
 const BUSY_MS = 15_000;
+/** The longest that what was read may have been on its way to act on. */
+const SLOW_MS = 2_000;
 /** How long a message that went in is shown apart from a conversation that
  *  doesn't show it. */
 const SHOWN_MS = 20_000;
@@ -229,10 +232,14 @@ const whyRefused = (e: unknown): string => {
 /** When `m` can first have reached its computer, by that one's clock. */
 const earliest = ({ left }: Outgoing): number => Date.parse(left ?? "") - CLOCKS_MS;
 
-/** What `m` became among what its computer `had`: a message in the same words
- *  that wasn't there before `m` was sent, nor written there before it was. */
-const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined =>
-  m.before && had.find((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id) && !(Date.parse(o.at) < earliest(m)));
+/** What of what a computer `had` is new there since `m` was to go, in the same
+ *  words. */
+const alikeIn = (had: readonly LineMessage[], m: Outgoing): LineMessage[] =>
+  m.before ? had.filter((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id)) : [];
+
+/** What `m` became among what its computer `had`: one of those that wasn't
+ *  written there before `m` was sent. */
+const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined => alikeIn(had, m).find((o) => !(Date.parse(o.at) < earliest(m)));
 
 /** Of a message its computer turned away: nothing there can be it. */
 const NEVER_THERE = { before: undefined, left: undefined } as const;
@@ -244,6 +251,14 @@ export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Out
 const arrivesIn = ({ triedAt }: Outgoing): number => {
   const since = Date.now() - Date.parse(triedAt ?? "");
   return since >= 0 && since < ARRIVES_MS ? ARRIVES_MS - since : 0;
+};
+
+/** Reads what a computer's sessions ask as it is about now: again, should that
+ *  have taken long. */
+const readFloorNow = async (place: string): Promise<boolean> => {
+  const from = Date.now();
+  const read = await readFloor(place);
+  return read && Date.now() - from > SLOW_MS ? readFloor(place) : read;
 };
 
 /** Sends `m`; how long until it's worth trying again, or null once nothing
@@ -271,11 +286,12 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     return null;
   }
   if (m.tried) {
-    const isAllRead = from === null || Date.parse(from) < earliest(m);
-    return arrivesIn(m) || (isAllRead ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
+    // One alike that looks too early may be it after all, by a clock put right.
+    const isKnown = (from === null || Date.parse(from) < earliest(m)) && alikeIn(own, m).length === 0;
+    return arrivesIn(m) || (isKnown ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
   }
   if (m.answers) {
-    if (!(await readFloor(computer.id))) return RETRY_MS;
+    if (!(await readFloorNow(computer.id))) return RETRY_MS;
     if (!isStillAsked(useLive.getState().desks[computer.id], partsOf(m.answers).id)) return refuse(NOT_ASKED);
   }
   if (!mayRunOn(computerOf(computer.id) ?? computer)) return refuse(mayNotRun(computer.name));
@@ -343,7 +359,7 @@ export const draftTell = (at: string, text: string, answers?: string): void => {
 export const keepDraft = (at: string, answers: string | undefined): void => setDraft(at, { ...draftAt(useTells.getState().drafts, at), answers });
 
 /** What a session asked, by its computer and itself. */
-export const askedRef = (place: string, need: Pick<Need, "id" | "since">): string => keyOf(place, askId(need));
+export const askedRef = (place: string, need: FloorNeed): string => keyOf(place, askId(need));
 
 /** Whether what a session asked was answered from here, or is being. */
 export const isAnswered = ({ boxes, answered }: Pick<Tells, "boxes" | "answered">, ref: string): boolean =>

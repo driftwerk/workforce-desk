@@ -227,7 +227,7 @@ describe("writing to a session", () => {
     const from = (ms: number) => new Date(Date.now() + hub.ahead + ms).toISOString();
     act(() => void hub.tellLine("sam", "one", tells("mac", "one", "Go on", { at: from(-10_000) })));
     await pass(6_000);
-    expect(told().at(-1)).toContain("Go on|Not sent: Your computer doesn’t have it.");
+    expect(told().at(-1)).toContain("Go on|May already have been sent: This phone can’t tell whether your computer has it.");
   });
 
   it("takes nothing written later for one that was turned away", async () => {
@@ -650,11 +650,63 @@ describe("answering what a session asks", () => {
       const hub = await inSession({ state: "asking" }, { needs: [first] });
       fireEvent.change(field(), { target: { value: "Yes" } });
       await asksNow(hub);
-      expect(page().queryByRole("textbox")).toBeNull();
-      expect(page().getByText("It asked something new since you began writing:")).toBeTruthy();
+      expect(page().getByRole("alert").textContent).toBe("It asked something new since you began writing.");
+      expect(field()).toHaveProperty("value", "Yes");
+      await does("Send");
       await does("Keep my words");
+      expect(posts(LINE)).toEqual([]);
+      expect(page().getByRole("alert")).toBeTruthy();
+      await answer("Keep my words");
+      expect(page().queryByRole("alert")).toBeNull();
       await does("Send");
       expect(posts(LINE)).toEqual([{ text: "Yes", when: "queue" }]);
+    });
+
+    it("keeps the box the person is writing in as it first asks", async () => {
+      const hub = await inSession();
+      const box = field();
+      fireEvent.change(box, { target: { value: "Yes" } });
+      act(() => hub.change("sam", ({ sessions }) => ({ sessions: sessions.map((s) => ({ ...s, state: "asking" as const })), needs: [first] })));
+      await pass(50);
+      expect(field()).toBe(box);
+      expect(page().getByRole("alert").textContent).toBe("It asked something since you began writing.");
+    });
+
+    it.each([
+      ["whole seconds", "2026-12-26T09:00:00Z"],
+      ["microseconds", "2026-12-26T09:00:00.123456Z"],
+    ])("is the same however far its computer’s clock is, and however that said when (%s)", async (_, since) => {
+      const hub = await inSession({ state: "asking" }, { needs: [{ ...first, since }] });
+      fireEvent.change(field(), { target: { value: "Ye" } });
+      hub.ahead = -45_678;
+      act(() => hub.change("sam", () => ({})));
+      await pass(50);
+      expect(page().queryByRole("alert")).toBeNull();
+      await send("Yes");
+      expect(rows(hub)).toEqual(["Yes"]);
+    });
+
+    it("is dismissed by a computer of another clock", async () => {
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [{ ...first, since: "2026-12-26T09:00:00Z" }] });
+      hub.ahead = 98_765;
+      await open();
+      await toNeed();
+      await answer("Dismiss");
+      expect(posts("/api/desk/sessions/one/asked/dismiss")).toHaveLength(1);
+    });
+
+    it("is read again where that took long, before an answer goes", async () => {
+      const hub = await inSession({ state: "asking" }, { needs: [first] });
+      let release = (): void => undefined;
+      hub.holds.set("GET /api/desk/floor", new Promise((resolve) => (release = resolve)));
+      await send("Yes");
+      hub.people.sam!.needs = [second];
+      await pass(3_000);
+      hub.holds.clear();
+      release();
+      await pass(100);
+      expect(posts(LINE)).toEqual([]);
+      expect(told()).toEqual([REFUSED]);
     });
 
     it("isn’t dismissed in place of a newer one", async () => {

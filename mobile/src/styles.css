@@ -205,10 +205,13 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .need.past .tag { background: var(--sunken); color: var(--muted); }
 .asks.past { border-color: var(--border); background: var(--raised); }
 .strip { flex: none; padding: 10px 16px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
-.strip:has(> .button) { display: flex; flex-direction: column; gap: 10px; }
-.strip > .own-words { max-height: 20vh; overflow-y: auto; }
+.strip:has(.button) { display: flex; flex-direction: column; gap: 10px; }
 .asked-here + .under { flex: none; padding: 0 4px; font-size: .82rem; }
 .asked-here { display: flex; flex-direction: column; flex: none; gap: 6px; max-height: 45%; overflow-y: auto; }
+@media (max-height: 620px) {
+  .asked-here { max-height: 32%; }
+  .asked-here ~ .about { display: none; }
+}
 .suggested { color: var(--done); font-size: .85rem; font-weight: 600; }
 .chat .asks p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .asks { display: flex; flex-direction: column; gap: 12px; border-color: var(--blocked); background: var(--blocked-soft); overflow-wrap: anywhere; }

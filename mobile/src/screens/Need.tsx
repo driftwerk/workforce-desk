@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
+import type { FloorNeed as Asked } from "../../../src/floor/merge";
 import type { Need, PendingApproval, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
 import { mayRunOn } from "../computers";
@@ -206,7 +207,7 @@ export function FloorAnswers({
   inline = false,
 }: {
   computer: Computer;
-  need: Need;
+  need: Asked;
   command: string | null;
   at: string;
   how: Answered | undefined;

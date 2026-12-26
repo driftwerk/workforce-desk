@@ -50,8 +50,11 @@ export class SharedHub {
   readonly talkAnswers: Reply[] = [];
   /** How an item acted on stays in the list; without it, it leaves. */
   settles: Partial<Item> | null = null;
-  /** How far its clock is ahead of the phone's. */
-  ahead = 0;
+  /** How far its clock is ahead of the phone's, as good as never by nothing. */
+  ahead = 1_300;
+  /** How often it said what time it is: the way there takes longer or shorter
+   *  each time. */
+  private read = 0;
   private appearance: Handed | null = null;
   private readonly listeners = new Map<string, Set<{ path: string; say: Say }>>();
 
@@ -98,7 +101,7 @@ export class SharedHub {
 
   private floor({ needs, bosses, working }: Person): FloorView {
     return {
-      asOf: new Date(Date.now() + this.ahead).toISOString(),
+      asOf: new Date(Date.now() + this.ahead - (this.read++ % 5) * 7).toISOString(),
       needs,
       bosses,
       working,
