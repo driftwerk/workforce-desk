@@ -11,7 +11,7 @@ import { plainError } from "../ui/plainError";
 import type { NeedAct, Snooze } from "./api";
 import { asideShown, heldKeyOf, needOf, type Shown } from "./list";
 import { canSetAside, canSnooze } from "./page";
-import { askedIn } from "./waiting";
+import { askedIn, waits } from "./waiting";
 import { actOnNeed, UNDO_MS, useNeedsYou, type Held } from "./store";
 
 // What is done to many of Needs you's rows at once, from its page: set
@@ -63,8 +63,14 @@ const inTurns = async <T>(all: readonly T[], each: (t: T) => Promise<unknown>): 
   return failed;
 };
 
-const without = (record: Record<string, true>, keys: ReadonlySet<string>): Record<string, true> =>
+const without = <V>(record: Record<string, V>, keys: ReadonlySet<string>): Record<string, V> =>
   Object.fromEntries(Object.entries(record).filter(([k]) => !keys.has(k)));
+
+/** The items at `keys` are being settled: their rows leave until `settled`. */
+const settle = (keys: ReadonlySet<string>): void =>
+  useNeedsYou.setState((s) => ({ settling: { ...s.settling, ...Object.fromEntries([...keys].map((k) => [k, true as const])) } }));
+
+const settled = (keys: ReadonlySet<string>): void => useNeedsYou.setState((s) => ({ settling: without(s.settling, keys) }));
 
 const refusedOf = (count: number, what: string, why: string | undefined): string | null =>
   count && why ? `${count} ${count === 1 ? "wasn’t" : "weren’t"} ${what}: ${why}` : null;
@@ -137,7 +143,7 @@ const actOnAll = async (
 ): Promise<Refused[]> => {
   const held = rows.flatMap((s) => (s.item ? [{ hubId: s.hubId, item: s.item, key: s.key, need: s.need }] : []));
   const keys = new Set(held.map((h) => heldKeyOf(h.hubId, h.item.id)));
-  useNeedsYou.setState((s) => ({ settling: { ...s.settling, ...Object.fromEntries([...keys].map((k) => [k, true as const])) } }));
+  settle(keys);
   hideNeeds(aside);
   const done: Held[] = [];
   const failed = await inTurns(held, async ({ hubId, item }) => {
@@ -149,7 +155,9 @@ const actOnAll = async (
   showNeeds(failed.flatMap((f) => f.of.need ?? []));
   const refused = await setNeedsAside(aside.filter((n) => !returned.has(n.key)));
   refused.forEach((r) => returned.add(r.need.key));
-  useNeedsYou.setState((s) => ({ settling: without(s.settling, keys) }));
+  const went = held.flatMap(({ hubId, item, need }) => (need && aside.includes(need) && !returned.has(need.key) ? [[heldKeyOf(hubId, item.id), need] as const] : []));
+  useNeedsYou.setState((s) => ({ asideWith: { ...s.asideWith, ...Object.fromEntries(went) } }));
+  settled(keys);
   readFloor([...new Set(rows.map((s) => s.hubId))]);
   const taken = rows.length - returned.size;
   const final = held.length - failed.length - done.length;
@@ -205,7 +213,7 @@ export const setAsideAll = (rows: readonly Shown[]): Promise<Refused[]> => {
 
 /** Leaves `need` unanswered, now: its session is told where it is its own,
  *  else it is set aside. */
-export const leaveNeed = async (need: FloorNeed): Promise<Refused[]> => {
+const leaveNeed = async (need: FloorNeed): Promise<Refused[]> => {
   const tell = tellOf(need);
   if (!tell) return setNeedsAside([need]);
   hideNeeds([need]);
@@ -219,14 +227,40 @@ export const leaveNeed = async (need: FloorNeed): Promise<Refused[]> => {
   }
 };
 
+/** Leaves `need` unanswered with item `id` of `hubId`'s list, dismissed on its
+ *  own page: that item's Undo lists `need` again. */
+export const leaveWith = async (hubId: string, id: string, need: FloorNeed): Promise<Refused[]> => {
+  const refused = await leaveNeed(need);
+  if (!refused.length) useNeedsYou.setState((s) => ({ asideWith: { ...s.asideWith, [heldKeyOf(hubId, id)]: need } }));
+  return refused;
+};
+
+/** Lists again what was set aside with item `id` of `hubId`'s list. */
+export const listWith = async (hubId: string, id: string): Promise<Refused[]> => {
+  const key = heldKeyOf(hubId, id);
+  const need = useNeedsYou.getState().asideWith[key];
+  if (!need) return [];
+  useNeedsYou.setState((s) => ({ asideWith: without(s.asideWith, new Set([key])) }));
+  return listNeedsAgain([need]);
+};
+
 /** Dismisses the session's own question of `row`, now, its copy on the list
- *  first. */
+ *  first: the row leaves at once. */
 const dismissRow = async ({ hubId, item }: Shown, need: FloorNeed): Promise<Refused[]> => {
+  if (!item) return leaveNeed(need);
+  const key = new Set([heldKeyOf(hubId, item.id)]);
+  settle(key);
+  hideNeeds([need]);
   try {
-    if (item) await actOnNeed(hubId, item.id, { act: "dismiss", ...(item.revision ? { revision: item.revision } : {}) });
+    await actOnNeed(hubId, item.id, { act: "dismiss", ...(item.revision ? { revision: item.revision } : {}) });
   } catch (e) {
-    const now = useNeedsYou.getState().items[hubId]?.find((x) => x.id === item?.id);
-    if (now?.state === "open") return [{ need, why: plainError(e) }];
+    const now = useNeedsYou.getState().items[hubId]?.find((x) => x.id === item.id);
+    if (now && waits(now)) {
+      showNeeds([need]);
+      return [{ need, why: plainError(e) }];
+    }
+  } finally {
+    settled(key);
   }
   return leaveNeed(need);
 };

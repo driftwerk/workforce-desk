@@ -631,6 +631,59 @@ describe("the page", () => {
       expect(screen.getByRole("alert").textContent).toContain("That changed since you read it.");
     });
 
+    it("takes its row off at once while its copy is still on its way, and dismisses it once", async () => {
+      hub.items = [copied()];
+      const dismissLine = vi.fn(() => Promise.resolve(lineSaid));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      const floor = await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      const answer = hub.answer.bind(hub);
+      let land = (): void => undefined;
+      hub.answer = (method, path, body) => (path.endsWith("/a/dismiss") ? new Promise((done) => (land = () => done(answer(method, path, body)))) : answer(method, path, body));
+      const button = screen.getByRole("button", { name: /^Dismiss/ });
+      fireEvent.click(button);
+      await settled();
+      expect([screen.queryByText(/waiting$/), dismissLine.mock.calls]).toEqual([null, []]);
+      expect(useFloor.getState().moving).toEqual({ "dw/line:l-1": "aside" });
+      fireEvent.click(button);
+      floor.floor = view();
+      land();
+      await settled();
+      await settled();
+      expect(dismissLine).toHaveBeenCalledExactlyOnceWith("l-1");
+      expect([hub.items[0]!.state, useNeedsYou.getState().settling, screen.queryByText(/waiting$/)]).toEqual(["dismissed", {}, null]);
+    });
+
+    it("leaves the session be when its snoozed copy can't be reached", async () => {
+      hub.items = [copied({ state: "snoozed", snoozedUntil: new Date(NOW + 3_600_000).toISOString() })];
+      const dismissLine = vi.fn(() => Promise.resolve(lineSaid));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      const answer = hub.answer.bind(hub);
+      hub.answer = (method, path, body) => {
+        if (method === "POST") throw new TypeError("net");
+        return answer(method, path, body);
+      };
+      const rows = shownOf(floorNeeds(), { dw: useNeedsYou.getState().items.dw! }, () => null, () => false);
+      act(() => dropNeed(floorNeeds()[0]!, rows));
+      await settled();
+      await settled();
+      expect(dismissLine).not.toHaveBeenCalled();
+      expect([floorNeeds().length, useFloor.getState().moving, !!useFloor.getState().problems["dw/line:l-1"]]).toEqual([1, {}, true]);
+    });
+
+    it("lists a question again that its hub still lists once told, where the hub keeps nothing aside", async () => {
+      const dismissLine = vi.fn(() => Promise.reject(new HubError(409, "That question isn't waiting on you.")));
+      useDesk.setState({ sessions: {}, hub: { dismissLine } as never });
+      await setUp({ floor: view({ needs: [bySession("line:l-1")] }) });
+      act(() => useChat.setState({ hubFeatures: { dw: new Set([NEEDS_FEATURE]) } }));
+      fireEvent.click(screen.getByRole("button", { name: /^Dismiss/ }));
+      expect(screen.queryByText(/waiting$/)).toBeNull();
+      await settled();
+      await settled();
+      expect(dismissLine).toHaveBeenCalledOnce();
+      expect([screen.queryByText("1 waiting") !== null, useNeedsDismissed.getState().gone.size]).toEqual([true, 0]);
+    });
+
     describe("as Undo is gone", () => {
       const asking = (ask: string) => ({ "s-1": { id: "s-1", state: "asking", asked: { why: ask, ask } } });
       const begin = async ({ over = {}, id = "line:l-1", items = [], sessions = {} }: { over?: object; id?: string; items?: Need[]; sessions?: object } = {}) => {
@@ -664,6 +717,42 @@ describe("the page", () => {
         fireEvent.click(screen.getByRole("button", { name: "Undo: Which branch?" }));
         await act(() => vi.advanceTimersByTimeAsync(0));
         await later();
+        expect(dismissLine).not.toHaveBeenCalled();
+      });
+
+      it("never tells a session of what is still on its way back from the group", async () => {
+        const { dismissLine } = await begin();
+        const reach = globalThis.fetch;
+        let land = (): void => undefined;
+        vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+          String(url).includes("aside/undo") ? new Promise((done) => (land = () => done(reach(url, init)))) : reach(url, init),
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Not needed (1)" }));
+        fireEvent.click(screen.getByRole("button", { name: "Undo: Which branch?" }));
+        await later();
+        land();
+        await act(() => vi.advanceTimersByTimeAsync(1));
+        expect(dismissLine).not.toHaveBeenCalled();
+        expect(said().waiting).toBe("1 waiting");
+      });
+
+      it("never tells a session of what Undo couldn't list again", async () => {
+        const { floor, dismissLine } = await begin();
+        floor.down = true;
+        fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        floor.down = false;
+        await later();
+        expect(floor.aside.has("line:l-1")).toBe(true);
+        expect(dismissLine).not.toHaveBeenCalled();
+      });
+
+      it("never tells a session of what was set aside elsewhere since, asking something else", async () => {
+        const { floor, dismissLine } = await begin();
+        floor.floor = view({ needs: [{ ...bySession("line:l-1"), ask: "Which day?", revision: "r2" }] });
+        floor.aside.set("line:l-1", { revision: "r2", why: "not_needed" });
+        await later();
+        expect(useFloor.getState().hubs.dw!.floor!.setAside!.map((n) => n.revision)).toEqual(["r2"]);
         expect(dismissLine).not.toHaveBeenCalled();
       });
 
@@ -711,6 +800,14 @@ describe("the page", () => {
         await later();
         expect(dismissLine).toHaveBeenCalledOnce();
       });
+
+      it("never tells it, as Desk goes, of what was listed again since", async () => {
+        const { floor, dismissLine } = await begin();
+        floor.aside.clear();
+        await again();
+        act(() => void window.dispatchEvent(new Event("pagehide")));
+        expect(dismissLine).not.toHaveBeenCalled();
+      });
     });
 
     it("sets aside with a copy listed in its place the need it answers", async () => {
@@ -733,6 +830,33 @@ describe("the page", () => {
       await settled();
       await settled();
       expect([hub.items[0]!.state, floor.aside.has("q-1")]).toEqual(["dismissed", true]);
+    });
+
+    it("lists the need again with the copy's own Undo, wherever both were set aside", async () => {
+      hub.items = [copied({ choices: [{ label: "main", then: "", suggested: true }] })];
+      const floor = await setUp({ floor: view({ needs: [bySession("q-1")] }) });
+      const both = () => [hub.items[0]!.state, floor.aside.has("q-1")];
+      const press = async (name: string | RegExp) => {
+        fireEvent.click(screen.getByRole("button", { name }));
+        await settled();
+        await settled();
+      };
+      const openCopy = () => {
+        cleanup();
+        render(<DecisionCard hubId="dw" need={useNeedsYou.getState().items.dw![0]!} />);
+      };
+      fireEvent.click(screen.getByRole("checkbox", { name: /^Pick all 1/ }));
+      await press("Not needed");
+      expect(both()).toEqual(["dismissed", true]);
+      openCopy();
+      await press("Undo");
+      expect(both()).toEqual(["open", false]);
+      openCopy();
+      await press("Not needed any more");
+      expect(both()).toEqual(["dismissed", true]);
+      openCopy();
+      await press("Undo");
+      expect(both()).toEqual(["open", false]);
     });
 
     it("takes the copy with it from a row elsewhere too, even one the list shows in its place, and says there why it couldn't", async () => {

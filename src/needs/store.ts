@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
+import type { FloorNeed } from "../floor/merge";
 import { HubError } from "../hub/client";
 import { engineListeners, useDesk, type EngineEvent } from "../hub/store";
 import { isCliDialog } from "../session/pending";
@@ -40,6 +41,8 @@ interface NeedsYou {
   /** What was just answered here, by `hub/id`: out of the list until its
    *  hub says how it went. */
   settling: Record<string, true>;
+  /** The floor's needs set aside with an item, for the item's own Undo. */
+  asideWith: Record<string, FloorNeed>;
   /** Why what was answered here wasn't taken, by `hub/id`. */
   refused: Record<string, string>;
   /** What was settled here and may be taken back, by `hub/id`, for
@@ -47,7 +50,7 @@ interface NeedsYou {
   undoable: Record<string, Held>;
 }
 
-const NONE: NeedsYou = { items: {}, picked: null, reads: {}, reading: {}, settling: {}, refused: {}, undoable: {} };
+const NONE: NeedsYou = { items: {}, picked: null, reads: {}, reading: {}, settling: {}, asideWith: {}, refused: {}, undoable: {} };
 
 export const useNeedsYou = create<NeedsYou>(() => NONE);
 
