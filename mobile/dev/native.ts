@@ -1,5 +1,5 @@
-import type { Computer, ConnectingStep, Pairing, Workspace, Workspaces } from "../src/native";
-import { leftIn, type Outbox } from "../src/outbox";
+import type { Computer, ConnectingStep, MissingModel, Pairing, TalkView, Workspace, Workspaces } from "../src/native";
+import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 
 // The app's native side, stood in for: the same commands, answered by
 // computers held in the page. The dev page and the tests run the app on it.
@@ -73,10 +73,20 @@ export class StubNative {
   phone = "";
   /** What the iPhone's own parts were last told to be. */
   style = "system";
+  /** The spoken conversation, or the last; its agent's part of the outbox is
+   *  its own until the page has taken it back. */
+  talk: TalkView | null = null;
+  private talkIsOut = false;
+  missing: MissingModel[] = [];
+  /** What a spoken conversation waits for before it begins. */
+  opensTalk: Promise<void> = Promise.resolve();
+  /** What the page asked of it, in order. */
+  readonly talkAsked: string[] = [];
   private readonly callbacks = new Map<number, (said: unknown) => void>();
   private readonly sockets = new Map<number, { place: string; hears?: (frame: unknown) => void; end: (code: number) => void }>();
   private follower: ((said: unknown) => void) | null = null;
   private workspacesFollower: ((said: unknown) => void) | null = null;
+  private talkFollower: ((said: unknown) => void) | null = null;
   private next = 1;
 
   install(): this {
@@ -134,6 +144,52 @@ export class StubNative {
 
   setWorkspace(id: string, change: Partial<Workspace>): void {
     this.setWorkspaces({ hubs: this.workspaces.hubs.map((w) => (w.id === id ? { ...w, ...change } : w)) });
+  }
+
+  /** The spoken conversation goes on, or ends. */
+  talks(change: Partial<TalkView>): void {
+    this.talk = { ...this.talk!, ...change };
+    const key = `${this.talk.place}/outbox`;
+    this.saved.set(key, this.withTalk(key, this.saved.get(key) ?? "[]"));
+    this.talkFollower?.(this.talk);
+  }
+
+  /** The outbox `value`, but for what isn't the page's to write. */
+  private withTalk(key: string, value: string): string {
+    const { talk } = this;
+    if (!talk || !this.talkIsOut || key !== `${talk.place}/outbox`) return value;
+    const others = (JSON.parse(value) as Outbox).filter((m) => m.agent !== talk.agent);
+    return JSON.stringify([...others, ...talk.messages]);
+  }
+
+  private async begins(place: string, agent: string, messages: Outbox): Promise<{ missing: MissingModel[] }> {
+    await this.opensTalk;
+    if (this.missing.length > 0) return { missing: this.missing };
+    if (this.talk && this.talk.phase !== "ended") throw "Another conversation is going on.";
+    this.talkIsOut = true;
+    this.talk = {
+      place,
+      agent,
+      phase: "starting",
+      microphone: "off",
+      hears: false,
+      interrupts: "byVoice",
+      heard: null,
+      saying: null,
+      doing: null,
+      asks: [],
+      notice: null,
+      why: null,
+      needsTap: false,
+      messages,
+    };
+    this.talks({});
+    return { missing: [] };
+  }
+
+  private typed(message: Outgoing): void {
+    if (!this.talk || this.talk.phase === "ended") throw "No conversation is going on.";
+    this.talks({ messages: [...this.talk.messages.filter((m) => m.id !== message.id), message] });
   }
 
   private connects(address: string): void {
@@ -253,7 +309,22 @@ export class StubNative {
       case "saved_read":
         return this.saved.get(key) ?? null;
       case "saved_write":
-        if (this.computers.some((c) => c.id === args.place && c.link !== "removed") || this.workspaces.hubs.some((w) => w.id === args.place)) this.saved.set(key, args.value as string);
+        if (this.computers.some((c) => c.id === args.place && c.link !== "removed") || this.workspaces.hubs.some((w) => w.id === args.place)) this.saved.set(key, this.withTalk(key, args.value as string));
+        return;
+      case "talk_follow":
+        this.talkFollower = this.channel(args.events);
+        return this.talkFollower(this.talk);
+      case "talk_start":
+        return this.begins(args.place as string, args.agent as string, args.held as Outbox);
+      case "talk_typed":
+        return this.typed(args.message as Outgoing);
+      case "talk_end":
+        return this.talks({ phase: "ended", why: "asked" });
+      case "talk_taken_back":
+        this.talkIsOut = false;
+        return;
+      case "talk_interrupt":
+        this.talkAsked.push(cmd);
         return;
       case "hub_fetch": {
         const [computer, method, path] = ["hub", "method", "path"].map((h) => decodeURIComponent(headers[`x-desk-${h}`]!)) as [string, string, string];

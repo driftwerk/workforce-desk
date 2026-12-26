@@ -11,7 +11,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
+import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -355,6 +355,7 @@ const follow = (computers: Computer[] | null, workspaces: Workspace[] | null): v
 /** Follows the computers and workspaces as they come and go, until the
  *  returned function is called. */
 export const followDesks = (): (() => void) => {
+  void followingTalk();
   const now = () => {
     const { list } = useComputers.getState();
     follow(list && paired(list), useWorkspaces.getState().all?.hubs ?? null);

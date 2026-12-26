@@ -385,6 +385,8 @@ impl Shell {
                 self.stands(None).await;
             }
             Act::Type(message) => {
+                self.left.retain(|left| left.id != message.id);
+                self.spoken.remove(&message.id);
                 self.conversation.typed(message);
                 self.stands(None).await;
             }

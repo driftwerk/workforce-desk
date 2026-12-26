@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { once } from "../../src/hub/broker";
+import type { Outbox, Outgoing } from "./outbox";
 
 /** Where the link to a computer stands, as the app's native side has it. */
 export type LinkState =
@@ -175,3 +176,104 @@ export const readSaved = (place: string, name: SavedName): Promise<string | null
 
 export const writeSaved = (place: string, name: SavedName, value: string): Promise<void> =>
   invoke("saved_write", { place, name, value }, { headers: once() });
+
+/** Why a spoken conversation is paused. */
+export type TalkPause =
+  | "phoneCall"
+  | "unplugged"
+  | "interrupted"
+  | "noRoute"
+  | "soundReset"
+  | "notAllowed"
+  | "microphoneSilent"
+  | "microphoneDead"
+  | "notStarting";
+
+/** Why one is over. */
+export type TalkEnd =
+  | "asked"
+  | "idle"
+  | "tooHot"
+  | "lost"
+  | "refusesPhone"
+  | "mayNotHear"
+  | "updateDesk"
+  | "tooOld"
+  | "removed"
+  | "noVoice";
+
+/** A spoken conversation as it is now. */
+export interface TalkView {
+  place: string;
+  agent: string;
+  phase: "starting" | "listening" | "thinking" | "speaking" | "paused" | "ended";
+  microphone: "on" | "muted" | "off";
+  /** Someone is talking. */
+  hears: boolean;
+  /** How the person cuts Desk short. */
+  interrupts: "byVoice" | "byTap";
+  heard: { text: string; isFinal: boolean } | null;
+  saying: string | null;
+  doing: string | null;
+  /** What waits for the person, who can't answer it by voice. */
+  asks: { what: "approval" | "signIn"; words: string }[];
+  notice: string | null;
+  why: TalkPause | TalkEnd | null;
+  needsTap: boolean;
+  /** Its agent's part of the outbox. */
+  messages: Outbox;
+}
+
+/** A speech model that isn't on this phone. */
+export interface MissingModel {
+  id: string;
+  bytes: number;
+}
+
+/** The spoken conversation, now and each time it changes: null before any. */
+export const followTalk = (heard: (view: TalkView | null) => void): Promise<void> =>
+  invoke("talk_follow", { events: listening(heard) }, { headers: once() });
+
+/** Begins to talk with `agent`, handing over the messages `held` for them;
+ *  not while a speech model is missing. */
+export const startTalk = (place: string, agent: string, held: Outbox): Promise<{ missing: MissingModel[] }> =>
+  invoke("talk_start", { place, agent, held });
+
+export const endTalk = (): Promise<void> => invoke("talk_end");
+
+/** Stops what is being said, and the agent. */
+export const interruptTalk = (): Promise<void> => invoke("talk_interrupt", {}, { headers: once() });
+
+export const muteTalk = (on: boolean): Promise<void> => invoke("talk_mute", { on });
+
+/** The person taps for a paused conversation to go on. */
+export const carryOnTalk = (): Promise<void> => invoke("talk_carry_on");
+
+/** The person presses to talk, or lets go. */
+export const holdToTalk = (on: boolean): Promise<void> => invoke("talk_hold", { on }, { headers: once() });
+
+/** Whether they are listened to all the while, or only as they press. */
+export const listenAs = (how: "open" | "held"): Promise<void> => invoke("talk_listen", { how });
+
+/** Sends what the person typed, in turn with what they say. */
+export const typeInTalk = (message: Outgoing): Promise<void> => invoke("talk_typed", { message }, { headers: once() });
+
+/** The page has read what the last conversation left in the outbox. */
+export const tookBackTalk = (): Promise<void> => invoke("talk_taken_back");
+
+/** How long a spoken message took to come to each step, in milliseconds from
+ *  when the person stopped talking. */
+export interface TalkTimes {
+  on: string;
+  words: number;
+  decided: number;
+  judged: number | null;
+  sent: number | null;
+  kept: number | null;
+  firstWords: number | null;
+  firstSentence: number | null;
+  firstSound: number | null;
+  isInterrupted: boolean;
+}
+
+export const talkTimes = (): Promise<TalkTimes[]> => invoke("talk_times");
