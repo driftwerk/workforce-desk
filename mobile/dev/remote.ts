@@ -1,4 +1,6 @@
 import type { HubMessage } from "../../src/chat/history";
+import type { Need } from "../../src/hub/types";
+import type { Need as Item } from "../../src/needs/api";
 import type { Reply, Say, StubHub } from "./native";
 
 /** What the workspace does with the next message it's sent, in place of
@@ -47,6 +49,13 @@ const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids"];
 /** A workspace, as the phone of one person connected to it is answered. */
 export class RemoteHub {
   agents: { id: string; name: string; default?: boolean; takesPhoneMessages?: boolean }[];
+  /** What its sessions and agents stopped on for the person; null where it
+   *  keeps no such thing. */
+  needs: Need[] | null = [];
+  /** The person's list; null where it refuses it to a phone. */
+  items: Item[] | null = null;
+  /** Whether it says that it keeps a list. */
+  keepsList = false;
   /** What was said with each agent, by its id. */
   readonly dms: Record<string, HubMessage[]> = {};
   features = FEATURES;
@@ -97,7 +106,7 @@ export class RemoteHub {
         const agent = url.searchParams.get("agent_id") ?? "";
         const socket = { path: url.pathname, agent, say, session: this.sessionOf(agent) };
         this.sockets.add(socket);
-        if (url.pathname === "/ws/desk") say({ type: "hello", features: ["desk.deliveries"] });
+        if (url.pathname === "/ws/desk") say({ type: "hello", features: ["desk.deliveries", ...(this.keepsList ? ["desk.needs_you"] : [])] });
         else say({ type: "connected", session_id: this.sessionOf(agent), features: this.features });
         if (url.pathname === "/ws" && this.turn?.agent === agent) say(this.frame({ type: "turn_snapshot", text: this.turn.text, status: "writing" }));
         return { closes: () => this.sockets.delete(socket), hears: (frame) => this.hear(agent, frame as Chat) };
@@ -113,6 +122,8 @@ export class RemoteHub {
     if (this.fails === "lost") throw "The connection was lost.";
     if (this.fails) return this.fails;
     if (method === "GET" && pathname === "/api/agents") return { status: 200, body: { agents: this.agents } };
+    if (method === "GET" && pathname === "/api/desk/floor") return this.floor();
+    if (method === "GET" && pathname === "/api/desk/needs-you") return this.items ? { status: 200, body: { items: this.items } } : { status: 403, body: { error: "forbidden" } };
     if (pathname === "/ws/desk") return this.hasLink ? { status: 426 } : { status: 404 };
     if (this.hasConversations === "page") return { status: 200, page: "<!doctype html>" };
     if (this.hasConversations === "notFound") return { status: 404, body: { error: "not found" } };
@@ -125,6 +136,19 @@ export class RemoteHub {
     const until = before ? all.findIndex((m) => m.id === before) : all.length;
     const from = Math.max(0, until - Number(searchParams.get("limit") ?? 50));
     return { status: 200, body: { messages: all.slice(from, until), more: from > 0 } };
+  }
+
+  private floor(): Reply {
+    if (!this.needs) return { status: 404, body: { error: "no_floor" } };
+    const { needs } = this;
+    const working = this.agents.map(({ id, name }) => ({ who: { kind: "agent", id, name, engine: null }, place: { kind: "dm" }, since: new Date().toISOString() }));
+    return { status: 200, body: { asOf: new Date().toISOString(), needs, working, done: [], lanes: [], bosses: [], counts: {}, more: { done: 0, lanes: 0 } } };
+  }
+
+  /** Has what waits on the person there change, and says so. */
+  asks(change: { needs?: Need[]; items?: Item[] }): void {
+    Object.assign(this, change);
+    [...this.sockets].filter((s) => s.path === "/ws/desk").forEach((s) => s.say({ type: "floor_changed" }));
   }
 
   /** How many connections there are to `agent`'s conversation. */

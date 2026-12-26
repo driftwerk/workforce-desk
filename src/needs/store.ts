@@ -7,6 +7,7 @@ import { isCliDialog } from "../session/pending";
 import { useUi } from "../shell/ui";
 import { plainError } from "../ui/plainError";
 import { NEEDS_FEATURE, needsOf, type Need, type NeedAct } from "./api";
+import { heldKeyOf } from "./list";
 import type { GroupId } from "./page";
 
 // Your Needs you list across your hubs, as this computer follows it: read
@@ -52,9 +53,6 @@ export const useNeedsYou = create<NeedsYou>(() => NONE);
 
 /** How long what was settled here can be taken back from its row. */
 export const UNDO_MS = 10_000;
-
-/** An item's key across hubs. */
-export const heldKeyOf = (hubId: string, id: string): string => `${hubId}/${id}`;
 
 const without = <V>(record: Record<string, V>, key: string): Record<string, V> => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 

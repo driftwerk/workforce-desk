@@ -30,7 +30,10 @@ pub fn asks_for_hub(method: &str, target: &str) -> bool {
     let conversation = path.strip_prefix("/api/desk/conversations/");
     let is_asked = match method {
         "GET" => {
-            matches!(path, "/api/agents" | "/ws/desk" | "/ws") || conversation.is_some_and(is_agent)
+            matches!(
+                path,
+                "/api/agents" | "/ws/desk" | "/ws" | "/api/desk/floor" | "/api/desk/needs-you"
+            ) || conversation.is_some_and(is_agent)
         }
         "PUT" => conversation
             .and_then(|rest| rest.strip_suffix("/read"))
@@ -107,13 +110,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_is_asked_only_what_its_chats_need() {
+    fn a_hub_is_asked_only_for_its_chats_and_what_waits_on_the_person() {
         for (method, target) in [
             ("GET", "/api/agents"),
             ("GET", "/ws/desk"),
             ("GET", "/ws?agent_id=a&rich=tables"),
             ("GET", "/api/desk/conversations/a%20b?limit=50&before=token"),
             ("PUT", "/api/desk/conversations/a/read"),
+            ("GET", "/api/desk/floor?day=2026-12-26T00%3A00%3A00.000Z"),
+            ("GET", "/api/desk/needs-you"),
         ] {
             assert!(asks_for_hub(method, target), "{method} {target}");
         }
@@ -126,7 +131,19 @@ mod tests {
             ("GET", "/api/agents/"),
             ("GET", "/api/me"),
             ("GET", "/api/vault"),
-            ("GET", "/api/desk/floor"),
+            ("GET", "/api/desk/floor/"),
+            ("GET", "/api/desk/floor/x"),
+            ("GET", "/api/desk/%66loor"),
+            ("GET", "/api/desk/floor?token=stolen"),
+            ("PUT", "/api/desk/floor"),
+            ("GET", "/api/desk/needs-you/sources"),
+            ("GET", "/api/desk/needs-you?token=stolen"),
+            ("PUT", "/api/desk/needs-you/sources/email"),
+            ("POST", "/api/desk/needs-you"),
+            ("POST", "/api/desk/needs-you/i/answer"),
+            ("POST", "/api/desk/needs-you/i/wake"),
+            ("POST", "/api/desk/needs/decide"),
+            ("GET", "/api/desk/sessions"),
             ("GET", "/api/desk/conversations"),
             ("GET", "/api/desk/conversations/"),
             ("GET", "/api/desk/conversations/a/channels"),

@@ -1,73 +1,92 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { since } from "../../../src/floor/time";
 import type { Need, ShownRequest } from "../../../src/hub/types";
-import { useComputer } from "../computers";
+import { backAt } from "../../../src/needs/words";
 import { decide, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
 import { leaveNeed } from "../nav";
-import { Bar, Button, Empty, Foot, TroubleCard } from "../ui";
-import { Beside, ItemAnswers, ItemWords, TakesComputer, type Giving } from "../ItemAnswers";
-import { answerTo, askedBy, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, sameAsk, titleOf, tooLongHere, toneOf, waitingOn, type Waiting } from "../waiting";
+import { Still } from "../Still";
+import { Bar, Button, Empty, Foot } from "../ui";
+import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { PlaceTrouble } from "../Place";
+import { isReached, isWorkspace, nameAmong, usePlaces } from "../places";
+import { allOn, answerTo, askedBy, askedOf, cameFrom, fieldsOf, kindOf, mayAskMore, nowAt, offersOf, phoneMayAllow, putOffBy, sameAsk, titleOf, tooLongHere, toneOf, wordsOf, type Waiting } from "../waiting";
+
+/** What its page shows of what it asks, as it is. */
+const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.request?.fields.map((f) => f.value) ?? (w.command ? [w.command] : [])));
 
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
  *  again as it is. */
 export function NeedPage({ computer: id, need: needKey }: { computer: string; need: string }) {
-  const computer = useComputer(id);
+  const places = usePlaces();
+  const place = places.find((p) => p.id === id);
   const desk = useLive((s) => s.desks[id]);
   const how = useLive((s) => s.answers[`${id}/${needKey}`]);
   const [seen, see] = useState<Waiting>();
-  const now = nowAt(needKey, seen, waitingOn(id, desk));
+  const now = nowAt(needKey, seen, allOn(id, desk));
   useEffect(() => {
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
-  if (!computer) return null;
+  if (!place) return null;
+  const name = nameAmong(place, places);
   if (!shown || (!now && how?.state !== "sending"))
     return (
       <main className="screen">
-        <Bar title="Needs you" note={computer.name} />
+        <Bar title="Needs you" note={name} />
         <Empty title="This is settled">It no longer waits on you.</Empty>
       </main>
     );
   const changed = !!now && !sameAsk(shown, now);
   const giving: Giving = {
     busy: how?.state === "sending",
-    away: computer.link !== "online",
+    away: !isReached(place),
     settle: (answer) =>
       void answer.then((done) => {
         if (done) leaveNeed(id, needKey);
       }),
   };
+  const putOff = putOffBy(now ?? shown);
+  const words = wordsOf(shown, valuesOf(shown));
   return (
     <main className="screen footed">
-      <Bar title={askedBy(shown)} note={computer.name} />
-      <TroubleCard computer={computer} />
+      <Bar title={askedBy(shown)} note={name} />
+      <PlaceTrouble place={place} />
       <div className="need-top">
         <span className="tag" data-tone={toneOf(shown)}>
           {kindOf(shown)}
         </span>
-        <time>Waiting {since(shown.since)}</time>
+        <time>{putOff?.snoozedUntil ? `Back ${backAt(putOff.snoozedUntil)}` : `Waiting ${since(shown.since)}`}</time>
       </div>
       <h2 className="ask">{titleOf(shown)}</h2>
+      {words && <p className="own-words">{words}</p>}
       {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} /> : <ItemWords item={shown.item} />}
       {how?.state === "failed" && (
         <p className="problem" role="alert">
           {how.why}
         </p>
       )}
-      {changed ? (
-        <Foot>
-          <p role="alert">This changed while you had it open.</p>
-          <Button kind="main" onPress={() => see(now)}>
-            Show it as it is now
-          </Button>
-        </Foot>
-      ) : shown.from === "floor" ? (
-        <FloorAnswers computer={computer} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
-      ) : (
-        <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={computer} item={shown.item} at={needKey} how={how} giving={giving} />
-      )}
+      <Still className="answers" asks={askedOf(shown)}>
+        {changed ? (
+          <Foot>
+            <p role="alert">This changed while you had it open.</p>
+            <Button kind="main" onPress={() => see(now)}>
+              Show it as it is now
+            </Button>
+          </Foot>
+        ) : isWorkspace(place) ? (
+          <TakesComputer inline={false}>{ANSWERED_THERE}</TakesComputer>
+        ) : putOff ? (
+          <Foot>
+            <Wake computer={place} item={putOff} at={needKey} giving={giving} />
+          </Foot>
+        ) : shown.from === "floor" ? (
+          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
+        ) : (
+          <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
+        )}
+      </Still>
     </main>
   );
 }
@@ -115,7 +134,7 @@ const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boole
   const [read, setRead] = useState<string | null>(null);
   useLayoutEffect(() => {
     const look = () => {
-      const last = foot.current?.previousElementSibling;
+      const last = foot.current?.previousElementSibling ?? foot.current?.parentElement?.previousElementSibling;
       if (last && last.getBoundingClientRect().bottom <= foot.current!.getBoundingClientRect().top + 1) setRead(shown);
     };
     look();
@@ -129,7 +148,7 @@ const useReadToEnd = (foot: RefObject<HTMLElement | null>, shown: string): boole
   return read === shown;
 };
 
-/** The longest command a card of the list shows whole, on its one line. */
+/** The longest command a card of the list shows whole. */
 const CARD_LINE = 60;
 
 /** Whether a card of the list shows all `need` asks: no request beyond one

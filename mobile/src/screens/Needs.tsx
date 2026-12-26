@@ -1,97 +1,184 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
+import { create } from "zustand";
 import { since } from "../../../src/floor/time";
+import { groupsOf, type Group, type GroupId } from "../../../src/needs/page";
+import { backAt } from "../../../src/needs/words";
 import { paired, useComputers } from "../computers";
-import { refreshNeeds, STALE, useLive, type Desk, type Fresh } from "../live";
-import type { Computer } from "../native";
+import { Icon } from "../icons";
+import { ANSWERED_THERE, ItemAnswers, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { refreshNeeds, STALE, useLive } from "../live";
 import { push } from "../nav";
-import { Button, ComputerLine, Empty, IconButton, Mark, NoComputer, Title, TroubleCard } from "../ui";
-import { ItemAnswers, type Giving } from "../ItemAnswers";
-import { askedBy, cameFrom, kindOf, titleOf, toneOf, waitingOn, type Waiting } from "../waiting";
+import { PlaceLine, PlaceTrouble } from "../Place";
+import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
+import { Pull } from "../Pull";
+import { Still } from "../Still";
+import { Button, Empty, goOnFrom, IconButton, Mark, NoComputer, Title } from "../ui";
+import { askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
 import { FloorAnswers, shownWhole } from "./Need";
 
-/** Everything waiting on the person, computer by computer. */
-export const useWaiting = (): Waiting[] => {
-  const computers = paired(useComputers((s) => s.list));
+/** What every place said, as the person sees it. */
+const useSeen = (): ReturnType<typeof asSeen> => {
+  const places = usePlaces();
   const desks = useLive((s) => s.desks);
-  return computers.flatMap((c) => waitingOn(c.id, desks[c.id]));
+  const answers = useLive((s) => s.answers);
+  return asSeen(Object.fromEntries(places.map(({ id }) => [id, desks[id]])), answers);
 };
 
-/** How many of `waiting` are known to wait now, not when last heard. */
+/** How many things are known to wait now, not when last heard. */
 export const useCount = (): number => {
-  const waiting = useWaiting();
+  const needs = shownIn(useSeen());
   const fresh = useLive((s) => s.fresh);
-  return waiting.filter((w) => fresh[w.computer]?.needs === "read").length;
+  return needs.filter((s) => !s.snoozed && fresh[s.hubId]?.needs === "read").length;
+};
+
+/** Which of the folded groups the person opened, while the app runs. */
+const useOpened = create<Partial<Record<GroupId, boolean>>>(() => ({}));
+
+const MINUTE_MS = 60_000;
+
+/** Shows the page again each minute, as what it shows ages. */
+const useMinutes = (): void => {
+  const [, passed] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const timer = setInterval(passed, MINUTE_MS);
+    return () => clearInterval(timer);
+  }, []);
 };
 
 export function Needs() {
-  const computers = paired(useComputers((s) => s.list));
-  const waiting = useWaiting();
+  const places = usePlaces();
+  const hasComputers = paired(useComputers((s) => s.list)).length > 0;
+  const seen = useSeen();
+  const needs = shownIn(seen);
   const count = useCount();
-  const { desks, fresh } = useLive();
-  const known = computers.length > 0 && computers.every((c) => fresh[c.id]?.needs === "read");
+  const fresh = useLive((s) => s.fresh);
+  useMinutes();
   useEffect(() => void refreshNeeds(), []);
+  const isKnown = places.every((p) => fresh[p.id]?.needs === "read");
+  const isNothing = needs.every((s) => s.snoozed);
   return (
     <main className="screen">
+      <Pull refresh={refreshNeeds} />
       <Title
         note={count > 0 ? `${count} waiting` : undefined}
         action={<IconButton icon="settings" label="Settings" onPress={() => push({ page: "settings" })} />}
       >
         Needs you
       </Title>
-      {computers.map((c) => {
-        const here = waiting.filter((w) => w.computer === c.id);
-        return (
-          <section key={c.id} className="group">
-            {(computers.length > 1 || c.link !== "online") && <ComputerLine computer={c} />}
-            <TroubleCard computer={c} />
-            {here.map((w) => (
-              <Card key={w.key} waiting={w} computer={c} now={fresh[c.id]?.needs === "read"} />
-            ))}
-            <Unknown computer={c} desk={desks[c.id]} fresh={fresh[c.id] ?? STALE} none={here.length === 0} />
-          </section>
-        );
-      })}
-      {computers.length === 0 && <NoComputer title="What needs you shows here" />}
-      {waiting.length === 0 && known && <Empty title="Nothing needs you">When a session or your boss needs an answer, it shows here.</Empty>}
+      {places.map((p) => (
+        <Unknown key={p.id} place={p} isNone={!needs.some((s) => s.hubId === p.id)} />
+      ))}
+      {isNothing && !hasComputers && <NoComputer title="What needs you shows here" />}
+      {isNothing && hasComputers && isKnown && <Empty title="Nothing needs you">When a session or your boss needs an answer, it shows here.</Empty>}
+      {groupsOf(needs, Date.now()).map((g) => (
+        <OfOneKind key={g.id} group={g} places={places} seen={seen} />
+      ))}
     </main>
   );
 }
 
-/** Why what waits on the person there may not be all of it. */
-function Unknown({ computer, desk, fresh, none }: { computer: Computer; desk: Desk | undefined; fresh: Fresh; none: boolean }) {
-  if (fresh.needs === "read") return null;
-  if (computer.link !== "online")
-    return none ? (
-      <p className="muted note">{desk?.floor ? "Nothing waited on you there when it was last seen." : "This phone hasn’t read what waits on you there yet."}</p>
-    ) : null;
-  if (fresh.needs === "unread") return none ? <p className="muted note">Getting what waits on you…</p> : null;
+/** Things of one kind, or the older or put off ones, which open when
+ *  pressed. */
+function OfOneKind({ group: { id, label, rows, folded }, places, seen }: { group: Group; places: readonly Place[]; seen: ReturnType<typeof asSeen> }) {
+  const isOpen = useOpened((s) => s[id]) ?? !folded;
+  const fresh = useLive((s) => s.fresh);
+  const title = (
+    <>
+      {label} <span className="how-many">{rows.length}</span>
+    </>
+  );
+  return (
+    <section className="group">
+      {folded ? (
+        <h2>
+          <button type="button" className="heading fold" aria-expanded={isOpen} onClick={() => useOpened.setState({ [id]: !isOpen })}>
+            <span>{title}</span>
+            <Icon name="next" size={18} />
+          </button>
+        </h2>
+      ) : (
+        <h2 className="heading">{title}</h2>
+      )}
+      {isOpen &&
+        rows.map((s) => (
+          <Card
+            key={s.key}
+            waiting={waitingFor(s, seen[s.hubId]?.sessions)}
+            computer={places.find((p) => p.id === s.hubId)!}
+            now={fresh[s.hubId]?.needs === "read"}
+          />
+        ))}
+    </section>
+  );
+}
+
+/** Why what waits on the person in a place may not be all of it. */
+function Unknown({ place, isNone }: { place: Place; isNone: boolean }) {
+  const wasRead = useLive((s) => !!s.desks[place.id]?.floor);
+  const { needs } = useLive((s) => s.fresh[place.id]) ?? STALE;
+  const name = useNameOf(place);
+  if (!isReached(place))
+    return (
+      <section className="group">
+        <PlaceLine place={place} />
+        <PlaceTrouble place={place} />
+        {isNone && <p className="muted note">{wasRead ? "Nothing waited on you there when it was last seen." : "This phone hasn’t read what waits on you there yet."}</p>}
+      </section>
+    );
+  if (needs === "read") return null;
+  if (needs === "unread") return isNone ? <p className="muted note">Getting what waits on you on {name}…</p> : null;
   return (
     <section className="card trouble" role="status">
-      <p>What waits on you on {computer.name} couldn’t be read.</p>
+      <p>What waits on you on {name} couldn’t be read.</p>
       <Button onPress={() => void refreshNeeds()}>Try again</Button>
     </section>
   );
 }
 
+/** Has VoiceOver go on from the card beside `card` as that goes, when it was
+ *  on it or the person `answered` it there: not from whichever button is
+ *  next, which answers something else. */
+const useGoesOn = (card: RefObject<HTMLElement | null>, answered: RefObject<boolean>): void =>
+  useLayoutEffect(() => {
+    const own = card.current!;
+    const page = own.closest("main");
+    return () => {
+      const [isOn, cards] = [own.contains(document.activeElement), [...(page?.querySelectorAll<HTMLElement>(".need") ?? [])]];
+      const at = cards.indexOf(own);
+      queueMicrotask(() => {
+        if (!page?.isConnected || !(isOn || (answered.current && document.activeElement === document.body))) return;
+        const beside = [...cards.slice(at + 1), ...cards.slice(0, at).reverse()].find((c) => c.isConnected);
+        goOnFrom(beside ?? page.querySelector("h1"));
+      });
+    };
+  }, [card, answered]);
+
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
  *  whole is read there first. */
-export function Card({ waiting, computer, now }: { waiting: Waiting; computer: Computer; now: boolean }) {
+export function Card({ waiting, computer: place, now }: { waiting: Waiting; computer: Place; now: boolean }) {
   const key = waiting.key;
-  const how = useLive((s) => s.answers[`${computer.id}/${key}`]);
+  const how = useLive((s) => s.answers[`${place.id}/${key}`]);
+  const name = useNameOf(place);
+  const card = useRef<HTMLElement>(null);
+  const answered = useRef(false);
+  useGoesOn(card, answered);
   const open = () => push({ page: "need", computer: waiting.computer, key });
-  const giving: Giving = { busy: how?.state === "sending", away: computer.link !== "online", settle: (answer) => void answer };
+  const giving: Giving = { busy: how?.state === "sending", away: !isReached(place), settle: () => void (answered.current = true) };
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
+  const putOff = putOffBy(waiting);
+  const words = wordsOf(waiting, waiting.from === "floor" && waiting.command ? [waiting.command] : []);
   return (
-    <section className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
+    <section ref={card} className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
       <button type="button" className="need-open" onClick={open}>
         <span className="need-top">
           <span className="tag" data-tone={toneOf(waiting)}>{kindOf(waiting)}</span>
-          <time>{since(waiting.since)}</time>
+          <time>{putOff?.snoozedUntil ? `Back ${backAt(putOff.snoozedUntil)}` : since(waiting.since)}</time>
         </span>
         <b>{titleOf(waiting)}</b>
-        {waiting.from === "floor" && waiting.command && <code className="command one-line">{waiting.command}</code>}
+        {words && <span className="own-words">{words}</span>}
+        {waiting.from === "floor" && waiting.command && <code className={whole ? "command short" : "command one-line"}>{waiting.command}</code>}
         {waiting.from === "floor" && waiting.need.request?.cwd && <span className="muted">In {waiting.need.request.cwd}</span>}
         {waiting.from === "floor" && waiting.need.why && <span className="muted">{waiting.need.why}</span>}
         {waiting.from === "floor" && !!waiting.need.options?.length && (
@@ -103,7 +190,7 @@ export function Card({ waiting, computer, now }: { waiting: Waiting; computer: C
         <span className="who">
           <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
           <span className="muted">
-            {askedBy(waiting)} · {computer.name}
+            {askedBy(waiting)} · {name}
           </span>
         </span>
       </button>
@@ -112,15 +199,19 @@ export function Card({ waiting, computer, now }: { waiting: Waiting; computer: C
           {how.why}
         </p>
       )}
-      <div className="need-answers">
-        {waiting.from === "list" ? (
-          <ItemAnswers computer={computer} item={waiting.item} at={key} how={how} brief giving={giving} />
+      <Still className="need-answers" asks={askedOf(waiting)}>
+        {isWorkspace(place) ? (
+          <TakesComputer inline>{ANSWERED_THERE}</TakesComputer>
+        ) : putOff ? (
+          <Wake computer={place} item={putOff} at={key} giving={giving} />
+        ) : waiting.from === "list" ? (
+          <ItemAnswers computer={place} item={waiting.item} at={key} how={how} brief giving={giving} />
         ) : whole ? (
-          <FloorAnswers computer={computer} need={waiting.need} command={waiting.command} at={key} how={how} giving={giving} inline />
+          <FloorAnswers computer={place} need={waiting.need} command={waiting.command} at={key} how={how} giving={giving} inline />
         ) : (
           <Button onPress={open}>Read it first</Button>
         )}
-      </div>
+      </Still>
     </section>
   );
 }

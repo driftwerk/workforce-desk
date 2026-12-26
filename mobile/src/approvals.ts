@@ -30,8 +30,8 @@ export const useApprovals = (view: TalkView | null): Approvals => {
   const place = view && placeOf(view.place);
   const isHere = !!asked && !!place && !isWorkspace(place);
   const needs = isHere ? (desk?.floor?.needs ?? []).filter(({ kind, who }) => kind === "approval" && who.kind === "agent" && who.id === view.agent) : [];
-  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && needs.includes(w.need)) : [];
-  const putOff = needs.filter((n) => !cards.some((w) => w.from === "floor" && w.need === n));
+  const cards = isHere ? waitingOn(place.id, desk).filter((w) => w.from === "floor" && needs.some((n) => n.id === w.need.id)) : [];
+  const putOff = needs.filter((n) => !cards.some((w) => w.from === "floor" && w.need.id === n.id));
   const isListed = needs.length > 0;
   const listed = useListed((s) => s.asked);
   const [read, setRead] = useState<string | null>(null);

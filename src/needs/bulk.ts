@@ -9,9 +9,9 @@ import { dismissQuestions } from "../line/LinePanel";
 import { plainError } from "../ui/plainError";
 import { dismissNeeds, keepNeeds } from "../unread/needsSeen";
 import type { NeedAct, Snooze } from "./api";
+import { heldKeyOf, type Shown } from "./list";
 import { canSetAside, canSnooze } from "./page";
-import type { Shown } from "./shown";
-import { actOnNeed, heldKeyOf, UNDO_MS, useNeedsYou, type Held } from "./store";
+import { actOnNeed, UNDO_MS, useNeedsYou, type Held } from "./store";
 
 // What is done to many of Needs you's rows at once, from its page: set
 // aside as not needed, or snoozed; said once, with one Undo for all of it.

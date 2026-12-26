@@ -1079,7 +1079,8 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
         ("POST", "/api/desk/dm/scout/say"),
         ("POST", "/api/desk/dm/scout/stop"),
         ("POST", "/api/desk/dm/scout/stop/1"),
-        ("GET", "/api/desk/floor"),
+        ("POST", "/api/desk/needs/decide"),
+        ("POST", "/api/desk/needs-you/i/answer"),
         ("DELETE", "/api/desk/conversations/scout/messages/1"),
         ("GET", "/ws?agent_id=scout&token=stolen"),
     ] {
