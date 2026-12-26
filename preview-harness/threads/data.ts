@@ -138,3 +138,56 @@ export const roomThreads = (n: number) =>
     const reply = { id: `rr-${i}`, roomId: room.id, threadId: parent.id, author: i % 2 ? "dw/kestrel" : "you", content: ["Sent the questions about metadata rotation", "Cleared 38 GB of old caches", "It belongs to the old analytics project", "can we make the first line shorter"][i % 4]!, hop: 0, createdAt: at };
     return { parent, reply };
   });
+
+type Listed = ReturnType<typeof threadsOf>[number];
+
+const SAID = [
+  "The alert API has its own rate limit, so when it answers 429 the retry fires again and the same alert posts twice. I've put the retry behind the rate limit and kept one send per alert.",
+  "rate limit on the export API is 60 a minute, the nightly job sends 400 in a burst",
+  "Raised the rate limit for the build box's webhook; it was dropping deploy events during the release window and nobody noticed for two days because the dashboard only counts successes, not the 429s, which is why this took so long to find and why the counts in last week's digest were off by roughly a third.",
+  "no rate limit errors since the fix. Closing this.",
+  "Can we ask the vendor whether the SSO metadata endpoint has a rate limit?",
+];
+
+/** The replies of the `i`th thread of its agent as the search shots tell
+ *  them, so a match opened is found in its thread. */
+export const saidIn = (t: Listed, i: number) =>
+  Array.from({ length: 1 + ((i * 7) % 5) }, (_, k) => ({ id: `${t.parent}-${k}`, text: SAID[(i + k) % SAID.length]!, at: new Date(Date.parse(t.last_at) - k * 11 * 60_000).toISOString(), you: (i + k) % 3 === 1 }));
+
+const fits = (text: string, words: string[]) => words.every((w) => text.toLowerCase().includes(w));
+const marked = (text: string, words: string[]) => {
+  const at = text.toLowerCase().indexOf(words[0]!);
+  const start = Math.max(0, at - 60);
+  return `${start ? "…" : ""}${text.slice(start, start + 220)}${start + 220 < text.length ? "…" : ""}`;
+};
+
+/** `/api/desk/threads/search` on a new hub: threads whose replies hold the
+ *  words, best first, several matches each, paged. */
+export const searchThreads = (lists: Record<string, Listed[]>, p: URLSearchParams) => {
+  const words = (p.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const limit = Number(p.get("limit") ?? 50);
+  const from = p.get("from");
+  const found = Object.entries(lists).flatMap(([agent, ts]) =>
+    ts.slice(0, 60).flatMap((t, i) => {
+      if (p.get("in") && p.get("in") !== t.parent) return [];
+      if (p.get("finished") === "false" && t.mark === "done") return [];
+      const replies = saidIn(t, i);
+      const matches = replies
+        .filter((r) => fits(r.text, words) && (!from || (from === "you") === r.you))
+        .map((r) => ({ id: r.id, who: r.you ? { kind: "you", id: "you", name: "You" } : { kind: "agent", id: agent, name: AGENTS.find((a) => a.id === agent)!.name }, at: r.at, kind: "reply", excerpt: marked(r.text, words) }));
+      if (fits(t.anchor.text, words)) matches.push({ id: t.parent, who: { kind: "you", id: "you", name: "You" }, at: t.anchor.at, kind: "anchor", excerpt: marked(t.anchor.text, words) });
+      return matches.length ? [{ agent, parent: t.parent, name: t.name, rank: 1 / (1 + i) + matches.length * 0.05, matches: matches.slice(0, 5) }] : [];
+    }),
+  );
+  const sorted = found.sort((a, b) => b.rank - a.rank);
+  const start = Number(p.get("cursor") ?? 0);
+  const page = sorted.slice(start, start + limit);
+  return { threads: page, more: start + limit < sorted.length, ...(start + limit < sorted.length ? { next: String(start + limit) } : {}) };
+};
+
+/** An older hub's DM search: the main chain's own messages. */
+export const searchDms = (agent: string, q: string) => {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const said = agent === "desk" ? [...HISTORY, ...SAID.map((text, i) => ({ id: `dm-${i}`, from: i % 2 ? "user" : "agent", text, at: ago(i * 300 + 60) }))] : [];
+  return { matches: said.filter((m) => fits(m.text ?? "", words)).map((m) => ({ id: m.id, from: m.from, at: m.at, excerpt: marked(m.text!, words) })), more: false };
+};

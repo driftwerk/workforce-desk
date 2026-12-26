@@ -82,6 +82,15 @@ interface ThreadsState {
   opened: ChatMessage | null;
   /** How often the person asked again for what main or a column shows. */
   stageAsks: number;
+  /** The words searched for in the thread open, and the message to show
+   *  first where a search's match opened it. */
+  find: ThreadFind | null;
+}
+
+/** A search inside the thread open: its words, and the match to go to. */
+export interface ThreadFind {
+  q: string;
+  at: string | null;
 }
 
 const NO_ROOMS: RoomFeed = { replies: [], more: true, oldest: null, state: "idle" };
@@ -97,6 +106,7 @@ export const useThreads = create<ThreadsState>(() => ({
   anchors: {},
   opened: null,
   stageAsks: 0,
+  find: null,
 }));
 
 export const setThreadsOpen = (open: boolean): void => useThreads.setState({ open });
@@ -104,9 +114,13 @@ export const toggleThreads = (): void => useThreads.setState((s) => ({ open: !s.
 export const setFilters = (f: Partial<Filters>): void => useThreads.setState((s) => ({ filters: { ...s.filters, ...f } }));
 export const setSort = (sort: Sort): void => useThreads.setState({ sort });
 
-/** Shows thread `ref` in the view, opening it; none: the list alone. */
-export const selectThread = (ref: ThreadRef | null): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { open: true } : { open: true, selected: ref, opened: null }));
+/** Shows thread `ref` in the view, opening it, searched inside for `find`
+ *  where a search's match opened it; none: the list alone. */
+export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null): void =>
+  useThreads.setState((s) => (sameRef(ref, s.selected) ? { open: true, find: find ?? s.find } : { open: true, selected: ref, opened: null, find }));
+
+/** Searches inside the thread open for `find`; null stops. */
+export const setThreadFind = (find: ThreadFind | null): void => useThreads.setState({ find });
 
 /** The person asked for what main or a column shows, perhaps what's there
  *  already: a view covering it steps back. */
@@ -114,7 +128,7 @@ export const stageWanted = (): void => useThreads.setState((s) => ({ stageAsks: 
 
 /** Thread `ref` is gone: the view, open or folded, comes back to the list. */
 export const forgetThread = (ref: ThreadRef): void =>
-  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null } : s));
+  useThreads.setState((s) => (sameRef(ref, s.selected) ? { selected: null, opened: null, find: null } : s));
 
 export const threadsOpen: Restorable = {
   key: "threads.open",

@@ -29,3 +29,21 @@ W=1440 node shoot.mjs "$out" \
   older-hub-closed-1440 "hub=old" "" \
   down-night-1440 "down=1&open=1&pick=rp-0" "" \
   down-day-1440 "theme=day&down=1&open=1&pick=rp-0" ""
+# Search (DW-1231 D3): results by thread, a match opened at its reply, and
+# the search inside a thread, with messy data and an older hub.
+jump='document.querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 1500));'
+for theme in night day; do
+  for w in 1440 1100 800; do
+    W=$w node shoot.mjs "$out" "search-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "" "jump-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "$jump"
+  done
+done
+W=1440 node shoot.mjs "$out" \
+  search-none-1440 "open=1&find=zebra%20quokka" "" \
+  search-none-day-1440 "theme=day&open=1&find=zebra%20quokka" "" \
+  search-long-1440 "open=1&find=webhook" "" \
+  search-many-scrolled-1440 "open=1&find=rate" 'const s = document.querySelector(".threads-scroll"); for (let i = 0; i < 6; i++) { s.scrollTop = s.scrollHeight; await new Promise(r => setTimeout(r, 400)); }' \
+  search-older-hub-1440 "hub=old&open=1&find=rate%20limit" "" \
+  search-older-hub-day-1440 "theme=day&hub=old&open=1&find=rate%20limit" "" \
+  search-rooms-down-1440 "down=1&open=1&find=rate%20limit" "" \
+  search-in-thread-1440 "open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" "" \
+  search-in-thread-day-1440 "theme=day&open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" ""
