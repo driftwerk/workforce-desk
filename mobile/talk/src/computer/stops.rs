@@ -5,7 +5,7 @@ use std::time::Duration;
 use desk_mobile_core::Unanswered;
 use desk_mobile_link::Answer;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -88,21 +88,34 @@ impl Computer {
                 is_outdated: false,
             });
         }
-        asked.flatten().into_iter().collect()
+        let mut acts: Vec<Act> = asked.flatten().into_iter().collect();
+        if self.is_too_old {
+            acts.extend(self.settles_all());
+        }
+        acts
+    }
+
+    /// Asks for the message `id` alone to be stopped: a computer that can't do
+    /// that refuses it, and stops nothing else in its place.
+    pub fn asks_for_stop(&self, id: Uuid) -> Act {
+        Act::Ask {
+            ask: Ask::Stop(id),
+            method: "POST",
+            target: self.dm(&format!("stop/{id}")),
+            body: None,
+        }
     }
 
     /// Asks for each that is due to be stopped, and tells the person which
     /// isn't in time. It is asked for still, whatever is said next: a computer
     /// stops no turn that newer words are in.
     pub fn asks_to_stop(&mut self, now: Instant) -> Vec<Act> {
-        let target = self.dm("stop");
         let is_connected = self.is_connected;
+        let mut due = Vec::new();
         let mut acts = Vec::new();
         for stopping in &mut self.stopping {
             let id = stopping.id;
-            if stopping.at.take_if(|at| now >= *at).is_some() {
-                acts.push(asks_to_stop(id, target.clone()));
-            }
+            due.extend(stopping.at.take_if(|at| now >= *at).map(|_| id));
             if stopping.told_at.take_if(|at| now >= *at).is_some() {
                 acts.push(Act::Tell(Event::NotStopped { id }));
             }
@@ -110,7 +123,8 @@ impl Computer {
                 .holds_until
                 .take_if(|until| is_connected && now >= *until);
         }
-        acts
+        let asked = due.into_iter().map(|id| self.asks_for_stop(id));
+        asked.chain(acts).collect()
     }
 
     pub fn is_stop_awaited(&self) -> bool {
@@ -155,8 +169,10 @@ impl Computer {
                     Some((false, stood)) => self.runs_on(id, stood.kept),
                 }
             }
+            // A copy of the hub that doesn't know the request yet refuses it. A
+            // phone that is let in no more is told so by its connection.
             Ok(Answer {
-                status: 401 | 408 | 429 | 500..,
+                status: 401 | 403 | 404 | 408 | 429 | 500..,
                 ..
             })
             | Err(_) => again(self),
@@ -206,6 +222,24 @@ impl Computer {
         kept.into_iter().chain(told).map(Act::Tell).collect()
     }
 
+    /// The computer is too old to be asked for any of it: what was asked to
+    /// stop may run on.
+    pub fn settles_all(&mut self) -> Vec<Act> {
+        let ids: Vec<Uuid> = self.stopping.iter().map(|stopping| stopping.id).collect();
+        let settled = ids.into_iter().flat_map(|id| {
+            let runs_on = self.runs_on(id, false);
+            [Act::GiveUp(Ask::Stop(id))].into_iter().chain(runs_on)
+        });
+        settled.collect()
+    }
+
+    /// Adds `rows` to those that aren't said for the message `id`.
+    pub fn is_unsaid(&mut self, id: Uuid, rows: impl IntoIterator<Item = String>) {
+        if let Some(sent) = self.sent.get_mut(&id) {
+            sent.unsaid.extend(rows);
+        }
+    }
+
     /// It is certain what became of a message that was asked to stop.
     pub fn has_stopped(&mut self, stood: Stood, now: Instant) -> Vec<Act> {
         let id = stood.id;
@@ -233,9 +267,7 @@ impl Computer {
     pub fn is_hushed_for(&mut self, stood: Stood, now: Instant) -> Act {
         let id = stood.id;
         // What it was answered by then was interrupted with it.
-        for row in stood.replies {
-            self.given.insert(row);
-        }
+        self.is_unsaid(id, stood.replies);
         let is_held = stood.stand == Stand::Held;
         let held_since = is_held.then_some(now);
         self.comes_to(id, Phase::Hushed { held_since });
@@ -247,14 +279,5 @@ impl Computer {
             },
             false => Event::Stopped { id },
         })
-    }
-}
-
-pub fn asks_to_stop(id: Uuid, target: String) -> Act {
-    Act::Ask {
-        ask: Ask::Stop(id),
-        method: "POST",
-        target,
-        body: Some(json!({ "id": id }).to_string()),
     }
 }

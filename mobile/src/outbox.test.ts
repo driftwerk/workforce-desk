@@ -77,7 +77,7 @@ describe("messages still to go", () => {
     expect(afters(box.slice(1))).toEqual(["r2"]);
     expect(afters(box.slice(1), null)).toEqual([null]);
     expect(following(three.slice(1), rows, "r2")).toEqual(three.slice(1));
-    const same = three.slice(1);
+    const same = [{ ...box[1]!, after: null }];
     expect(following(same, rows, "r2")).toBe(same);
   });
 });

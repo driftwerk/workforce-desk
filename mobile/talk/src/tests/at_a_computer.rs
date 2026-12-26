@@ -551,7 +551,8 @@ async fn an_interruption_stops_the_message_by_its_id_before_anything_else_goes()
     assert!(told.contains(&Event::Stopped { id: first }));
     let stops = phone.place.asked(STOP);
     assert_eq!(stops.len(), 2);
-    assert_eq!(stops[1].body, json!({ "id": first }));
+    assert_eq!(stops[1].what, format!("{STOP}/{first}"));
+    assert_eq!(stops[1].body, Value::Null);
     says(&peer, [now(replied(first, "stopped", &["r", "w"]))]).await;
     let of_second = |frame| with(frame, json!({ "id": "r2" }));
     let end = of_second(turn_end(second, &[second]));
@@ -613,7 +614,7 @@ async fn a_stop_is_asked_for_until_it_comes_to_something_and_less_often_once_not
 #[tokio::test(start_paused = true)]
 async fn a_stop_the_computer_wont_take_holds_nothing_up() {
     let (mut phone, _peer, id) = asked("Do a big thing").await;
-    phone.place.next_stop(Meets::Answer(403, Value::Null));
+    phone.place.next_stop(Meets::Answer(400, Value::Null));
     phone.talk.stop();
     let next = phone.say("Another");
     let told = plain(phone.told().await);
@@ -1538,6 +1539,7 @@ async fn what_a_boss_told_as_it_was_stopped_isnt_said_when_it_goes_on() {
         plain(phone.told().await),
         [Event::Resumed { id }, ended(id, End::Whole)]
     );
+    assert!(phone.place.asked("GET").is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -2046,7 +2048,7 @@ async fn one_whose_stop_was_refused_is_the_persons() {
     phone.place.next_say(Meets::Never);
     let id = phone.say("Do it now");
     settle().await;
-    phone.place.next_stop(Meets::Answer(403, Value::Null));
+    phone.place.next_stop(Meets::Answer(400, Value::Null));
     phone.talk.stop();
     phone.until(&Event::NotStopped { id }).await;
     let left = phone.talk.outbox().await;
@@ -2282,7 +2284,7 @@ async fn an_older_message_runs_on_when_the_newest_of_its_turn_isnt_stopped() {
     phone.told().await;
     let runs = json!({ "stopped": false, "message": stood(&one, "answering", true) });
     phone.place.next_stop(Meets::Answer(200, runs.clone()));
-    phone.place.next_stop(Meets::Answer(403, Value::Null));
+    phone.place.next_stop(Meets::Answer(400, Value::Null));
     phone.place.next_stop(Meets::Answer(200, runs));
     phone.talk.stop();
     let last = Event::NotStopped { id: one };
@@ -2305,5 +2307,249 @@ async fn the_newest_that_runs_on_says_so_whatever_becomes_of_an_older_one() {
     phone.talk.stop();
     assert_eq!(phone.told().await, [Event::NotStopped { id: two }]);
     assert_eq!(phone.place.asked(STOP).len(), 2);
-    assert!(phone.place.asked(STOP)[0].body["id"] == json!(one));
+    assert_eq!(phone.place.asked(STOP)[0].what, format!("{STOP}/{one}"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_shared_with_an_interrupted_message_is_said_for_the_newer_one() {
+    for (state, is_turned) in [("answered", false), ("answered", true), ("stopped", false)] {
+        let (mut phone, peer, first) = asked("Is it out?").await;
+        for _ in 0..8 {
+            phone.place.next_stop(Meets::Lost);
+        }
+        phone.talk.stop();
+        let second = phone.say("And the docs?");
+        phone.until(&Event::Kept { id: second }).await;
+        phone.told().await;
+        let whole = "It is out. The docs are too.";
+        phone.place.keeps(row("r", whole));
+        drop(peer);
+        let mut stand = [
+            replied(first, state, &["r"]),
+            replied(second, "answered", &["r"]),
+        ];
+        if is_turned {
+            stand.reverse();
+        }
+        let _peer = listens(&mut phone, json!(stand)).await;
+        let told = phone.until(&ended(second, End::Whole)).await;
+        assert_eq!(sentences(&told), ["It is out.", "The docs are too."]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_shared_with_a_held_message_is_said_for_the_newer_one_alone() {
+    let (mut phone, peer, first) = asked("Is it out?").await;
+    let is_held = with(
+        held(first, "person", "You stopped it."),
+        json!({ "replies": ["r"] }),
+    );
+    phone.place.next_stop(stopped(is_held.clone()));
+    phone.talk.stop();
+    let second = phone.say("And the docs?");
+    phone.until(&Event::Kept { id: second }).await;
+    phone.told().await;
+    phone.place.keeps(row("r", "Both are out."));
+    says(
+        &peer,
+        [now(is_held), now(replied(second, "answered", &["r"]))],
+    )
+    .await;
+    assert_eq!(
+        plain(phone.told().await),
+        [sentence(second, "Both are out."), ended(second, End::Whole)]
+    );
+    sleep(Duration::from_secs(5)).await;
+    let reads = phone.place.asked("GET").len();
+    says(&peer, [now(replied(first, "answered", &["r"]))]).await;
+    assert_eq!(sentences(&phone.told().await), Vec::<&str>::new());
+    assert_eq!(phone.place.asked("GET").len(), reads);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_told_before_an_interruption_isnt_said_in_any_way_once_it_goes_on() {
+    let (mut phone, peer, id) = asked("Is it out?").await;
+    let is_held = with(
+        held(id, "person", "You stopped it."),
+        json!({ "replies": ["r", "s", "t"] }),
+    );
+    phone.place.next_stop(stopped(is_held));
+    phone.talk.stop();
+    phone.told().await;
+    sleep(Duration::from_secs(5)).await;
+    phone.place.keeps(row("t", "It is out there."));
+    says(
+        &peer,
+        [
+            now(stood(&id, "answering", true)),
+            with(turn_end(id, &[id]), json!({ "id": "t" })),
+            tells("s", &[id], "It is nearly out."),
+            delta(id, "It is out. There is more"),
+        ],
+    )
+    .await;
+    assert_eq!(sentences(&phone.told().await), Vec::<&str>::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_desk_that_grew_too_old_is_asked_to_stop_nothing() {
+    for is_kept in [true, false] {
+        let (mut phone, peer) = connected().await;
+        if !is_kept {
+            phone.place.next_say(Meets::Never);
+        }
+        let id = phone.say("Do a big thing");
+        phone.told().await;
+        let hello = json!({ "type": "hello", "features": ["desk.phone"] });
+        for _ in 0..3 {
+            phone.place.next_stop(Meets::Never);
+        }
+        phone.talk.stop();
+        settle().await;
+        phone.place.connects(Err(Why::NeverLeft));
+        drop(peer);
+        settle().await;
+        phone.place.connects(Ok(()));
+        let peer = phone.line().await;
+        peer.closes(1008);
+        let peer = phone.line().await;
+        says(&peer, [hello]).await;
+        let told = plain(phone.told().await);
+        assert!(told.contains(&Event::UpdateDesk), "{told:?}");
+        assert!(told.contains(&Event::NotStopped { id }), "{told:?}");
+        assert_eq!(phone.place.given_up(), if is_kept { 1 } else { 2 });
+        phone.talk.stop();
+        sleep(Duration::from_secs(8)).await;
+        assert_eq!(phone.place.asked(STOP).len(), 1);
+        let left = phone.talk.outbox().await[0].state;
+        assert_eq!(
+            left,
+            if is_kept {
+                Standing::Kept
+            } else {
+                Standing::Unsure
+            }
+        );
+        let place = std::sync::Arc::clone(&phone.place);
+        phone.talk.close().await;
+        assert_eq!(place.asked(STOP).len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_desk_known_to_be_too_old_is_never_asked_to_stop() {
+    let (mut phone, peer, id) = asked("Do a big thing").await;
+    peer.closes(1008);
+    let peer = phone.line().await;
+    says(&peer, [json!({ "type": "hello", "features": [] })]).await;
+    phone.told().await;
+    phone.talk.stop();
+    assert_eq!(plain(phone.told().await), [Event::NotStopped { id }]);
+    assert!(phone.place.asked(STOP).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_one_goes_on_before_its_answer_is_heard() {
+    for is_told_whole in [true, false] {
+        let (mut phone, peer, id) = asked("Fix the build").await;
+        says(&peer, [now(held(id, "hub", "It is at its limit."))]).await;
+        says(&peer, [now(stood(&id, "answering", true))]).await;
+        phone.told().await;
+        match is_told_whole {
+            true => says(&peer, [tells("m", &[id], "It is fixed.")]).await,
+            false => says(&peer, [delta(id, "It is fixed."), turn_end(id, &[id])]).await,
+        }
+        assert_eq!(
+            plain(phone.told().await),
+            [
+                Event::Resumed { id },
+                sentence(id, "It is fixed."),
+                ended(id, End::Whole)
+            ]
+        );
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(plain(phone.told().await), []);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn how_a_held_ones_turn_ended_lifts_nothing() {
+    let (mut phone, peer, id) = asked("Fix the build").await;
+    let is_held = || now(held(id, "hub", "It is at its limit."));
+    says(&peer, [is_held()]).await;
+    phone.told().await;
+    says(
+        &peer,
+        [
+            now(stood(&id, "answering", true)),
+            turn_end(id, &[id]),
+            is_held(),
+        ],
+    )
+    .await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(plain(phone.told().await), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_newer_desk_says_of_one_that_was_stopped_leaves_it_held() {
+    let (mut phone, peer, id) = asked("Fix the build").await;
+    phone
+        .place
+        .next_stop(stopped(held(id, "person", "You stopped it.")));
+    phone.talk.stop();
+    phone.told().await;
+    sleep(Duration::from_secs(5)).await;
+    says(&peer, [now(stood(&id, "pondering", true))]).await;
+    assert_eq!(plain(phone.told().await), []);
+    says(&peer, [now(stood(&id, "answering", true))]).await;
+    assert_eq!(plain(phone.told().await), [Event::Resumed { id }]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_is_settled_otherwise_is_waited_for_no_more() {
+    let (mut phone, peer, id) = asked("Fix the build").await;
+    phone.place.next_stop(Meets::Never);
+    phone.talk.stop();
+    settle().await;
+    says(&peer, [now(stood(&id, "stopped", true))]).await;
+    assert_eq!(plain(phone.told().await), [Event::Stopped { id }]);
+    assert_eq!(phone.place.given_up(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_told_to_answer_another_isnt_said_beside_it() {
+    let (mut phone, peer) = connected().await;
+    let theirs = tells("m", &[Uuid::new_v4()], "It is theirs.");
+    says(&peer, [theirs, aside("m", "update", &[], "It is theirs.")]).await;
+    assert_eq!(plain(phone.told().await), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_is_named_so_that_it_leads_nowhere_else() {
+    let mut phone = Phone::to("a b/ö+", false, Vec::new(), |_| {});
+    let _peer = opened(&mut phone, json!([])).await;
+    let id = phone.say("Do a big thing");
+    phone.until(&Event::Kept { id }).await;
+    phone.talk.stop();
+    phone.until(&Event::Stopped { id }).await;
+    let stop = format!("POST /api/desk/dm/a%20b%2F%C3%B6%2B/stop/{id}");
+    assert_eq!(phone.place.asked(&stop).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_a_copy_of_the_hub_doesnt_know_yet_is_asked_again() {
+    let (mut phone, _peer, id) = asked("Do a big thing").await;
+    let code = json!({ "code": "phone_not_allowed" });
+    phone.place.next_stop(Meets::Answer(403, code));
+    phone.place.next_stop(Meets::Answer(404, Value::Null));
+    phone.talk.stop();
+    assert_eq!(
+        plain(phone.until(&Event::Stopped { id }).await),
+        [Event::Stopped { id }]
+    );
+    let stop = format!("{STOP}/{id}");
+    let asked = phone.place.asked(STOP);
+    assert_eq!(asked.len(), 3);
+    assert!(asked.iter().all(|asked| asked.what == stop));
 }

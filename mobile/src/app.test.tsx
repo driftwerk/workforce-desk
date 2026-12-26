@@ -1805,6 +1805,24 @@ describe("choosing an agent", () => {
       expect(shown()).toEqual(["Hello", "First", "Stopped one", "Stopped", "Done"]);
     });
 
+    it("follows what the phone shows, and no note it leaves out", async () => {
+      const note = { ...row("n1", "assistant", "Working on it", NOW), mark: { note: true } };
+      const hub = crew({ messages: [row("a1", "assistant", "Hello", NOW), note] });
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "From before", at: NOW, state: "stopped", tried: true }]));
+      await begin(hub, "Hello");
+      await stops(hub, "Stopped one");
+      expect(shown()).toEqual(["Hello", "From before", "Stopped", "Stopped one", "Stopped"]);
+    });
+
+    it("is below what is shown while nobody can say what it follows", async () => {
+      const read = { messages: [{ id: "a1", role: "assistant", content: "Hello", at: NOW, status: "complete", tools: [] }], before: null };
+      native.saved.set("mac/chat", JSON.stringify({ agents: { desk: { name: "Desk", used: 1, read } } }));
+      native.saved.set("mac/outbox", JSON.stringify([{ id: "s1", agent: "desk", text: "Stopped one", at: NOW, state: "stopped", tried: true }]));
+      await openChat([computer("mac", { link: "offline" }), crew(), "sam"]);
+      await screen.findByText("Hello");
+      expect(shown()).toEqual(["Hello", "Stopped one", "Stopped"]);
+    });
+
     it("isn’t counted as unsent once its computer removed the phone", async () => {
       const m = { agent: "desk", at: NOW, tried: true };
       native.saved.set("mac/outbox", JSON.stringify([{ ...m, id: "s1", text: "Stopped one", state: "stopped" }, { ...m, id: "s2", text: "Another", state: "refused", tried: false }]));

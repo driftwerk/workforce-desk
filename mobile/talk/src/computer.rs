@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use url::form_urlencoded::byte_serialize;
 use uuid::Uuid;
 
-use stops::{STOPS_WITHIN, Stopping, asks_to_stop};
+use stops::{STOPS_WITHIN, Stopping};
 
 use crate::base::Base;
 use crate::event::{Asked, By, End, Event, Step};
@@ -109,6 +109,9 @@ struct Sent {
     kept_at: Option<Instant>,
     /// What was told too soon after a hold to be known to lift it.
     late: Option<Stood>,
+    /// The rows it was answered by as the person interrupted it, which aren't
+    /// said for it. They may answer newer words as well.
+    unsaid: Vec<String>,
     is_said_busy: bool,
     is_said_failed: bool,
     /// By when the computer is to say where it stands.
@@ -291,6 +294,29 @@ impl Computer {
                 .any(|id| matches!(self.phase(*id), Some(Phase::Hushed { .. })))
     }
 
+    /// Whether `row` was said to its end, or isn't to be for the message `id`.
+    fn is_given(&self, row: &str, id: Option<Uuid>) -> bool {
+        let sent = id.and_then(|id| self.sent.get(&id));
+        self.given.contains(row)
+            || sent.is_some_and(|sent| sent.unsaid.iter().any(|unsaid| unsaid == row))
+    }
+
+    /// Something of its answer is heard of those of `names` that are held: what
+    /// was told to lift that did.
+    fn lifts(&mut self, names: &[Uuid], now: Instant) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for id in names {
+            let held = self.sent.get_mut(id);
+            let held = held.filter(|sent| matches!(sent.phase, Phase::Held { .. }));
+            if let Some(stood) = held.and_then(|sent| sent.late.take()) {
+                self.comes_to(*id, Phase::Open);
+                acts.push(Act::Tell(Event::Resumed { id: *id }));
+                acts.extend(self.stands(stood, now));
+            }
+        }
+        acts
+    }
+
     fn loses(&mut self) -> Option<Act> {
         std::mem::take(&mut self.is_connected).then_some(Act::Tell(Event::Lost))
     }
@@ -353,7 +379,9 @@ impl Computer {
         match self.door {
             _ if is_too_old => {
                 self.door = Door::Asks;
-                says(Event::UpdateDesk, was_too_old)
+                let mut acts = says(Event::UpdateDesk, was_too_old);
+                acts.extend(self.settles_all());
+                acts
             }
             Door::Waits => {
                 let was_unheard = std::mem::replace(&mut self.is_unheard, true);
@@ -516,6 +544,10 @@ impl Computer {
             self.stood.put(id, stood);
             return acts;
         };
+        let is_interrupted = matches!(sent.phase, Phase::Hushed { .. });
+        if is_interrupted && stood.stand == Stand::Other {
+            return acts;
+        }
         if let Some(since) = sent.held_since()
             && stood.stand != Stand::Held
         {
@@ -543,7 +575,7 @@ impl Computer {
         let rows: Vec<String> = stood
             .replies
             .into_iter()
-            .filter(|row| !self.given.contains(row))
+            .filter(|row| !self.is_given(row, Some(id)))
             .collect();
         if !rows.is_empty() {
             acts.extend(self.misses(id, rows, true, now));
@@ -651,7 +683,7 @@ impl Computer {
         let mut how = End::Later;
         let mut failure = None;
         for name in rows {
-            if self.given.contains(&name) {
+            if self.is_given(&name, Some(id)) {
                 how = End::Whole;
                 continue;
             }
@@ -748,8 +780,10 @@ impl Computer {
         if self.is_hushed(&names) {
             // Said again, should the hold that comes of the stop lift, unless
             // it was said before that.
-            if names.iter().any(|id| self.is_stopping(*id)) {
-                self.given.insert(row);
+            for id in names {
+                if self.is_stopping(id) {
+                    self.is_unsaid(id, [row.clone()]);
+                }
             }
             return Vec::new();
         }
@@ -766,13 +800,20 @@ impl Computer {
             self.given.insert(row);
             return own_words(None, text, now);
         }
+        let mut acts = match is_answer {
+            true => self.lifts(&names, now),
+            false => Vec::new(),
+        };
         let wanted = self.wanted(&names).filter(|_| is_answer);
+        if self.is_given(&row, wanted) {
+            return acts;
+        }
         let Some(sent) = wanted.and_then(|id| self.sent.get_mut(&id)) else {
             self.passed.insert(row);
             return Vec::new();
         };
         self.given.insert(row);
-        let mut acts = own_words(Some(&mut sent.clock), text, now);
+        acts.extend(own_words(Some(&mut sent.clock), text, now));
         acts.extend(self.are_over(&names, End::Whole, now));
         acts
     }
@@ -816,10 +857,16 @@ impl Computer {
                 sent.told_by = None;
             }
         }
+        // How it ends alone lifts nothing: it may be the one that was held.
+        let mut acts = match told.frame.kind == "turn_end" && !turn.is_said {
+            true => Vec::new(),
+            false => self.lifts(&turn.names, now),
+        };
         // One that was read whole by now isn't said over.
         let row = told.frame.id.as_ref().filter(|_| !turn.is_said);
-        let is_given = row.is_some_and(|row| self.given.contains(row));
-        let wanted = self.wanted(&turn.names).filter(|_| !is_given);
+        let wanted = self.wanted(&turn.names);
+        let is_given = row.is_some_and(|row| self.is_given(row, wanted));
+        let wanted = wanted.filter(|_| !is_given);
         let sent = wanted.and_then(|id| self.sent.get_mut(&id));
         if !std::mem::replace(&mut turn.is_said, sent.is_some()) {
             turn.written.reply.speech.passes_over();
@@ -835,13 +882,10 @@ impl Computer {
             false => turn.written.hears(&told.frame, now),
         };
         // What isn't to be said counts as said, for one that joins the turn.
-        let mut acts = match sent {
-            Some(sent) => {
-                sent.clock = turn.written.reply.clock.clone();
-                said
-            }
-            None => Vec::new(),
-        };
+        if let Some(sent) = sent {
+            sent.clock = turn.written.reply.clock.clone();
+            acts.extend(said);
+        }
         match told.frame.kind == "turn_end" {
             true => acts.extend(self.turn_ends(reference, turn, told, now)),
             false => {
@@ -917,6 +961,7 @@ impl Computer {
                     phase: Phase::Open,
                     kept_at: None,
                     late: None,
+                    unsaid: Vec::new(),
                     is_said_busy: false,
                     is_said_failed: false,
                     told_by: None,
@@ -1228,13 +1273,11 @@ impl Talk for Computer {
     }
 
     fn still_stops(&mut self) -> Vec<Act> {
-        let target = self.dm("stop");
-        self.stopping
-            .iter_mut()
-            .filter_map(|stopping| {
-                stopping.at.take()?;
-                Some(asks_to_stop(stopping.id, target.clone()))
-            })
-            .collect()
+        let due = self.stopping.iter_mut().filter_map(|stopping| {
+            stopping.at.take()?;
+            Some(stopping.id)
+        });
+        let due: Vec<Uuid> = due.collect();
+        due.into_iter().map(|id| self.asks_for_stop(id)).collect()
     }
 }

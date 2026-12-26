@@ -255,13 +255,14 @@ impl Way for Reach {
         };
         inside.asked.push(asked.clone());
         let path = target.split('?').next().unwrap();
-        let meets = match path.rsplit('/').next().unwrap() {
+        let stops = path.split_once("/stop/").map(|(_, id)| id);
+        let meets = match stops.map_or(path.rsplit('/').next().unwrap(), |_| "stop") {
             "say" => inside
                 .says
                 .pop_front()
                 .unwrap_or(Meets::Answer(200, json!({ "kept": true }))),
             "stop" => inside.stops.pop_front().unwrap_or_else(|| {
-                let stands = stood(&asked.body["id"], "stopped", true);
+                let stands = stood(&stops, "stopped", true);
                 Meets::Answer(200, json!({ "stopped": true, "message": stands }))
             }),
             _ if inside.do_reads_hang => Meets::Never,
@@ -270,7 +271,7 @@ impl Way for Reach {
                 None => Meets::Answer(200, json!({ "messages": inside.rows, "more": false })),
             },
         };
-        let is_stop = path.ends_with("/stop");
+        let is_stop = stops.is_some();
         let place = Arc::clone(&self.0);
         Box::pin(async move {
             sleep(Duration::from_millis(1)).await;
@@ -321,12 +322,16 @@ impl Phone {
     }
 
     pub fn with(is_hub: bool, held: Vec<Outgoing>, has: impl FnOnce(&Place)) -> Self {
+        Self::to("scout", is_hub, held, has)
+    }
+
+    pub fn to(agent: &str, is_hub: bool, held: Vec<Outgoing>, has: impl FnOnce(&Place)) -> Self {
         let (place, lines) = place(is_hub);
         has(&place);
         let way = Arc::new(Reach(Arc::clone(&place)));
         let (began, sleeps) = (Instant::now(), Arc::clone(&place));
         let clock = Clock::by(move || began.elapsed() + sleeps.inside().slept);
-        let (talk, events) = Conversation::open_by(clock, way, "scout", held).unwrap();
+        let (talk, events) = Conversation::open_by(clock, way, agent, held).unwrap();
         Self {
             place,
             talk,
