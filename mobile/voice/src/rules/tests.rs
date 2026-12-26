@@ -664,7 +664,7 @@ fn holding_to_talk_hears_only_what_is_held() {
     assert_eq!(test.hears(Voice::Nothing), []);
     test.asks(Person::Hold(true));
     let acts = test.takes(Input::Sound(muted()));
-    assert_eq!(acts, [Act::Hold(false), Act::Hear(false)]);
+    assert_eq!(acts, [Act::LetGo, Act::Hear(false)]);
     assert_eq!(test.asks(Person::Hold(true)), []);
     test.takes(Input::Sound(running()));
     assert_eq!(
@@ -1017,6 +1017,82 @@ fn held_as_it_ends_what_was_said_is_made_out() {
     test.asks(Person::Hold(true));
     let acts = test.asks(Person::End);
     assert_eq!(acts, [Act::Hold(false), Act::Hear(false), Act::End]);
+}
+
+#[derive(Debug, PartialEq)]
+enum Becomes {
+    Sent,
+    /// Left to them, as not sent.
+    Left,
+    Dropped,
+    /// Nothing yet: they still hold.
+    Held,
+}
+
+#[test]
+fn only_their_own_letting_go_sends_what_they_held() {
+    use Becomes::{Dropped, Held, Left, Sent};
+    let pauses = |why| {
+        Input::Sound(State::Paused {
+            why,
+            needs_tap: false,
+            muted: false,
+        })
+    };
+    let speaks = Event::Sentence {
+        id: None,
+        text: "All green.".into(),
+    };
+    let goes = |person| Input::Person(person);
+    let ends = || goes(Person::End);
+    for (inputs, becomes) in [
+        (vec![goes(Person::Hold(false))], Sent),
+        (vec![goes(Person::LetGo)], Dropped),
+        (vec![Input::Sound(muted())], Dropped),
+        (vec![pauses(Why::PhoneCall)], Dropped),
+        (vec![pauses(Why::Unplugged)], Dropped),
+        (vec![Input::Sound(State::Starting)], Dropped),
+        (vec![ends()], Left),
+        (vec![Input::Sound(State::Off)], Left),
+        (vec![Input::Heat(Heat::Critical)], Left),
+        (vec![Input::Removed], Left),
+        (vec![ends(), goes(Person::LetGo)], Dropped),
+        (
+            vec![Input::Heat(Heat::Critical), goes(Person::LetGo)],
+            Dropped,
+        ),
+        // They had let go themselves, and only then it ended.
+        (
+            vec![goes(Person::Hold(false)), ends(), goes(Person::LetGo)],
+            Left,
+        ),
+        (vec![Input::Talk(speaks)], Held),
+        (vec![goes(Person::Interrupt)], Held),
+        (vec![goes(Person::Listen(Listening::Open))], Held),
+    ] {
+        let mut test = Test::that(false);
+        test.asks(Person::Listen(Listening::Held));
+        test.asks(Person::Hold(true));
+        let why = format!("{inputs:?}");
+        let acts: Vec<_> = inputs
+            .into_iter()
+            .flat_map(|input| test.takes(input))
+            .collect();
+        let said = Voice::Said(Uuid::new_v4(), "Fix the tests.".into(), None);
+        let came = match test.rules.view().is_held {
+            true => Held,
+            false if acts.contains(&Act::LetGo) => Dropped,
+            false => match &test.hears(said)[..] {
+                [Act::Say(..), ..] => Sent,
+                [Act::Leave(_), ..] => Left,
+                acts => {
+                    assert_eq!(acts, [], "{why}");
+                    Dropped
+                }
+            },
+        };
+        assert_eq!(came, becomes, "{why}");
+    }
 }
 
 #[test]

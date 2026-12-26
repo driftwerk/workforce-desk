@@ -842,15 +842,15 @@ export class CantTalk extends Error {
 
 const isRefusal = (e: unknown): e is TalkRefusal => typeof e === "object" && e !== null && "code" in e && "words" in e;
 
-/** Nothing waits for this to be answered: it is said again until it is. */
+/** Isn't waited for: the answer may take its time. */
 const listensNow = (how: TalkListening): void =>
   void listenAs(how).catch((e: unknown) => console.warn("the spoken conversation listens as before:", e));
 
 /** Begins to talk with an agent, whose messages are the conversation's until
  *  it is over, and who `listens` from the first as is said: all the while,
  *  unless it is. One that goes on already does, and listens so from now on.
- *  The speech models that are missing, if it can't begin for that; throws a
- *  {@link CantTalk}, if it can't for anything else. Nothing is begun that the
+ *  Gives the speech models that are missing, if it can't begin for that; throws
+ *  a {@link CantTalk}, if it can't for anything else. Nothing is begun that the
  *  person called off before. */
 export const startTalking = async (key: string, listens?: TalkListening, isCalledOff = (): boolean => false): Promise<MissingModel[]> => {
   const { place, id } = partsOf(key);

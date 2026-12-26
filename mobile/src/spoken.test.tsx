@@ -350,6 +350,24 @@ it("listens as was asked for last, while it was still beginning", async () => {
   expect(native.talkHears.at(-1)).toEqual([{ at: 1, what: "listen", how: "held" }]);
 });
 
+it("talks with another though an answer got lost as the last conversation began", async () => {
+  native.add(computer("two"), new SharedHub({ sam: { ...nobody(), bosses: [boss()] } }).as("sam"));
+  await open();
+  const begin = heldUp();
+  const { startTalking } = await chat();
+  const begun = startTalking(DESK, "open");
+  await later();
+  await startTalking(DESK, "held");
+  native.losesAsks = 1_000;
+  begin();
+  await act(async () => void (await begun));
+  await act(async () => void (await startTalking(DESK, "open")));
+  await goesOn({ phase: "ended", why: "asked" });
+  await later();
+  expect(await start("two/desk")).toEqual([]);
+  expect(native.talk!.place).toBe("two");
+});
+
 it("doesn’t stop an agent whose messages aren’t given back, and says so", async () => {
   await open();
   await start();

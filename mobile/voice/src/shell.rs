@@ -111,6 +111,8 @@ pub struct Talks {
     heat: Mutex<Heat>,
     /// The page there is, once it follows the conversation.
     page: Mutex<Option<Page>>,
+    /// The app was put away, or the phone locked.
+    is_away: Mutex<bool>,
     shown: watch::Sender<Option<View>>,
     runtime: Handle,
 }
@@ -129,6 +131,7 @@ impl Talks {
             open: Mutex::default(),
             heat: Mutex::default(),
             page: Mutex::default(),
+            is_away: Mutex::default(),
             shown: watch::Sender::new(None),
             runtime,
         })
@@ -250,11 +253,25 @@ impl Talks {
         self.lets_go();
     }
 
-    /// Does what `page` asks for that wasn't done yet.
+    /// Does what `page` asks for that wasn't done yet. While the app is away
+    /// nobody can be pressing.
     pub fn page_asks(&self, page: Uuid, asks: Vec<Asked>) -> Result<(), String> {
+        let is_away = locked(&self.is_away);
         let mut now = locked(&self.page);
         let now = now.as_mut().filter(|now| now.id == page);
-        now.ok_or(NO_PAGE)?.asks(asks, |person| self.asks(person))
+        now.ok_or(NO_PAGE)?.asks(asks, |person| match person {
+            Person::Hold(true) if *is_away => Ok(()),
+            person => self.asks(person),
+        })
+    }
+
+    /// The app is put away or the phone locked, or it is back.
+    pub fn goes_away(&self, is_away: bool) {
+        let mut was_away = locked(&self.is_away);
+        *was_away = is_away;
+        if is_away {
+            self.lets_go();
+        }
     }
 
     /// Ends the conversation, if there is one. The microphone is off once this
@@ -267,9 +284,9 @@ impl Talks {
         }
     }
 
-    /// The person can't be holding to talk any more: the page is gone, or the
-    /// app was put away. What they said until then is dropped.
-    pub fn lets_go(&self) {
+    /// The person can't be holding to talk any more. What they said until then
+    /// is dropped.
+    fn lets_go(&self) {
         let _ = self.asks(Person::LetGo);
     }
 

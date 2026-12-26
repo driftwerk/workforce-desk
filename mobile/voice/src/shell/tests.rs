@@ -581,29 +581,65 @@ async fn let_go_and_ended_at_once_what_was_held_is_left_to_the_person() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_was_held_as_the_page_or_the_person_drops_it_is_never_heard_of() {
-    let page = Uuid::new_v4();
-    let drops = json!([{ "at": 1, "what": "hold", "on": false, "drops": true }]);
-    is_dropped_as(Talks::lets_go).await;
-    is_dropped_as(move |talks| {
-        talks.follows(page);
-        talks.page_asks(page, asked(drops)).unwrap();
-    })
-    .await;
+async fn what_was_held_and_not_let_go_of_to_be_sent_is_never_heard_of() {
+    let mutes = || json!({ "at": 3, "what": "mute", "on": true });
+    let drops = || json!({ "at": 4, "what": "hold", "on": false, "drops": true });
+    let asks = |talks: &Talks, page, asks| talks.page_asks(page, asked(asks)).unwrap();
+    // What comes first of a drop and an end is chance.
+    for _ in 0..10 {
+        is_dropped_as(|talks, _| talks.page_goes()).await;
+        is_dropped_as(|talks, _| talks.goes_away(true)).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([drops()]))).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([mutes()]))).await;
+        is_dropped_as(|talks, page| asks(talks, page, json!([mutes(), drops()]))).await;
+        is_dropped_as(|talks, page| {
+            asks(talks, page, json!([drops()]));
+            talks.end();
+        })
+        .await;
+    }
 }
 
-async fn is_dropped_as(lets_go: impl FnOnce(&Talks)) {
+async fn is_dropped_as(ends: impl FnOnce(&Talks, Uuid)) {
     let (test, _peer) = Test::talking(&["What the room said."]).await;
-    test.talks.asks(Person::Listen(Listening::Held)).unwrap();
-    test.talks.asks(Person::Hold(true)).unwrap();
+    let page = Uuid::new_v4();
+    test.talks.follows(page);
+    let holds = json!([
+        { "at": 1, "what": "listen", "how": "held" },
+        { "at": 2, "what": "hold", "on": true, "drops": false },
+    ]);
+    test.talks.page_asks(page, asked(holds)).unwrap();
     until("holding", || test.view().is_held.then_some(())).await;
     test.phone.hears(LOUD, WORD);
-    lets_go(&test.talks);
+    ends(&test.talks, page);
     until("letting go", || (!test.view().is_held).then_some(())).await;
     test.talks.end();
     test.comes_to(Phase::Ended).await;
     assert_eq!(test.saved(), []);
     assert!(test.place.said().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_presses_while_the_app_is_away() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let page = Uuid::new_v4();
+    let holds = |at| json!({ "at": at, "what": "hold", "on": true, "drops": false });
+    let listens = json!({ "at": 2, "what": "listen", "how": "held" });
+    test.talks.follows(page);
+    test.talks.goes_away(true);
+    test.talks
+        .page_asks(page, asked(json!([holds(1), listens])))
+        .unwrap();
+    until("listening so", || {
+        (test.view().listens == Listening::Held).then_some(())
+    })
+    .await;
+    assert!(!test.view().is_held);
+    test.talks.goes_away(false);
+    test.talks
+        .page_asks(page, asked(json!([holds(3)])))
+        .unwrap();
+    until("holding", || test.view().is_held.then_some(())).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
