@@ -12,12 +12,14 @@ pub mod decode;
 pub mod directions;
 pub mod extract;
 pub mod face;
+pub mod gate;
 pub mod hub;
 pub mod keywords;
 pub mod learner;
 pub mod lookup;
 pub mod mix;
 pub mod models;
+pub mod pace;
 pub mod personal;
 pub mod realtime;
 pub mod resample;
@@ -36,6 +38,7 @@ pub use cascade::Cascade;
 pub use conversation::ListenMode;
 pub use decode::Audio;
 pub use models::Models;
+pub use pace::{Pace, TurnTimes};
 pub use realtime::Realtime;
 pub use voices::{Hearing, Language, Member, VoiceSpec};
 
@@ -161,6 +164,18 @@ pub trait VoiceEvents: Send + Sync + 'static {
     fn heard(&self, _who: Who) {}
     /// The person started (`true`) or stopped speaking.
     fn hearing(&self, _speaking: bool) {}
+    /// What was heard so far of what the person is saying, before whose voice
+    /// it is is known. They may go on. Told, as are `unclear` and `turn`,
+    /// where turns end at a [`Pace`].
+    fn early(&self, _text: &str) {}
+    /// What was said came to nothing: it had no words, or was Desk's own.
+    fn unclear(&self) {}
+    /// How long the turn sent next took to be known.
+    fn turn(&self, _times: &TurnTimes) {}
+    /// One thing given to be said has begun to play.
+    fn playing(&self) {}
+    /// One thing given to be said has been, in the order they were given.
+    fn said(&self) {}
     /// A cloud voice couldn't speak and Kokoro is reading instead. Said
     /// as an error unless the app tells the person better.
     fn cloud_voice_failed(&self, failed: &CloudVoiceFailed) {

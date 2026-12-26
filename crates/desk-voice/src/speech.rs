@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eyre::{Context, Result, eyre};
 use sherpa_onnx::{
@@ -14,13 +14,14 @@ use sherpa_onnx::{
     SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
-use crate::barge::{Barge, Cut, Verdict, judge};
+use crate::barge::{Barge, Cut, Verdict, judge, rms};
 use crate::conversation::{Conversation, ListenMode, NotToThem, Phase, Timing, Transcript};
 use crate::decode::Audio;
 use crate::directions::without_directions;
 use crate::keywords::{Keywords, SentencePiece, vocabulary};
 use crate::learner::CloudEars;
 use crate::models::{ASR, ASR_MULTI, KWS, Model, Models, TTS, VAD};
+use crate::pace::{Pace, TurnTimes, is_unfinished};
 use crate::personal::{Judge, Judged};
 use crate::resample::SPEECH_RATE;
 use crate::voices::{Hearing, kokoro_speaker};
@@ -28,10 +29,15 @@ use crate::{Utterance, VoiceState};
 
 const VAD_WINDOW: usize = 512;
 const MAX_SPEECH_SECONDS: f32 = 20.0;
-/// How much longer than the voice model's own pause a learner's turn waits
-/// for more, in samples: about two seconds of quiet in all, time to think
-/// of the next word.
-const PATIENCE: u64 = SPEECH_RATE as u64 * 13 / 10;
+/// The quiet after which the voice model ends a stretch of speech.
+const PAUSE: Duration = Duration::from_millis(700);
+/// The most of a turn that is transcribed anew as it goes on, in samples.
+const MAX_ANEW: u64 = MAX_SPEECH_SECONDS as u64 * SPEECH_RATE as u64;
+/// How long a turn that is over waits for the voice model to report the speech
+/// that may have just begun, in samples.
+const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
+/// What that speech is told by, in samples: the last tenth of a second.
+const JUST_NOW: u64 = SPEECH_RATE as u64 / 10;
 /// The quiet put between the pieces of a turn heard in parts, in samples.
 const PIECE_GAP: usize = SPEECH_RATE as usize / 4;
 /// The most a recording for the app keeps, in samples: a minute.
@@ -63,6 +69,12 @@ pub enum Heard {
     Speaking(bool),
     /// A segment is being transcribed.
     Transcribing,
+    /// What was heard so far of a turn that may go on.
+    Early(String),
+    /// What was said came to nothing.
+    Unclear,
+    /// How long the turn that follows took to be known.
+    Turn(TurnTimes),
     Utterance(Utterance),
     NotToThem(NotToThem),
     /// Push-to-talk was let go with nothing said.
@@ -91,6 +103,13 @@ struct Pending {
     /// Where in the audio it was heard, and when.
     at: u64,
     now: Instant,
+}
+
+/// What names are listened for with.
+struct Naming {
+    tokenizer: SentencePiece,
+    vocabulary: HashSet<String>,
+    config: KeywordSpotterConfig,
 }
 
 struct Spotter {
@@ -131,9 +150,9 @@ pub struct Wake {
     /// The voice activity threshold `vad` was made with: Settings'
     /// sensitivity, which can change while listening.
     threshold: f32,
-    tokenizer: SentencePiece,
-    vocabulary: HashSet<String>,
-    spotter_config: KeywordSpotterConfig,
+    /// The quiet after which `vad` ends a stretch of speech.
+    pause: Duration,
+    naming: Option<Naming>,
     spotter: Option<Spotter>,
     window: Vec<f32>,
     recent: Recent,
@@ -150,14 +169,20 @@ const LISTENING_BUFFER_SECONDS: f32 = 30.0;
 /// How far into speech the voice model reports it, at best, in samples.
 const ONSET_LATE: u64 = (MIN_SPEECH_SECONDS * SPEECH_RATE as f32) as u64 + VAD_WINDOW as u64;
 
-/// Silero, hearing speech above `threshold`, holding up to `seconds` of audio.
-fn voice_activity(model: &str, threshold: f32, seconds: f32) -> Result<VoiceActivityDetector> {
+/// Silero, hearing speech above `threshold` until a `pause`, holding up to
+/// `seconds` of audio.
+fn voice_activity(
+    model: &str,
+    threshold: f32,
+    pause: Duration,
+    seconds: f32,
+) -> Result<VoiceActivityDetector> {
     VoiceActivityDetector::create(
         &VadModelConfig {
             silero_vad: SileroVadModelConfig {
                 model: Some(model.to_string()),
                 threshold,
-                min_silence_duration: 0.7,
+                min_silence_duration: pause.as_secs_f32(),
                 min_speech_duration: MIN_SPEECH_SECONDS,
                 window_size: VAD_WINDOW as i32,
                 max_speech_duration: MAX_SPEECH_SECONDS,
@@ -177,6 +202,7 @@ pub fn speech_spans(models: &Models, samples: &[f32]) -> Result<Vec<std::ops::Ra
     let vad = voice_activity(
         &models.file_str(&VAD, "silero_vad.onnx"),
         crate::audio::prefs::vad_threshold(),
+        PAUSE,
         (samples.len() / SPEECH_RATE as usize + 2) as f32,
     )?;
     let mut spans = Vec::new();
@@ -198,11 +224,8 @@ pub fn speech_spans(models: &Models, samples: &[f32]) -> Result<Vec<std::ops::Ra
     Ok(spans)
 }
 
-impl Wake {
-    pub fn new(models: &Models) -> Result<Self> {
-        let vad_model = models.file_str(&VAD, "silero_vad.onnx");
-        let threshold = crate::audio::prefs::vad_threshold();
-        let vad = voice_activity(&vad_model, threshold, LISTENING_BUFFER_SECONDS)?;
+impl Naming {
+    fn new(models: &Models) -> Result<Self> {
         let tokenizer = SentencePiece::parse(&std::fs::read(models.file(&KWS, "bpe.model"))?)
             .context("reading the wake model")?;
         let vocabulary = vocabulary(&std::fs::read_to_string(models.file(&KWS, "tokens.txt"))?);
@@ -218,12 +241,33 @@ impl Wake {
         spotter_config.model_config.num_threads = 1;
         spotter_config.keywords_threshold = 0.15;
         Ok(Self {
+            tokenizer,
+            vocabulary,
+            config: spotter_config,
+        })
+    }
+}
+
+impl Wake {
+    pub fn new(models: &Models) -> Result<Self> {
+        Self::with(models, PAUSE, Some(Naming::new(models)?))
+    }
+
+    /// Hears speech until a `pause`, and no names.
+    pub fn nameless(models: &Models, pause: Duration) -> Result<Self> {
+        Self::with(models, pause, None)
+    }
+
+    fn with(models: &Models, pause: Duration, naming: Option<Naming>) -> Result<Self> {
+        let vad_model = models.file_str(&VAD, "silero_vad.onnx");
+        let threshold = crate::audio::prefs::vad_threshold();
+        let vad = voice_activity(&vad_model, threshold, pause, LISTENING_BUFFER_SECONDS)?;
+        Ok(Self {
             vad,
             vad_model,
             threshold,
-            tokenizer,
-            vocabulary,
-            spotter_config,
+            pause,
+            naming,
             spotter: None,
             window: Vec::with_capacity(VAD_WINDOW),
             recent: Recent::new((MAX_SPEECH_SECONDS as usize + 2) * SPEECH_RATE as usize),
@@ -235,7 +279,14 @@ impl Wake {
 
     /// Listens for these names from now on. With none, nothing wakes it.
     pub fn set_names(&mut self, names: &[String]) -> Result<()> {
-        let keywords = Keywords::build(names, &self.tokenizer, &self.vocabulary);
+        let Some(naming) = &self.naming else {
+            return if names.is_empty() {
+                Ok(())
+            } else {
+                Err(eyre!("names aren't listened for here"))
+            };
+        };
+        let keywords = Keywords::build(names, &naming.tokenizer, &naming.vocabulary);
         if self
             .spotter
             .as_ref()
@@ -249,7 +300,7 @@ impl Wake {
         }
         let config = KeywordSpotterConfig {
             keywords_buf: Some(keywords.buffer()),
-            ..self.spotter_config.clone()
+            ..naming.config.clone()
         };
         let spotter =
             KeywordSpotter::create(&config).ok_or_else(|| eyre!("couldn't load the wake model"))?;
@@ -295,7 +346,12 @@ impl Wake {
         if (threshold - self.threshold).abs() < 1e-4 || self.in_speech {
             return;
         }
-        match voice_activity(&self.vad_model, threshold, LISTENING_BUFFER_SECONDS) {
+        match voice_activity(
+            &self.vad_model,
+            threshold,
+            self.pause,
+            LISTENING_BUFFER_SECONDS,
+        ) {
             Ok(vad) => {
                 tracing::info!(threshold, "voice: listening at a new sensitivity");
                 // The new model counts samples from zero: what's kept of the
@@ -406,6 +462,10 @@ pub trait Ears: Send {
     fn take_span(&mut self) -> Option<(u64, u64)> {
         None
     }
+    /// Whether speech goes on, though a segment of it was reported.
+    fn hears_speech(&self) -> bool {
+        false
+    }
     /// Starts afresh.
     fn reset(&mut self);
     fn reset_spotter(&self);
@@ -448,6 +508,10 @@ impl Ears for OnDevice {
 
     fn take_span(&mut self) -> Option<(u64, u64)> {
         self.wake.take_span()
+    }
+
+    fn hears_speech(&self) -> bool {
+        self.wake.in_speech
     }
 
     fn reset(&mut self) {
@@ -604,6 +668,44 @@ struct Held {
     named_before: bool,
     /// What it's heard in: the conversation's, as it was when said.
     hearing: Hearing,
+    /// Where in the audio `samples` lay.
+    span: (u64, u64),
+    /// How loud its last piece was.
+    level: f32,
+    /// It's known not to be Desk's own voice.
+    is_someones: bool,
+    /// What `samples` say, when each piece is heard as it ends.
+    words: String,
+    /// What was said before them, once it's known to be the person's.
+    settled: Option<String>,
+    times: TurnTimes,
+}
+
+impl Held {
+    fn takes(&mut self, piece: &[f32], span: (u64, u64), clock: u64) {
+        if self.samples.is_empty() {
+            self.span.0 = span.0;
+        } else {
+            self.samples.extend(std::iter::repeat_n(0.0, PIECE_GAP));
+        }
+        self.samples.extend_from_slice(piece);
+        self.span.1 = span.1;
+        self.level = rms(piece);
+        self.ended = clock;
+    }
+
+    fn so_far(&self) -> String {
+        joined(self.settled.as_deref(), &self.words)
+    }
+
+    /// Whether its words are those of a whole sentence, where that can be told.
+    fn is_whole(&self) -> bool {
+        self.hearing.is_english() && !is_unfinished(&self.words)
+    }
+}
+
+fn joined(before: Option<&str>, words: &str) -> String {
+    [before.unwrap_or_default(), words].join(" ").trim().into()
 }
 
 /// The stretch of speech going on.
@@ -650,6 +752,11 @@ pub struct Listener {
     /// What's been said of a turn so far, for a listener who waits through
     /// pauses ([`patient`](Self::patient)).
     held: Option<Held>,
+    /// How a turn ends in a conversation held open; by itself, English ends at
+    /// a pause and a learner's waits.
+    pace: Option<Pace>,
+    /// The last of the audio.
+    just_now: Recent,
     /// Speech is going on.
     talking: bool,
     /// Where what a learner finishes saying is heard ([`Hearing::Learning`]).
@@ -671,6 +778,18 @@ impl Listener {
         Ok(Self::with_ears(Box::new(ears), timing, now))
     }
 
+    /// A listener for conversations held open, whose turns end at `pace`. It
+    /// listens for no names, and needs no model for them.
+    pub fn held_open(models: &Models, pace: Pace, timing: Timing, now: Instant) -> Result<Self> {
+        let ears = OnDevice {
+            wake: Wake::nameless(models, pace.look)?,
+            asr: recognizer(models, &ASR)?,
+            models: models.clone(),
+            multi: None,
+        };
+        Ok(Self::with_ears(Box::new(ears), timing, now).with_pace(pace))
+    }
+
     /// A listener on `ears`.
     pub fn with_ears(ears: Box<dyn Ears>, timing: Timing, now: Instant) -> Self {
         Self {
@@ -690,11 +809,20 @@ impl Listener {
             hearing: Hearing::English,
             capture: None,
             held: None,
+            pace: None,
+            just_now: Recent::new(JUST_NOW as usize),
             talking: false,
             cloud: None,
             judge: None,
             pending: None,
         }
+    }
+
+    /// Ends the turns of a conversation held open at `pace`, on ears that end a
+    /// stretch of speech at its `look`.
+    pub fn with_pace(mut self, pace: Pace) -> Self {
+        self.pace = Some(pace);
+        self
     }
 
     /// Hears only the voice `judge` hears as the person's: a name wakes
@@ -710,21 +838,48 @@ impl Listener {
         self
     }
 
-    /// Whether a pause may be someone thinking, not the end of their turn: a
-    /// conversation held open with an agent heard in more than English, where
-    /// whoever talks may well be learning the language.
-    fn patient(&self) -> bool {
-        self.conversation.mode() == ListenMode::Open && !self.claim_hearing.is_english()
+    /// How pauses are waited through, where one may not be the end of a turn:
+    /// in a conversation held open at a pace, or with an agent heard in more
+    /// than English, where whoever talks may well be learning the language.
+    fn waits(&self) -> Option<Pace> {
+        let learner = (!self.claim_hearing.is_english()).then_some(Pace::LEARNER);
+        (self.conversation.mode() == ListenMode::Open)
+            .then(|| self.pace.or(learner))
+            .flatten()
+    }
+
+    fn is_paced(&self) -> bool {
+        self.pace.is_some() && self.conversation.mode() == ListenMode::Open
+    }
+
+    /// Whether the turn `held` is over by now.
+    fn is_over(&self, held: &Held, pace: Pace) -> bool {
+        let quiet = self.clock.saturating_sub(held.ended);
+        let wait = pace.wait(held.is_whole());
+        let goes_on = || {
+            self.ears.hears_speech()
+                || quiet < wait + REPORT && self.level_now() >= held.level / 2.0
+        };
+        !self.talking && quiet >= wait && !(self.is_paced() && goes_on())
+    }
+
+    fn level_now(&self) -> f32 {
+        let end = self.just_now.end();
+        rms(&self.just_now.slice(end.saturating_sub(JUST_NOW), end))
     }
 
     /// Sends the turn held through pauses once it's been quiet long enough,
     /// or at once when pauses no longer wait (the agent hears English now).
     fn release_held(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
-        let patient = self.patient();
-        let due = self.held.as_ref().is_some_and(|h| {
-            !patient || !self.talking && self.clock.saturating_sub(h.ended) >= PATIENCE
-        });
+        let due = self
+            .held
+            .as_ref()
+            .is_some_and(|h| self.waits().is_none_or(|pace| self.is_over(h, pace)));
         if let Some(held) = due.then(|| self.held.take()).flatten() {
+            if self.is_paced() {
+                self.finish_turn(held, now, out);
+                return;
+            }
             tracing::info!(
                 seconds = held.samples.len() as f32 / RATE as f32,
                 "voice: turn finished after pauses"
@@ -737,6 +892,136 @@ impl Listener {
                 now,
                 out,
             );
+        }
+    }
+
+    /// Takes in a piece of a turn that ends at a pace, `text` if it's already
+    /// heard. All of the turn is heard again with it: a word cut by the pause
+    /// comes whole, and what they say next is known sooner.
+    fn piece(
+        &mut self,
+        samples: &[f32],
+        span: (u64, u64),
+        text: Option<String>,
+        now: Instant,
+        out: &mut dyn FnMut(Heard),
+    ) {
+        let ended = now
+            .checked_sub(self.pace.map_or(PAUSE, |p| p.look))
+            .unwrap_or(now);
+        let mut held = match self.held.take() {
+            Some(held) if span.1.saturating_sub(held.span.0) <= MAX_ANEW => held,
+            Some(held) => self.settled(held),
+            None => self.begun(self.stretch.start, false, ended),
+        };
+        let text = text.filter(|_| held.samples.is_empty());
+        held.takes(samples, span, self.clock);
+        held.is_someones |= self.stretch.after_quiet || self.stretch.a_person;
+        held.words = text.unwrap_or_else(|| self.hear_text_as(&held.samples, held.hearing));
+        held.times.ended = ended;
+        held.times.words = ended.elapsed();
+        tracing::info!(text = held.words, "voice: heard so far");
+        let is_echo = !held.is_someones
+            && self.said.may_come_back(self.clock)
+            && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
+        if is_echo {
+            tracing::info!("voice: heard our own reply; not sent");
+            out(Heard::Unclear);
+            return;
+        }
+        let so_far = held.so_far();
+        self.held = Some(held);
+        if !so_far.is_empty() {
+            out(Heard::Early(so_far));
+        }
+    }
+
+    fn begun(&self, start: u64, named_before: bool, ended: Instant) -> Held {
+        Held {
+            samples: Vec::new(),
+            start,
+            ended: self.clock,
+            named_before,
+            hearing: self.claim_hearing,
+            span: (start, start),
+            level: 0.0,
+            is_someones: false,
+            words: String::new(),
+            settled: None,
+            times: TurnTimes {
+                ended,
+                words: Duration::ZERO,
+                decided: Duration::ZERO,
+                judged: None,
+            },
+        }
+    }
+
+    /// `held` with what it holds heard for good, if it's the person's: as they
+    /// said it, where only their voice is heard.
+    fn settled(&mut self, held: Held) -> Held {
+        let ended = held.times.ended;
+        let judged = self
+            .judge
+            .as_mut()
+            .map(|j| j.verify(held.span.0, held.span.1, None, true));
+        let times = TurnTimes {
+            judged: judged.as_ref().map(|_| ended.elapsed()),
+            ..held.times
+        };
+        let theirs = match judged {
+            Some(Judged::Someone) => None,
+            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing)),
+            None if held.hearing.learning().is_some() && self.cloud.is_some() => {
+                Some(self.final_text(&held.samples, held.hearing))
+            }
+            None => Some(held.words.clone()),
+        };
+        let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
+        Held {
+            samples: Vec::new(),
+            words: String::new(),
+            settled: match (held.settled, theirs) {
+                (before, Some(words)) => Some(joined(before.as_deref(), &words)),
+                (before, None) => before,
+            },
+            times: TurnTimes {
+                words: if is_anew {
+                    ended.elapsed()
+                } else {
+                    times.words
+                },
+                ..times
+            },
+            ..held
+        }
+    }
+
+    /// The turn is over: sent, if it's the person's and has words.
+    fn finish_turn(&mut self, held: Held, now: Instant, out: &mut dyn FnMut(Heard)) {
+        let decided = held.times.ended.elapsed();
+        let Held { settled, times, .. } = self.settled(held);
+        let Some(text) = settled else {
+            tracing::info!("voice: not the person; ignored");
+            out(Heard::Ignored);
+            return;
+        };
+        if self.judge.is_some() {
+            out(Heard::You);
+        }
+        match self.conversation.transcript(&text, now) {
+            Some(said) => {
+                out(Heard::Turn(TurnTimes { decided, ..times }));
+                out(heard(said));
+            }
+            None => out(Heard::Unclear),
+        }
+    }
+
+    /// Ends the turn that's held at a pace, as what ends it isn't a pause.
+    fn end_turn(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
+        if let Some(held) = self.held.take_if(|_| self.pace.is_some()) {
+            self.finish_turn(held, now, out);
         }
     }
 
@@ -863,6 +1148,7 @@ impl Listener {
     /// 16 kHz mono microphone audio, in any chunk size.
     pub fn feed(&mut self, samples: &[f32], now: Instant, out: &mut dyn FnMut(Heard)) {
         self.clock += samples.len() as u64;
+        self.just_now.push(samples);
         if let Some(judge) = &mut self.judge {
             judge.hear(samples);
         }
@@ -891,6 +1177,7 @@ impl Listener {
         let mut sounds = Vec::new();
         self.ears.flush(&mut |s| sounds.push(s));
         self.hear(sounds, now, out);
+        self.end_turn(now, out);
     }
 
     fn hear(&mut self, sounds: Vec<Sound>, now: Instant, out: &mut dyn FnMut(Heard)) {
@@ -930,8 +1217,13 @@ impl Listener {
                     if let Some(judge) = &mut self.judge {
                         judge.speaking(false);
                     }
-                    let span = self.ears.take_span();
-                    let who = self.who(samples.len(), span);
+                    let back = self.ears.take_span();
+                    let (from, to) = back.unwrap_or((samples.len() as u64, 0));
+                    let span = (
+                        self.clock.saturating_sub(from),
+                        self.clock.saturating_sub(to),
+                    );
+                    let who = self.who(span);
                     self.name_spoken(&who);
                     self.conversation.speech_ended(now);
                     self.barge.end();
@@ -940,7 +1232,7 @@ impl Listener {
                         transcribe = self.conversation.wants_transcript(),
                         "voice: speech ended"
                     );
-                    self.segment(&samples, who, now, out);
+                    self.segment(&samples, span, who, now, out);
                     // The voice model may go straight on, with no new report.
                     self.stretch = Stretch {
                         start: self.clock,
@@ -951,21 +1243,15 @@ impl Listener {
         }
     }
 
-    /// Whether the segment that ended with the audio so far, `len` long, is
-    /// the person's, if anything would act on it.
-    fn who(&mut self, len: usize, span: Option<(u64, u64)>) -> Who {
-        let wanted = self.pending.is_some()
-            || self.conversation.wants_transcript()
-            || self.conversation.is_speaking();
+    /// Whether the segment that lay at `from` to `to` is the person's, if
+    /// anything would act on it: a turn that ends at a pace is judged whole.
+    fn who(&mut self, (from, to): (u64, u64)) -> Who {
+        let wanted = !self.is_paced()
+            && (self.pending.is_some()
+                || self.conversation.wants_transcript()
+                || self.conversation.is_speaking());
         let Some(judge) = self.judge.as_mut().filter(|_| wanted) else {
             return Who::Unchecked;
-        };
-        let (from, to) = match span {
-            Some((back_from, back_to)) => (
-                self.clock.saturating_sub(back_from),
-                self.clock.saturating_sub(back_to),
-            ),
-            None => (self.clock.saturating_sub(len as u64), self.clock),
         };
         let lead = self
             .pending
@@ -995,7 +1281,10 @@ impl Listener {
     /// judging), without counting them as heard.
     fn is_you(&mut self, len: usize) -> bool {
         let to = self.clock;
-        let from = to.saturating_sub(len as u64);
+        self.is_yours((to.saturating_sub(len as u64), to))
+    }
+
+    fn is_yours(&mut self, (from, to): (u64, u64)) -> bool {
         self.judge
             .as_mut()
             .is_none_or(|j| matches!(j.verify(from, to, None, false), Judged::You { .. }))
@@ -1004,7 +1293,14 @@ impl Listener {
     /// A finished stretch of speech. Over playback it's judged first, whether
     /// or not anything would be done with its words: until now, it hasn't
     /// been shown to be anyone.
-    fn segment(&mut self, samples: &[f32], who: Who, now: Instant, out: &mut dyn FnMut(Heard)) {
+    fn segment(
+        &mut self,
+        samples: &[f32],
+        span: (u64, u64),
+        who: Who,
+        now: Instant,
+        out: &mut dyn FnMut(Heard),
+    ) {
         let samples = match who {
             Who::You(ref kept) => {
                 out(Heard::You);
@@ -1031,6 +1327,18 @@ impl Listener {
             if verdict != Verdict::Person {
                 tracing::info!(why = verdict.name(), "voice: not a barge-in");
                 self.named = None;
+                if self.is_paced() && self.held.is_none() {
+                    out(Heard::Unclear);
+                }
+                return;
+            }
+            if self.is_paced() {
+                if self.is_yours(span) {
+                    self.barged(now, out);
+                    self.piece(samples, span, Some(text), now, out);
+                } else if self.held.is_none() {
+                    out(Heard::Ignored);
+                }
                 return;
             }
             self.barged(now, out);
@@ -1050,20 +1358,17 @@ impl Listener {
         if !self.conversation.wants_transcript() {
             return;
         }
-        if self.patient() {
-            let (clock, hearing) = (self.clock, self.claim_hearing);
-            let held = self.held.get_or_insert_with(|| Held {
-                samples: Vec::new(),
-                start,
-                ended: clock,
-                named_before,
-                hearing,
-            });
-            if !held.samples.is_empty() {
-                held.samples.extend(std::iter::repeat_n(0.0, PIECE_GAP));
-            }
-            held.samples.extend_from_slice(samples);
-            held.ended = clock;
+        if self.is_paced() {
+            self.piece(samples, span, None, now, out);
+            return;
+        }
+        if self.waits().is_some() {
+            let mut held = self
+                .held
+                .take()
+                .unwrap_or_else(|| self.begun(start, named_before, now));
+            held.takes(samples, span, self.clock);
+            self.held = Some(held);
             tracing::info!("voice: waiting in case there's more");
             return;
         }
@@ -1207,6 +1512,7 @@ impl Listener {
         self.conversation.speech_ended(now);
         self.ears.reset();
         self.stopped_speaking(out);
+        self.end_turn(now, out);
         if held.len() < SPEECH_RATE as usize / 4 {
             out(Heard::Nothing);
             return;
@@ -1437,6 +1743,8 @@ impl Speaker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod turns;
 
     const SECOND: u64 = SPEECH_RATE as u64;
 

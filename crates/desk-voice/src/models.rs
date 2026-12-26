@@ -193,6 +193,9 @@ pub const VOXLOCK: Model = Model {
 /// What the cascade always runs on.
 pub const CASCADE: [&Model; 4] = [&VAD, &KWS, &ASR, &TTS];
 
+/// What a spoken conversation on a phone runs on, where no name is listened for.
+pub const PHONE: [&Model; 3] = [&VAD, &ASR, &TTS];
+
 /// Every model Desk may keep: the cascade's, and those fetched only when
 /// wanted. Anything else in the folder is removed.
 pub const ALL: [&Model; 7] = [&VAD, &KWS, &ASR, &ASR_MULTI, &TTS, &SPEAKER, &VOXLOCK];
