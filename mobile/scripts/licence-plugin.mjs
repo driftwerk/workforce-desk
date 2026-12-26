@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowed, byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, filled, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
 
 const desk = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "../.."));
 const read = (path) => readFileSync(path, "utf8");
@@ -22,8 +22,15 @@ const authorOf = ({ author, repository, name }) => {
   return by ? `author: ${by}` : `see ${repository?.url ?? repository ?? `https://www.npmjs.com/package/${name}`}`;
 };
 
+/** Old packages give theirs as `{ type }`, or as several. */
+const licenceSaid = ({ license, licenses }) => {
+  const types = [license ?? licenses ?? []].flat().map((one) => one.type ?? one);
+  return types.length > 0 ? types.join(" OR ") : "Not said";
+};
+
 const licencesOf = (made) => {
-  const { folder, name, version, license = "Not said" } = made;
+  const { folder, name, version } = made;
+  const license = licenceSaid(made);
   const own = licencesIn(folder);
   // The renderers are under the licence of the repository they are in; their
   // build may have in it that of others' work they were built with.
@@ -32,7 +39,7 @@ const licencesOf = (made) => {
     of: `${name} ${version}`,
     licence: /^(notice|license-grammars)/i.test(basename(file)) ? "Notice" : license,
     // Vite's goes on with those of what builds the page, which isn't in it.
-    text: read(file).split("\n# Licenses of bundled dependencies")[0],
+    text: filled(tidy(read(file)).split("\n# Licenses of bundled dependencies")[0]),
   }));
   return withWhose(parts.length > 0 ? parts : [{ of: `${name} ${version}`, licence: license, text: `${name} is published without the text of its licence, ${license}.` }], authorOf(made));
 };
@@ -63,12 +70,32 @@ const grammarsOf = (names, refuse) => {
   return names.map((name) => ({ of: `The grammar of ${name}`, ...kept.get(name) }));
 };
 
+const PACKAGES = "licences/packages.json";
+
 /** Puts the licences of what a build takes into the page beside it, in
- *  licences/packages.json, and leaves out the grammars Desk may not ship. */
+ *  licences/packages.json, and leaves out the grammars Desk may not ship. The
+ *  dev server has them from a build of its own, made when they are asked for. */
 export const packageLicences = () => ({
   name: "package-licences",
-  apply: "build",
   enforce: "pre",
+  configureServer({ config, middlewares }) {
+    let made;
+    const make = async () => {
+      const { build } = await import("vite");
+      const { output } = await build({ configFile: config.configFile, mode: config.mode, logLevel: "error", build: { write: false } });
+      return output.find(({ fileName }) => fileName === PACKAGES).source;
+    };
+    middlewares.use(`/${PACKAGES}`, (_, answer, next) => {
+      made ??= make();
+      made.then(
+        (json) => answer.setHeader("Content-Type", "application/json").end(json),
+        (error) => {
+          made = undefined;
+          next(error);
+        },
+      );
+    });
+  },
   load(id) {
     const name = grammarOf(id);
     return LEFT_OUT[name] ? `export default ${JSON.stringify([{ name, scopeName: LEFT_OUT[name], patterns: [], repository: {} }])}` : null;
@@ -86,7 +113,7 @@ export const packageLicences = () => ({
     const packages = new Map([...files].map(packageOf).filter((p) => p && p.folder !== desk && p.folder !== join(desk, "mobile")).map((p) => [p.folder, p]));
     this.emitFile({
       type: "asset",
-      fileName: "licences/packages.json",
+      fileName: PACKAGES,
       source: JSON.stringify(byText([...packages.values()].flatMap(licencesOf).concat(grammarsOf(grammars, (why) => this.error(why))).map((l) => ({ ...l, text: tidy(l.text) })))),
     });
   },

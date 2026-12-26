@@ -41,7 +41,7 @@ mobile/scripts/licences.mjs crates
 
 and commit `mobile/licences`. It wants the network,
 [cargo-about](https://github.com/EmbarkStudios/cargo-about)
-(`cargo install cargo-about@0.9.3 --locked`), and the hub beside this
+(`cargo install cargo-about@0.9.3 --locked --features cli`), and the hub beside this
 repository in `workforce-public-desk`, at the commit `hub.ref` names. To build
 the page as well, run `npm ci && npm run build` in the hub's `packages/rich`,
 then `npm ci` here. After changing the speech library's version, run

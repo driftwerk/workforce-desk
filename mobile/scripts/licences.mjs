@@ -4,6 +4,7 @@
 //
 //   mobile/scripts/licences.mjs [crates|rust|fetched]   writes them, or all
 //   mobile/scripts/licences.mjs --check                 changes and fetches nothing
+//   mobile/scripts/licences.mjs rust --check            warns of another Rust
 //
 // crates   The Rust the app is built from, by mobile/Cargo.lock: cargo-about
 //          reads them, with the licences deny.toml allows.
@@ -21,9 +22,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowed, byText, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
+import { allowed, byText, filled, licencesIn, tidy, withWhose } from "./licence-texts.mjs";
 
 const desk = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const kept = join(desk, "mobile/licences");
@@ -59,10 +60,6 @@ const textAt = (url) => {
 const fetchText = (url) => textAt(url) ?? fail(`${url} isn't there`);
 const onGitHub = (repository, commit, file) => `https://raw.githubusercontent.com/${repository}/${commit}/${file}`;
 
-/** The line of a licence's template that its user fills in: cargo-about gives
- *  the template when it finds no such licence in a crate. */
-const BLANK = /^.*<(year|owner|copyright holders?)>.*\n+/gim;
-
 // The crates
 
 const pinnedSpeech = () => /^pinned=(.+)$/m.exec(read(join(desk, "mobile/scripts/ios-speech.sh")))[1];
@@ -96,7 +93,7 @@ const theirOwn = ({ name, version, repository, manifest_path }) => {
 /** The licence of a crate that is in a repository beside Desk's. */
 const besideDesk = ({ name, license, manifest_path }) => {
   for (let folder = dirname(manifest_path); folder !== dirname(folder); folder = dirname(folder)) {
-    const files = licencesIn(folder);
+    const files = licencesIn(folder).filter((file) => /^(licen[cs]e|notice)(\.\w+)?$/i.test(basename(file)));
     if (files.length > 0) return files.map((file) => ({ of: name, licence: license, text: read(file) }));
   }
   return fail(`${name} has no licence`);
@@ -115,8 +112,9 @@ const crates = () => {
       const of = named(crate);
       const { parts } = used.get(of) ?? used.set(of, { crate, parts: [] }).get(of);
       // The MPL wants it said where the source is.
-      parts.push({ of: id === "MPL-2.0" ? `${of} (https://crates.io/crates/${crate.name}/${crate.version})` : of, licence: id, text: text.replace(BLANK, "") });
-      if (text.search(BLANK) >= 0) parts.push(...theirOwn(crate).map((words) => ({ of, licence: crate.license, text: words })));
+      parts.push({ of: id === "MPL-2.0" ? `${of} (https://crates.io/crates/${crate.name}/${crate.version})` : of, licence: id, text: filled(text) });
+      // cargo-about gives a licence's template when it finds none in a crate.
+      if (filled(text) !== text) parts.push(...theirOwn(crate).map((words) => ({ of, licence: crate.license, text: words })));
     }
   const [beside, published] = [true, false].map((isBeside) => cratesIn().filter(({ source }) => (source === null) === isBeside));
   // cargo-about leaves some out that cargo builds.
@@ -149,7 +147,7 @@ const rust = () => {
   const itsOwn = ["MIT", "Apache-2.0", "Unicode-3.0", "LLVM-exception"].map((id) => ({
     of: `Rust’s standard library ${version}`,
     licence: id,
-    text: read(join(says, "licenses", `${id}.txt`)).replace(BLANK, ""),
+    text: filled(read(join(says, "licenses", `${id}.txt`))),
   }));
   const parts = others.flatMap((html) => {
     const of = `${/^[^<]*/.exec(html)[0].replace(/-(?=\d+\.\d)/, " ")}, in Rust’s standard library`;
@@ -232,7 +230,7 @@ const speech = (version) => {
       seen.add(name);
       const [licence, files] = BUILT_WITH[name];
       const its = unpacked(name, url, /SHA256=([0-9a-f]{64})/.exec(build)[1]);
-      parts.push({ of: `${name} (${url})`, licence, text: files.map((f) => tidy(read(join(its, f)).replace(BLANK, ""))).join("\n\n") });
+      parts.push({ of: `${name} (${url})`, licence, text: files.map((f) => tidy(filled(read(join(its, f))))).join("\n\n") });
       for (const [what, under, file, words] of COPIED_IN[name] ?? [])
         parts.push({ of: `${what}, in ${name}`, licence: under, text: words(read(join(its, file))) || fail(`${name} has no licence in ${file}`) });
       if (name.startsWith("kaldi-")) take(its);
@@ -276,9 +274,10 @@ const namedIn = (text) => [["Apache-2.0", /Licensed under the Apache License, Ve
 const grammars = () => {
   const folder = unpacked("tm-grammars", GRAMMARS, GRAMMARS_SUM);
   const [, ...parts] = read(join(folder, "NOTICE")).split(/^={50,}\n(?=Files: )/m);
-  const licensed = parts.map((part) => {
-    const [, files, from, licence, text] = /^Files: +(.*)\nLicense: +(.*)\n(?:SPDX: +(.*)\n)?-{50,}\n([\s\S]*)$/.exec(part);
-    return { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: licence && licence !== "NOASSERTION" ? licence : (namedIn(text) ?? from), text: tidy(text) };
+  const licensed = parts.flatMap((says) => {
+    const [, files, from, licence, text] = /^Files: +(.*)\nLicense: +(.*)\n(?:SPDX: +(.*)\n)?-{50,}\n([\s\S]*)$/.exec(says);
+    const part = { of: files.split(", ").map((f) => f.replace(/\.json$/, "")), licence: licence && licence !== "NOASSERTION" ? licence : (namedIn(text) ?? from), text: tidy(filled(text)) };
+    return withWhose([part], `see ${from}`);
   });
   const has = new Set(licensed.flatMap((l) => l.of));
   const sources = new Map(
@@ -315,12 +314,19 @@ const check = () => {
   const missing = [...new Set(cratesIn().map((crate) => crate.name))].filter((name) => !has.has(name));
   if (missing.length > 0)
     fail(
-      `mobile/licences has no licence of ${missing.join(", ")}: run mobile/scripts/licences.mjs crates, and commit mobile/licences. It wants the network, cargo-about (cargo install cargo-about@0.9.3 --locked), and the Workforce hub beside this repository, in workforce-public-desk, at the commit hub.ref names. See "The licences in the phone app" in CONTRIBUTING.md.`,
+      `mobile/licences has no licence of ${missing.join(", ")}: run mobile/scripts/licences.mjs crates, and commit mobile/licences. It wants the network, cargo-about (cargo install cargo-about@0.9.3 --locked --features cli), and the Workforce hub beside this repository, in workforce-public-desk, at the commit hub.ref names. See "The licences in the phone app" in CONTRIBUTING.md.`,
     );
 };
 
+/** Only warns: nothing pins the Rust the app is built with. */
+const checkRust = () => {
+  const [is, has] = [run("rustc", ["--version"]).split(" ")[1], JSON.parse(read(join(kept, "rust.json")))[0].of[0].split(" ").at(-1)];
+  if (is !== has) console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : ""}The app is built with Rust ${is}, and mobile/licences has the licences of ${has}: with ${is}, run mobile/scripts/licences.mjs rust, and commit mobile/licences`);
+};
+
 const writes = { crates, rust, fetched };
-const [what] = process.argv.slice(2);
+const [what, flag] = process.argv.slice(2);
 if (what === "--check") check();
+else if (what === "rust" && flag === "--check") checkRust();
 else if (what === undefined) Object.values(writes).forEach((write) => write());
 else (writes[what] ?? fail("say crates, rust, fetched, --check or nothing"))();

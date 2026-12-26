@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { build } from "vite";
+import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { packageLicences } from "../scripts/licence-plugin.mjs";
 import { saysWhose, wantsWhose } from "../scripts/licence-texts.mjs";
 import { LICENCES, type Licence, type LicencesOf } from "./licences";
 
+const realFetch = fetch;
 /** What is in the app, as text. */
 let shipped = "";
 const all = {} as Record<LicencesOf, Licence[]>;
@@ -35,15 +36,15 @@ describe("the licences in the app", () => {
     for (const [of, licences] of Object.entries(all)) {
       const said = new Set(licences.filter((l) => l.note || saysWhose(l.text)).flatMap((l) => l.of));
       expect([of, licences.filter((l) => wantsWhose(l.licence)).flatMap((l) => l.of).filter((name) => !said.has(name))]).toEqual([of, []]);
-      expect(licences.filter((l) => /<(year|owner|copyright holders?)>/i.test(l.text)).flatMap((l) => l.of)).toEqual([]);
+      expect(licences.filter((l) => /<(year|owner|copyright holders?)>|\[(year|fullname)\]/i.test(l.text)).flatMap((l) => l.of)).toEqual([]);
     }
   });
 
   it("tell a line that says whose it is from a licence’s own talk of copyright", () => {
-    for (const line of ["Copyright (c) 2016 Dropbox, Inc.", "Copyright © 2004-2017 by René Nyffenegger", "Copyright Amazon.com, Inc.", "(MIT) Copyright (c) Titus Wormer <t@example.com>"]) expect([line, saysWhose(line)]).toEqual([line, true]);
+    for (const line of ["Copyright (c) 2016 Dropbox, Inc.", "Copyright © 2004-2017 by René Nyffenegger", "Copyright Amazon.com, Inc.", "Copyright In-Q-Tel, Inc.", "Copyright (c) 2020 On Semiconductor", "Copyright For Good Ltd", "(C) 2024 Trifecta Tech Foundation", "Copyright: Daniel Müllner, 2011", "Copyright The Rust Project Developers", "(MIT) Copyright (c) Titus Wormer <t@example.com>"]) expect([line, saysWhose(line)]).toEqual([line, true]);
     expect(["MIT", "ISC AND (Apache-2.0 OR ISC)", "Apache-2.0 AND MIT"].filter((l) => !wantsWhose(l))).toEqual([]);
     expect(["Apache-2.0", "MIT OR Apache-2.0", "MIT/Apache-2.0", "MPL-2.0"].filter(wantsWhose)).toEqual([]);
-    for (const line of ["The above copyright notice shall be included", "THE COPYRIGHT HOLDERS BE LIABLE", "Copyright (c) <year> <owner>", "Copyright [yyyy] [name of copyright owner]", "retain the above copyright", ""])
+    for (const line of ["The above copyright notice shall be included", "THE COPYRIGHT HOLDERS BE LIABLE", "Copyright (c) <year> <owner>", "Copyright [yyyy] [name of copyright owner]", "Copyright (c) [year] [fullname]", "(C) <organization>", "Copyright (C) <organization>", "applicable copyright doctrines of fair use", "copyright rights in the work", "COPYRIGHT AND PERMISSION NOTICE", "retain the above copyright", ""])
       expect([line, saysWhose(line)]).toEqual([line, false]);
   });
 
@@ -80,6 +81,7 @@ describe("the licences in the app", () => {
   it("are of the crates, Rust and the hub’s own library", () => {
     expect(names("crates")).toEqual(expect.arrayContaining(["tauri", "ureq", "rustls", "tokio"]));
     expect(words("crates", "workforce-phone-link")).toContain("Elastic License 2.0");
+    expect(words("crates", "workforce-phone-link")).not.toContain("Licence FAQ");
     for (const name of ["objc2", "block2", "objc2-encode", "objc2-foundation"]) expect(words("crates", `${name} `)).toContain("No copyright line published; author: Mads Marquart");
     expect(names("rust").join()).toMatch(/gimli.*hashbrown.*rustc-demangle/);
   });
@@ -112,6 +114,31 @@ describe("the licences in the app", () => {
     await expect(shipping("erb")).rejects.toThrow("erb (TextMate bundle licence)");
     await expect(shipping("brand-new")).rejects.toThrow("brand-new (not known)");
   });
+
+  it("are of a package whose maker filled nothing in, or said its licence as they once were", async () => {
+    const made = await build({
+      configFile: false,
+      logLevel: "silent",
+      build: { write: false, rolldownOptions: { input: "mobile/scripts/testing/unfilled/index.js" } },
+      plugins: [packageLicences()],
+    });
+    const { output } = made as Extract<typeof made, { output: unknown }>;
+    const asset = output.find((o) => o.fileName === "licences/packages.json");
+    const its = (JSON.parse(asset?.type === "asset" ? String(asset.source) : "[]") as Licence[]).filter((l) => l.of.includes("unfilled 1.0.0"));
+    expect(its).toEqual([{ of: ["unfilled 1.0.0"], licence: "MIT", note: "No copyright line published; author: Sam", text: expect.stringMatching(/^MIT License\n\nPermission is hereby granted/) }]);
+  });
+
+  it("come from the dev server too", async () => {
+    const server = await createServer({ configFile: "mobile/vite.config.ts", logLevel: "silent", cacheDir: ".vite/licences-test", server: { port: 0, strictPort: false } });
+    try {
+      await server.listen();
+      const answer = await realFetch(new URL("licences/packages.json", server.resolvedUrls?.local[0]));
+      expect(answer.headers.get("content-type")).toBe("application/json");
+      expect(await answer.json()).toEqual(all.packages);
+    } finally {
+      await server.close();
+    }
+  }, 60_000);
 
   it("are the whole of the models’ and of Desk’s", () => {
     expect(words("models", "Silero")).toContain("Permission is hereby granted, free of charge");

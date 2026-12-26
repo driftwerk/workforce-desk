@@ -20,14 +20,29 @@ export const licencesIn = (folder) =>
     .flatMap((f) => (f.isDirectory() ? readdirSync(join(folder, f.name)).map((inner) => join(folder, f.name, inner)) : [join(folder, f.name)]))
     .sort();
 
-/** A line that says whose a work is, not a licence's own talk of copyright. */
-const WHOSE =
-  /^[^\n]{0,60}?(?:copyright|©|&copy;|\(c\)(?= \d{4}))(?:[\s:]|\(c\)|©|&copy;)*(?!\(c\)|©|&copy;)(?!(?:owners?|holders?|notices?|licen[cs]es?|law|statements?|and|or|interests?|in|to|on|for|the above|permission|disclaimer|treaty|protection|status)\b)[\w"“`[*<][^\n]*/im;
-const UNFILLED = /\[yyyy\]|<year>|<owner>|\{yyyy\}/i;
+/** A blank of a licence's template, that its user should have filled in. */
+const BLANK = /<(year|owner|organi[sz]ation|name of author|copyright holders?)>|\[(year|yyyy|fullname)\]|\{yyyy\}/i;
+
+/** `text` without the lines of a template nobody filled in. Apache's stays: it
+ *  is in how to use that licence, not in what it says of the work. */
+export const filled = (text) => text.replace(/^.*(?:<(?:year|owner|organi[sz]ation|copyright holders?)>|\[(?:year|fullname)\]).*\n+/gim, "");
+
+const MARK = /\(c\)|©|&copy;/i;
+/** What follows "copyright" where a licence talks of it. */
+const TALK = /^(owner|holder|notice|licen[cs]|laws?\b|act\b|statement|interest|permission|disclaimer|treat(y|ies)\b|protection|status|doctrine|rights?\b|(AND|OR|IN|ON|FOR|TO|OF)\s)/;
+
+/** Whether `line` says whose a work is, rather than being a licence's own talk
+ *  of copyright, or a blank. */
+const names = (line) =>
+  !BLANK.test(line) &&
+  [...line.matchAll(/\bcopyright\b|©|&copy;|\(c\)(?=\s+\d{4})/gi)].some(({ 0: said, index }) => {
+    const [before, name] = /^((?:[\s:]|\(c\)|©|&copy;)*)(.*)$/is.exec(line.slice(index + said.length)).slice(1);
+    if (!/^[\p{L}\d"“`[*<]/u.test(name) || TALK.test(name) || TALK.test(name.toLowerCase())) return false;
+    return MARK.test(said + before) || before.includes(":") || /^(\d{4}|\p{Lu}|["“`[*<]|by\s|the\s.*(authors|contributors|developers)\b)/u.test(name);
+  });
 
 /** Whether `text` says whose the work is. */
-export const saysWhose = (text) =>
-  text.split("\n").some((line) => WHOSE.test(line) && !UNFILLED.test(line));
+export const saysWhose = (text) => tidy(text).split("\n").some(names);
 
 /** Whether a licence wants its copyright line passed on; not when Apache 2.0,
  *  which wants only what is in its files, can be taken in its place. */
