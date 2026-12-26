@@ -75,7 +75,7 @@ W=1440 node shoot.mjs "$out" \
 resume='[...document.querySelectorAll(".threads-pane-stop")].find(b => b.textContent === "Resume").click(); await new Promise(r => setTimeout(r, 1200));'
 for theme in night day; do
   for w in 1440 1100 800; do
-    H=1800 W=$w node shoot.mjs "$out" "chips-$theme-$w" "theme=$theme&chips=1" ""
+    H=2600 W=$w node shoot.mjs "$out" "chips-$theme-$w" "theme=$theme&chips=1" ""
   done
   W=1440 node shoot.mjs "$out" \
     "chips-thread-running-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-run" "" \

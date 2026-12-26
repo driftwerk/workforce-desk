@@ -159,9 +159,9 @@ const pageOf = once((kept: readonly ChatMessage[]) => ({
 }));
 
 /** Whether `m` is an answer to a turn of the conversation: what a reminder,
- *  a job or another delivery says doesn't answer what failed. */
+ *  a job, another delivery or a helper says doesn't answer what failed. */
 const answers = (m: ChatMessage): boolean =>
-  m.role === "assistant" && m.status === "complete" && !!m.content.trim() && !!m.replyTo && !m.delivery;
+  m.role === "assistant" && m.status === "complete" && !!m.content.trim() && !!m.replyTo && !m.delivery && !m.told;
 
 /** Whether live `m`, not kept, goes by its own time: an answer with no id of
  *  the hub's, which no read will name, or a turn's failure, timed as it

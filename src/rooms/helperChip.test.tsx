@@ -15,9 +15,9 @@ import { DirectMessage } from "./Rooms";
 
 Element.prototype.scrollIntoView = () => {};
 
-const BASE = "dw/allan";
+const BASE = "dw/wren";
 const hub = { id: "dw", label: "Driftwerk", url: "https://dw", local: false, revision: "t" };
-const agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
+const agent = { hubId: "dw", id: "wren", name: "Wren", model: null, provider: null, isDefault: false };
 const HELPERS = [FEATURES.stream, FEATURES.clientIds, FEATURES.dmThreads, FEATURES.workChannels, FEATURES.threadsAreHelpers];
 const OLDER = HELPERS.filter((f) => f !== FEATURES.threadsAreHelpers);
 
@@ -86,7 +86,7 @@ describe("a helper's chip under your message in main", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
     fireEvent.click(chip());
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-1" }, named: "Larkspur PRs" });
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "wren", parent: "row-1" }, named: "Larkspur PRs" });
     expect(chip().getAttribute("aria-current")).toBe("true");
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
   });
@@ -133,6 +133,24 @@ describe("a helper's answer in main", () => {
 });
 
 describe("a thread's count", () => {
+  it("is the same on its chip and in its thread where the hub counts replies alone", () => {
+    const H2 = [...HELPERS, FEATURES.threads];
+    const extra: Partial<ReturnType<typeof useChat.getState>> = {
+      threads: { [BASE]: [{ parent: "row-1", replies: 3, lastAt: at(40), authors: ["agent"], working: true }] },
+      histories: {
+        [BASE]: read(MAIN),
+        [threadKey(BASE, "row-1")]: read([msg("t-1", 10), msg("t-2", 40), msg("t-n", 41, { note: true })]),
+      },
+    };
+    seed(H2, [helperChild({ running: true, replies: 2 })], extra);
+    render(<DirectMessage />);
+    expect(chip().textContent).toContain("3 replies");
+    cleanup();
+    seed(H2, [helperChild({ running: true, replies: 2 })], extra);
+    const { container } = render(<DmThreadBody agent={agent} hub={hub} parent="row-1" />);
+    expect(container.querySelector(".thread-count-rule")!.textContent).toContain("3 replies");
+  });
+
   it("says no replies yet for a thread of notes alone, whatever its hub counted", () => {
     seed(HELPERS, [], {
       threads: { [BASE]: [{ parent: "row-2", replies: 2, lastAt: at(33), authors: ["agent"], working: false }] },

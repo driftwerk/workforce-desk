@@ -126,6 +126,13 @@ describe("a DM on a hub with client ids", () => {
     expect(shownWith(page, [second]).map((m) => m.id)).toEqual(["h-a", "h-s", "h-1", "h-2"]);
   });
 
+  it("leaves a failed turn showing when only a helper answers after it", () => {
+    const answer = row({ id: "h-1", from: "agent", text: "Merged two.", seq: 6, mark: { told: true, in_reply_to: "h-m" } });
+    const shown = shownWith([...base, asked, failure, answer], []);
+    expect(shown.find((m) => m.id === "h-e")).toMatchObject({ status: "error" });
+    expect(shown.find((m) => m.id === "h-e")?.superseded).toBeFalsy();
+  });
+
   it("orders kept rows by the hub's numbering, then what isn't kept yet in the order it was said", () => {
     const live: ChatMessage[] = [
       { id: "m-b", role: "user", content: "second", at: "2026-11-06T07:00:02Z", status: "complete", tools: [], clientId: "b" },

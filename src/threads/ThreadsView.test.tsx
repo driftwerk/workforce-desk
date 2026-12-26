@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyConversation } from "../chat/conversation";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES } from "../chat/types";
@@ -11,6 +12,7 @@ import type { RoomMessage } from "../hub/types";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
+import { helperChild } from "./testing";
 import { ThreadsDock, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
@@ -29,6 +31,13 @@ vi.mock("../chat/thread", async (orig) => ({
 vi.mock("../chat/history", async (orig) => ({
   ...(await orig<typeof import("../chat/history")>()),
   fetchHistory: async () => ({ messages: [], more: false }),
+}));
+
+const helpers = vi.hoisted(() => ({ stop: vi.fn(async () => undefined), resume: vi.fn(async () => ({ lifted: null as string | null, said: null as string | null })) }));
+vi.mock("../chat/channels", async (orig) => ({
+  ...(await orig<typeof import("../chat/channels")>()),
+  stopHelper: helpers.stop,
+  resumeHelper: helpers.resume,
 }));
 
 const at = new Date().toISOString();
@@ -230,6 +239,55 @@ describe("ThreadsDock", () => {
     await screen.findByPlaceholderText("Reply in thread");
     act(() => stageWanted());
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+});
+
+describe("a helper's thread", () => {
+  const open = (features: string[], over: Parameters<typeof helperChild>[0]) => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("row-1")];
+    useChat.setState({
+      connected: true,
+      watchDm: () => undefined,
+      release: () => undefined,
+      loadChannels: async () => undefined,
+      channels: { "h/kestrel": [helperChild(over)] },
+      conversations: { "h/kestrel": { ...emptyConversation(), connected: true, features: new Set(features) } },
+    } as never);
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "row-1" } });
+    render(<Dock />);
+  };
+  beforeEach(() => {
+    helpers.stop.mockClear();
+    helpers.resume.mockClear();
+  });
+
+  it("stops a helper at work", async () => {
+    open([FEATURES.threadsAreHelpers], { running: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await vi.waitFor(() => expect(helpers.stop).toHaveBeenCalledWith(expect.anything(), "kestrel", "c-1"));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("resumes a paused helper, saying what holds it when nothing was lifted", async () => {
+    helpers.resume.mockResolvedValueOnce({ lifted: null, said: "Your plan's limit holds it until 18:00." });
+    open([FEATURES.threadsAreHelpers], { paused: "limit", pausedSaid: "Paused at its plan's limit." });
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Your plan's limit holds it until 18:00.");
+    expect(helpers.resume).toHaveBeenCalledWith(expect.anything(), "kestrel", "c-1");
+  });
+
+  it("offers neither once it can't resume, has ended, or on an older hub", async () => {
+    for (const [features, over] of [
+      [[FEATURES.threadsAreHelpers], { paused: "budget", resumable: false }],
+      [[FEATURES.threadsAreHelpers], { state: "archived" }],
+      [[], { running: true }],
+    ] as const) {
+      open([...features], over);
+      await screen.findByPlaceholderText("Reply in thread");
+      expect(screen.queryByRole("button", { name: /^(Stop|Resume)$/ })).toBeNull();
+      cleanup();
+    }
   });
 });
 

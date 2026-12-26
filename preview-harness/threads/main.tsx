@@ -15,7 +15,7 @@ import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
-import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, CHIP_THREADS, chipThread } from "./chips";
+import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipThread, chipThreads } from "./chips";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -49,7 +49,7 @@ const HUB = "dw";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const real = globalThis.fetch.bind(globalThis);
 const lists = Object.fromEntries(AGENTS.map((a) => [a.id, threadsOf(a.id, N)]));
-const chipListed = CHIP_THREADS.map((t) => ({ ...t, name: null, snippet: null, mark: t.working ? "running" : null, helper: null, origin: "main", unread: null, anchor: null }));
+const chipListed = chipThreads(PAGED).map((t) => ({ ...t, name: null, snippet: null, mark: t.working ? "running" : null, helper: null, origin: "main", unread: null, anchor: null }));
 if (CHIPS) {
   lists[MAIN] = [...(chipListed as never[]), ...lists.desk!.map((t) => ({ ...t, last_at: ago(400 + (Date.now() - Date.parse(t.last_at)) / 60_000) }))];
   delete lists.desk;

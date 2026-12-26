@@ -2367,6 +2367,7 @@ button.thread-bar:hover {
   background: color-mix(in srgb, var(--tone) 12%, var(--surface));
   color: var(--tone);
   white-space: nowrap;
+  overflow: hidden;
 }
 button.thread-chip.helper-chip:hover {
   background: color-mix(in srgb, var(--tone) 20%, var(--surface));
@@ -2383,6 +2384,7 @@ button.thread-chip.helper-chip:hover {
 }
 .helper-chip-name {
   flex: none;
+  min-width: 4em;
   max-width: 18em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2398,9 +2400,17 @@ button.thread-chip.helper-chip:hover {
   margin-right: -5px;
 }
 .helper-chip-said {
-  min-width: 0;
+  min-width: 6em;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@container chat (max-width: 620px) {
+  .helper-chip-name {
+    flex-shrink: 1;
+  }
+  .helper-chip-said {
+    display: none;
+  }
 }
 .helper-chip-fact {
   flex: none;

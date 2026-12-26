@@ -162,10 +162,12 @@ export const CHIP_HISTORY = [
 /** The boss's children, as `/channels` lists them. */
 export const CHIP_CHANNELS = ASKS.flatMap((a) => (a.helper ? [helper(a.id, { ...a.helper, last_at: a.thread?.at(-1) ? ago(a.thread.at(-1)!.at) : null })] : []));
 
-/** The threads as `/threads` lists them: today's counts include notes. */
-export const CHIP_THREADS = [...ASKS, NOTES]
+/** The threads as `/threads` lists them: today's counts include notes; a
+ *  hub with the paged listing counts replies alone, the answers in main
+ *  among them. */
+export const chipThreads = (repliesOnly: boolean) => [...ASKS, NOTES]
   .filter((a) => a.thread?.length)
-  .map((a) => ({ parent: a.id, replies: a.thread!.length, last_at: ago(a.thread!.at(-1)!.at), authors: [...new Set(a.thread!.map((t) => t.from))], working: !!a.helper?.running }))
+  .map((a) => ({ parent: a.id, replies: repliesOnly ? a.thread!.filter((t) => !("note" in t && t.note)).length + ("answers" in a && a.answers ? a.answers.length : 0) : a.thread!.length, last_at: ago(a.thread!.at(-1)!.at), authors: [...new Set(a.thread!.map((t) => t.from))], working: !!a.helper?.running }))
   .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at));
 
 /** Thread `parent`'s own messages, oldest first. */
