@@ -60,8 +60,6 @@ def trivy(target_args, list_packages=False):
     return run_json([
         "docker", "run", "--rm", *DOCKER_SOCKET, "-v", f"{TRIVY_CACHE}:/root/.cache/trivy", *target_args[0],
         TRIVY, *target_args[1], "--quiet", "--scanners", "vuln", "--severity", "CRITICAL,HIGH",
-        "--db-repository", "public.ecr.aws/aquasecurity/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2",
-        "--java-db-repository", "public.ecr.aws/aquasecurity/trivy-java-db:1,ghcr.io/aquasecurity/trivy-java-db:1",
         *(["--list-all-pkgs"] if list_packages else []), "--format", "json", *target_args[2],
     ])
 
