@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 import { create } from "zustand";
 import { since } from "../../../src/floor/time";
 import { groupsOf, type Group, type GroupId } from "../../../src/needs/page";
@@ -14,7 +14,7 @@ import { Pull } from "../Pull";
 import { Still } from "../Still";
 import { Button, Empty, goOnFrom, IconButton, Mark, NoComputer, Title } from "../ui";
 import { askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
-import { FloorAnswers, shownWhole } from "./Need";
+import { FloorAnswers, shownWhole, useSawAsking } from "./Need";
 
 /** What every place said, as the person sees it. */
 const useSeen = (): ReturnType<typeof asSeen> => {
@@ -54,6 +54,11 @@ export function Needs() {
   const fresh = useLive((s) => s.fresh);
   useMinutes();
   useEffect(() => void refreshNeeds(), []);
+  const waits = needs.map((s) => `${s.hubId}/${waitingFor(s, undefined).key}`).join("\n");
+  useEffect(() => {
+    const still = new Set(waits.split("\n"));
+    useSawAsking.setState((saw) => Object.fromEntries(Object.entries(saw).filter(([at]) => still.has(at))), true);
+  }, [waits]);
   const isKnown = places.every((p) => fresh[p.id]?.needs === "read");
   const isNothing = needs.every((s) => s.snoozed);
   return (
@@ -164,11 +169,12 @@ export function Card({ waiting, computer: place, now }: { waiting: Waiting; comp
   const answered = useRef(false);
   useGoesOn(card, answered);
   const asks = askedOf(waiting);
-  const [seen, see] = useState(asks);
-  const open = () => {
-    see(asks);
-    push({ page: "need", computer: waiting.computer, key });
-  };
+  const at = `${place.id}/${key}`;
+  const saw = useSawAsking((s) => s[at]);
+  useEffect(() => {
+    if (saw === undefined) useSawAsking.setState({ [at]: asks });
+  }, [saw, at, asks]);
+  const open = () => push({ page: "need", computer: waiting.computer, key });
   const giving: Giving = { busy: how?.state === "sending", away: !isReached(place), settle: () => void (answered.current = true) };
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
@@ -204,7 +210,7 @@ export function Card({ waiting, computer: place, now }: { waiting: Waiting; comp
           {how.why}
         </p>
       )}
-      {seen !== asks && <p role="alert">This changed since you first saw it.</p>}
+      {saw !== undefined && saw !== asks && <p role="alert">This changed since you first saw it.</p>}
       <Still className="need-answers" asks={asks}>
         {isWorkspace(place) ? (
           <TakesComputer inline>{ANSWERED_THERE}</TakesComputer>

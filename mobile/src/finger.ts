@@ -41,16 +41,22 @@ export const stands = (at: string, end: number): Stood => {
 /** Tells when an event was made, by the page's clock. One the page heard late
  *  was made as long before, unless others over longer than a double tap were
  *  equally late: then it's their clock, which a phone that slept can have
- *  left behind. */
+ *  left behind. One heard sooner than that clock allows says it was put
+ *  forward: to right, or to ahead of the page's, when nothing tells how late
+ *  that one was, nor any made as soon after it as a double tap. */
 const madeBy = (): ((e: Event) => number) => {
   let run = { since: 0, late: 0 };
   let behind = 0;
+  let ahead: number | null = null;
   return (e) => {
     const now = performance.now();
     const late = now - e.timeStamp;
     if (Math.abs(late - run.late) >= LATE_MS) run = { since: now, late };
-    behind = Math.min(late, now - run.since >= STILL_MS ? run.late : behind);
-    return e.timeStamp + behind;
+    if (now - run.since >= STILL_MS) behind = run.late;
+    if (ahead !== null && now - ahead >= STILL_MS) ahead = null;
+    else if (late < Math.min(behind, 0) - LATE_MS) ahead ??= now;
+    if (late < behind - LATE_MS) behind = Math.min(late, 0);
+    return ahead === null ? e.timeStamp + behind : -Infinity;
   };
 };
 const touchMade = madeBy();
@@ -59,12 +65,15 @@ const pressMade = madeBy();
 const wasStill = (stood: Stood | undefined, made: number): stood is Stood => !!stood && stood.still !== null && stood.still <= made;
 
 /** The answers on the screen, each with how to look where they stand. */
-const boxes = new Map<Element, (button: Element) => Stood | undefined>();
+const boxes = new WeakMap<Element, (button: Element) => Stood | undefined>();
 /** How the button `e` is on stands, if it's an answer. */
 const under = (e: Event): Stood | undefined => {
-  const button = e.target instanceof Element && e.target.closest("button");
-  const box = button && [...boxes.keys()].find((b) => b.contains(button));
-  return box ? boxes.get(box)!(button as Element) : undefined;
+  const button = e.target instanceof Element ? e.target.closest("button") : null;
+  for (let box = button?.parentElement; box; box = box.parentElement) {
+    const look = boxes.get(box);
+    if (look) return look(button!);
+  }
+  return undefined;
 };
 /** A finger that came down, on a button or on its key, and on what, when
  *  that had stood still. */
@@ -98,18 +107,15 @@ listenTo("keydown", (e) => {
   else finger = { stood: wasStill(stood, pressMade(e)) ? stood : null };
 });
 listenTo("keyup", (e) => {
-  if (e.key === " " && (finger || under(e))) lift(finger?.stood ?? null);
+  if (e.key === " " ? finger || under(e) : e.key === "Enter" && finger) lift(finger?.stood ?? null);
 });
 listenTo("click", () => {
   clicked = finger;
   finger = null;
 });
 
-/** Has the buttons in `box` tell where they stand by `look`, until undone. */
-export const watch = (box: Element, look: (button: Element) => Stood | undefined): (() => void) => {
-  boxes.set(box, look);
-  return () => void boxes.delete(box);
-};
+/** Has the buttons in `box` tell where they stand by `look`. */
+export const watch = (box: Element, look: (button: Element) => Stood | undefined): void => void boxes.set(box, look);
 
 /** Whether `click` was meant for the button as it stands: its finger came
  *  down on just that once it had stood still, or it had none, as VoiceOver's
