@@ -5,7 +5,7 @@ import type { ChatMessage } from "../../../src/chat/types";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
 import { AttachButton, AttachedList } from "../Attach";
-import { attach, cannotAttach, NOTHING, useAttaching } from "../attaching";
+import { attach, NOTHING, useAttaching } from "../attaching";
 import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_CHAT, NO_MESSAGES, NOTHING_READ, readChat, readEarlier, resume, say, shownIn, stopAgent, isUnsettledElsewhere, useChats, type Aside, type Chat } from "../chat";
 import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
@@ -15,11 +15,11 @@ import { keyOf, partsOf } from "../keys";
 import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
 import { useLines } from "../lines";
 import { Day, daysOver, Log } from "../Log";
-import { readFloor, useLive } from "../live";
+import { readFloor, useLive, useTakesFiles } from "../live";
 import { push, useNav } from "../nav";
 import { isBehind, isTheirs, type Outbox, type Outgoing } from "../outbox";
 import { OnTheWay } from "../OnTheWay";
-import { isGivenBackElsewhere, lastWritten, leftWith, NO_PARCELS, useParcels, type Parcel } from "../parcels";
+import { isGivenBackElsewhere, lastWritten, leftWith, NEEDS_UPDATE, NO_PARCELS, useParcels, type Parcel } from "../parcels";
 import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
 import { useShown } from "../shown";
@@ -461,13 +461,14 @@ interface Shown {
 
 const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit }: Shown) {
   const mine = m.role === "user";
+  const takesFiles = useTakesFiles(place);
   return (
     <article data-message-id={m.id} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
       {!!m.attachments?.length &&
-        (cannotAttach(place) === null ? (
-          <Files at={at} files={m.attachments} online={isReached(place)} />
+        (takesFiles !== false ? (
+          <Files at={at} files={m.attachments} online={isReached(place) && takesFiles === true} />
         ) : (
           m.attachments.map((a) => (
             <p key={a.artifact_id} className="muted">
@@ -486,7 +487,7 @@ const isPlaced = (box: Outbox, m: Outgoing): boolean => m.after !== undefined &&
 function Writing({ to, at, place }: { to: string; at: string; place: Place }) {
   const text = useChats((s) => s.drafts[at] ?? "");
   const { files, isChoosing } = useAttaching((s) => s[at] ?? NOTHING);
-  const cannot = cannotAttach(place);
+  const cannot = useTakesFiles(place) === false ? NEEDS_UPDATE : null;
   return (
     <>
       <AttachedList at={at} />

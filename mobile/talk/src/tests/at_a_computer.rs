@@ -2826,3 +2826,19 @@ async fn words_go_past_a_message_that_is_the_persons_to_settle() {
     assert_eq!(phone.place.said(), [id]);
     assert_eq!(phone.talk.close().await[0], theirs);
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_is_typed_goes_with_its_files_by_what_this_phone_called_them() {
+    let file = Uuid::new_v4();
+    let carried = json!({ "id": file, "artifact_id": "a", "media_type": "image/jpeg", "filename": "Dog.jpeg" });
+    let look = Outgoing {
+        files: vec![serde_json::from_value(carried).unwrap()],
+        ..typed("")
+    };
+    let (mut phone, _peer) = connected().await;
+    phone.talk.typed(look.clone());
+    phone.until(&Event::Kept { id: look.id }).await;
+    let said = phone.place.asked("POST /api/desk/dm/scout/say");
+    let body = json!({ "id": look.id, "text": "", "files": [file] });
+    assert_eq!((said.len(), &said[0].body), (1, &body));
+}

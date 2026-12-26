@@ -180,13 +180,62 @@ describe("what goes with a message", () => {
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("/new");
     expect(hub.files.size).toBe(0);
   });
+});
 
-  it("isn’t taken by a computer yet, which is said", async () => {
-    native.workspaces = { ...native.workspaces, hubs: [] };
-    native.add(computer("mac"), new SharedHub({ sam: sam() }).as("sam"));
+describe("what goes with a message to the paired computer", () => {
+  let mac: SharedHub;
+  const begins = async (): Promise<void> => {
     await open();
     await act(async () => fireEvent.click(within(await screen.findByRole("navigation")).getByRole("button", { name: /Chat/ })));
     await box();
+  };
+  const left = (name: string): unknown => JSON.parse(native.saved.get(`mac/${name}`) ?? "[]");
+  const said = () => mac.people.sam!.messages.filter((m) => m.from === "user" && m.attachments);
+
+  beforeEach(() => {
+    mac = new SharedHub({ sam: sam() });
+    native.workspaces = { ...native.workspaces, hubs: [] };
+    native.add(computer("mac"), mac.as("sam"));
+  });
+
+  it("goes once, though answers were lost, and is shown", async () => {
+    await begins();
+    mac.takes.push("lostAfter");
+    mac.says.push("keptButLost");
+    await attach("Photos", [photo("a"), pdf("b")]);
+    await press("Send");
+    await pass(5_000);
+    await waitFor(() => expect(said()).toHaveLength(1));
+    await pass(10_000);
+    await waitFor(() => expect([left("parcels"), left("outbox")]).toEqual([[], []]));
+    expect(said()).toHaveLength(1);
+    expect(said()[0]!.attachments).toMatchObject([{ artifact_id: "at-a" }, { artifact_id: "at-b" }]);
+    expect(await within(talk()).findByRole("button", { name: "Picture, Dog.jpeg" })).toBeDefined();
+    expect(native.attached.size).toBe(0);
+  });
+
+  it("is let go of there when it doesn’t go after all", async () => {
+    await begins();
+    mac.takes.push("lostAfter");
+    await attach("Photos", [photo("a")]);
+    await press("Send");
+    await waitFor(() => expect(mac.files.size).toBe(1));
+    await press("Don’t send");
+    await waitFor(() => expect(mac.files.size).toBe(0));
+
+    mac.says.push({ status: 409, body: { error: "Not that." } });
+    await attach("Photos", [photo("b")]);
+    await press("Send");
+    expect(await within(talk()).findByText(/^Not sent/)).toBeDefined();
+    expect(mac.files.size).toBe(1);
+    await press("Don’t send");
+    await waitFor(() => expect(mac.files.size).toBe(0));
+    expect(said()).toEqual([]);
+  });
+
+  it("needs a Desk that takes files, which is said", async () => {
+    mac.features.delete("desk.phone_files");
+    await begins();
     await press("Add a photo or file");
     expect(screen.getByText(/^Desk on your computer needs an update/)).toBeDefined();
     expect(screen.queryByRole("button", { name: "Photos" })).toBeNull();

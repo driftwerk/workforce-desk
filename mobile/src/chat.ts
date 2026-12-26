@@ -14,7 +14,7 @@ import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMo
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
 import { aged, canTakeBack, changed, following, isCopy, isOver, isTheirs, keptOf, nextOf, outgoing, reopened, settled, without, type Carried, type Outbox, type Outgoing } from "./outbox";
-import { canPack, forgetParcels, forgetParcelsOf, giveBackOldParcels, pack, packAgain, restoreParcels, sendParcels, unpack, useParcels, type Parcel } from "./parcels";
+import { canPack, forgetParcels, forgetParcelsOf, giveBackOldParcels, pack, packAgain, restoreParcels, sendParcels, takeBackFrom, unpack, useParcels, type Parcel } from "./parcels";
 import { endOf, refreshed, withEarlier, type Read } from "./pages";
 import { seen } from "./pictures";
 import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./places";
@@ -453,7 +453,8 @@ const sendToComputer = async (key: string, computer: Computer, message: Outgoing
   const now = (change: Partial<Outgoing>) => patchOutbox(key, (box) => changed(box, message.id, change));
   await now({ state: "sending", tried: true, why: undefined });
   try {
-    const body = { id: message.id, text: message.text };
+    const files = message.files?.flatMap((f) => f.id ?? []);
+    const body = { id: message.id, text: message.text, ...(files?.length && { files }) };
     const { kept, stopped, paused } = await hubCall<{ kept: boolean; stopped?: boolean; paused?: string }>(hubOf(computer), "POST", dm(key, "say"), body);
     if (stopped) {
       await now({ state: "stopped" });
@@ -1023,6 +1024,8 @@ export const answerForm = async (key: string, text: string): Promise<boolean> =>
 export const canLetGo = (key: string, m: Outgoing): boolean => canTakeBack(m) && !isTaken(key);
 
 export const takeBack = async (key: string, message: string): Promise<void> => {
+  const { place, id: agent } = partsOf(key);
+  takeBackFrom(place, agent, waitingFor(key).find((m) => m.id === message)?.files);
   await patchOutbox(key, (box) => without(box, message));
   await sendWaiting(key);
 };

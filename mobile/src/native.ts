@@ -279,6 +279,8 @@ export type Upload = { type: "done"; file: Carried } | { type: "refused"; status
 export const uploadFile = (place: string, agent: string, { id, name, type }: Attached): Promise<Upload> =>
   invoke("file_upload", { place, agent, file: id, name, kind: type }, { headers: once() });
 
+export const takeBackFiles = (place: string, agent: string, files: string[]): Promise<void> => invoke("files_take_back", { place, agent, files });
+
 /** Shows the person what they attached, until they close it. */
 export const showAttached = (place: string, { id, name }: Attached): Promise<void> => invoke("file_show", { place, file: id, name }, { headers: once() });
 

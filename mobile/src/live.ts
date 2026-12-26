@@ -58,9 +58,12 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** The same of whether it takes files from a phone, and gives those of its
+   *  conversations. */
+  files: boolean | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, files: null };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -80,6 +83,12 @@ interface Live {
 }
 
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
+
+const TAKES_FILES = "desk.phone_files";
+
+/** Whether files go to and come from `place`; null while a computer hasn't
+ *  said. */
+export const useTakesFiles = (place: Place): boolean | null => useLive((s) => isWorkspace(place) || (s.fresh[place.id]?.files ?? null));
 
 const NEEDS_EVERY_MS = 60_000;
 
@@ -263,7 +272,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), files: features.has(TAKES_FILES) });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },

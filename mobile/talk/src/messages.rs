@@ -24,6 +24,9 @@ const NOT_KNOWN: &str = "Nobody can say whether this was sent.";
 /// A file a message carries, which its place has already.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Carried {
+    /// What this phone gave its place the file as, which a computer goes by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub artifact_id: String,
     pub media_type: String,
     pub filename: String,
@@ -465,7 +468,7 @@ mod tests {
             "triedAt": "2026-12-25T21:00:01.000Z",
             "after": null,
             "again": "row-1",
-            "files": [{ "artifact_id": "a", "media_type": "image/jpeg", "filename": "Dog.jpeg", "size": 3 }],
+            "files": [{ "id": "3f0c1e2a-0000-4000-8000-000000000002", "artifact_id": "a", "media_type": "image/jpeg", "filename": "Dog.jpeg", "size": 3 }],
         });
         let message: Outgoing = serde_json::from_value(said.clone()).unwrap();
         assert_eq!(message.state, Standing::Held);

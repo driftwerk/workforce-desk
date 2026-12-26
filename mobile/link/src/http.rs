@@ -4,7 +4,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
 use hyper::Request;
 use hyper::client::conn::http1;
-use hyper::header::{CONNECTION, CONTENT_TYPE, HOST};
+use hyper::header::{CONNECTION, CONTENT_TYPE, HOST, HeaderValue, RANGE};
 use hyper_util::rt::TokioIo;
 use tokio::io::DuplexStream;
 use tokio::sync::oneshot;
@@ -62,11 +62,36 @@ impl Link {
         target: &str,
         body: Option<(&str, Bytes)>,
     ) -> Result<Answer, Failed> {
-        let request = request(method, target, body)?;
         let priority = match method {
             "GET" => Priority::Normal,
             _ => Priority::Urgent,
         };
+        self.asks(priority, request(method, target, body)?).await
+    }
+
+    /// Gives the computer's hub a piece of a file at `target`, behind
+    /// everything else that goes there.
+    pub async fn give(&self, target: &str, piece: Bytes) -> Result<Answer, Failed> {
+        let body = Some(("application/octet-stream", piece));
+        self.asks(Priority::Bulk, request("PUT", target, body)?)
+            .await
+    }
+
+    /// Asks for `most` bytes of the file at `target` from the one `at`, behind
+    /// everything else that comes from there.
+    pub async fn part(&self, target: &str, at: usize, most: usize) -> Result<Answer, Failed> {
+        let mut request = request("GET", target, None)?;
+        let range = format!("bytes={at}-{}", at + most - 1);
+        let range = HeaderValue::from_str(&range).map_err(|_| Failed::Unsendable)?;
+        request.headers_mut().insert(RANGE, range);
+        self.asks(Priority::Bulk, request).await
+    }
+
+    async fn asks(
+        &self,
+        priority: Priority,
+        request: Request<Full<Bytes>>,
+    ) -> Result<Answer, Failed> {
         let stream = self.stream(priority).await?;
         timeout(ANSWER_WITHIN, answered(stream, request))
             .await

@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { keyOf, without } from "./keys";
-import { dropFiles, keepOnlyFiles, readSaved, uploadFile, type Attached, type Upload } from "./native";
+import { dropFiles, keepOnlyFiles, readSaved, takeBackFiles, uploadFile, type Attached, type Upload } from "./native";
 import { isOld, leftIn, type Carried, type Outbox } from "./outbox";
-import { isReached, placeOf } from "./places";
+import { isReached, isWorkspace, placeOf } from "./places";
 import { save } from "./saved";
 
 // The messages whose files are still on their way to a place. They are apart
@@ -57,6 +57,8 @@ const MOST_FAILED = 5;
 const WAITED = "It waited for more than a day.";
 const GONE = "This phone no longer has the file. Attach it again.";
 const TOO_OLD = "This workspace is too old to take pictures and files.";
+/** The same of a computer. */
+export const NEEDS_UPDATE = "Desk on your computer needs an update before it can take pictures and files from this phone.";
 const NOT_THERE = "It isn’t there any more, or can’t take files from a phone.";
 const NO_REASON = "The file wasn’t taken.";
 const CANT_NOW = "It can’t take files just now.";
@@ -109,11 +111,13 @@ const retries = new Map<string, ReturnType<typeof setTimeout>>();
 const going = new Set<string>();
 
 /** What a message is to say of `file`. */
-const carriedAs = ({ artifact_id, media_type, filename, size, width, height }: Carried): Carried => ({ artifact_id, media_type, filename, size, ...(width && height && { width, height }) });
+const carriedAs = (id: string, { artifact_id, media_type, filename, size, width, height }: Carried): Carried => ({ id, artifact_id, media_type, filename, size, ...(width && height && { width, height }) });
 
-const whyNot = (came: Exclude<Upload, { type: "done" }>): string => {
+const whyNot = (place: string, came: Exclude<Upload, { type: "done" }>): string => {
   if (came.type === "refused") return came.status === 404 ? NOT_THERE : came.words || NO_REASON;
-  return came.type === "tooOld" ? TOO_OLD : GONE;
+  if (came.type === "gone") return GONE;
+  const at = placeOf(place);
+  return at && !isWorkspace(at) ? NEEDS_UPDATE : TOO_OLD;
 };
 
 /** Gives `file` of a message to its place, or says why that won't have it, or
@@ -125,7 +129,7 @@ const carry = async (place: string, { id, agent, files }: Parcel, file: Packed):
   });
   if (came.type === "done") {
     tries.delete(id);
-    const carried = carriedAs(came.file);
+    const carried = carriedAs(file.id, came.file);
     return patch(place, id, (p) => ({ files: p.files.map((f) => (f.id === file.id ? { ...f, carried } : f)) }));
   }
   const was = tries.get(id) ?? { failed: 0, answered: 0 };
@@ -135,7 +139,7 @@ const carry = async (place: string, { id, agent, files }: Parcel, file: Packed):
     return;
   }
   tries.delete(id);
-  const why = came.type === "later" ? CANT_NOW : whyNot(came);
+  const why = came.type === "later" ? CANT_NOW : whyNot(place, came);
   return patch(place, id, () => ({ why: files.length > 1 ? `${file.name}: ${why}` : why }));
 };
 
@@ -186,8 +190,20 @@ export const pack = async (place: string, parcel: Parcel): Promise<void> => {
   await change(place, (all) => [...all, parcel]);
 };
 
+/** Has a place let go of files it was given for `agent`, on a message that
+ *  doesn't go after all: it does by itself in a while. */
+export const takeBackFrom = (place: string, agent: string, files: readonly { id?: string }[] = []): void => {
+  const ids = files.flatMap((f) => f.id ?? []);
+  if (ids.length > 0) void takeBackFiles(place, agent, ids).catch((e: unknown) => console.warn("files that aren’t sent weren’t taken back yet:", e));
+};
+
+const takeBack = (place: string, isOne: (p: Parcel) => boolean): Promise<void> => {
+  parcelsAt(place).filter(isOne).forEach((p) => takeBackFrom(place, p.agent, p.files));
+  return letGo(place, isOne);
+};
+
 /** Lets go of a message, whose files are on none. */
-export const unpack = (place: string, id: string): Promise<void> => letGo(place, (p) => p.id === id);
+export const unpack = (place: string, id: string): Promise<void> => takeBack(place, (p) => p.id === id);
 
 export const packAgain = (place: string, id: string): Promise<void> => {
   tries.delete(id);
@@ -218,7 +234,7 @@ export const restoreParcels = async (place: string, isThere: (id: string) => boo
   await keepOnlyFiles(place, files).catch((e: unknown) => console.warn("old files weren’t deleted yet:", e));
 };
 
-export const forgetParcelsOf = (place: string, agent: string): Promise<void> => letGo(place, (p) => p.agent === agent);
+export const forgetParcelsOf = (place: string, agent: string): Promise<void> => takeBack(place, (p) => p.agent === agent);
 
 export const forgetParcels = (place: string): void => {
   clearTimeout(retries.get(place));

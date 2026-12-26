@@ -22,7 +22,9 @@ export type Say = (frame: unknown) => void;
 export interface StubHub {
   fetch: (method: string, path: string, body: unknown) => Reply | Promise<Reply>;
   /** Takes a file for `agent`: what it answers, or that its answer is lost. */
-  upload?: (agent: string, file: { name: string; type: string; size: number; preview: string | null }) => Reply | "lost" | Promise<Reply | "lost">;
+  upload?: (agent: string, file: Attached) => Reply | "lost" | Promise<Reply | "lost">;
+  /** Lets go of the files it was given as `ids`, on no message. */
+  takeBack?: (ids: string[]) => void;
   /** The file it has of that id. */
   file?: (artifact: string) => StubFile | null;
   /** Whether it has no socket at `path`. */
@@ -421,6 +423,8 @@ export class StubNative {
         return [...this.attached.keys()].filter((k) => k.startsWith(`${args.place as string}/`) && !(args.files as string[]).some((f) => k.endsWith(`/${f}`))).forEach((k) => this.attached.delete(k));
       case "file_upload":
         return this.uploads(args.place as string, args.agent as string, args.file as string);
+      case "files_take_back":
+        return this.online(args.place as string).takeBack?.(args.files as string[]);
       case "file_show":
       case "file_open":
         this.viewed.push(args.name as string);

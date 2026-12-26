@@ -342,6 +342,7 @@ pub fn run() {
             files::files_keep_only,
             files::files_pasteable,
             files::files_pick,
+            files::files_take_back,
             hub::hub_fetch,
             hub::hub_socket_open,
             hub::socket_ack,
