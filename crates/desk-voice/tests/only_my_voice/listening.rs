@@ -678,7 +678,7 @@ fn says_over(name: &str, says: Says, sounds: &[Around]) {
             .map(|c| format!("{} {:.0}%", c.lost.errors, 100.0 * c.wrong.fraction()))
             .collect();
         let row = format!(
-            "| {} | {} | {} | {} | {} | {} | {}, {}, {} in {:.0} min | {}, {} | {} | {} | {} | {:.1} s, {:.1} s | {} in {:.0} min | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {}, {}, {} in {:.0} min | {}, {} | {} | {} | {} | {:.1} s, {:.1} s | {} in {:.0} min | {} |",
             around.name(),
             rate(Rate::of(came.lost, came.said)),
             seem_lost,

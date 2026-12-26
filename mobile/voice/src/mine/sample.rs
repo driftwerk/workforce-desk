@@ -9,10 +9,12 @@ use std::sync::{Mutex, PoisonError};
 use desk_voice::voiceprint::sample::wav;
 use eyre::{Result, eyre};
 
+type Creates = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
 pub struct SampleFile {
     path: PathBuf,
     /// Makes it, empty, so that it can't be read while the phone is locked.
-    creates: Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>,
+    creates: Creates,
     /// A conversation may want it while a test is still at it.
     is_lent: Mutex<()>,
 }

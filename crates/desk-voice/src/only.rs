@@ -129,6 +129,7 @@ mod tests {
                     room_level: None,
                     speech_above_room: None,
                     lost: None,
+                    wrong: None,
                 },
             }],
         }

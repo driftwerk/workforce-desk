@@ -582,6 +582,20 @@ fn what_was_shown_as_theirs_never_goes_without_a_word() {
 }
 
 #[test]
+fn what_was_shown_is_answered_though_all_of_it_sounds_like_its_own_voice() {
+    let says = ["Fix the build now.", "Two tests timed out again."];
+    let mut talk = among_others(&says, theirs());
+    talk.pauses(300);
+    talk.listener.speaking();
+    talk.listener.playing(says[1]);
+    talk.listener.spoken(Instant::now(), true);
+    talk.talks(600);
+    assert_eq!(talk.pauses(400), [early(says[0])]);
+    talk.hears(OTHERS, 400);
+    assert_eq!(talk.pauses(700), [Heard::Unclear]);
+}
+
+#[test]
 fn a_word_too_short_to_be_noticed_as_others_talk_is_heard_when_they_stop() {
     for (word, comes) in [
         (150, vec![early("Stop."), Heard::You, sent("Stop.")]),

@@ -1071,7 +1071,10 @@ impl Listener {
             && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
-            out(self.unclear(span));
+            out(match held.is_shown {
+                true => Heard::Unclear,
+                false => self.unclear(span),
+            });
             return;
         }
         let so_far = held.so_far();
