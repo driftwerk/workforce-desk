@@ -465,7 +465,7 @@ impl Judge for ByLevel {
         self.heard.extend_from_slice(samples);
         let since = &self.heard[was..known(self.heard.len())];
         let last = since.iter().rposition(Self::is_you);
-        self.last = last.map(|at| (was + at) as u64).or(self.last);
+        self.last = last.map(|at| (was + at + 1) as u64).or(self.last);
     }
     fn speaking(&mut self, _on: bool) {}
     fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, commit: bool) -> Judged {
@@ -585,6 +585,7 @@ fn what_was_shown_as_theirs_never_goes_without_a_word() {
 fn what_was_shown_is_answered_though_all_of_it_sounds_like_its_own_voice() {
     let says = ["Fix the build now.", "Two tests timed out again."];
     let mut talk = among_others(&says, theirs());
+    talk.listener.set_lag(Duration::from_secs(2));
     talk.pauses(300);
     talk.listener.speaking();
     talk.listener.playing(says[1]);
