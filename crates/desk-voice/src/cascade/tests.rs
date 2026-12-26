@@ -44,9 +44,9 @@ struct FakeEars {
     silence_frames: usize,
     in_speech: bool,
     window: Vec<f32>,
+    /// How many frames it has had.
+    frames: usize,
     transcriptions: Arc<AtomicU64>,
-    /// How long it takes to make words of speech.
-    slow: Duration,
 }
 
 impl Ears for FakeEars {
@@ -68,6 +68,7 @@ impl Ears for FakeEars {
                 self.onset.drain(..excess);
             }
             self.window.clear();
+            self.frames += 1;
             if level > 0.02 {
                 self.loud_run += 1;
                 self.quiet_run = 0;
@@ -82,6 +83,7 @@ impl Ears for FakeEars {
             }
             if self.in_speech && self.quiet_run >= self.silence_frames {
                 self.in_speech = false;
+                self.room.ended_in.lock().unwrap().push(self.frames - 1);
                 out(Sound::Segment(std::mem::take(&mut self.audio)));
             }
         }
@@ -107,7 +109,8 @@ impl Ears for FakeEars {
 
     fn transcribe(&mut self, samples: &[f32], _hearing: crate::voices::Hearing) -> String {
         self.transcriptions.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(self.slow);
+        self.room.keeps_the_recogniser_busy();
+        self.room.transcribed.lock().unwrap().push(Instant::now());
         let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
         if peak > PERSON_LEVEL / 2.0 {
             return self.person_says.clone();
@@ -132,8 +135,15 @@ struct Room {
     echo: f32,
     /// What every sentence sounds like.
     voice: Audio,
-    /// How long the recogniser takes.
-    slow: Duration,
+    /// How many frames the microphone gives while the recogniser makes words of
+    /// one stretch. Counted, not timed, so that they come on any machine.
+    busy_for: usize,
+    /// Just before and just after the microphone gave each frame.
+    given: Mutex<Vec<(Instant, Instant)>>,
+    /// The frame that ended each stretch of speech.
+    ended_in: Mutex<Vec<usize>>,
+    /// When the words of each were known.
+    transcribed: Mutex<Vec<Instant>>,
     /// Played audio on its way to the microphone, with the sentence it's of:
     /// a speaker may say a sentence is done this long before the room has
     /// heard the end of it.
@@ -159,7 +169,10 @@ impl Room {
         Self {
             echo,
             voice: second(),
-            slow: Duration::ZERO,
+            busy_for: 0,
+            given: Mutex::default(),
+            ended_in: Mutex::default(),
+            transcribed: Mutex::default(),
             in_flight: Mutex::default(),
             playing: Mutex::default(),
             rendered: Mutex::default(),
@@ -270,20 +283,25 @@ impl Room {
         frame
     }
 
-    fn pauses(&self, seconds: f32) {
-        let quiet = std::iter::repeat_n(0.0, (16_000.0 * seconds) as usize);
-        self.person.lock().unwrap().extend(quiet);
+    fn keeps_the_recogniser_busy(&self) {
+        let given = || self.given.lock().unwrap().len();
+        let until = given() + self.busy_for;
+        while given() < until && !self.closed.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn says(&self, seconds: f32) {
-        let n = (16_000.0 * seconds) as usize;
-        self.person.lock().unwrap().extend((0..n).map(|i| {
-            if i % 2 == 0 {
-                PERSON_LEVEL
-            } else {
-                -PERSON_LEVEL
-            }
-        }));
+        self.hears(&[(PERSON_LEVEL, seconds)]);
+    }
+
+    /// The person is as loud as each level for its seconds, with no gap between.
+    fn hears(&self, parts: &[(f32, f32)]) {
+        let samples = parts.iter().flat_map(|&(level, seconds)| {
+            let n = (16_000.0 * seconds) as usize;
+            (0..n).map(move |i| if i % 2 == 0 { level } else { -level })
+        });
+        self.person.lock().unwrap().extend(samples);
     }
 }
 
@@ -487,8 +505,8 @@ impl Sim {
             },
             in_speech: false,
             window: Vec::new(),
+            frames: 0,
             transcriptions: transcriptions.clone(),
-            slow: room.slow,
         };
         let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
         let listener = match pace {
@@ -512,9 +530,12 @@ impl Sim {
             std::thread::spawn(move || {
                 while !room.closed.load(Ordering::SeqCst) {
                     let frame = room.frame();
+                    let before = Instant::now();
                     if let Some(input) = mic.lock().unwrap().as_ref() {
                         input(&frame, 16_000);
                     }
+                    let given = (before, Instant::now());
+                    room.given.lock().unwrap().push(given);
                     // Faster than real time, still in order with the threads.
                     std::thread::sleep(Duration::from_micros(1_500));
                 }
@@ -665,23 +686,24 @@ fn what_is_said_after_an_interruption_is_told_of() {
 /// turn took.
 #[test]
 fn how_long_a_turn_took_is_counted_from_when_the_microphone_heard_its_end() {
-    let slow = Duration::from_millis(600);
     let room = Room {
-        slow,
+        busy_for: 2 * 16_000 / FRAME,
         ..Room::with_echo(0.0)
     };
     let sim = Sim::at_pace(Some(Pace::TALK), room, EchoHeardAs::Nothing, "go on", 9);
-    sim.room.says(1.0);
-    sim.room.pauses(0.4);
-    sim.room.says(1.0);
+    let went_on = [(PERSON_LEVEL, 1.0), (0.0, 0.4), (PERSON_LEVEL, 1.0)];
+    sim.room.hears(&went_on);
     sim.wait_for("the turn", |s| !s.events.turns.lock().unwrap().is_empty());
     let turn = sim.events.turns.lock().unwrap()[0];
-    let waited = Duration::from_millis(300);
-    assert!(
-        turn.words >= Pace::TALK.look + slow + waited,
-        "{:?} until its words",
-        turn.words
-    );
+    let ended_in = sim.room.ended_in.lock().unwrap().clone();
+    let transcribed = sim.room.transcribed.lock().unwrap().clone();
+    assert_eq!((ended_in.len(), transcribed.len()), (2, 2));
+    let (before, after) = sim.room.given.lock().unwrap()[ended_in[1]];
+    assert!(after < transcribed[0], "it waited behind what came before");
+    let looked = turn.ended + Pace::TALK.look;
+    assert!(before <= looked && looked <= after);
+    assert!(turn.ended + turn.words >= transcribed[1]);
+    assert!(turn.words <= turn.decided);
 }
 
 /// The echo canceller has it all, and a word too short to be sustained still
@@ -950,13 +972,12 @@ fn an_interruption_at_a_pace_is_one_turn_told_as_it_comes() {
         "hold on a second",
         9,
     );
-    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.engine.speak(LONG_REPLY.into(), sim.fish());
     sim.wait_for("the reply to start", |s| {
         s.engine.state() == VoiceState::Speaking
     });
-    sim.room.says(1.5);
-    sim.room.pauses(0.45);
-    sim.room.says(1.0);
+    let went_on = [(PERSON_LEVEL, 1.5), (0.0, 0.45), (PERSON_LEVEL, 1.0)];
+    sim.room.hears(&went_on);
     sim.wait_for("what they said", |s| {
         !s.events.utterances.lock().unwrap().is_empty()
     });
