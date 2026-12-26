@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { parse } from "smol-toml";
-import type { DeskHub } from "../hub/client";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { VoiceSpec } from "../platform";
 import { fakeFile, fakeHub } from "../restore/testing";
@@ -217,6 +217,28 @@ describe("moving the voices to the hub", () => {
     await store.connect(hub);
     await settle();
     expect(kept(hub)).toMatchObject({ [`${ACME}nova`]: { voice: kokoro, speed: 0.5 }, "voice.moved": true });
+  });
+
+  it("isn't held up by something else the hub won't take", async () => {
+    const store = await open(fakeFile({ "draft.big": { value: "too big", dirty: true } }));
+    const hub = fakeHub();
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    vi.mocked(hub.put).mockImplementation((k, v) => (k === "draft.big" ? Promise.reject(new HubError(413, "too large")) : put(k, v)));
+    await store.connect(hub);
+    await settle();
+    expect(puts(hub).at(-1)).toBe("voice.moved");
+    expect(useSettings.getState().voicesOnHub).toBe(true);
+  });
+
+  it("keeps an agent's voice when its speed is set before the settings are read", async () => {
+    settings({ loaded: false, agentVoices: {}, voiceSpeeds: {} });
+    const load = useSettings.getState().load;
+    useSettings.setState({ load: async () => settings() });
+    const store = await open();
+    setSpeed("local/nova", 0.5, store);
+    await settle();
+    useSettings.setState({ load });
+    expect(store.get(`${LOCAL}nova`)).toEqual({ voice: fish("nova"), speed: 0.5 });
   });
 
   it("waits for the settings to be read", async () => {

@@ -145,6 +145,14 @@ export const spokenVoiceOf = (agent: Pick<Agent, "hubId" | "id">): VoiceSpec => 
 const chooseFor = (agent: string, patch: Partial<AgentChoice>, store: DeskStateStore): void => {
   const key = agentEntry(agent, useChat.getState().hubs);
   if (!key) return console.warn(`couldn't keep how ${agent} sounds: its workspace isn't connected`);
+  // The half that isn't changed may still be in settings yet to be read.
+  if (!useSettings.getState().loaded && store.get(key) === undefined) {
+    const { load } = useSettings.getState();
+    return void load().then(
+      () => chooseFor(agent, patch, store),
+      (e: unknown) => console.warn(`couldn't keep how ${agent} sounds:`, e),
+    );
+  }
   const { agentVoices, voiceSpeeds } = useVoiceChoices.getState();
   const now = { voice: agentVoices[agent] ?? null, speed: voiceSpeeds[agent] ?? NORMAL, ...patch };
   store.set(key, choice(now.voice, now.speed));

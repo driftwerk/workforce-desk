@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();
   useMic.setState(QUIET);
-  useSettings.setState({ writtenReplies: [], voiceEngine: "cascade" });
+  useSettings.setState({ loaded: true, writtenReplies: [], voiceEngine: "cascade" });
   useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false });
   useChat.setState({

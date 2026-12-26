@@ -248,7 +248,8 @@ export class DeskStateStore {
   /** Gives the hub each of `values` (keys under `prefix`), in order, that
    *  neither it nor this computer has, kept here once the hub has it: one
    *  chosen on either side meanwhile stays. True once the hub has them and
-   *  every change made here before; false when it couldn't be told. */
+   *  every change made under `prefix` before; false when it couldn't be
+   *  told. */
   fill(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
     const filled = this.sending.then(() => this.fillNow(prefix, values));
     this.sending = filled.then(() => undefined);
@@ -257,7 +258,7 @@ export class DeskStateStore {
 
   private async fillNow(prefix: string, values: readonly { key: string; value: unknown }[]): Promise<boolean> {
     const hub = this.hub;
-    if (!hub || !(await this.sendNow())) return false;
+    if (!hub || !(await this.sendNow(prefix))) return false;
     try {
       const theirs = new Set((await hub.list(prefix)).flatMap((r) => (r.value === null ? [] : [r.key])));
       for (const { key, value } of values) {
@@ -303,11 +304,12 @@ export class DeskStateStore {
     return this.sending;
   }
 
-  /** Whether the hub was told everything that was waiting. */
-  private async sendNow(): Promise<boolean> {
+  /** Whether the hub was told everything under `prefix` that was waiting. */
+  private async sendNow(prefix = ""): Promise<boolean> {
     const hub = this.hub;
     if (!hub || this.hubHas !== "yes") return false;
-    for (const key of [...this.removed]) {
+    const waiting = (keys: ReadonlySet<string>) => [...keys].filter((key) => key.startsWith(prefix));
+    for (const key of waiting(this.removed)) {
       try {
         await hub.remove(key);
         this.removed.delete(key);
@@ -316,7 +318,7 @@ export class DeskStateStore {
         else return false; // The hub is away: tried again when it's back.
       }
     }
-    for (const key of [...this.pending]) {
+    for (const key of waiting(this.pending)) {
       const e = this.entries.get(key);
       this.pending.delete(key);
       if (!e) continue;
