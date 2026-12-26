@@ -102,6 +102,9 @@
 .talk-ask-why > p {
   margin-top: 12px;
 }
+.talk-ask-pair {
+  margin: 0;
+}
 .talk-ask-buttons {
   align-items: center;
 }

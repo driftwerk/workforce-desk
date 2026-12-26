@@ -36,6 +36,17 @@ export const sameThing = (item: Item, need: Need): boolean => decidedBy(item, ne
  *  session's ask given with choices of its own, each one sent to it. */
 export const answersFor = (item: Item, need: Need): boolean => asksFor(item, need) && item.choices.length > 0;
 
+/** The words, as its hub gives them, that turn down a plan, a request to
+ *  talk or a draft. */
+const TURNS_DOWN: ReadonlySet<string> = new Set(["no", "deny", "keep the plan as it is", "don't send"]);
+
+export const turnsDown = (label: string): boolean => TURNS_DOWN.has(label.trim().replace(/\.$/, "").replaceAll("’", "'").toLowerCase());
+
+/** The choices of `item` that may be given away from its card: a request to
+ *  talk only turned down, as its card alone says what allowing it lets the
+ *  other agent do, and whether its hub holds the talk to that. */
+export const choicesOffCard = (item: Item): Item["choices"] => (item.talk ? item.choices.filter((c) => turnsDown(c.label)) : item.choices);
+
 /** Whether an item still waits on the person, now or once its snooze is up. */
 export const waits = (item: Item): boolean => item.state === "open" || item.state === "snoozed";
 

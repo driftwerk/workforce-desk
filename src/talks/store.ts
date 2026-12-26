@@ -7,7 +7,7 @@ import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
-import { KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
+import { KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
 
 // Your talks between agents, as this computer follows them: each hub's
 // list, read again whenever its link says your talks changed (and when it
@@ -166,7 +166,7 @@ let mint: Mint | null = null;
 
 /** Where the person gives a hub a key: the main window's alone too, as its
  *  dialog may mint one. `pasted`: Desk's own was refused, so none is made. */
-export type KeyDialog = ComponentType<{ choice: SyncChoice; why: string; again: boolean; pasted: boolean; onKept: () => void; onClose: () => void }>;
+export type KeyDialog = ComponentType<{ choice: SyncChoice; why: string; word: "key"; again: boolean; pasted: boolean; onKept: () => void; onClose: () => void }>;
 let keyDialog: KeyDialog | null = null;
 export const keyDialogHere = (): KeyDialog | null => keyDialog;
 
@@ -187,6 +187,14 @@ const originOf = (url: string): string | null => {
 /** The links being made, by the linked hub's id: two answers at once wait
  *  on one key, as making another revokes it. */
 const linking = new Map<string, Promise<void>>();
+/** How many links were made to each: an answer refused with an older key
+ *  than the one there now is given again with that one. */
+const linkedTimes = new Map<string, number>();
+const timesLinked = (id: string): number => linkedTimes.get(id) ?? 0;
+
+/** What the native side says when it can't reach a workspace, before
+ *  anything else (`Failure::Unreachable` in src-tauri/src/paired.rs). */
+const NOT_REACHED = /^Couldn['’]t reach the workspace\b/;
 
 /** Links the hub `talk`'s other agent is on to this computer's hub `local`,
  *  through the hub Desk is paired to there, as board sync links one. A link
@@ -196,7 +204,7 @@ async function linkFor(local: HubAccount, talk: Talk): Promise<void> {
   const { hubs, roster } = useChat.getState();
   const there = pairedFor(talk.hub, hubs);
   const n = namesOf(talk, local.id, roster, hubs, useSyncHubs.getState().hubs);
-  if (!local.local || !there) throw new Error(`Desk isn’t paired with ${n.hub}, so ${n.agent} can’t reach ${n.peer} there.`);
+  if (!there) throw new Error(`Desk isn’t paired with ${n.hub}, so ${n.agent} can’t reach ${n.peer} there.`);
   if (!mint) throw new Error(`Allow this from Desk’s main window: ${n.hub} is linked from there.`);
   const under = linking.get(talk.hub);
   if (under) return under;
@@ -211,9 +219,13 @@ async function linkThrough(mint: Mint, local: HubAccount, there: HubAccount, id:
   if (!links) throw new Error("Desk couldn’t read this computer’s links just now. Try again.");
   const link = links.find((h) => h.id === id);
   if (link && originOf(link.url) !== originOf(there.url)) throw new NoKey(KEY_OTHER_ADDRESS);
-  const minted = await mint(there.id, local.id, id, there.label);
+  const minted = await mint(there.id, local.id, id, there.label).catch((e: unknown) => {
+    console.warn(`couldn’t make a key on ${there.label}:`, e);
+    throw new NoKey(e instanceof Error && NOT_REACHED.test(e.message) ? "unreachable" : KEY_NOT_MADE);
+  });
   if (minted.kind === "notAllowed") throw new NoKey(minted.status === 403 ? KEY_NOT_ALLOWED : KEY_NOT_MADE);
   if (minted.kind === "unavailable") throw new Error("Linking a workspace needs the Desk app.");
+  linkedTimes.set(id, timesLinked(id) + 1);
   await useSyncHubs.getState().load();
 }
 
@@ -225,6 +237,8 @@ export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): 
   const hub = needHub(ref.hubId);
   const key = talkKey(ref);
   const decide = async () => kept(hub.id, await talksOf(hub).decide(ref.id, choice, until));
+  const linkedTo = known(ref)?.hub;
+  const before = linkedTo ? timesLinked(linkedTo) : 0;
   forgetWhy(ref);
   try {
     await changing(hub, async () => {
@@ -233,8 +247,8 @@ export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): 
       } catch (e) {
         const talk = known(ref);
         if (!talk || !(notLinked(e) || keyRefused(e))) throw e;
-        if (keyRefused(e) && !hub.local) throw new NoKey(KEY_ELSEWHERE);
-        await linkFor(hub, talk);
+        if (!hub.local) throw new NoKey(keyRefused(e) ? KEY_ELSEWHERE : NOT_LINKED_THERE);
+        if (timesLinked(talk.hub) === before) await linkFor(hub, talk);
         await decide().catch((again: unknown) => {
           throw keyRefused(again) ? new NoKey(KEY_REFUSED_AGAIN) : again;
         });
@@ -292,6 +306,7 @@ export const closeTalk = (): void => useTalks.setState({ open: null });
 export const resetTalks = (): void => {
   watched.clear();
   linking.clear();
+  linkedTimes.clear();
   latest.clear();
   useTalks.setState({ lists: {}, threads: {}, settings: {}, notTaken: {}, open: null });
 };

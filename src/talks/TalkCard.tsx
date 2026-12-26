@@ -10,7 +10,7 @@ import type { ChatMessage, HubAccount } from "../chat/types";
 import type { Choice, TalkMessage } from "./api";
 import { decideTalk, forgetWhy, keyDialogHere, openTalk, resumeTalk, stopTalk, type TalkRef } from "./store";
 import { useTalk } from "./useTalk";
-import { activity, answered, KEY_REFUSED_AGAIN, notOffered, resumable, settled, speakerName, STATE_CHIP, tooOld, wantsKey, WONT_SHARE, type Names, type NotTaken } from "./words";
+import { activity, answered, KEY_REFUSED_AGAIN, notOffered, resumable, settled, speakerName, STATE_CHIP, tooOld, wantsKey, TOLD_NOT_TO_SHARE, type Names, type NotTaken } from "./words";
 import "../styles/talks.css";
 
 /** How many of a talk's latest messages its card shows. */
@@ -122,7 +122,7 @@ function AskCard({
     <section className="dm-action approval-card talk-ask" role="group" aria-label={`${names.agent} asks to talk to ${names.peer}`}>
       <div className="talk-ask-top">
         <span className="status-chip tone-signal">Needs your OK</span>
-        <span className="small faint">agent to agent · through the hub link, not Slack</span>
+        <span className="small faint">agent to agent · straight between your workspaces, not over Slack</span>
       </div>
       <div className="talk-ask-who">
         <PairMarks names={names} size="sm" />
@@ -144,26 +144,27 @@ function AskCard({
             ))}
           </ul>
         </div>
-        <div className="talk-share">
-          <span className="sec-label">What it won’t share</span>
-          <ul>
-            {WONT_SHARE.map((s) => (
-              <li key={s} className="talk-share-no muted">
-                {s}
-              </li>
-            ))}
-          </ul>
-        </div>
+        {held && (
+          <div className="talk-share">
+            <span className="sec-label">What it’s told not to share</span>
+            <ul>
+              {TOLD_NOT_TO_SHARE.map((s) => (
+                <li key={s} className="talk-share-no muted">
+                  {s}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="talk-ask-notes small">
         {held && (
           <>
             <p className="muted">
-              On {names.hub}, {names.peer} can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator. It can’t do anything there that needs your OK, or start work
-              that carries on afterwards. The only person it can message is you, on Slack. Its replies may use your profile there and what it remembers about you.
+              On {names.hub}, {names.peer} can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator. It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people. The only person it can message directly is you, on Slack. It can’t do anything there that needs your OK, or start work that carries on afterwards. Its replies may use your profile there and what it remembers about you.
             </p>
             <p className="muted">
-              It can’t see or do anything on this computer. You can read along, step in or stop it at any time. Once you stop it nothing more is sent, but what {names.peer} is already doing there may still finish.
+              It can’t see or do anything on this computer. Keys and passwords Desk recognises are taken out of what {names.agent} sends. You can read along, step in or stop it at any time. Once you stop it nothing more is sent, but what {names.peer} is already doing there may still finish.
             </p>
           </>
         )}
@@ -180,6 +181,7 @@ function AskCard({
           {problem && <p>{problem}</p>}
         </div>
       </div>
+      {allows && <p className="small muted talk-ask-pair">“Allow for this pair” means from now on, on any subject, without asking you again. The arrow beside it allows that for a while only.</p>}
       <span className="dm-action-buttons talk-ask-buttons">
         {allows && (
           <>
@@ -226,7 +228,8 @@ function AskCard({
           choice={choice}
           again={notTaken?.reason === KEY_REFUSED_AGAIN}
           pasted={notTaken?.reason === KEY_REFUSED_AGAIN}
-          why={`A token is the key ${names.agent} reaches ${names.peer} with. Boards that sync through ${choice.name} use it too. Once it’s kept, allow the conversation again.`}
+          word="key"
+          why={`${names.agent} reaches ${names.peer} with it, and so do boards that sync through ${choice.name}. ${choice.name} calls it a token. Once it’s kept, allow the conversation again.`}
           onKept={() => forgetWhy(talkRef)}
           onClose={() => setAdding(false)}
         />
@@ -252,10 +255,11 @@ function RecentLine({ message, names }: { message: TalkMessage | undefined; name
 
 /** A talk once answered, as a fold-out card: who, what about, its state,
  *  its latest messages, what it is doing, Open full view and Stop (or Let
- *  them carry on, once you stopped it). One that can't change any more
+ *  them carry on, once you stopped it, on a hub that holds it to its
+ *  limits). One that can't change any more
  *  starts folded. */
 function ThreadCard({ talkRef }: { talkRef: TalkRef }) {
-  const { talk, messages, count, last, names } = useTalk(talkRef);
+  const { talk, messages, count, last, names, held } = useTalk(talkRef);
   const [open, setOpen] = useState(() => !talk || !settled(talk.state));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -302,7 +306,7 @@ function ThreadCard({ talkRef }: { talkRef: TalkRef }) {
                 Stop
               </button>
             )}
-            {resumable(talk) && (
+            {held && resumable(talk) && (
               <button type="button" className="btn btn-sm" aria-disabled={busy} onClick={() => void act(resumeTalk)}>
                 Let them carry on
               </button>

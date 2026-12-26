@@ -180,10 +180,11 @@ describe("the link dialog", () => {
     // Plain words, never the hub's config key.
     expect(screen.getByText(/Globex doesn’t let Desk make this token itself yet — its admin can turn that on, or make a token on Globex and paste it here\./)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/allow_device_tokens|remote MCP tokens/);
-    // A refused token: the hub's words, and the field empty again.
+    // A refused token: Desk's words, never a hub's, and the field empty again.
     fireEvent.change(field, { target: { value: "wfr_notthetokenatall0000" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this token" }));
-    await screen.findByText("Globex refused that token; make a new one there.");
+    await screen.findByText("Globex didn’t take that token, or has no agent you can reach. Make a new token there, or ask whoever runs it.");
+    expect(document.body.textContent).not.toContain("Globex refused that token");
     expect((screen.getByLabelText("Globex’s token for you") as HTMLInputElement).value).toBe("");
     offers["hub-globex-example"] = true;
     fireEvent.change(screen.getByLabelText("Globex’s token for you"), { target: { value: SECRET } });
@@ -221,6 +222,20 @@ describe("the link dialog", () => {
     await waitFor(() => expect(within(via().getByText("Globex").closest("label")!).getByText("Offers its Jira tools to you")).toBeTruthy());
     expect(mints()).toBe(3);
     expect(document.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it("says in Desk's own words that making a token failed, and asks again on Try again", async () => {
+    native.mint = () => {
+      throw "Globex made a token but Desk couldn't keep it: [vault] sealed. The board needs a new token.";
+    };
+    render(<LinkBoardDialog board={ACME} tickets={0} onClose={() => {}} />);
+    pickSystem("Jira");
+    await waitFor(() => expect(via().getByText(/Needs a token/)).toBeTruthy());
+    fireEvent.click(via().getByRole("radio", { name: /^Globex/ }));
+    await screen.findByText("Desk couldn’t get a token from Globex just now. Try again, or paste one made there.");
+    expect(document.body.textContent).not.toContain("[vault]");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(native.commands.filter((c) => c.cmd === "board_sync_mint")).toHaveLength(2));
   });
 
   it("checks the filter live, prefills the state map, and links with what was chosen", async () => {

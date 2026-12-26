@@ -41,8 +41,9 @@ export const STATE_CHIP: Record<TalkState, { label: string; tone: Tone }> = {
   lapsed: { label: "Not answered", tone: "idle" },
 };
 
-/** What an agent never shares in a talk, whatever is allowed. */
-export const WONT_SHARE = ["Your other chats, files or memory", "Keys, passwords or sign-ins", "Anything from your other workspaces"] as const;
+/** What an agent is told never to share in a talk beyond what its request
+ *  names. Its hub takes out the keys it recognises; the rest is its word. */
+export const TOLD_NOT_TO_SHARE = ["Your other chats, files or memory", "Keys, passwords or sign-ins", "Anything from your other workspaces"] as const;
 
 /** Whether `talk` can change any more: a stopped one can carry on. */
 export const settled = (state: TalkState): boolean => state === "declined" || state === "lapsed" || state === "ended" || state === "failed";
@@ -109,6 +110,9 @@ export const KEY_NOT_MADE = "key_not_made";
 export const KEY_REFUSED_AGAIN = "key_refused_again";
 /** Its key is kept on a hub other than this computer's. */
 export const KEY_ELSEWHERE = "key_elsewhere";
+/** The other hub isn't linked on the hub that keeps the talk, which only
+ *  that hub can link. */
+export const NOT_LINKED_THERE = "not_linked_there";
 /** The link its key is for is to another address than the hub Desk is
  *  paired to under that name. */
 export const KEY_OTHER_ADDRESS = "key_other_address";
@@ -126,7 +130,7 @@ export const passes = (why: NotTaken): boolean => PASSING.has(why.reason);
 export const tooOld = (keeper: HubAccount | undefined, n: Names): string =>
   keeper && !keeper.local
     ? `${keeper.label} needs updating before ${n.agent} can talk to ${n.peer} safely. Whoever runs it can update it.`
-    : `Desk’s own hub on this computer needs updating before ${n.agent} can talk to ${n.peer} safely. Update Desk, then allow this.`;
+    : `Desk on this computer needs updating before ${n.agent} can talk to ${n.peer} safely. Update Desk, then allow this.`;
 
 /** Why the other hub takes no talk with this agent, by its reason: one Desk
  *  doesn't know, in the words of `keeper`, the hub that keeps the talk. */
@@ -147,11 +151,13 @@ export const notOffered = ({ reason, said }: NotTaken, n: Names, keeper: string)
     case KEY_NOT_ALLOWED:
       return `${n.hub} doesn’t let Desk make its own key. An administrator there can allow it, or you can make a key there and paste it here.`;
     case KEY_NOT_MADE:
-      return `${n.hub} couldn’t make a key for Desk. Try again, or make a key there and paste it here.`;
+      return `Desk couldn’t get a new key from ${n.hub}. Try again, or make a key there and paste it here.`;
     case KEY_REFUSED_AGAIN:
       return `${n.hub} refused the new key Desk made too. Whoever runs it can say why, or you can make a key there and paste it here.`;
     case KEY_ELSEWHERE:
       return `${n.hub} no longer takes the key ${keeper} has for it. That key is kept on ${keeper}, so it has to be replaced there, not from this computer.`;
+    case NOT_LINKED_THERE:
+      return `${keeper} isn’t linked to ${n.hub}, so ${n.agent} can’t reach ${n.peer} from there. This conversation is kept on ${keeper}, so the link has to be made there, not from this computer.`;
     case KEY_OTHER_ADDRESS:
       return `This computer’s link to ${n.hub} is to a different address from the workspace Desk is paired with, so Desk didn’t change its key. Pair Desk with the workspace the link is to.`;
     case "hub_refused":
