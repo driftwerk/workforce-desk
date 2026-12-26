@@ -20,6 +20,7 @@ import { inTerminal, useShortcuts } from "../shortcuts/manager";
 import { boardIds, gridIds, jumps, roomIds, type Jump } from "./JumpKey";
 import { useSections } from "./SideSection";
 import { useUi } from "./ui";
+import { stageWanted } from "../threads/store";
 
 /** The items as they are now. */
 const jumpsNow = (): Jump[] =>
@@ -31,6 +32,7 @@ const jumpsNow = (): Jump[] =>
 /** Opens `j`, as its row does. */
 export const goTo = (j: Jump): void => {
   useUi.getState().closeSettings();
+  stageWanted();
   switch (j.kind) {
     case "dashboard":
       return openOverview();

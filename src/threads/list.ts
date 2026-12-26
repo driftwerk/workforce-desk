@@ -1,0 +1,333 @@
+import type { ReadPoint, RoomMessage } from "../hub/types";
+import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
+import { instant } from "../rooms/time";
+import { firstLine, plural } from "../unread/rows";
+
+// The Threads view's list: every thread a person can see, each a row, as
+// pure functions over what the hubs list. A DM's threads come from its
+// agent's hub (`/threads`); a room's from this computer's hub.
+
+/** What a thread's row says of it: it waits on you, is at work, was stopped,
+ *  or is finished. */
+export type Mark = "needs" | "running" | "stopped" | "done";
+
+/** Where a thread lives. */
+export type Origin = "main" | "dm" | "slack" | "retired" | "room";
+
+/** A thread, wherever it lives: on a DM's message, or a room's. */
+export type ThreadRef = { kind: "dm"; hub: string; agent: string; parent: string } | { kind: "room"; room: string; thread: string };
+
+/** Who said something, what, and when, as a hub says it. */
+export interface Said {
+  who: string;
+  text: string;
+  at: string;
+}
+
+/** The helper at work on a thread. */
+export interface ListedHelper {
+  conversation: string;
+  state: string;
+  /** Why it is paused, in its hub's words, while it is. */
+  said: string | null;
+  sessions: number;
+  pr: string | null;
+}
+
+/** A thread of a DM as its hub lists it; an older hub leaves out all but
+ *  the first five fields. */
+export interface ListedThread {
+  parent: string;
+  replies: number;
+  lastAt: string;
+  authors: ("user" | "agent")[];
+  working: boolean;
+  name: string | null;
+  snippet: Said | null;
+  mark: Mark | null;
+  helper: ListedHelper | null;
+  origin: Exclude<Origin, "room"> | null;
+  unread: ConversationUnread | null;
+  anchor: Said | null;
+}
+
+const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
+const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack", "retired"];
+
+const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+const saidOf = (v: unknown): Said | null => {
+  const s = record(v);
+  const at = text(s?.at);
+  return s && at && typeof s.text === "string" ? { who: text(s.who) ?? "agent", text: s.text, at } : null;
+};
+
+const helperOf = (v: unknown): ListedHelper | null => {
+  const h = record(v);
+  const conversation = text(h?.conversation);
+  if (!h || !conversation) return null;
+  const sessions = Array.isArray(h.sessions) ? h.sessions.length : typeof h.sessions === "number" ? h.sessions : 0;
+  return { conversation, state: text(h.state) ?? "", said: text(h.said), sessions, pr: text(h.pr) };
+};
+
+/** One row of a hub's `/threads`, or null when it isn't one. */
+export const parseThread = (v: unknown): ListedThread | null => {
+  const t = record(v);
+  if (!t || typeof t.parent !== "string" || typeof t.replies !== "number") return null;
+  return {
+    parent: t.parent,
+    replies: t.replies,
+    lastAt: text(t.last_at) ?? "",
+    authors: Array.isArray(t.authors) ? t.authors.filter((a): a is "user" | "agent" => a === "user" || a === "agent") : [],
+    working: t.working === true,
+    name: text(t.name),
+    snippet: saidOf(t.snippet),
+    mark: MARKS.find((m) => m === t.mark) ?? null,
+    helper: helperOf(t.helper),
+    origin: ORIGINS.find((o) => o === t.origin) ?? null,
+    unread: conversationUnreadOf(t.unread),
+    anchor: saidOf(t.anchor),
+  };
+};
+
+/** A thread as its row shows it. */
+export interface ThreadRow {
+  ref: ThreadRef;
+  key: string;
+  name: string;
+  /** Who said the newest of it, by name. */
+  who: string;
+  /** The start of its newest reply. */
+  snippet: string;
+  lastAt: string;
+  replies: number;
+  mark: Mark | null;
+  origin: Origin;
+  /** Where it lives, in words: its type icon's name. */
+  where: string;
+  /** Unread replies for you; 0 when none, or where its hub doesn't count. */
+  unread: number;
+  /** It hangs on a message of yours; null where that isn't known. */
+  mine: boolean | null;
+  helper: ListedHelper | null;
+  /** Its helper's pause, in words, while it is stopped. */
+  paused: string | null;
+}
+
+/** The key a thread is had under: a DM thread's as its conversation's. */
+export const refKey = (r: ThreadRef): string => (r.kind === "dm" ? `${r.hub}/${r.agent}#${r.parent}` : `room:${r.room}/${r.thread}`);
+
+export const sameRef = (a: ThreadRef | null, b: ThreadRef | null): boolean => !!a && !!b && refKey(a) === refKey(b);
+
+/** A stored value as a thread, or null. */
+export const refOf = (v: unknown): ThreadRef | null => {
+  const r = record(v);
+  if (r?.kind === "dm" && text(r.hub) && text(r.agent) && text(r.parent)) return { kind: "dm", hub: r.hub as string, agent: r.agent as string, parent: r.parent as string };
+  if (r?.kind === "room" && text(r.room) && text(r.thread)) return { kind: "room", room: r.room as string, thread: r.thread as string };
+  return null;
+};
+
+/** The longest a name made from the person's words is. */
+export const NAME_MAX = 48;
+
+const clipped = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+
+/** A thread's name: the one its work was given, else the start of the
+ *  message it hangs on. */
+export const nameOf = (name: string | null, anchor: string | null | undefined): string => name ?? (clipped(firstLine(anchor), NAME_MAX) || "A thread");
+
+/** Whether something newer than `lastAt` was read here. */
+const readSince = (read: ReadPoint | undefined, lastAt: string): boolean => !!read && !!lastAt && instant(read.at) >= instant(lastAt);
+
+/** What the agent of a DM's threads is to its rows. */
+export interface DmOwner {
+  hub: string;
+  agent: string;
+  name: string;
+  /** It is the person's main conversation on its hub. */
+  main: boolean;
+}
+
+/** The person's name for who said something in a DM thread. */
+const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);
+
+/** DM thread `t` of `owner` as its row, read here up to `read`, with
+ *  `anchor` the message it hangs on where it is loaded. */
+export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: { text: string; mine: boolean }): ThreadRow => {
+  const origin = t.origin ?? (owner.main ? "main" : "dm");
+  const mark = t.mark ?? (t.working ? "running" : null);
+  const ref: ThreadRef = { kind: "dm", hub: owner.hub, agent: owner.agent, parent: t.parent };
+  return {
+    ref,
+    key: refKey(ref),
+    name: nameOf(t.name, t.anchor?.text ?? anchor?.text),
+    who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
+    snippet: t.snippet ? firstLine(t.snippet.text) : plural(t.replies, "reply", "replies"),
+    lastAt: t.snippet?.at ?? t.lastAt,
+    replies: t.replies,
+    mark,
+    origin,
+    where: WHERE[origin](owner.name),
+    unread: readSince(read, t.lastAt) ? 0 : (t.unread?.for_you ?? 0),
+    mine: t.anchor ? t.anchor.who === "user" : (anchor?.mine ?? null),
+    helper: t.helper,
+    paused: mark === "stopped" ? (t.helper?.said ?? null) : null,
+  };
+};
+
+const WHERE: Readonly<Record<Origin, (owner: string) => string>> = {
+  main: () => "Main",
+  dm: (owner) => `${owner}’s DM`,
+  slack: () => "Slack",
+  retired: () => "Old channel",
+  room: (room) => `Room ${room}`,
+};
+
+/** A room's thread: its parent, its newest reply where read, and what's
+ *  unread in it. */
+export interface RoomThread {
+  room: string;
+  roomName: string;
+  parent: RoomMessage;
+  newest: RoomMessage | null;
+  unread: number;
+}
+
+/** Room thread `t` as its row, its authors named by `nameOf`. */
+export const roomRow = (t: RoomThread, nameOfAuthor: (key: string) => string): ThreadRow => {
+  const latest = t.newest ?? t.parent;
+  return {
+    ref: { kind: "room", room: t.room, thread: t.parent.id },
+    key: refKey({ kind: "room", room: t.room, thread: t.parent.id }),
+    name: nameOf(null, t.parent.content),
+    who: nameOfAuthor(latest.author),
+    snippet: firstLine(latest.content),
+    lastAt: t.parent.lastReplyAt ?? latest.createdAt,
+    replies: t.parent.replyCount ?? 0,
+    mark: null,
+    origin: "room",
+    where: WHERE.room(t.roomName),
+    unread: t.unread,
+    mine: t.parent.author === "you",
+    helper: null,
+    paused: null,
+  };
+};
+
+const newer = (a: string, b: string): number => {
+  const x = instant(a);
+  const y = instant(b);
+  return x > y ? -1 : x < y ? 1 : 0;
+};
+
+/** Every list's rows as one, each thread once at its newest, newest first. */
+export const mergeLists = (lists: readonly (readonly ThreadRow[])[]): ThreadRow[] => {
+  const by = new Map<string, ThreadRow>();
+  for (const row of lists.flat()) {
+    const was = by.get(row.key);
+    if (!was || newer(row.lastAt, was.lastAt) < 0) by.set(row.key, row);
+  }
+  return [...by.values()].sort((a, b) => newer(a.lastAt, b.lastAt) || a.key.localeCompare(b.key));
+};
+
+/** One place threads are read from, a page at a time: what it has read,
+ *  whether there's more, and the oldest activity it has read to. */
+export interface Paged {
+  more: boolean;
+  /** Null until its first page is read. */
+  oldest: string | null;
+}
+
+/** How far down the merged list is whole: no source still holding more
+ *  has anything newer than this unread. Null when every source is read out.
+ *  A source still reading its first page isn't waited on: its rows join
+ *  where they fall once read. */
+export const frontier = (sources: readonly Paged[]): string | null =>
+  sources.reduce<string | null>((at, s) => (s.more && s.oldest !== null && (at === null || newer(s.oldest, at) < 0) ? s.oldest : at), null);
+
+/** The source to read a page of next: the one the frontier waits on. */
+export const nextSource = <S extends Paged>(sources: readonly S[]): S | undefined => {
+  const at = frontier(sources);
+  return at === null ? undefined : sources.find((s) => s.more && s.oldest === at);
+};
+
+/** The rows the frontier lets show: none past it. */
+export const wholeRows = (rows: readonly ThreadRow[], at: string | null): ThreadRow[] =>
+  at === null ? [...rows] : rows.filter((r) => instant(r.lastAt) >= instant(at));
+
+export type Tab = "all" | "needs" | "running" | "mine" | "finished";
+export type Where = "all" | Origin;
+export type Sort = "newest" | "oldest" | "replies";
+
+export interface Filters {
+  tab: Tab;
+  where: Where;
+  unreadOnly: boolean;
+}
+
+const IN_TAB: Readonly<Record<Tab, (r: ThreadRow) => boolean>> = {
+  all: () => true,
+  needs: (r) => r.mark === "needs",
+  running: (r) => r.mark === "running",
+  mine: (r) => r.mine === true,
+  finished: (r) => r.mark === "done",
+};
+
+export const inTab = (r: ThreadRow, tab: Tab): boolean => IN_TAB[tab](r);
+
+export const filterRows = (rows: readonly ThreadRow[], f: Filters): ThreadRow[] =>
+  rows.filter((r) => IN_TAB[f.tab](r) && (f.where === "all" || r.origin === f.where) && (!f.unreadOnly || r.unread > 0));
+
+const BY: Readonly<Record<Sort, (a: ThreadRow, b: ThreadRow) => number>> = {
+  newest: (a, b) => newer(a.lastAt, b.lastAt),
+  oldest: (a, b) => newer(b.lastAt, a.lastAt),
+  replies: (a, b) => b.replies - a.replies || newer(a.lastAt, b.lastAt),
+};
+
+export const sortRows = (rows: readonly ThreadRow[], sort: Sort): ThreadRow[] => [...rows].sort((a, b) => BY[sort](a, b) || a.key.localeCompare(b.key));
+
+/** How many rows each tab holds. */
+export const tabCounts = (rows: readonly ThreadRow[]): Record<Tab, number> =>
+  Object.fromEntries((Object.keys(IN_TAB) as Tab[]).map((t) => [t, rows.filter(IN_TAB[t]).length])) as Record<Tab, number>;
+
+/** Threads with something unread for you. */
+export const unreadThreads = (rows: readonly ThreadRow[]): number => rows.filter((r) => r.unread > 0).length;
+
+/** The calendar day `iso` falls on in `timeZone` (this computer's when
+ *  absent), as `YYYY-MM-DD`. */
+const dayOf = (iso: string | number, timeZone?: string): string =>
+  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+
+const DAY_MS = 86_400_000;
+
+/** A day's heading: "Today", "Yesterday", else "Tue 22 Dec", with its year
+ *  when it isn't this one. */
+export const dayLabel = (iso: string, now: number, timeZone?: string): string => {
+  const day = dayOf(iso, timeZone);
+  if (day === dayOf(now, timeZone)) return "Today";
+  if (day === dayOf(now - DAY_MS, timeZone)) return "Yesterday";
+  const sameYear = day.slice(0, 4) === dayOf(now, timeZone).slice(0, 4);
+  return new Intl.DateTimeFormat([], { timeZone, weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) }).format(new Date(iso));
+};
+
+export interface DayGroup {
+  label: string;
+  rows: ThreadRow[];
+}
+
+/** Rows, in their order, under the day each was last active on. */
+export const groupByDay = (rows: readonly ThreadRow[], now: number, timeZone?: string): DayGroup[] =>
+  rows.reduce<DayGroup[]>((groups, row) => {
+    const label = row.lastAt ? dayLabel(row.lastAt, now, timeZone) : "Earlier";
+    const last = groups.at(-1);
+    if (last?.label === label) last.rows.push(row);
+    else groups.push({ label, rows: [row] });
+    return groups;
+  }, []);
+
+/** "14:52", in `timeZone`, as this computer writes the time. */
+export const clockOf = (iso: string, timeZone?: string): string => (iso ? new Intl.DateTimeFormat([], { timeZone, hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : "");
+
+export const MARK_WORDS: Readonly<Record<Mark, string>> = { needs: "Needs you", running: "Running", stopped: "Stopped", done: "Done" };
+export const MARK_TONES: Readonly<Record<Mark, string>> = { needs: "blocked", running: "working", stopped: "idle", done: "done" };

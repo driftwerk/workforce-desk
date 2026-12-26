@@ -8,6 +8,8 @@ import { openAgent, openAgentBeside } from "../rooms/AgentPanel";
 import { requestFocus } from "./focus";
 import { useUi } from "./ui";
 import { sessionContent } from "../grids/engine";
+import type { ThreadRef } from "../threads/list";
+import { selectThread, stageWanted } from "../threads/store";
 
 /** Somewhere Desk can take the person: a session, a DM, a room (or one of
  *  its threads), or a Slack conversation. */
@@ -15,7 +17,9 @@ export type Target =
   | { kind: "session"; sessionId: string }
   | { kind: "agent"; key: string }
   | { kind: "room"; roomId: string; threadId: string | null; messageId?: string }
-  | { kind: "slack"; url: string };
+  | { kind: "slack"; url: string }
+  /** A thread, open in the Threads view. */
+  | { kind: "thread"; ref: ThreadRef };
 
 /** The composer or terminal a target types into. */
 export const focusKeyOf = (t: Target): string | null => {
@@ -27,6 +31,7 @@ export const focusKeyOf = (t: Target): string | null => {
     case "room":
       return t.threadId ? `room:${t.roomId}/${t.threadId}` : `room:${t.roomId}`;
     case "slack":
+    case "thread":
       return null;
   }
 };
@@ -74,6 +79,7 @@ export const openTarget = (t: Target, opts: { reply?: boolean; beside?: boolean 
   switch (t.kind) {
     case "session": {
       if (!useDesk.getState().sessions[t.sessionId]) return;
+      stageWanted();
       if (opts.beside || !reveal(sessionContent(t.sessionId))) useDesk.getState().open(t.sessionId);
       return void focus(focusKeyOf(t));
     }
@@ -83,12 +89,15 @@ export const openTarget = (t: Target, opts: { reply?: boolean; beside?: boolean 
       return void focus(focusKeyOf(t));
     }
     case "room":
+      stageWanted();
       if (t.messageId)
         void openAtMessage(t.roomId, t.messageId).then((thread) => focus(focusKeyOf({ ...t, threadId: thread })));
       else void openRoom(t.roomId, t.threadId).then((exact) => focus(focusKeyOf(exact ? t : { ...t, threadId: null })));
       return;
     case "slack":
       return openUrl(t.url);
+    case "thread":
+      return selectThread(t.ref);
   }
 };
 

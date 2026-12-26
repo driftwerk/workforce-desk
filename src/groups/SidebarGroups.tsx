@@ -105,6 +105,7 @@ import { cannot, tally, talliedEntry, type Choice } from "./bulk";
 import { useSections } from "../shell/SideSection";
 import { advance, markUnread } from "../unread/reads";
 import { dmReadPoint, plural, sessionReadPoint, sessionUnreadPoint } from "../unread/rows";
+import { stageWanted } from "../threads/store";
 
 const ENGINE = ENGINE_SHORT;
 
@@ -697,7 +698,10 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
       open: (key) => {
         hover(null);
         const item = items.get(key);
-        if (item && !justDragged.current) openItem(item);
+        if (item && !justDragged.current) {
+          stageWanted();
+          openItem(item);
+        }
       },
       startRename: (key) => {
         const item = items.get(key);

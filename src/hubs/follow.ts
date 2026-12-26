@@ -33,6 +33,7 @@ import { HubLink, type Changed, type ChangedIn, type Delivered } from "./link";
 import { probeLink } from "./probe";
 import { activeConversations } from "./surface";
 import { draftsMoved } from "../rooms/SlackDraft";
+import { threadsMoved } from "../threads/store";
 
 // Desk's links to its hubs: one per paired hub, from the main window only.
 // On every `hello` (a link opened, or opened again) each conversation that
@@ -188,6 +189,7 @@ async function arrived(hub: HubAccount, d: Delivered) {
   const { roster, hubs } = useChat.getState();
   const agent = roster.find((a) => a.hubId === hub.id && a.id === d.agentId);
   if (d.channel === DESK_DM) void refreshDms(hub);
+  threadsMoved(hub.id, d.agentId);
   const parent = threadParent(d.channel);
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
@@ -235,11 +237,14 @@ const channelsAgain = (hub: HubAccount) => {
  *  show it. */
 function changedOn(hub: HubAccount, what: Changed, at: ChangedIn | null) {
   const parent = at ? threadParent(at.channel) : undefined;
-  if (what === "reads") {
+  if (what === "threads") threadsMoved(hub.id, at?.agentId);
+  else if (what === "reads") {
     if (!at || !parent) return void refreshDms(hub);
+    threadsMoved(hub.id, at.agentId);
     for (const key of keptChannels(hub, at.agentId)) void useChat.getState().loadChannels(key);
   } else if (what === "channels") {
     if (!at) return;
+    threadsMoved(hub.id, at.agentId);
     const chat = useChat.getState();
     const agent = chat.roster.find((a) => a.hubId === hub.id && a.id === at.agentId);
     const dm = agent && agentKey(agent);
@@ -309,6 +314,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
           if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
           if (features.has(TALKS_FEATURE)) void talksMoved(hub);
           if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
+          threadsMoved(hub.id);
           if (hub.local && features.has(FEATURES.appearance)) themeWanted(hub);
           if (features.has(LIBRARY_FEATURE)) {
             void readLibrary(hub);

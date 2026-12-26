@@ -776,6 +776,19 @@ button.card-icon:hover:not(:disabled) {
   padding: 6px 16px;
   white-space: nowrap;
 }
+/* Where the conversation is narrow, the tabs go under the agent's name once
+   the two don't fit side by side, and tighten to fit its least width. */
+@container chat (max-width: 700px) {
+  .room-head:has(> .agent-tabs) {
+    flex-wrap: wrap;
+  }
+}
+@container chat (max-width: 520px) {
+  .agent-tabs button {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}
 .agent-page {
   flex: 1;
   min-height: 0;

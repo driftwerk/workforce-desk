@@ -16,6 +16,7 @@ import { followMachineSessions, machineSessions, SIDEBAR_PREFIX } from "./groups
 import { deskState, restoreBeforeRender } from "./restore/boot";
 import { keepFileDrafts } from "./restore/drafts";
 import { mainUi } from "./restore/ui";
+import { THREADS_PREFIX, threadsLast, threadsOpen } from "./threads/store";
 import { followRooms, roomOrder, ROOMS_PREFIX } from "./rooms/order";
 import { boardOrder } from "./board/order";
 import { boardViews } from "./board/views";
@@ -86,6 +87,7 @@ if (!Own) {
   void deskState.register(ROOMS_PREFIX);
   void deskState.register(DRAIN_PREFIX);
   void deskState.register(SIDEBAR_PREFIX);
+  void deskState.register(THREADS_PREFIX);
 }
 
 // The Edit menu's Select All, in every window: what has focus decides.
@@ -111,7 +113,7 @@ if (Own)
     </StrictMode>,
   );
 else void Promise.all([
-  restoreBeforeRender(grid ? [] : [mainUi, roomOrder, boardOrder, boardViews, machineSessions]),
+  restoreBeforeRender(grid ? [] : [mainUi, roomOrder, boardOrder, boardViews, machineSessions, threadsOpen, threadsLast]),
   loadHost().catch(() => undefined),
   paintSavedTheme().catch(() => undefined),
 ])

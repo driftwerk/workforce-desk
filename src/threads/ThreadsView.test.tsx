@@ -1,0 +1,234 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useChat } from "../chat/store";
+import { threadKey } from "../chat/thread";
+import { FEATURES } from "../chat/types";
+import { useDashboards } from "../dashboards/store";
+import { HubError } from "../hub/client";
+import { useDesk } from "../hub/store";
+import type { RoomMessage } from "../hub/types";
+import type { ListedThread } from "./list";
+import { useUi } from "../shell/ui";
+import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
+import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
+
+// The view between the sidebar and main: folded to its slim bar, open as a
+// list, and back, on whichever hub it lists from.
+
+vi.mock("@workforce/rich", () => ({
+  RichHostProvider: ({ children }: { children: ReactNode }) => children,
+  RichMarkdown: ({ text }: { text: string }) => text,
+}));
+
+const listed = vi.hoisted(() => ({ threads: [] as ListedThread[] }));
+vi.mock("../chat/thread", async (orig) => ({
+  ...(await orig<typeof import("../chat/thread")>()),
+  fetchThreadPage: async () => listed.threads,
+}));
+vi.mock("../chat/history", async (orig) => ({
+  ...(await orig<typeof import("../chat/history")>()),
+  fetchHistory: async () => ({ messages: [], more: false }),
+}));
+
+const at = new Date().toISOString();
+const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread => ({
+  parent,
+  replies: 3,
+  lastAt: at,
+  authors: ["agent"],
+  working: false,
+  name: `Name of ${parent}`,
+  snippet: { who: "agent", text: `Latest in ${parent}`, at },
+  mark: null,
+  helper: null,
+  origin: null,
+  unread: null,
+  anchor: null,
+  ...extra,
+});
+
+const hub = (features: string[]) =>
+  useChat.setState({
+    hubs: [{ id: "h", label: "Hub", url: "http://hub.test", local: false }] as never,
+    roster: [{ hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false }] as never,
+    rosterRead: true,
+    hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
+  });
+
+/** The dock, with `columns` open on the stage's right. */
+function Dock({ columns = 0 }: { columns?: number }) {
+  return <ThreadsDock layout={useThreadsLayout(columns)} />;
+}
+
+Element.prototype.scrollIntoView = () => {};
+
+const fresh = useThreads.getState();
+beforeEach(() => {
+  useThreads.setState(fresh, true);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+});
+afterEach(cleanup);
+
+describe("ThreadsDock", () => {
+  it("opens from its slim bar, folds back to it, and opens again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { mark: "needs" }), thread("b", { mark: "running" })];
+    render(<Dock />);
+    const bar = await screen.findByRole("complementary", { name: "Threads, closed" });
+    expect(await within(bar).findByText("need you", { exact: false })).toBeTruthy();
+    fireEvent.click(within(bar).getAllByRole("button", { name: /^Open Threads/ })[0]!);
+    expect(await screen.findByText("Name of a")).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: "Threads, closed" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close Threads" }));
+    expect(useThreads.getState().open).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open Threads/ })[1]!);
+    expect(useThreads.getState().open).toBe(true);
+  });
+
+  it("opens on the list when the last thread open is gone", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "retired-agent", parent: "x" } });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState().selected).toBeNull();
+    expect(await screen.findByText("Name of a")).toBeTruthy();
+  });
+
+  it("stays folded when the last thread open is gone, forgetting it", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: false, selected: { kind: "dm", hub: "h", agent: "retired-agent", parent: "x" } });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
+  });
+
+  it("keeps the last thread while its hub's agents can't be read", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    useChat.setState({ roster: [], rosterErrors: { h: "unreachable" } });
+    const ref = { kind: "dm", hub: "h", agent: "kestrel", parent: "x" } as const;
+    useThreads.setState({ open: false, selected: ref });
+    render(<Dock />);
+    await act(async () => undefined);
+    expect(useThreads.getState().selected).toEqual(ref);
+    useChat.setState({ rosterErrors: {} });
+  });
+
+  it("lists an older hub's threads without the tabs it can't answer", async () => {
+    hub([]);
+    listed.threads = [thread("a", { name: null, snippet: null }), thread("b", { name: null, snippet: null, working: true })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const tabs = await screen.findByRole("tablist");
+    expect(await within(tabs).findByRole("tab", { name: /Running/ })).toBeTruthy();
+    expect(within(tabs).queryByRole("tab", { name: /Needs you/ })).toBeNull();
+    expect(within(tabs).queryByRole("tab", { name: /Mine/ })).toBeNull();
+    expect(screen.getAllByText("A thread")).toHaveLength(2);
+  });
+
+  it("sends a reply from the open thread into that thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    const send = vi.fn(() => true);
+    useChat.setState({ send, connected: true, watchDm: () => undefined, release: () => undefined } as never);
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock />);
+    const box = await screen.findByPlaceholderText("Reply in thread");
+    fireEvent.change(box, { target: { value: "go ahead" } });
+    fireEvent.submit(box.closest("form")!);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(threadKey("h/kestrel", "a"), "go ahead"));
+  });
+
+  it("gives main back when something else is picked while it's covered", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => useDesk.setState({ view: "board" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("stays open while main is still loading what it shows", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useDesk.setState({ view: "dashboard" });
+    useDashboards.setState({ dashboards: [] });
+    useThreads.setState({ open: true, selected: null });
+    render(<Dock />);
+    await screen.findByText("Name of a");
+    act(() => useDashboards.setState({ dashboards: [{ id: "d1", name: "Overview" }] as never }));
+    expect(useThreads.getState().open).toBe(true);
+    act(() => useDesk.setState({ view: "board" }));
+    expect(useThreads.getState().open).toBe(false);
+  });
+
+  it("says when a room thread couldn't be read, and tries again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: at, replyCount: 1 } as RoomMessage;
+    const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockResolvedValue(parent);
+    const search = vi.fn(async () => []);
+    useDesk.setState({ hub: { roomMessage, search, roomMessages: async () => [] } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never, openThread: async () => undefined } as never);
+    useThreads.setState({ open: true, selected: { kind: "room", room: "r", thread: "p" } });
+    render(<Dock />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(roomMessage).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("This thread couldn’t be read.", { exact: false })).toBeNull();
+    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
+  });
+
+  it("pages on through replies that add no thread, to the end", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [];
+    const ago = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: ago(999), replyCount: 250, lastReplyAt: ago(0) } as RoomMessage;
+    const replies = Array.from({ length: 250 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", author: "you", content: `reply ${i}`, createdAt: ago(i) }) as RoomMessage);
+    const search = vi.fn(async (f: { before?: string }, limit: number) =>
+      replies.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ roomId: "r", message, snippet: "" })),
+    );
+    useDesk.setState({ hub: { search, roomMessage: async () => parent } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never } as never);
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    await vi.waitFor(() => expect(screen.queryByText("Loading more threads…")).toBeNull());
+    expect(search).toHaveBeenCalledTimes(Math.ceil(250 / ROOM_PAGE));
+    expect(screen.getByText("the parent")).toBeTruthy();
+    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
+  });
+
+  it("gives the stage back when a column opens on it while it's covered, not when one shows late or comes back", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useDesk.setState({ view: "rooms", activeRoom: null, openId: null });
+    useChat.setState({ activeAgent: "h/kestrel", panelAgent: "h/kestrel" });
+    useUi.setState({ dmThreads: { "h/kestrel": "a" } });
+    const a = { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } as const;
+    useThreads.setState({ open: true, selected: a });
+    const { rerender } = render(<Dock columns={2} />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => selectThread({ ...a, parent: "b" }));
+    rerender(<Dock columns={3} />);
+    expect(useThreads.getState().selected).toMatchObject({ parent: "b" });
+    act(() => useChat.setState({ roster: [], rosterRead: false }));
+    act(() => hub([FEATURES.threads]));
+    expect(useThreads.getState().selected).toMatchObject({ parent: "b" });
+    act(() => useDesk.setState({ openId: "s1" }));
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("gives the stage back when what it covers is asked for again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock columns={2} />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => stageWanted());
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+});

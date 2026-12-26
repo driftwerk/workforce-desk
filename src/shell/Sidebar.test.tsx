@@ -16,6 +16,7 @@ import { useBoard } from "../board/store";
 import { useBoardOrder } from "../board/order";
 import { ACME, ticket } from "../board/testing";
 import { useUi } from "./ui";
+import { useThreads } from "../threads/store";
 import { servePictures } from "../pictures/testing";
 import { useFloor } from "../floor/store";
 import { need, ready, session as asker, view as floorView } from "../floor/testing";
@@ -113,6 +114,21 @@ describe("the sidebar's bottom block", () => {
 });
 
 describe("Sidebar", () => {
+  it("asks for the stage again when the row of what it shows is clicked, not for its other controls", () => {
+    const room = { id: "r1", slug: "r1", name: "Launch", members: [], defaultMember: null, createdAt: "2026-11-01T09:00:00Z", updatedAt: "2026-11-01T09:00:00Z" } as unknown as Room;
+    useDesk.setState({ view: "rooms", rooms: { r1: room }, activeRoom: "r1" });
+    sidebar();
+    const asks = () => useThreads.getState().stageAsks;
+    const before = asks();
+    const rooms = screen.getByRole("region", { name: "Rooms" });
+    fireEvent.click(within(rooms).getByRole("button", { name: "New room" }));
+    expect(asks()).toBe(before);
+    const row = within(rooms).getAllByRole("button").find((b) => b.getAttribute("aria-current") === "true")!;
+    fireEvent.click(row);
+    expect(asks()).toBe(before + 1);
+    expect(useDesk.getState().activeRoom).toBe("r1");
+  });
+
   it("lists the boards under Boards, as Rooms lists rooms: a + to make one, each opening its board", () => {
     useBoard.setState({ boards: { [ACME.id]: ACME, [GLOBEX.id]: GLOBEX }, supported: true, shown: null });
     sidebar();

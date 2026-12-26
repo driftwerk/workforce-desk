@@ -78,6 +78,10 @@ import { useProposals } from "../theme/proposals";
 import { useThemeJobs } from "../theme/themeJobs";
 import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
+import { ThreadsDock, useThreadsLayout } from "../threads/ThreadsView";
+import { coversMain } from "../threads/layout";
+import { sameRef } from "../threads/list";
+import { useThreads } from "../threads/store";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
@@ -383,8 +387,11 @@ export function App() {
   }, true, { fromFields: false });
 
   const sessionName = useSessionName(open?.id, open?.name ?? "");
-  const thread = useOpenThread();
-  const dmThread = useOpenDmThread();
+  const inView = useThreads((s) => (s.open ? s.selected : null));
+  const roomThread = useOpenThread();
+  const thread = roomThread && !sameRef(inView, { kind: "room", room: roomThread.room.id, thread: roomThread.thread }) ? roomThread : null;
+  const besideThread = useOpenDmThread();
+  const dmThread = besideThread && !sameRef(inView, { kind: "dm", hub: besideThread.agent.hubId, agent: besideThread.agent.id, parent: besideThread.parent }) ? besideThread : null;
   const beside = useAgentPanel();
   const mainName = useMainName();
   const mainKey = useMainKey();
@@ -481,6 +488,7 @@ export function App() {
       ),
     });
   }
+  const threadsLayout = useThreadsLayout(panels.length);
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>
@@ -514,7 +522,11 @@ export function App() {
                 onSettings={() => openSettings()}
               />
             </ErrorBoundary>
+            <ErrorBoundary name="threads">
+              <ThreadsDock layout={threadsLayout} />
+            </ErrorBoundary>
             <Stage
+              away={coversMain(threadsLayout)}
               mainKey={mainKey}
               mainName={mainName}
               panels={panels}

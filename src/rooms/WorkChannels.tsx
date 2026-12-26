@@ -17,6 +17,7 @@ import { chipOf, groupsOf, hasWork, jumpsOf, listedIn, rowOf, stepped, stepsOf, 
 import { openChannel, PaneChannel, usePicked, type PanePick } from "./picked";
 import { Popover } from "../ui/Popover";
 import { useNarrowWindow } from "../ui/useNarrowWindow";
+import { useThreads } from "../threads/store";
 
 // A boss's Work list (DW-927): a column beside its conversation holding
 // main and a channel for each piece of work, each its own conversation,
@@ -379,6 +380,7 @@ export function WorkSplit({ base, main, switcher = false }: { base: string; main
   const pushed = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(FEATURES.channelsPushed));
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [archived, setArchived] = useState<WorkChannel[] | null>(null);
+  const threadsOpen = useThreads((s) => s.open);
   const kept = !!channels;
   const every = pushed ? CHANNELS_PUSHED_EVERY_MS : BOSS_STATE_EVERY_MS;
   useEffect(
@@ -398,7 +400,7 @@ export function WorkSplit({ base, main, switcher = false }: { base: string; main
   }, [archivedOpen, agent, hub, channels]);
   const working = useMemo(() => workingIn(channels ?? NO_CHANNELS), [channels]);
   const open = anchor ? listedIn([...(channels ?? NO_CHANNELS), ...(archived ?? NO_CHANNELS)], anchor) : undefined;
-  const shown = agent && hub && (open || hasWork(groups));
+  const shown = agent && hub && !(threadsOpen && !switcher) && (open || hasWork(groups));
   const step = (by: 1 | -1) => show(stepped(stepsOf(groups, doneOpen), open?.anchor ?? null, by));
   useAppShortcut("previousChannel", () => step(-1), !!shown && !switcher, { fromFields: "composers" });
   useAppShortcut("nextChannel", () => step(1), !!shown && !switcher, { fromFields: "composers" });

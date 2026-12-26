@@ -51,6 +51,7 @@ describe("shortcut keys on macOS", () => {
       searchRooms: "Primary+Shift+F",
       unread: "Primary+Shift+U",
       searchMemory: "Primary+K",
+      toggleThreads: "Primary+Backslash",
       board: "Primary+B",
       previousChannel: "Alt+Up",
       nextChannel: "Alt+Down",
@@ -59,7 +60,7 @@ describe("shortcut keys on macOS", () => {
     expect(refusal(MAC.pushToTalk, "global", "macos")).toBeNull();
     expect(refusal(MAC.ask, "global", "macos")).toBeNull();
     expect(warning(MAC.ask, "macos")).toBeNull();
-    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "board", "previousChannel", "nextChannel", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
+    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "toggleThreads", "board", "previousChannel", "nextChannel", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
     expect(new Set(Object.values(MAC)).size).toBe(Object.keys(MAC).length);
   });
 
@@ -242,6 +243,7 @@ describe("shortcut keys on Windows and Linux", () => {
       searchRooms: "Primary+Shift+F",
       unread: "Primary+Shift+U",
       searchMemory: "Primary+K",
+      toggleThreads: "Primary+Backslash",
       board: "Primary+B",
       previousChannel: "Alt+Up",
       nextChannel: "Alt+Down",
@@ -252,7 +254,7 @@ describe("shortcut keys on Windows and Linux", () => {
       const d = defaultShortcuts(platform);
       expect(refusal(d.ask, "global", platform)).toBeNull();
       expect(refusal(d.pushToTalk, "global", platform)).toBeNull();
-      for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "board"] as const)
+      for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "toggleThreads", "board"] as const)
         expect(refusal(d[id], "app", platform)).toBeNull();
       expect(new Set(Object.values(d)).size).toBe(Object.keys(d).length);
     }
