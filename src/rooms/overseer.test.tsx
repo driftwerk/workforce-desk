@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../chat/types";
 import { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
+import { resetNeeds, useNeedsYou } from "../needs/store";
+import { useChat } from "../chat/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
 import { Message } from "./Message";
@@ -803,5 +805,55 @@ describe("the finished sessions an update speaks of", () => {
   it("are said by an older update's layout too, after what it did", () => {
     const { container } = show(said("…", { update: { ...UPDATE.update, closed: CLOSED.update!.closed } }, "update"));
     expect(container.querySelector(".closed-lines")?.textContent).toContain("Closed 3 finished sessions:");
+  });
+});
+
+describe("a request to talk", () => {
+  const ANSWERS = ["Allow once", "Allow for this pair", "No"];
+  const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
+  beforeEach(() => useChat.setState({ hubs: [{ id: "home", label: "This computer", url: "http://home", local: true } as never] }));
+  afterEach(() => {
+    useChat.setState({ hubs: [] });
+    resetNeeds();
+  });
+
+  it("is only turned down on its item's card in the chat, which opens it to allow it", async () => {
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t1", options: ANSWERS } }, "question"));
+    expect(buttons()).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+    fireEvent.click(screen.getByRole("button", { name: "Open the request to allow it" }));
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "home", id: "t1" });
+    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    await waitFor(() => expect(asked.find((a) => a.path === "/api/desk/items/t1/answer")?.body).toEqual({ answer: "No" }));
+  });
+
+  it("is only turned down where a boss's update lists it, laid out or not", () => {
+    show(said("…", { update: { waiting: [{ itemId: "t2", text: "Robin wants to talk to quill", options: ANSWERS }] } }, "update"));
+    expect(buttons()).not.toContain("Allow once");
+    expect(buttons()).toContain("Open the request to allow it");
+    cleanup();
+    const laid = {
+      itemId: "t3",
+      question: "Robin wants to talk to quill",
+      items: [],
+      recommendation: null,
+      options: ANSWERS.map((label) => ({ label, recommended: false })),
+      notBlocking: null,
+      age: "just now",
+    };
+    show(said("…", { update: { needsYou: [laid] } }, "update"));
+    expect(buttons()).not.toContain("Allow for this pair");
+    expect(buttons()).toContain("No");
+    expect(buttons()).toContain("Open the request to allow it");
+  });
+
+  it("is known by its hub's list where the hub offers only No", () => {
+    useNeedsYou.setState({ items: { home: [{ id: "t4", talk: { id: "x" } } as never] } });
+    show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId: "t4", options: ["No"] } }, "question"));
+    expect(buttons()).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+  });
+
+  it("leaves every other item all its answers", () => {
+    show(said("**Needs you.** Ship it?", { item: { itemId: "o1", options: ["Allow once", "Allow for everyone", "No"] } }, "question"));
+    expect(buttons()).toEqual(["Allow once", "Allow for everyone", "No", "Hold, I'll look"]);
   });
 });

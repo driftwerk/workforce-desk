@@ -238,6 +238,17 @@ describe("the link dialog", () => {
     await waitFor(() => expect(native.commands.filter((c) => c.cmd === "board_sync_mint")).toHaveLength(2));
   });
 
+  it("tells a token the hub couldn't make from one it doesn't allow", async () => {
+    native.mint = () => ({ kind: "notAllowed", status: 500, error: "database is locked" });
+    render(<LinkBoardDialog board={ACME} tickets={0} onClose={() => {}} />);
+    pickSystem("Jira");
+    await waitFor(() => expect(via().getByText(/Needs a token/)).toBeTruthy());
+    fireEvent.click(via().getByRole("radio", { name: /^Globex/ }));
+    await screen.findByText("Desk couldn’t get a token from Globex just now. Try again, or paste one made there.");
+    expect(document.body.textContent).not.toContain("doesn’t let Desk make");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   it("checks the filter live, prefills the state map, and links with what was chosen", async () => {
     const closed = vi.fn();
     render(<LinkBoardDialog board={ACME} tickets={0} onClose={closed} />);

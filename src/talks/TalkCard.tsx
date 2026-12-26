@@ -161,7 +161,11 @@ function AskCard({
         {held && (
           <>
             <p className="muted">
-              On {names.hub}, {names.peer} can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator. It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people. The only person it can message directly is you, on Slack. It can’t do anything there that needs your OK, or start work that carries on afterwards. Its replies may use your profile there and what it remembers about you.
+              On {names.hub}, {names.peer} can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator.
+            </p>
+            <p className="talk-ask-changes">It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people.</p>
+            <p className="muted">
+              The only person it can message directly is you, on Slack. It can’t do anything there that needs your OK, or start work that carries on afterwards. Its replies may use your profile there and what it remembers about you.
             </p>
             <p className="muted">
               It can’t see or do anything on this computer. Keys and passwords Desk recognises are taken out of what {names.agent} sends. You can read along, step in or stop it at any time. Once you stop it nothing more is sent, but what {names.peer} is already doing there may still finish.
@@ -181,7 +185,7 @@ function AskCard({
           {problem && <p>{problem}</p>}
         </div>
       </div>
-      {allows && <p className="small muted talk-ask-pair">“Allow for this pair” means from now on, on any subject, without asking you again. The arrow beside it allows that for a while only.</p>}
+      {allows && <p className="small muted talk-ask-pair">“Allow for this pair” means from now on, on any subject, without asking you again. The arrow beside it lets you choose how long.</p>}
       <span className="dm-action-buttons talk-ask-buttons">
         {allows && (
           <>
@@ -196,7 +200,7 @@ function AskCard({
                 ref={more}
                 type="button"
                 className="btn talk-split-more"
-                aria-label="Allow for this pair for a while"
+                aria-label="Choose how long to allow this pair"
                 aria-haspopup="menu"
                 aria-expanded={!!pairAt}
                 aria-disabled={busy}

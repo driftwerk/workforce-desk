@@ -1201,12 +1201,20 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
     }
     setPhase("minting");
     setProblem(null);
+    setRefused(false);
     setFailed(false);
+    const notMade = () => {
+      setProblem(`Desk couldn’t get a ${word} from ${choice.name} just now. Try again, or paste one made there.`);
+      setFailed(true);
+      setPhase("paste");
+    };
     mintSyncToken(choice.paired, local.id, choice.id, choice.name)
       .then((m) => {
         if (m.kind === "kept") {
           setPhase("made");
           kept();
+        } else if (m.kind === "notAllowed" && m.status !== 403) {
+          notMade();
         } else {
           setRefused(m.kind === "notAllowed");
           setPhase("paste");
@@ -1214,9 +1222,7 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
       })
       .catch((e: unknown) => {
         console.warn(`couldn’t make a ${word} on ${choice.name}:`, e);
-        setProblem(`Desk couldn’t get a ${word} from ${choice.name} just now. Try again, or paste one made there.`);
-        setFailed(true);
-        setPhase("paste");
+        notMade();
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choice, asks]);

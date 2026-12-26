@@ -130,7 +130,7 @@ export const passes = (why: NotTaken): boolean => PASSING.has(why.reason);
 export const tooOld = (keeper: HubAccount | undefined, n: Names): string =>
   keeper && !keeper.local
     ? `${keeper.label} needs updating before ${n.agent} can talk to ${n.peer} safely. Whoever runs it can update it.`
-    : `Desk on this computer needs updating before ${n.agent} can talk to ${n.peer} safely. Update Desk, then allow this.`;
+    : `This app needs updating before ${n.agent} can talk to ${n.peer} safely. Update it, then allow this.`;
 
 /** Why the other hub takes no talk with this agent, by its reason: one Desk
  *  doesn't know, in the words of `keeper`, the hub that keeps the talk. */

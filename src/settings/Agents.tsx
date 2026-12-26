@@ -254,7 +254,7 @@ function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings 
             <input type="radio" name={`ask-${hub.id}`} checked={settings.ownHubsFree} disabled={saving || !held} onChange={() => void put({ ownHubsFree: true })} />
             <span className="need-opt">
               <b>Allow agents on my own machines, ask for the rest</b>
-              <span className="small muted">{held ? "Hubs on your own machines don’t need a card." : "The workspace that keeps these needs updating before you can choose this."}</span>
+              <span className="small muted">{held ? "Hubs on your own machines don’t need a card." : settings.ownHubsFree ? "You can switch this off. You can’t switch it back on until the workspace that keeps it is updated." : "The workspace that keeps these needs updating before you can choose this."}</span>
             </span>
           </label>
         </div>
@@ -269,7 +269,7 @@ function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings 
           saving={saving}
           onChange={(on) => void put({ stopAfterMinutes: on ? STOP_AFTER : null })}
         />
-        <p className="small faint">{held && "Agents are told never to share keys, passwords or sign-ins, whatever is allowed here. "}Keys and passwords Desk recognises are taken out of what they send.</p>
+        <p className="small faint">{held && "Agents are told never to share keys, passwords or sign-ins, whatever is allowed here. "}Keys and passwords Desk recognises are taken out of what your agents send.</p>
         {problem && (
           <p className="small state-blocked" role="alert">
             {problem}

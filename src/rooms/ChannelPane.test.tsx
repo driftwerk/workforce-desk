@@ -8,6 +8,7 @@ import { threadKey } from "../chat/thread";
 import { FEATURES, type ChatMessage } from "../chat/types";
 import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
+import { useNeedsYou } from "../needs/store";
 import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
 import { notesHidden } from "./BossConversation";
@@ -333,6 +334,17 @@ describe("main's lines about its channels", () => {
     await act(async () => void fireEvent.click(within(answers).getByRole("button", { name: "No" })));
     expect(posted()).toEqual([["/api/desk/items/it-7/answer", '{"answer":"No"}']]);
     expect(screen.getByRole("button", { name: "Open channel" })).toBeTruthy();
+  });
+
+  it("only turns down a request to talk a channel asks, and opens it to allow it", async () => {
+    const card = { itemId: "it-9", question: "Desk wants to talk to quill?", options: ["Allow once", "Allow for this pair", "No"] };
+    net.fetch.mockImplementation(async () => json({ messages: [{ id: "m-2", from: "agent", text: "Desk wants to talk to quill?", desk: { item: card } }] }));
+    row({ content: "#Billing export · needs you: Desk wants to talk to quill?", pointer: { conversation: "c-1", updates: 1, itemId: "it-9" } });
+    const answers = await screen.findByRole("group", { name: "Your answer: Desk wants to talk to quill?" });
+    expect(within(answers).getAllByRole("button").map((b) => b.textContent)).toEqual(["No", "Open the request to allow it", "Hold, I'll look"]);
+    fireEvent.click(within(answers).getByRole("button", { name: "Open the request to allow it" }));
+    expect(useNeedsYou.getState().picked).toEqual({ hubId: "dw", id: "it-9" });
+    useNeedsYou.setState({ picked: null });
   });
 
   it("offers Open channel alone where the card isn't in the channel's thread", async () => {

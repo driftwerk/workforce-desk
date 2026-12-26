@@ -242,7 +242,7 @@ describe("a request's card", () => {
     await talksMoved(home);
     await shown("t1");
     const before = Date.now();
-    fireEvent.click(screen.getByRole("button", { name: "Allow for this pair for a while" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose how long to allow this pair" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "For a week" }));
     await settledDown();
     const body = hub.calls.find((c) => c.path.endsWith("/decide"))?.body as { choice: string; until: string };
@@ -474,7 +474,7 @@ describe("a request's card", () => {
     await talksMoved(home);
     await shown("t1");
     const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
-    expect(card.textContent).toContain("Desk on this computer needs updating before Desk can talk to Quill safely. Update Desk, then allow this.");
+    expect(card.textContent).toContain("This app needs updating before Desk can talk to Quill safely. Update it, then allow this.");
     for (const promise of ["ordinary member", "told not to share", "without asking you again"]) expect(card.textContent).not.toContain(promise);
     expect(screen.queryByRole("button", { name: /^Allow (once|for)/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "No" }));
@@ -531,7 +531,8 @@ describe("a request's card", () => {
     const card = screen.getByRole("group", { name: "Desk asks to talk to Quill" });
     for (const says of [
       "On Harbor, Quill can use the services that workspace has connected for you, but only as an ordinary member would, never as an administrator.",
-      "It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people. The only person it can message directly is you, on Slack.",
+      "It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people.",
+      "The only person it can message directly is you, on Slack.",
       "It can’t do anything there that needs your OK, or start work that carries on afterwards.",
       "What it’s told not to share",
       "Keys and passwords Desk recognises are taken out of what Desk sends.",
@@ -540,6 +541,10 @@ describe("a request's card", () => {
       "Once you stop it nothing more is sent, but what Quill is already doing there may still finish.",
     ])
       expect(card.textContent).toContain(says);
+    expect(card.textContent).toContain("The arrow beside it lets you choose how long.");
+    expect(screen.getByText(/^It can make changes in those services as you/).textContent).toBe(
+      "It can make changes in those services as you, such as commenting on a ticket or merging code, and they may tell other people.",
+    );
   });
 
   it("shows a later row about the talk as one line, not a second card", async () => {
@@ -721,7 +726,16 @@ describe("Settings → Agents", () => {
     expect(screen.queryByRole("button", { name: /Undo/ })).toBeNull();
     expect((screen.getByRole("radio", { name: /Allow agents on my own machines/ }) as HTMLInputElement).disabled).toBe(true);
     expect(document.body.textContent).not.toContain("told never to share");
-    expect(document.body.textContent).toContain("Keys and passwords Desk recognises are taken out of what they send.");
+    expect(document.body.textContent).toContain("Keys and passwords Desk recognises are taken out of what your agents send.");
+  });
+
+  it("says on an older hub that your own machines' setting can be switched off but not back on", async () => {
+    useChat.setState({ hubFeatures: { home: new Set([TALKS_FEATURE]) } });
+    hub.settings = { ...hub.settings, ownHubsFree: true };
+    render(<Agents />);
+    await settledDown();
+    expect(document.body.textContent).toContain("You can switch this off. You can’t switch it back on until the workspace that keeps it is updated.");
+    expect((screen.getByRole("radio", { name: /Ask me every time/ }) as HTMLInputElement).disabled).toBe(false);
   });
 
   it("says agents are told never to share keys, on a hub that tells them", async () => {
