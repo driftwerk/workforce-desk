@@ -43,6 +43,10 @@ enum Input {
     },
     Mode(ListenMode),
     PushToTalk(bool),
+    /// Push-to-talk ends, and what was held isn't wanted.
+    LetGo,
+    /// No more audio comes for now: what is being said is whole.
+    CutOff,
     Speak {
         speech: Speech,
         meanwhile: bool,
@@ -200,6 +204,22 @@ impl Cascade {
         self.send(Input::Mode(mode));
     }
 
+    /// Ends what is being said now, for one who gives it no more audio: its
+    /// turn is over, whatever it breaks off on.
+    pub fn cut_off(&self) {
+        self.send(Input::CutOff);
+    }
+
+    /// Ends push-to-talk, and drops what was held.
+    pub fn let_go(&self) {
+        self.send(Input::LetGo);
+    }
+
+    /// Whether it still listens and speaks: a fault in either ends that for good.
+    pub fn is_running(&self) -> bool {
+        !self.threads.iter().any(JoinHandle::is_finished)
+    }
+
     /// What the conversation holding the microphone hears in.
     pub fn set_claim_hearing(&self, hearing: Hearing) {
         self.send(Input::ClaimHearing(hearing));
@@ -340,6 +360,8 @@ impl Worker {
                 }
             }
             Input::PushToTalk(false) => self.listen(|l, out| l.finish_push_to_talk(now, out)),
+            Input::LetGo => self.listen(|l, out| l.drop_push_to_talk(now, out)),
+            Input::CutOff => self.listen(|l, out| l.cut_off(now, out)),
             Input::Speak { speech, meanwhile } => {
                 self.jobs_given += 1;
                 let id = self.jobs_given;
