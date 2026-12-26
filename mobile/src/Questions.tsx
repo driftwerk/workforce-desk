@@ -74,7 +74,8 @@ export function Questions({
     );
   const mayWrite = mayRunOn(computer);
   const given = asked.map((_, i) => answers[i] ?? NOTHING);
-  const change = (i: number, answer: DialogAnswer): void => setAnswers(given.map((was, n) => (n === i ? answer : was)));
+  const change = (i: number, next: (was: DialogAnswer) => DialogAnswer): void =>
+    setAnswers((answers) => asked.map((_, n) => (n === i ? next(answers[n] ?? NOTHING) : (answers[n] ?? NOTHING))));
   const give = (all: readonly DialogAnswer[]): void => giving.settle(answerDialog(computer.id, at, session, approval, all));
   const [only] = asked.length === 1 && !asked[0]!.many ? asked : [];
   return (
@@ -94,7 +95,7 @@ export function Questions({
                     aria-pressed={only ? undefined : given[i]!.options.includes(n)}
                     disabled={away || busy}
                     aria-busy={busy}
-                    onClick={() => (only ? give([{ options: [n], text: "" }]) : change(i, picking(q, given[i]!, n)))}
+                    onClick={() => (only ? give([{ options: [n], text: "" }]) : change(i, (was) => picking(q, was, n)))}
                   >
                     <b>{o.label}</b>
                     {o.description && <span className="muted">{o.description}</span>}
@@ -110,7 +111,7 @@ export function Questions({
                 maxLength={20_000}
                 disabled={busy}
                 value={given[i]!.text}
-                onChange={(e) => change(i, writing(q, given[i]!, e.target.value))}
+                onChange={(e) => change(i, (was) => writing(q, was, e.target.value))}
               />
             )}
           </section>
@@ -129,7 +130,7 @@ export function Questions({
           <Composer
             label={only.options.length ? "Or say something else" : "Your answer"}
             text={given[0]!.text}
-            onText={(text) => change(0, { options: [], text })}
+            onText={(text) => change(0, () => ({ options: [], text }))}
             onSend={() => give([{ options: [], text: given[0]!.text }])}
           />
         </Foot>
