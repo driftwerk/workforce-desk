@@ -4,11 +4,12 @@ import { since } from "../../../src/floor/time";
 import type { Need, PendingApproval, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
 import { mayRunOn } from "../computers";
-import { decide, useLive, type Answered } from "../live";
+import { decide, useDialogOf, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
-import { leaveNeed, showSession } from "../nav";
+import { leaveNeed, push, showSession } from "../nav";
 import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
+import { Questions } from "../Questions";
 import { ReplyOptions, ReplyWords } from "../Replies";
 import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
@@ -36,6 +37,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
+  const dialog = useDialogOf(id, shown?.from === "floor" ? shown.need : undefined);
   const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
   useEffect(() => {
     if (at && asks) useSawAsking.setState({ [at]: asks });
@@ -73,7 +75,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
       </div>
       <h2 className="ask">{titleOf(shown)}</h2>
       {words && <p className="own-words">{words}</p>}
-      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!replies || (!isWorkspace(place) && !mayRunOn(place) && "session" in replies)} /> : <ItemWords item={shown.item} />}
+      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!dialog && (!replies || (!isWorkspace(place) && !mayRunOn(place) && "session" in replies))} /> : <ItemWords item={shown.item} />}
       {how?.state === "failed" && (
         <p className="problem" role="alert">
           {how.why}
@@ -93,12 +95,24 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           <Foot>
             <Wake computer={place} item={putOff} at={needKey} giving={giving} />
           </Foot>
-        ) : shown.from === "floor" ? (
+        ) : dialog ? null : shown.from === "floor" ? (
           <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
         ) : (
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
       </Still>
+      {dialog && !changed && !putOff && !isWorkspace(place) && shown.from === "floor" && (
+        <Questions
+          key={dialog}
+          computer={place}
+          session={shown.need.who.id}
+          approval={dialog}
+          title={titleOf(shown)}
+          at={needKey}
+          giving={giving}
+          otherwise={<InWords computer={place} need={shown.need} />}
+        />
+      )}
       {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}
     </main>
   );
@@ -177,6 +191,14 @@ export const shownWhole = (need: Need, command: string | null): boolean => {
 
 const IN_WORDS = "Stop it, then answer in your own words.";
 
+/** How a question that a terminal shows is answered from the session's page. */
+const InWords = ({ computer, need }: { computer: Computer; need: Need }) => (
+  <>
+    <TakesComputer inline={false}>{mayRunOn(computer) ? IN_WORDS : `Answer it in its terminal on ${computer.name}.`}</TakesComputer>
+    <Button onPress={() => showSession(computer.id, need.who.id)}>Go to the session</Button>
+  </>
+);
+
 /** Why it takes the computer, or its terminal, when allowing or answering
  *  it does. */
 const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | null | undefined, how: Answered | undefined): string | null => {
@@ -214,6 +236,7 @@ export function FloorAnswers({
   inline?: boolean;
 }) {
   const pending = useLive((s) => s.desks[computer.id]?.sessions?.[need.who.id]?.pending);
+  const dialog = useDialogOf(computer.id, need);
   const why = onlyThere(need, computer, pending, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const asked = need.answer.kind === "decide" ? need.answer.at : null;
@@ -231,6 +254,12 @@ export function FloorAnswers({
       {label}
     </Button>
   ));
+  if (dialog && inline)
+    return (
+      <Button kind="main" onPress={() => push({ page: "need", computer: computer.id, key: at })}>
+        Answer it
+      </Button>
+    );
   return (
     <>
       {why && <TakesComputer inline={inline}>{why}</TakesComputer>}

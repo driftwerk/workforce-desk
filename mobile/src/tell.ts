@@ -229,13 +229,15 @@ const whyRefused = (e: unknown): string => {
 /** When `m` can first have reached its computer, by that one's clock. */
 const earliest = ({ left }: Outgoing): number => Date.parse(left ?? "") - CLOCKS_MS;
 
-/** What `m` became among what its computer `had`: a message in the same words
+/** What `m` became among what its computer `had`: the one of its id or, where
+ *  it left without, a message in the same words
  *  that wasn't there before `m` was sent, nor written there before it was. */
 const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined =>
-  m.before && had.find((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id) && !(Date.parse(o.at) < earliest(m)));
+  had.find((o) => o.id === m.id) ??
+  (m.named ? undefined : m.before && had.find((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id) && !(Date.parse(o.at) < earliest(m))));
 
 /** Of a message its computer turned away: nothing there can be it. */
-const NEVER_THERE = { before: undefined, left: undefined } as const;
+const NEVER_THERE = { before: undefined, left: undefined, named: undefined } as const;
 
 /** What of `box` its computer isn't seen to have. */
 export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Outbox => box.filter((m) => !foundIn(had, m));
@@ -247,7 +249,8 @@ const arrivesIn = ({ triedAt }: Outgoing): number => {
 };
 
 /** Sends `m`; how long until it's worth trying again, or null once nothing
- *  more is to be done of it. What a computer makes of it has no mark of the
+ *  more is to be done of it. A computer that keeps its id has it once,
+ *  however often it goes. What an older one makes of it has no mark of the
  *  phone's, so it is told by its words, and by what was there before: one
  *  that may have arrived is looked for, and goes again only as the person
  *  says so. */
@@ -270,7 +273,8 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  if (m.tried) {
+  const named = !!useLive.getState().fresh[computer.id]?.lineIds;
+  if (m.tried && !(m.named && named)) {
     const isAllRead = from === null || Date.parse(from) < earliest(m);
     return arrivesIn(m) || (isAllRead ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
   }
@@ -284,9 +288,9 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
   const before = m.before ?? own.filter((o) => typed(o.text) === typed(m.text)).map((o) => o.id);
   const ahead = useLive.getState().desks[computer.id]?.offset ?? 0;
   const left = m.left ?? new Date(Date.now() + ahead).toISOString();
-  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, left, why: undefined });
+  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, left, named, why: undefined });
   try {
-    await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue"));
+    await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue", named ? m.id : undefined));
     return null;
   } catch (e) {
     if (!mayPass(e)) {
@@ -362,7 +366,7 @@ export const tell = async (key: string, text: string, answers?: string): Promise
 };
 
 export const tellAgain = async (key: string, message: string): Promise<void> => {
-  await patchBox(key, (box) => box.map((m) => (m.id === message && isTheirs(m) ? { ...m, state: "waiting", tried: false, why: undefined } : m)));
+  await patchBox(key, (box) => box.map((m) => (m.id === message && isTheirs(m) ? { ...m, id: m.named ? m.id : crypto.randomUUID(), state: "waiting", tried: false, why: undefined } : m)));
   await sendWaiting(key);
 };
 

@@ -41,7 +41,7 @@ import type {
   NameMention,
   NewBudget,
   OnExceed,
-  DeskEvent,
+  DeskEvent, DialogAnswer, DialogQuestion,
   Manager,
   NewRoomMessage,
   HiddenSession,
@@ -927,9 +927,17 @@ export class DeskHub {
   /** A session's line, oldest first: the page before `before`. */
   lineThread = (id: string, before?: string): Promise<LineMessage[]> =>
     this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/line${before ? `?before=${encodeURIComponent(before)}` : ""}`);
-  /** Your message to a session: at its turn's end, or `now` into it. */
-  postLine = (id: string, text: string, when: "queue" | "now"): Promise<LineMessage> =>
-    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when });
+  /** Your message to a session: at its turn's end, or `now` into it. Sent
+   *  again as `message`, where the hub says that it keeps those, it's the one
+   *  that it has. */
+  postLine = (id: string, text: string, when: "queue" | "now", message?: string): Promise<LineMessage> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when, id: message });
+  /** All that a session's dialog `approval` asks (a newer hub). */
+  questions = async (id: string, approval: string): Promise<DialogQuestion[]> =>
+    (await this.call<{ questions: DialogQuestion[] }>("GET", `/api/desk/sessions/${encodeURIComponent(id)}/questions/${encodeURIComponent(approval)}`)).questions;
+  /** Answers all of it, in the order it was asked, once. */
+  answerQuestions = (id: string, approval: string, answers: readonly DialogAnswer[]): Promise<void> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/questions/${encodeURIComponent(approval)}`, { answers });
   /** You're typing a draft to a session in Desk's composer: it counts as
    *  your input there, so its boss doesn't answer underneath you. Quiet on a
    *  hub without the route (an older one). */

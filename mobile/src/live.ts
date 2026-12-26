@@ -4,7 +4,7 @@ import { DeskHub, HubError, hubCall } from "../../src/hub/client";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Need, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, DialogAnswer, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
@@ -24,7 +24,7 @@ import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
-import { askId, isStillAsked, repliesTo } from "./waiting";
+import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
 /** What a place last said of itself: a workspace, only its agents and what
@@ -60,9 +60,13 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** Whether a message to a session goes there under its id, and once. */
+  lineIds: boolean;
+  /** Whether what a session's terminal asks is answered there. */
+  questions: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: false, questions: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -84,6 +88,9 @@ interface Live {
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
+
+const HAS_LINE_IDS = "desk.line.ids";
+const HAS_QUESTIONS = "desk.questions";
 
 /** The sessions' side of a computer's hub. */
 export const deskAt = (hub: HubRef): DeskHub => new DeskHub(pairedHub(hub));
@@ -272,7 +279,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS) });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
@@ -532,6 +539,19 @@ export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promis
  *  answer it gets is the one that counts. */
 export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
   giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
+
+/** The question that `need`'s session shows in its terminal, where its
+ *  computer has it answered from here. */
+export const useDialogOf = (computer: string, need: Need | undefined): string | null =>
+  useLive(({ desks, fresh }) => {
+    const pending = need && desks[computer]?.sessions?.[need.who.id]?.pending;
+    return pending && fresh[computer]?.questions && asksInTerminal(need, pending) ? pending.id : null;
+  });
+
+/** Answers all that the dialog `approval` of `session` asks: that one alone,
+ *  so that it may be given again. */
+export const answerDialog = (id: string, key: string, session: string, approval: string, answers: readonly DialogAnswer[]): Promise<boolean> =>
+  giving(id, key, (c) => deskAt(hubOf(c)).answerQuestions(session, approval, answers));
 
 /** Leaves unanswered what a session asked on its line, or as its turn ended:
  *  what is dismissed there by the session alone is looked at first, as it may
