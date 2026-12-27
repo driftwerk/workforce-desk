@@ -177,7 +177,7 @@ describe("merging every source", () => {
 
   it("is told by the list each thread's mark, where it lives and its name", () => {
     const row = { key: "a1", mark: "done", origin: "retired", where: "Old channel", name: "Invoice sync" } as ThreadRow;
-    const [t] = withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: "A thread" })], new Map([["a1", row]]));
+    const [t] = withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: null })], new Map([["a1", row]]));
     expect(t).toMatchObject({ mark: "done", listed: true, origin: "retired", where: "Old channel", name: "Invoice sync" });
   });
 

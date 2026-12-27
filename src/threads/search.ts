@@ -3,7 +3,8 @@ import { agentKey, type Agent } from "../chat/types";
 import { useDesk } from "../hub/store";
 import type { SearchHit } from "../hub/types";
 import { authorOf } from "../rooms/names";
-import { nameOf, refKey, type ThreadRef } from "./list";
+import { refKey, type ThreadRef } from "./list";
+import { summaryOf } from "./summary";
 import { afterOf, finder, hubPlan, joinPlans, kept, withDeadline, type FindAsk, type FindPlan, type FoundMatch, type FoundOwner, type FoundThread } from "./found";
 import { readParents, useThreads } from "./store";
 
@@ -19,7 +20,7 @@ export const ROOM_FOUND = 100;
 
 /** Room hits grouped by the thread each is in, in the order the hub ranked
  *  them; a thread is named by `nameOf` and found where `roomName` says. */
-export const roomFound = (hits: readonly SearchHit[], authorName: (key: string) => string, nameOf: (room: string, thread: string) => string, roomName: (room: string) => string): FoundThread[] => {
+export const roomFound = (hits: readonly SearchHit[], authorName: (key: string) => string, nameOf: (room: string, thread: string) => string | null, roomName: (room: string) => string): FoundThread[] => {
   const by = new Map<string, FoundThread>();
   for (const h of hits) {
     const thread = h.message.threadId;
@@ -88,7 +89,7 @@ const planOf = (ask: FindAsk): FindPlan => {
         const { rooms, timelines } = useDesk.getState();
         const { parents } = useThreads.getState();
         const { roster: agents, hubs: accounts } = useChat.getState();
-        const name = (room: string, thread: string) => nameOf(null, (timelines[room]?.find((m) => m.id === thread) ?? parents[`room:${room}/${thread}`])?.content);
+        const name = (room: string, thread: string) => summaryOf((timelines[room]?.find((m) => m.id === thread) ?? parents[`room:${room}/${thread}`])?.content)?.short ?? null;
         const found = roomFound(
           hits.filter((h) => open?.kind !== "room" || h.message.threadId === open.thread),
           (author) => authorOf(author, agents, accounts).name,

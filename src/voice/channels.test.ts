@@ -218,7 +218,7 @@ describe("what another of the boss's conversations says while you talk with it",
       "Billing retries needs you. Shall I retry the failed charges?",
     );
     expect(announcement(BASE, BASE, "update", told(), "Merged.")).toBe("Main has an update.");
-    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("A thread has an update.");
+    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("One of your threads has an update.");
     expect(announcement(BASE, retries, "update", told({ notify: false }), "Merged.")).toBeNull();
     expect(announcement(BASE, retries, "update", { id: "n", from: "agent", text: "Looked.", mark: { note: true } }, "Looked.")).toBeNull();
   });

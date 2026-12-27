@@ -39,7 +39,8 @@ import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { nameOf, type ThreadRef } from "../threads/list";
+import type { ThreadRef } from "../threads/list";
+import { summaryOf } from "../threads/summary";
 import { parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
@@ -147,7 +148,7 @@ const wordsOf = (key: string, id: string): string | undefined => {
 export const openDmThread = (agent: string, parent: string, inPane = false, named?: string): void => {
   const ref = inView(agent, parent);
   const channel = listedIn(useChat.getState().channels[agent] ?? [], parent);
-  if (ref && !channel) return selectThread(ref, null, named ?? nameOf(null, wordsOf(agent, parent)));
+  if (ref && !channel) return selectThread(ref, null, named ?? summaryOf(wordsOf(agent, parent))?.short ?? null);
   if (inPane) {
     const chat = useChat.getState();
     if (chat.panelAgent === agent) chat.setPanelAgent(null);
@@ -332,7 +333,7 @@ export const HelperChip = memo(function HelperChip({
 /** Above a helper's answer in main: `asked`, the message it answers, in a
  *  line, opening its thread. */
 export function AnswerQuote({ agent, message, asked, inPane }: { agent: string; message: ChatMessage; asked: ChatMessage | undefined; inPane?: boolean }) {
-  const words = asked ? nameOf(null, asked.content) : null;
+  const words = summaryOf(asked?.content)?.short;
   return (
     <button type="button" className="answer-quote small" onClick={() => openDmThread(agent, asked?.id ?? message.replyTo!, inPane)}>
       <span aria-hidden="true">↳</span> answering {words ? <q>{words}</q> : "an earlier message"}

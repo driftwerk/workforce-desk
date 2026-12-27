@@ -44,9 +44,9 @@ describe("a helper's name", () => {
     expect(named.endsWith("…")).toBe(true);
   });
 
-  it("is else the start of the message it is on", () => expect(helperName(helper({ name: null }), "check the PRs\nand more")).toBe("check the PRs"));
+  it("is else the start of the message it is on", () => expect(helperName(helper({ name: null }), "check the PRs\nand more")).toBe("Check the PRs"));
 
-  it("is a thread where nothing names it", () => expect(helperName(helper({ name: null }), undefined)).toBe("A thread"));
+  it("is a helper where nothing names it", () => expect(helperName(helper({ name: null, title: null }), undefined)).toBe("Helper"));
 });
 
 describe("a helper's answers in main", () => {
@@ -116,14 +116,14 @@ describe("a boss's helpers", () => {
 
   it("give a listed thread their name, mark and themselves where its hub doesn't", () => {
     const listed = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z" })!;
-    expect(withHelper(listed, helper({ paused: "failing", pausedSaid: "Its turns failed." }), "check")).toMatchObject({
+    expect(withHelper(listed, helper({ paused: "failing", pausedSaid: "Its turns failed." }))).toMatchObject({
       name: "Larkspur PRs",
       mark: "stopped",
       helper: { conversation: "c-1", said: "Its turns failed.", sessions: 0 },
     });
-    expect(withHelper(listed, helper({ queued: true }), "check").mark).toBe("running");
-    expect(withHelper(listed, helper(), "check").mark).toBeNull();
+    expect(withHelper(listed, helper({ queued: true })).mark).toBe("running");
+    expect(withHelper(listed, helper()).mark).toBeNull();
     const h2 = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name", mark: "needs" })!;
-    expect(withHelper(h2, helper({ running: true }), "check")).toMatchObject({ name: "Hub's name", mark: "needs" });
+    expect(withHelper(h2, helper({ running: true }))).toMatchObject({ name: "Hub's name", mark: "needs" });
   });
 });

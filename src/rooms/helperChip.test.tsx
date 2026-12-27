@@ -127,7 +127,7 @@ describe("a helper's answer in main", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
     const quote = screen.getByRole("button", { name: /answering/ });
-    expect(quote.textContent).toBe("↳ answering check the larkspur PRs and merge whatever is gr…");
+    expect(quote.textContent).toBe("↳ answering Check the larkspur PRs and merge whatever…");
     expect(screen.getAllByText("Merged 2, rebasing 2.").filter((e) => !e.closest(".helper-chip"))).toHaveLength(1);
     fireEvent.click(quote);
     expect(useThreads.getState().selected).toMatchObject({ parent: "row-1" });

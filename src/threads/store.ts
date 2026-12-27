@@ -1,11 +1,11 @@
 import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { create } from "zustand";
-import { fetchHistory } from "../chat/history";
+import { fetchHistory, fromHub, readConversation } from "../chat/history";
 import { readAround } from "../chat/search";
 import { useChat } from "../chat/store";
-import { fetchThreadPage } from "../chat/thread";
-import { agentKey, FEATURES, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
+import { fetchThreadPage, threadKey } from "../chat/thread";
+import { agentKey, FEATURES, threadChannel, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { merge, useDesk } from "../hub/store";
 import type { RoomMessage } from "../hub/types";
@@ -15,19 +15,22 @@ import { instant } from "../rooms/time";
 import { SETTINGS_SECTIONS } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { useUnread } from "../unread/summary";
-import { answersByAnchor, answersTo } from "./answers";
+import { answersByAnchor, answersTo, byName } from "./answers";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
+  anchorOf,
   anchorsIn,
   DM_PAGING,
   dmRow,
   frontier,
   mergeLists,
   nextSource,
+  notesOnly,
   oldestOf,
   readDown,
   readInto,
+  readRepliesOf,
   refOf,
   roomRow,
   sameRef,
@@ -37,11 +40,13 @@ import {
   type ListedThread,
   type Paged,
   type Paging,
+  type ReadReplies,
   type RoomThread,
   type Sort,
   type ThreadRef,
   type ThreadRow,
 } from "./list";
+import { summaryOf } from "./summary";
 import { oneAtATime } from "./turns";
 
 // The Threads view's state: whether it is open, the thread open in it, its
@@ -82,8 +87,13 @@ interface ThreadsState {
    *  longer has. */
   parents: Record<string, RoomMessage | null>;
   /** DM threads' first messages, by thread key, as read for their rows; null
-   *  for one not in its DM's newest page, so it isn't looked for again. */
+   *  for one its hub doesn't have, so it isn't looked for again. */
   anchors: Record<string, Anchor | null>;
+  /** DM threads' replies, by thread key, as read for the rows of those whose
+   *  first message says nothing of them. */
+  replies: Record<string, ReadReplies>;
+  /** The DM threads whose words are being read, by thread key. */
+  reading: Record<string, true>;
   /** The DM thread open's first message, where it isn't loaded with its DM. */
   opened: ChatMessage | null;
   /** Its helper's answers in main read around it with it. */
@@ -117,6 +127,8 @@ export const useThreads = create<ThreadsState>(() => ({
   rooms: NO_ROOMS,
   parents: {},
   anchors: {},
+  replies: {},
+  reading: {},
   opened: null,
   openedAnswers: NO_ANSWERS,
   stageAsks: 0,
@@ -205,7 +217,7 @@ export const readDm = (key: string, older = false): Promise<void> =>
         const more = read.more ?? !!f?.more;
         return { hub: at.agent.hubId, agent: at.agent.id, threads: read.items, more, oldest: oldestOf(read.items.map((t) => t.lastAt)), state: "ready", paged };
       });
-      if (!paged) void readAnchors(key, page);
+      void readWords(key, page);
     } catch {
       putDm(key, (f) => f && { ...f, state: "failed" });
     }
@@ -224,23 +236,103 @@ export const rereadDm = (key: string): Promise<void> => {
     try {
       const { threads, more } = await readDown((before) => fetchThreadPage(at.hub, at.agent.id, { limit: PAGE, ...(before ? { before } : {}) }), depth, PAGE);
       putDm(key, (f) => f && { ...f, threads, more, oldest: oldestOf(threads.map((t) => t.lastAt)), state: "ready" });
+      void readWords(key, threads);
     } catch {
       putDm(key, (f) => f && { ...f, state: "failed" });
     }
   });
 };
 
-/** The first messages of an older hub's threads, which it doesn't list:
- *  read from the DM's newest page, for their names and the Mine tab. */
-const readAnchors = async (key: string, threads: readonly ListedThread[]): Promise<void> => {
-  const known = useThreads.getState().anchors;
-  const wanted = threads.filter((t) => !t.name && known[`${key}#${t.parent}`] === undefined).map((t) => t.parent);
-  if (!wanted.length) return;
+/** How many of a DM's threads' words are read from its hub at once. */
+export const WORDS_AT_ONCE = 4;
+/** How many messages are read around a thread's first one: it, and those
+ *  beside it, which may be other threads' first ones. */
+export const WORDS_AROUND = 9;
+/** How many of a thread's replies are read for its row. */
+export const REPLIES_READ = 50;
+
+/** Runs `run` over `items`, `n` at a time. */
+const inBatches = async <T>(items: readonly T[], n: number, run: (item: T) => Promise<void>): Promise<void> => {
+  const queue = [...items];
+  const next = async (): Promise<void> => {
+    const item = queue.shift();
+    if (item === undefined) return;
+    await run(item);
+    return next();
+  };
+  await Promise.all(Array.from({ length: Math.min(n, queue.length) }, next));
+};
+
+/** Whether `e` says the hub has no such message. */
+const absentAnswer = (e: unknown): boolean => e instanceof HubError && (e.status === 400 || e.status === 404);
+
+/** What DM `key` has loaded of its messages, by id and client id. */
+const loadedOf = (key: string): ReadonlyMap<string, ChatMessage> => byName(useChat.getState().histories[key]?.messages ?? []);
+
+const setReading = (keys: readonly string[], on: boolean): void =>
+  useThreads.setState((s) => {
+    const reading = { ...s.reading };
+    for (const k of keys) {
+      if (on) reading[k] = true;
+      else delete reading[k];
+    }
+    return { reading };
+  });
+
+const putAnchors = (found: Record<string, Anchor | null>): void => useThreads.setState((s) => ({ anchors: { ...s.anchors, ...found } }));
+
+/** Whether `anchor` leaves its thread's row without words: it isn't there,
+ *  is a working note, or says nothing. */
+const saysNothing = (anchor: Anchor | null | undefined): boolean => anchor === null || (!!anchor && (anchor.note || !summaryOf(anchor.text)));
+
+/** The words of agent `key`'s `threads` whose listing names none: the
+ *  messages they hang on, read from its DM's newest page, then around each
+ *  still missing, a few at a time; then the replies of those whose message
+ *  says nothing. What its hub doesn't have isn't looked for again; what
+ *  couldn't be read is, on the next read. */
+export const readWords = async (key: string, threads: readonly ListedThread[]): Promise<void> => {
   const at = target(key);
-  const page = at && (await fetchHistory(at.hub, at.agent.id).catch(() => null));
-  if (!page) return;
-  const found = anchorsIn(key, wanted, page.messages);
-  useThreads.setState((s) => ({ anchors: { ...s.anchors, ...found } }));
+  if (!at) return;
+  const keyOf = (parent: string) => `${key}#${parent}`;
+  const loaded = loadedOf(key);
+  const unnamed = threads.filter((t) => !t.name && !t.anchor).map((t) => t.parent);
+  const anchorOfThread = (parent: string): Anchor | null | undefined => {
+    const m = loaded.get(parent);
+    return m ? anchorOf(m) : useThreads.getState().anchors[keyOf(parent)];
+  };
+  const { reading } = useThreads.getState();
+  const missing = unnamed.filter((p) => anchorOfThread(p) === undefined && !reading[keyOf(p)]);
+  setReading(missing.map(keyOf), true);
+  try {
+    const page = missing.length ? await fetchHistory(at.hub, at.agent.id).catch(() => null) : null;
+    if (page) putAnchors(Object.fromEntries(Object.entries(anchorsIn(key, missing, page.messages)).filter(([, a]) => a !== null)));
+    await inBatches(missing, WORDS_AT_ONCE, async (parent) => {
+      if (anchorOfThread(parent) !== undefined) return;
+      try {
+        const around = await readAround(at.hub, at.agent.id, parent, WORDS_AROUND);
+        const others = missing.filter((p) => p !== parent && anchorOfThread(p) === undefined);
+        const found = anchorsIn(key, [parent, ...others], around.messages);
+        putAnchors(Object.fromEntries(Object.entries(found).filter(([k, a]) => a !== null || k === keyOf(parent))));
+      } catch (e) {
+        if (absentAnswer(e)) putAnchors({ [keyOf(parent)]: null });
+      }
+    });
+  } finally {
+    setReading(missing.map(keyOf), false);
+  }
+  const { replies, reading: now } = useThreads.getState();
+  const bare = unnamed.filter((p) => saysNothing(anchorOfThread(p)) && !replies[keyOf(p)] && !now[keyOf(p)] && !useChat.getState().histories[threadKey(key, p)]);
+  setReading(bare.map(keyOf), true);
+  await inBatches(bare, WORDS_AT_ONCE, async (parent) => {
+    try {
+      const read = await readConversation(at.hub, at.agent.id, { channel: threadChannel(parent), limit: REPLIES_READ });
+      if (read) useThreads.setState((s) => ({ replies: { ...s.replies, [keyOf(parent)]: readRepliesOf(read.messages.map(fromHub), !read.more) } }));
+    } catch {
+      return;
+    } finally {
+      setReading([keyOf(parent)], false);
+    }
+  });
 };
 
 /** How many messages of a DM are read around a thread's first one: enough
@@ -408,6 +500,8 @@ export const useListing = (): Listing => {
   const rooms = useThreads((s) => s.rooms);
   const parents = useThreads((s) => s.parents);
   const anchors = useThreads((s) => s.anchors);
+  const readReplies = useThreads((s) => s.replies);
+  const reading = useThreads((s) => s.reading);
   const roster = useChat((s) => s.roster);
   const hubs = useChat((s) => s.hubs);
   const rosterErrors = useChat((s) => s.rosterErrors);
@@ -426,14 +520,17 @@ export const useListing = (): Listing => {
       const a = owners.get(key);
       if (!a) return [];
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
-      const loaded = histories[key]?.messages ?? [];
+      const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      return f.threads.map((t) => {
+      return f.threads.flatMap((t) => {
         const k = `${key}#${t.parent}`;
-        const m = loaded.find((x) => x.id === t.parent);
-        const anchor = m ? { text: m.content, mine: m.role === "user" } : (anchors[k] ?? undefined);
+        const m = loaded.get(t.parent);
+        const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
+        const thread = histories[threadKey(key, t.parent)];
+        const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k];
         const helper = helpers?.get(t.parent);
-        return dmRow(helper ? withHelper(t, helper, t.anchor?.text ?? anchor?.text) : t, owner, reads[k], anchor);
+        const words = { anchor, replies, title: helper?.title ?? null, reading: !!reading[k] };
+        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
       });
     });
     const nameOf = (author: string) => authorOf(author, roster, hubs).name;
@@ -472,7 +569,7 @@ export const useListing = (): Listing => {
       marked: feeds.some((f) => f.paged),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [dms, rooms, parents, anchors, roster, hubs, rosterErrors, histories, channels, helping, reads, local, roomList, timelines, hasLocal]);
+  }, [dms, rooms, parents, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, helping, reads, local, roomList, timelines, hasLocal]);
 };
 
 /** Whether thread `ref` is gone for good: its agent or room is no more, or

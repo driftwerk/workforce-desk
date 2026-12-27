@@ -7,7 +7,7 @@ import { excerptParts } from "../ui/marks";
 import { Marked } from "../ui/Marked";
 import { MARK_TONES, MARK_WORDS, refKey, type ThreadRow } from "./list";
 import { agentKey } from "../chat/types";
-import { agentOf, anyOf, clearFind, FOUND_DEADLINE_MS, findMore, findTerms, foundOf, MATCH_WORDS, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, withDeadline, type FindFilters, type FoundMatch, type FoundThread } from "./search";
+import { agentOf, anyOf, clearFind, FOUND_DEADLINE_MS, findMore, findTerms, foundName, foundOf, MATCH_WORDS, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, withDeadline, type FindFilters, type FoundMatch, type FoundThread } from "./search";
 import { selectThread, setThreadFind, stageWanted, useThreads, type ThreadFind } from "./store";
 
 // The Threads view's search (DW-1231): the field atop the list, the results
@@ -85,7 +85,7 @@ export const openMatch = async (t: FoundThread, m: FoundMatch, q: string): Promi
     const ref = t.target.ref;
     const was = useThreads.getState().selected;
     if (ref.kind === "room") await withDeadline(useDesk.getState().page(ref.room, ref.thread, { around: m.id }), FOUND_DEADLINE_MS).catch(() => undefined);
-    if (asked === opening && useThreads.getState().selected === was) selectThread(ref, { q, at: m.id }, t.name);
+    if (asked === opening && useThreads.getState().selected === was) selectThread(ref, { q, at: m.id }, foundName(t));
     return;
   }
   const key = agentOf(t.target.hub, t.target.agent);
@@ -139,9 +139,9 @@ function FindPick<T extends string>({
 }
 
 const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[]; q: string; now: number; on: string | null }) => (
-  <div className="found-thread" role="group" aria-label={t.name}>
+  <div className="found-thread" role="group" aria-label={foundName(t)}>
     <h3 className="found-head">
-      <span className="found-name">{t.name}</span>
+      <span className="found-name">{foundName(t)}</span>
       {t.mark && <span className={`status-chip status-chip-sm tone-${MARK_TONES[t.mark]} thread-mark`}>{MARK_WORDS[t.mark]}</span>}
       <span className="found-where faint small">
         {t.where} · {dayOf(t.at, now)}
