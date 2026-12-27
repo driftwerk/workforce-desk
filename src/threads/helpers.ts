@@ -151,6 +151,11 @@ const MARKS: Readonly<Record<HelperState, Mark | null>> = {
   idle: null,
 };
 
+/** Thread `t` once `helper` answers on it: an old channel's no more, by the
+ *  helper's name where it has one, else the channel's. */
+export const helped = (t: ListedThread, helper: WorkChannel): ListedThread =>
+  t.origin === "retired" ? { ...t, name: helper.name ?? t.name, mark: null, origin: null } : t;
+
 /** Listed thread `t` with what its helper `c` says where its hub's listing
  *  doesn't: its name, its mark and the helper itself. */
 export const withHelper = (t: ListedThread, c: WorkChannel): ListedThread => ({

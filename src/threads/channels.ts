@@ -13,6 +13,9 @@ import { namedSummary } from "./summary";
  *  or one its hub retired, whose work is main's again. */
 export const isWorkChannel = (c: WorkChannel): boolean => (c.item !== null || c.retiredAt !== null) && c.helps === null;
 
+/** Whether `c` is a work channel still running as one, not retired. */
+export const isLiveChannel = (c: WorkChannel): boolean => isWorkChannel(c) && c.retiredAt === null;
+
 /** Work channel `c`'s title, or what it's called without one. */
 export const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
 

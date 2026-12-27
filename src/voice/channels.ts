@@ -4,7 +4,7 @@ import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
-import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
+import { isLiveChannel, isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
 import { loadedSummary } from "../threads/list";
 import { knownChannels } from "../threads/oldChannels";
 import { chatAgent, parentOpenIn, selectThread, useThreads } from "../threads/store";
@@ -18,7 +18,8 @@ import { newsOf } from "./updates";
  *  old work channel open beside its chat, still a channel, else main. */
 export const spokenIn = (base: string): string => {
   const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
-  return anchor && workChannelOn(knownChannels(base), anchor)?.retiredAt === null ? threadKey(base, anchor) : base;
+  const channel = anchor ? workChannelOn(knownChannels(base), anchor) : undefined;
+  return anchor && channel && isLiveChannel(channel) ? threadKey(base, anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;
@@ -48,7 +49,7 @@ export interface Place {
 /** Main, then boss's work channels among `channels`, as its Work list
  *  ordered them: what needs you, what's at work, then what's done. */
 const placesOf = (channels: readonly WorkChannel[]): Place[] => {
-  const listed = channels.filter((c) => c.item !== null && isWorkChannel(c) && c.state !== "archived");
+  const listed = channels.filter((c) => isWorkChannel(c) && c.state !== "archived");
   const open = listed.filter((c) => c.state === "open");
   return [
     { anchor: null, title: "Main" },

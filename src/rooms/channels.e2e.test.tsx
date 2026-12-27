@@ -46,7 +46,7 @@ const { Rooms } = await import("./Rooms");
 const { followHubs } = await import("../hubs/follow");
 const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../threads/ThreadsView");
 const { useThreads } = await import("../threads/store");
-const { forgetArchived } = await import("../threads/oldChannels");
+const { forgetEnded } = await import("../threads/oldChannels");
 
 Element.prototype.scrollIntoView = () => {};
 
@@ -88,6 +88,8 @@ class FakeHub {
   retired = false;
   /** What the next ended-channel read waits for, where it is held. */
   held: Promise<void> | null = null;
+  /** The retired ones can't be read. */
+  failRetired = false;
   channels: Channel[] = [
     { conversation: "c-1", item: "i-1", anchor: "row-1", title: "Billing export", channel_state: "open", needs: 0, running: false, replies: 2, last_at: "2026-12-19T09:30:00Z", unread: UNREAD },
     { conversation: "c-2", item: "i-2", anchor: "row-2", title: "Friday's release", channel_state: "open", needs: 1, running: false, replies: 1, last_at: "2026-12-19T09:10:00Z", unread: READ },
@@ -119,6 +121,7 @@ class FakeHub {
         await held;
         return json({ conversations: [{ channels: this.channels.filter((c) => c.channel_state === "archived") }] });
       }
+      if (this.retired && url.searchParams.get("retired") && this.failRetired) return json({ error: "unavailable" }, 503);
       if (this.retired && url.searchParams.get("retired")) return json({ conversations: [{ channels: this.channels.filter((c) => c.item).map(retiredOf) }] });
       const shown = this.channels.filter((c) => (this.retired ? c.helps : archived || c.channel_state !== "archived"));
       return json({ conversations: [{ channels: shown }] });
@@ -184,7 +187,7 @@ beforeEach(() => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
   FakeSocket.reset();
   kept.state.clear();
-  forgetArchived();
+  forgetEnded();
   useThreads.setState(fresh, true);
   useBossStates.setState({}, true);
   useBossUpdatesOf.setState({}, true);
@@ -357,25 +360,27 @@ describe("a boss's old work channels, end to end", () => {
     expect(within(list()).queryByRole("button", { name: /Done, Old channel$/ })).toBeNull();
   });
 
-  it("names a retired channel's thread by its work where the helper now on it has no name", async () => {
+  it("names a retired channel's thread by the helper it became, else by its work, keeping what's unread", async () => {
     hub.retired = true;
-    hub.channels = [
-      ...hub.channels,
-      { conversation: "h-2", item: null, helps: "row-2", name: null, anchor: "row-2", title: "", channel_state: "open", needs: 0, running: true, replies: 1, last_at: "2026-12-21T09:00:00Z", unread: READ },
-    ];
     await opened(LISTS_RETIRED);
-    await vi.waitFor(() => expect(rowNamed(/^Friday's release, Running, Wren’s DM$/)).toBeTruthy());
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Old channel$/)).toBeTruthy());
+    const helping = (conversation: string, name: string | null) =>
+      (hub.channels = hub.channels.map((c) => (c.conversation === conversation ? { ...c, item: null, helps: c.anchor, name, channel_state: "open" as const, needs: 0, running: true } : c)));
+    helping("c-1", "Export helper");
+    helping("c-2", null);
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.waitFor(() => expect(rowNamed(/^Export helper, 1 unread, Running, Wren’s DM$/)).toBeTruthy());
+    expect(rowNamed(/^Friday's release, Running, Wren’s DM$/)).toBeTruthy();
+    expect(within(list()).queryByRole("button", { name: /^Billing export/ })).toBeNull();
   });
 
-  it("names a retired channel's thread by the helper now on it", async () => {
+  it("clears what it read of the archived ones when its hub retires them, though the retired ones can't be read", async () => {
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
     hub.retired = true;
-    hub.channels = [
-      ...hub.channels,
-      { conversation: "h-1", item: null, helps: "row-1", name: "Export helper", anchor: "row-1", title: "", channel_state: "open", needs: 0, running: true, replies: 1, last_at: "2026-12-21T09:00:00Z", unread: READ },
-    ];
-    await opened(LISTS_RETIRED);
-    await vi.waitFor(() => expect(rowNamed(/^Friday's release, Old channel$/)).toBeTruthy());
-    await vi.waitFor(() => expect(rowNamed(/^Export helper, 1 unread, Running, Wren’s DM$/)).toBeTruthy());
-    expect(within(list()).queryByRole("button", { name: /^Billing export/ })).toBeNull();
+    hub.failRetired = true;
+    await connect(linkOf()!, LISTS_RETIRED);
+    await vi.waitFor(() => expect(hub.asked.filter((a) => a.endsWith("?retired"))).toHaveLength(1));
+    await vi.waitFor(() => expect(within(list()).queryByRole("button", { name: /^Old invoices/ })).toBeNull());
   });
 });

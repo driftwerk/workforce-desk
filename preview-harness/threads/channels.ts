@@ -138,11 +138,15 @@ export const retiredChannels = () =>
     retired_at: ago(60),
   }));
 
+/** `text` as the hub names a channel after it: whole, or cut at the last
+ *  word that fits in 60 characters. */
+const cut = (text: string): string => (text.length <= 60 ? text : text.slice(0, text.lastIndexOf(" ", 60)));
+
 /** Main's history: each of the person's messages, then the boss's pointer
  *  line to the channel it opened for it. */
 export const OLD_HISTORY = OLD.flatMap((o) => [
   said(`m-${o.id}`, "user", o.text, o.at),
-  said(`p-${o.id}`, "agent", `#${o.text.slice(0, 60)} · ${o.needs ? "asks you something" : "started a session on it"}`, o.at - 1, { pointer: { conversation: `c-${o.id}`, updates: 1 } }),
+  said(`p-${o.id}`, "agent", `#${cut(o.text)} · ${o.needs ? "asks you something" : "started a session on it"}`, o.at - 1, { pointer: { conversation: `c-${o.id}`, updates: 1 } }),
 ]).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
 /** The threads as today's `/threads` lists them: those with a message,

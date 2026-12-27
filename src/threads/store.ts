@@ -1,7 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { create } from "zustand";
-import type { WorkChannel } from "../chat/channels";
 import { fetchHistory, fromHub, readConversation } from "../chat/history";
 import { readAround } from "../chat/search";
 import { useChat } from "../chat/store";
@@ -13,8 +12,8 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
-import { isWorkChannel, withChannels } from "./channels";
-import { helpersByAnchor, withHelper } from "./helpers";
+import { holdsAnything, isLiveChannel, withChannels } from "./channels";
+import { helped, helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
   anchorOf,
@@ -42,7 +41,7 @@ import {
   type ThreadRef,
   type ThreadRow,
 } from "./list";
-import { useArchivedChannels } from "./oldChannels";
+import { useEndedChannels } from "./oldChannels";
 import { summaryOf } from "./summary";
 import { oneAtATime } from "./turns";
 
@@ -452,11 +451,6 @@ export interface Listing {
   anchored: boolean;
 }
 
-/** Thread `t` once `helper` answers on it: an old channel's no more, by the
- *  helper's name where it has one, else the channel's. */
-const helped = (t: ListedThread, helper: WorkChannel): ListedThread =>
-  t.origin === "retired" ? { ...t, name: helper.name ?? t.name, mark: null, origin: null } : t;
-
 /** Every thread read, as rows: agent `only`'s alone where given. */
 export const useListing = (only?: string): Listing => {
   const dms = useThreads((s) => s.dms);
@@ -468,7 +462,7 @@ export const useListing = (only?: string): Listing => {
   const rosterErrors = useChat((s) => s.rosterErrors);
   const histories = useChat((s) => s.histories);
   const channels = useChat((s) => s.channels);
-  const archived = useArchivedChannels();
+  const ended = useEndedChannels();
   const helping = useChat(useShallow((s) => Object.keys(s.conversations).filter((k) => s.conversations[k]?.features?.has(FEATURES.threadsAreHelpers))));
   const reads = useReads((s) => s.dms);
   return useMemo(() => {
@@ -481,7 +475,7 @@ export const useListing = (only?: string): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).flatMap((t) => {
+      return withChannels(f.threads, [...(channels[key] ?? []), ...(ended[key] ?? [])]).flatMap((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
@@ -504,10 +498,10 @@ export const useListing = (only?: string): Listing => {
       complete: !sources.some((x) => x.more),
       cursor: at,
       unreachable: [...new Set(failed)],
-      marked: feeds.some((f) => f.paged) || Object.keys(scoped).some((key) => [...(channels[key] ?? []), ...(archived[key] ?? [])].some((c) => isWorkChannel(c) && c.retiredAt === null)),
+      marked: feeds.some((f) => f.paged) || Object.keys(scoped).some((key) => [...(channels[key] ?? []), ...(ended[key] ?? [])].some((c) => isLiveChannel(c) && holdsAnything(c))),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, archived, helping, reads]);
+  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, ended, helping, reads]);
 };
 
 /** Whether thread `ref` is gone for good: its agent is no more, or every
