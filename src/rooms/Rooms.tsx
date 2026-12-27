@@ -57,7 +57,7 @@ import { answersByAnchor, answersTo, isAnswerRow } from "../threads/answers";
 import { helpersByAnchor, helpersLine } from "../threads/helpers";
 import { parentOpenIn, useThreads } from "../threads/store";
 import type { WorkChannel } from "../chat/channels";
-import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
+import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads, whyNoThreads } from "../chat/threadReplies";
 import { splitKey } from "../chat/thread";
 import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
@@ -221,6 +221,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const local = hub?.local ?? false;
   // Its notifications and reminders have a tab where its hub keeps them.
   const notifies = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE));
+  const hubOffers = useChat((s) => (agent ? s.hubFeatures[agent.hubId] : undefined));
   const desk = useDesk((s) => s.hub);
   const drafts = useDrafts((s) => s.drafts);
   const { brain, provider } = useAgentBrain(agent, local);
@@ -502,10 +503,14 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             ? "A message with files can’t be edited. Send a new one instead."
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
+  // What its hub offers, as the chat's own connection said, else as the hub
+  // said elsewhere while this chat connects.
+  const offered = convo.features ?? hubOffers;
   // A group's boss conversation has no threads: its hub keeps them on the DM.
-  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const threadable = !around && !overGroup && !!offered?.has(FEATURES.dmThreads);
   // A boss with work channels gives each piece of work its own already.
-  const canThread = !overGroup && canStartThreads(convo.features) && !channelsOn(bossUpdates, convo.features);
+  const canThread = !overGroup && canStartThreads(offered) && !channelsOn(bossUpdates, offered);
+  const noThreads = hub ? whyNoThreads(hub, agent.name, offered, overGroup ? (groupName ?? "the group") : undefined) : null;
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
@@ -681,6 +686,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               }}
             >
               <div ref={slot.list} className="dm-list">
+                {noThreads && (
+                  <div className="history-note" role="note">
+                    <span className="faint small">{noThreads}</span>
+                  </div>
+                )}
                 {history?.more && (
                   <div className="history-note">
                     {history.earlier === "failed" ? (

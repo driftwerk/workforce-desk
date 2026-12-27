@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "./conversation";
 import { fromHub } from "./history";
 import { turnOf, useChat } from "./store";
-import { canStartThreads, isCommand, setRepliesInThreads } from "./threadReplies";
+import { canStartThreads, isCommand, setRepliesInThreads, whyNoThreads } from "./threadReplies";
 import type { Agent, DeskTurn, HubAccount } from "./types";
 import { useSettings } from "../settings/store";
 
@@ -131,5 +131,29 @@ describe("A new message that starts its own thread", () => {
   it("is never started from inside a thread", async () => {
     expect(await useChat.getState().startThread(`${key}#p`, "nested")).toBeNull();
     expect(sent.calls).toEqual([]);
+  });
+});
+
+describe("Why a chat has no threads", () => {
+  const hub = { label: "Acme" };
+  const threads = new Set(["desk.deliveries", "desk.dm_threads"]);
+
+  it("is nothing where its hub keeps them, or before it has said what it offers", () => {
+    expect(whyNoThreads(hub, "Scout", threads)).toBeNull();
+    expect(whyNoThreads(hub, "Scout", null)).toBeNull();
+  });
+
+  it("is a group's boss conversation's, kept in the chat with its boss", () => {
+    expect(whyNoThreads(hub, "Lead", new Set(["desk.deliveries"]), "Release")).toBe(
+      "Threads with Lead are kept in your own chat with Lead, not in this conversation about Release.",
+    );
+  });
+
+  it("names the hub, and what it needs", () => {
+    expect(whyNoThreads(hub, "Scout", new Set(["desk.deliveries"]))).toBe("Acme can’t keep threads yet: they come with a newer hub.");
+    expect(whyNoThreads(hub, "Scout", new Set(["desk.place"]))).toBe("Acme can’t keep threads: a hub keeps them only in Postgres, for a person signed in to it.");
+    expect(whyNoThreads({ label: "Studio Mac", machine: "m1" }, "Scout", new Set(["desk.place"]))).toBe(
+      "Studio Mac keeps no threads: Desk reaches it with this computer’s key, and a hub keeps threads only for a person signed in to it.",
+    );
   });
 });

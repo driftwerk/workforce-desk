@@ -23,7 +23,7 @@ import { conversing, readBossState, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
 import { fetchChannels, type WorkChannel } from "./channels";
-import { channelOf, contextBefore, copyToChat, fetchThreads, mainKey, splitKey, threadKey, type ThreadSummary } from "./thread";
+import { channelOf, CONTEXT_LINES, contextBefore, copyToChat, fetchThreads, mainKey, splitKey, threadKey, type ThreadSummary } from "./thread";
 import { readAround, type Around } from "./search";
 import { emptyQueue, heldRetryMs, keepQueue, keptItems, merged, readQueue, withKept, type Queue } from "./queue";
 import { deskState } from "../restore/boot";
@@ -205,6 +205,9 @@ interface ChatStore {
   /** In each DM, by agent key: the stretch of it shown around a search
    *  match that isn't loaded, in place of its newest messages. */
   around: Record<string, Around>;
+  /** In each open thread, by thread key: the DM around the message it is
+   *  on, read from the hub where Desk hasn't that message loaded. */
+  leads: Record<string, ChatMessage[]>;
   /** Shows the DM around message `id`, read from the hub. */
   showAround: (key: string, id: string) => Promise<void>;
   /** Back to the DM's newest messages. */
@@ -590,21 +593,47 @@ const whereIs = (
 export const startedByParent = (s: Pick<ChatStore, "histories" | "starting">, base: string, parent: string): boolean =>
   !!s.starting[base]?.some((m) => m.id === parent) || !!s.histories[base]?.messages.some((m) => m.id === parent && m.startsThread);
 
+/** The stretch of the DM that holds `parent`, the message thread `key` is
+ *  on: what's loaded of it, else what's shown around a match, else the
+ *  thread's own read of it. */
+const leadOf = (s: Pick<ChatStore, "histories" | "conversations" | "around" | "leads">, key: string, parent: string): ChatMessage[] | undefined => {
+  const base = mainKey(key);
+  const seen = new Set<string>();
+  const loaded = [...(s.histories[base]?.messages ?? []), ...(s.conversations[base]?.messages ?? [])].filter((m) => !seen.has(m.id) && !!seen.add(m.id));
+  return [loaded, s.around[base]?.messages, s.leads[key]].find((chat) => chat?.some((m) => m.id === parent));
+};
+
 /** The turn `key`'s conversation sends: a DM turn, or in a thread one placed
  *  there, carrying the chat up to the thread's first message. A thread its
  *  parent started carries none: its own conversation began with it. */
 export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
   const { agent, parent } = splitKey(key);
-  const base = mainKey(key);
   const turn = dmTurn(voice);
   if (!parent) return turn;
   const s = useChat.getState();
   const place = { kind: "dm", thread: parent } as const;
-  if (startedByParent(s, base, parent)) return { ...turn, place };
+  const chat = leadOf(s, key, parent) ?? [];
+  if (startedByParent(s, mainKey(key), parent) || chat.some((m) => m.id === parent && m.startsThread)) return { ...turn, place };
   const name = s.roster.find((a) => agentKey(a) === agent)?.name;
-  const seen = new Set<string>();
-  const chat = [...(s.histories[base]?.messages ?? []), ...(s.conversations[base]?.messages ?? [])].filter((m) => !seen.has(m.id) && !!seen.add(m.id));
   return { ...turn, place, context: contextBefore(chat, parent, "You", name ?? "The agent") };
+};
+
+/** The reads of threads' leads under way, by thread key. */
+const leading = new Set<string>();
+
+/** Reads the DM around the message thread `key` is on, for its turns'
+ *  context, where Desk hasn't that message loaded: a thread opened from the
+ *  Threads view or a search, or on a message older than the DM's page. */
+const readLead = async (key: string): Promise<void> => {
+  const { parent, boss } = splitKey(key);
+  const s = useChat.getState();
+  const at = whereIs(s, key);
+  if (!parent || boss || !at || leading.has(key) || leadOf(s, key, parent)) return;
+  leading.add(key);
+  const page = await readAround(at.hub, at.agent.id, parent, 2 * CONTEXT_LINES)
+    .catch(() => null)
+    .finally(() => leading.delete(key));
+  if (page?.messages.some((m) => m.id === parent) && live.has(key)) useChat.setState((st) => ({ leads: { ...st.leads, [key]: page.messages } }));
 };
 
 /** A live conversation with the agent, opened if it isn't yet; false for
@@ -703,6 +732,7 @@ const ensure = (key: string): boolean => {
   bossWatch.set(key, useBossStates.subscribe(follow));
   // A thread opened while its DM isn't on screen still learns how its boss runs.
   if (parent && !(base in useBossStates.getState())) void readBossState(base, hub, agent.id);
+  if (parent) void readLead(key);
   return true;
 };
 
@@ -1100,6 +1130,7 @@ export const useChat = create<ChatStore>((set, get) => ({
   setAside: {},
   orphans: {},
   around: {},
+  leads: {},
   showAround: async (key, id) => {
     const target = whereIs(get(), key);
     if (!target) return;
@@ -1238,6 +1269,7 @@ export const useChat = create<ChatStore>((set, get) => ({
       const { [key]: _aside, ...setAside } = s.setAside;
       const { [key]: _orphans, ...orphans } = s.orphans;
       const { [key]: _around, ...around } = s.around;
+      const { [key]: _lead, ...leads } = s.leads;
       const { [key]: _back, ...editBack } = s.editBack;
       const { [key]: _threads, ...threads } = s.threads;
       const { [key]: _channels, ...channels } = s.channels;
@@ -1252,6 +1284,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         setAside,
         orphans,
         around,
+        leads,
         editBack,
         activeAgent: s.activeAgent === key ? null : s.activeAgent,
         panelAgent: s.panelAgent === key ? null : s.panelAgent,
