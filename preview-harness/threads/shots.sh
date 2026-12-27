@@ -14,6 +14,7 @@ found='document.querySelector(".found-match").click(); await new Promise(r => se
 replies='const b = document.querySelector(".thread-bar"); b.scrollIntoView({ block: "center" }); b.click(); await new Promise(r => setTimeout(r, 2500));'
 hover="$settle const r = document.querySelectorAll(\".threads-row\")[7]; r.dispatchEvent(new MouseEvent(\"mouseover\", { bubbles: true, relatedTarget: document.body })); await new Promise(r => setTimeout(r, 900));"
 focus="$settle document.querySelectorAll(\".threads-row\")[3].focus(); await new Promise(r => setTimeout(r, 400));"
+back="$row document.querySelector(\".crumb\").click(); await new Promise(r => setTimeout(r, 800));"
 for theme in night day; do
   for w in 1440 1100 800; do
     W=$w node shoot.mjs "$out" \
@@ -23,6 +24,7 @@ for theme in night day; do
       "from-replies-$theme-$w" "theme=$theme&n=120" "$replies" \
       "hover-$theme-$w" "theme=$theme&hub=old&open=1&n=120" "$hover"
   done
+  W=800 node shoot.mjs "$out" "back-$theme-800" "theme=$theme&hub=old&open=1&n=120" "$back"
   W=1440 node shoot.mjs "$out" \
     "focus-tip-$theme-1440" "theme=$theme&hub=old&open=1&n=120" "$focus" \
     "agent-none-$theme-1440" "theme=$theme&agent=wren&open=1" "" \
