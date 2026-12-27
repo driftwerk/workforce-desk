@@ -23,6 +23,11 @@ export const snippetParts = (snippet: string): Part[] => {
   return parts;
 };
 
+/** A match's words as `mark` marks them: `excerpt` itself, unless `mark` is
+ *  that text with each marker paired around some of it. */
+export const markedExcerpt = (mark: unknown, excerpt: string): string =>
+  typeof mark === "string" && /^(?:[^\uE000\uE001]|\uE000[^\uE000\uE001]+\uE001)*$/.test(mark) && mark.replace(/[\uE000\uE001]/g, "") === excerpt ? mark : excerpt;
+
 /** `text` with each run of `terms` marked as one, so a phrase reads whole. */
 export const phraseParts = (text: string, terms: readonly string[]): Part[] => {
   if (!terms.length) return [{ text, match: false }];
