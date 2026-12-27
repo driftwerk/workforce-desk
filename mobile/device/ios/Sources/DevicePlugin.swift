@@ -13,6 +13,13 @@ private struct Room: Encodable { let bytes: Int64? }
 
 class DevicePlugin: Plugin {
   private weak var webview: WKWebView?
+  private weak var lastWindow: UIWindow?
+  /// The page's window. The page itself is out of it while the viewer, or
+  /// another that fills the screen, is over it.
+  private var window: UIWindow? {
+    lastWindow = webview?.window ?? lastWindow
+    return lastWindow
+  }
   private let cover = UIView()
   private let network = NWPathMonitor()
   private var active: Channel?
@@ -44,12 +51,15 @@ class DevicePlugin: Plugin {
       self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
       object: nil)
     DispatchQueue.global().async(execute: checkPicturesIfAsked)
+    checkShownIfAsked(isCovered: { self.window?.subviews.last === self.cover }) {
+      self.inFront($0)
+    }
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
   @objc private func hide() {
     tellFront(false)
-    guard let window = webview?.window else { return }
+    guard let window else { return }
     cover.frame = window.bounds
     window.addSubview(cover)
   }
@@ -137,7 +147,7 @@ class DevicePlugin: Plugin {
   /// Gives what is in front, for something of iOS's to go over, once nothing
   /// comes or goes there: iOS refuses that until then. None after a while.
   private func inFront(tries: Int = 60, _ give: @escaping (UIViewController?) -> Void) {
-    var top = webview?.window?.rootViewController
+    var top = window?.rootViewController
     while let over = top?.presentedViewController { top = over }
     if let top, !top.isBeingDismissed, !top.isBeingPresented { return give(top) }
     guard tries > 0 else { return give(nil) }
@@ -203,7 +213,7 @@ class DevicePlugin: Plugin {
     let styles: [String: UIUserInterfaceStyle] = ["light": .light, "dark": .dark]
     let style = styles[try invoke.parseArgs(Style.self).style] ?? .unspecified
     DispatchQueue.main.async {
-      self.webview?.window?.overrideUserInterfaceStyle = style
+      self.window?.overrideUserInterfaceStyle = style
       invoke.resolve()
     }
   }

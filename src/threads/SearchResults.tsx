@@ -7,7 +7,7 @@ import { excerptParts } from "../ui/marks";
 import { Marked } from "../ui/Marked";
 import { MARK_TONES, MARK_WORDS, refKey, type ThreadRow } from "./list";
 import { agentKey } from "../chat/types";
-import { agentOf, anyOf, clearFind, FOUND_DEADLINE_MS, findMore, findTerms, foundOf, MATCH_WORDS, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, withDeadline, type FindFilters, type FoundMatch, type FoundThread } from "./search";
+import { agentOf, anyOf, clearFind, findMore, findTerms, foundName, foundOf, MATCH_WORDS, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, type FindFilters, type FoundMatch, type FoundThread } from "./search";
 import { selectThread, setThreadFind, stageWanted, useThreads, type ThreadFind } from "./store";
 
 // The Threads view's search (DW-1231): the field atop the list, the results
@@ -45,7 +45,7 @@ export function ThreadSearchField() {
 }
 
 /** Searches again once what's typed or filtered settles. */
-export function useFindFeed(): string {
+export function useFindFeed(agent: string): string {
   const text = useThreadFind((s) => s.text);
   const filters = useThreadFind((s) => s.filters);
   const open = useThreads((s) => s.selected);
@@ -58,11 +58,11 @@ export function useFindFeed(): string {
   const openKey = within ? refKey(within) : "";
   useEffect(() => {
     if (!q) return;
-    const t = setTimeout(() => runFind({ q, filters, open: within, now: Date.now() }), SETTLE_MS);
+    const t = setTimeout(() => runFind({ q, filters, open: within, now: Date.now() }, agent), SETTLE_MS);
     return () => clearTimeout(t);
     // `within` is read through `openKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, filters, openKey, agents, local]);
+  }, [q, filters, openKey, agents, local, agent]);
   return q;
 }
 
@@ -72,22 +72,11 @@ const dayOf = (iso: string, now: number): string => {
   return day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
 };
 
-/** Counts each match opened, so only the latest one clicked opens. */
-let opening = 0;
-
-/** Opens match `m` of thread `t`: its thread beside the list, searched
- *  inside for `q` and shown at `m`, a room thread's replies read around `m`
- *  first, unless another match or thread was opened meanwhile; an older
- *  hub's DM in main, around it. */
-export const openMatch = async (t: FoundThread, m: FoundMatch, q: string): Promise<void> => {
-  const asked = ++opening;
-  if (t.target.kind === "thread") {
-    const ref = t.target.ref;
-    const was = useThreads.getState().selected;
-    if (ref.kind === "room") await withDeadline(useDesk.getState().page(ref.room, ref.thread, { around: m.id }), FOUND_DEADLINE_MS).catch(() => undefined);
-    if (asked === opening && useThreads.getState().selected === was) selectThread(ref, { q, at: m.id }, t.name);
-    return;
-  }
+/** Opens match `m` of thread `t`: its thread on the stage's far right,
+ *  searched inside for `q` and shown at `m`; an older hub's DM in main,
+ *  around it. */
+export const openMatch = (t: FoundThread, m: FoundMatch, q: string): void => {
+  if (t.target.kind === "thread") return selectThread(t.target.ref, { q, at: m.id }, foundName(t));
   const key = agentOf(t.target.hub, t.target.agent);
   stageWanted();
   void useDesk.getState().openRoom(null);
@@ -139,9 +128,9 @@ function FindPick<T extends string>({
 }
 
 const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[]; q: string; now: number; on: string | null }) => (
-  <div className="found-thread" role="group" aria-label={t.name}>
+  <div className="found-thread" role="group" aria-label={foundName(t)}>
     <h3 className="found-head">
-      <span className="found-name">{t.name}</span>
+      <span className="found-name">{foundName(t)}</span>
       {t.mark && <span className={`status-chip status-chip-sm tone-${MARK_TONES[t.mark]} thread-mark`}>{MARK_WORDS[t.mark]}</span>}
       <span className="found-where faint small">
         {t.where} · {dayOf(t.at, now)}
@@ -153,7 +142,7 @@ const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[];
         type="button"
         className={`found-match${on === `${t.key}@${m.id}` ? " on" : ""}`}
         aria-current={on === `${t.key}@${m.id}` ? "true" : undefined}
-        onClick={() => void openMatch(t, m, q)}
+        onClick={() => openMatch(t, m, q)}
       >
         <span className="found-meta faint small">
           {m.who} · {dayClock(m.at, now)} · {MATCH_WORDS[m.kind]}

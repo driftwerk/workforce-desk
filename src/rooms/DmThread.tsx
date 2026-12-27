@@ -36,7 +36,8 @@ import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { nameOf } from "../threads/list";
+import { loadedSummary, READING } from "../threads/list";
+import type { Summary } from "../threads/summary";
 import { parentOpenIn, useThreads } from "../threads/store";
 import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
@@ -290,7 +291,7 @@ export const HelperChip = memo(function HelperChip({
 /** Above a helper's answer in main: `asked`, the message it answers, in a
  *  line, opening its thread. */
 export function AnswerQuote({ agent, message, asked, inPane }: { agent: string; message: ChatMessage; asked: ChatMessage | undefined; inPane?: boolean }) {
-  const words = asked ? nameOf(null, asked.content) : null;
+  const words = loadedSummary(null, asked, undefined)?.short;
   return (
     <button type="button" className="answer-quote small" onClick={() => openDmThread(agent, asked?.id ?? message.replyTo!, inPane)}>
       <span aria-hidden="true">↳</span> answering {words ? <q>{words}</q> : "an earlier message"}
@@ -417,9 +418,21 @@ const ThreadComposer = memo(function ThreadComposer({
   );
 });
 
-/** A thread of the DM: its first message, the replies, and a reply box. */
+/** What thread `parent` of DM `key` is about: the name its hub gives it,
+ *  else from the words loaded of it: the message it is on, unless that is a
+ *  working note, else its first reply that says something. */
+const useThreadSummary = (key: string, parent: string): Summary | null => {
+  const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
+  const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
+  const name = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent)?.name ?? null);
+  return useMemo(() => loadedSummary(name, first, replies), [name, first, replies]);
+};
+
+/** A thread of the DM: what it is about, its first message, the replies,
+ *  and a reply box. */
 export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
   const close = useUi((u) => u.setDmThread);
+  const summary = useThreadSummary(agentKey(agent), parent);
   return (
     <SidePanel
       className="thread-panel"
@@ -429,7 +442,9 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
       title={
         <span className="thread-head">
           <span className="thread-head-row">
-            <b className="display rpanel-name">Thread</b>
+            <b className="display rpanel-name" title={summary?.full}>
+              {summary?.short ?? READING}
+            </b>
           </span>
         </span>
       }

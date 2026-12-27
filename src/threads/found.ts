@@ -5,7 +5,8 @@ import { refusal } from "../hub/client";
 import { pairedHub } from "../hub/net";
 import { instant } from "../rooms/time";
 import { markedExcerpt } from "../ui/marks";
-import { refKey, UNNAMED, type Mark, type Origin, type ThreadRef, type ThreadRow } from "./list";
+import { refKey, WORDLESS, type Mark, type Origin, type ThreadRef, type ThreadRow } from "./list";
+import { firstSummary } from "./summary";
 
 // Searching threads, wherever Desk runs: what a hub's search answers, merged
 // across hubs best match first, and the reading of each source a page at a
@@ -40,7 +41,8 @@ export type FoundTarget = { kind: "thread"; ref: ThreadRef } | { kind: "dm"; hub
 export interface FoundThread {
   key: string;
   target: FoundTarget;
-  name: string;
+  /** The name its hub or the list gives it; null where neither does. */
+  name: string | null;
   origin: Origin;
   where: string;
   mark: Mark | null;
@@ -133,7 +135,7 @@ export const parseFound = (body: unknown, hub: string, owners: ReadonlyMap<strin
       {
         key: refKey(ref),
         target: { kind: "thread", ref },
-        name: text(t.name) ?? UNNAMED,
+        name: text(t.name),
         ...WHERE_OF(owner),
         mark: null,
         listed: false,
@@ -209,6 +211,11 @@ export const appendPage = (was: readonly FoundThread[], page: readonly FoundThre
   return [...kept, ...page.filter((t) => !had.has(t.key))];
 };
 
+/** What found thread `t` is called: its name, else what its matches are
+ *  about. */
+export const foundName = (t: Pick<FoundThread, "name" | "matches">): string =>
+  t.name ?? firstSummary(t.matches.map((m) => m.excerpt.replace(/[\uE000\uE001]/g, "")))?.short ?? WORDLESS;
+
 /** Found threads with what the list knows of them: their mark, where they
  *  live and their name where the search had none. */
 export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string, ThreadRow>): FoundThread[] =>
@@ -221,7 +228,7 @@ export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string
           listed: true,
           origin: row.origin,
           where: row.where,
-          name: f.target.kind === "thread" && f.name === UNNAMED ? row.name : f.name,
+          name: f.name ?? row.name,
         }
       : f;
   });

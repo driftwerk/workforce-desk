@@ -6,8 +6,9 @@ import type { DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
 import { groupsOf, jumpsOf, titleOf, type Jump } from "../rooms/workList";
 import { workChannelOn } from "../threads/channels";
+import { loadedSummary } from "../threads/list";
 import { knownChannels } from "../threads/oldChannels";
-import { parentOpenIn, selectThread, useThreads } from "../threads/store";
+import { chatAgent, parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { newsOf } from "./updates";
 
 // A boss's old work channels, by voice: what's said to it goes to the one
@@ -15,9 +16,9 @@ import { newsOf } from "./updates";
 // another tells you is announced by its name.
 
 /** The conversation of boss `base` what's said to it aloud goes to: its
- *  old work channel open in the Threads view, else main. */
+ *  old work channel open beside its chat, else main. */
 export const spokenIn = (base: string): string => {
-  const anchor = parentOpenIn(base)(useThreads.getState());
+  const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
   return anchor && workChannelOn(knownChannels(base), anchor) ? threadKey(base, anchor) : base;
 };
 
@@ -94,8 +95,10 @@ export const movedTo = (base: string, text: string, kept: ReadonlySet<string>): 
  *  own to you that notifies, by name alone. None for the rest. */
 export const announcement = (base: string, key: string, kind: DeliveryKind, said: HubMessage, text: string): string | null => {
   const anchor = splitKey(key).parent ?? null;
-  const channel = anchor === null ? undefined : useChat.getState().channels[base]?.find((c) => c.anchor === anchor);
-  const name = anchor === null ? "Main" : channel ? titleOf(channel) : "A thread";
+  const { channels, histories } = useChat.getState();
+  const channel = anchor === null ? undefined : channels[base]?.find((c) => c.anchor === anchor);
+  const first = anchor === null ? undefined : histories[base]?.messages.find((m) => m.id === anchor);
+  const name = anchor === null ? "Main" : channel ? titleOf(channel) : (loadedSummary(null, first, histories[key]?.messages)?.short ?? "One of your threads");
   if (newsOf(kind, said)?.includes("needs_you")) return `${name} needs you. ${text}`;
   return said.mark?.told && said.mark.notify ? `${name} has an update.` : null;
 };

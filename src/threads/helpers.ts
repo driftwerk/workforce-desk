@@ -4,7 +4,8 @@ import type { ChatMessage } from "../chat/types";
 import { prLabel } from "../rooms/workList";
 import { firstLine, plural } from "../ui/glance";
 import { repliesOf } from "./answers";
-import { clip, NAME_MAX, nameOf, type ListedThread, type Mark } from "./list";
+import { isWorkingNote } from "../chat/notes";
+import { clip, summaryFor, type ListedThread, type Mark } from "./list";
 
 // A boss's helper as its thread shows it, on a hub whose threads are
 // helpers: the chip under the person's message in main, and the open
@@ -41,7 +42,7 @@ export const SAID_MAX = 120;
 
 /** Whether `m` counts as a reply: a note, a notice or a reaction never
  *  does. */
-export const isReply = (m: ChatMessage): boolean => !m.note && !m.notice && !m.reactsTo;
+export const isReply = (m: ChatMessage): boolean => !isWorkingNote(m) && !m.notice && !m.reactsTo;
 
 /** A boss's helpers among its `children`, by the row each is on: the open
  *  one where a row has more. */
@@ -66,9 +67,9 @@ export const helperState = (c: WorkChannel, live: boolean, answered: boolean): H
   return "idle";
 };
 
-/** A helper's name: the one its hub gives, else its title's start, else
- *  the start of the message it is on. */
-export const helperName = (c: WorkChannel, anchor: string | undefined): string => nameOf(c.name ?? (c.title ? clip(c.title, NAME_MAX) : null), anchor);
+/** A helper's name: the one its hub gives, else what its title, or the
+ *  message it is on, is about. */
+export const helperName = (c: WorkChannel, anchor: string | undefined): string => summaryFor(c.name, [c.title, anchor])?.short ?? "Helper";
 
 /** What a helper's chip reads of its thread's listing. */
 type Listed = Pick<ThreadSummary, "replies" | "snippet">;
@@ -145,11 +146,10 @@ const MARKS: Readonly<Record<HelperState, Mark | null>> = {
 };
 
 /** Listed thread `t` with what its helper `c` says where its hub's listing
- *  doesn't: its name, its mark and the helper itself; `anchor` the words
- *  of the message it is on. */
-export const withHelper = (t: ListedThread, c: WorkChannel, anchor: string | undefined): ListedThread => ({
+ *  doesn't: its name, its mark and the helper itself. */
+export const withHelper = (t: ListedThread, c: WorkChannel): ListedThread => ({
   ...t,
-  name: t.name ?? helperName(c, anchor),
+  name: t.name ?? c.name,
   mark: t.mark ?? MARKS[helperState(c, false, false)],
   helper: t.helper ?? { conversation: c.conversation, state: c.state, said: c.pausedSaid, sessions: c.sessions.length, pr: c.pr },
 });

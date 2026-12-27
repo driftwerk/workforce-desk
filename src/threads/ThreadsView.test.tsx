@@ -5,15 +5,12 @@ import { emptyConversation } from "../chat/conversation";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES } from "../chat/types";
-import { useDashboards } from "../dashboards/store";
-import { HubError } from "../hub/client";
-import { useDesk } from "../hub/store";
-import type { RoomMessage } from "../hub/types";
+import { useDesk, VIEWS } from "../hub/store";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
-import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
+import { selectThread, setThreadsOpen, stageWanted, useThreads } from "./store";
 import { helperChild } from "./testing";
-import { ThreadsDock, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
+import { ThreadsDock, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
 // list, and back, on whichever hub it lists from.
@@ -23,14 +20,23 @@ vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
 }));
 
-const listed = vi.hoisted(() => ({ threads: [] as ListedThread[] }));
+const listed = vi.hoisted(() => ({ threads: [] as ListedThread[], of: {} as Record<string, ListedThread[]> }));
 vi.mock("../chat/thread", async (orig) => ({
   ...(await orig<typeof import("../chat/thread")>()),
-  fetchThreadPage: async () => listed.threads,
+  fetchThreadPage: async (_hub: unknown, agent: string) => listed.of[agent] ?? listed.threads,
 }));
 vi.mock("../chat/history", async (orig) => ({
   ...(await orig<typeof import("../chat/history")>()),
   fetchHistory: async () => ({ messages: [], more: false }),
+}));
+vi.mock("../chat/search", async (orig) => ({
+  ...(await orig<typeof import("../chat/search")>()),
+  readAround: async (_hub: unknown, _agent: string, id: string) => ({
+    around: id,
+    messages: [{ id, role: "user", content: `hey, can you look at ${id}'s words`, at: "", status: "complete", tools: [] }],
+    more: false,
+    moreAfter: false,
+  }),
 }));
 
 const helpers = vi.hoisted(() => ({ stop: vi.fn(async () => undefined), resume: vi.fn(async () => ({ lifted: null as string | null, said: null as string | null })) }));
@@ -57,17 +63,29 @@ const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread
   ...extra,
 });
 
-const hub = (features: string[]) =>
+/** A hub with `features` and its agent Kestrel, whose chat main shows. */
+const hub = (features: string[]) => {
   useChat.setState({
     hubs: [{ id: "h", label: "Hub", url: "http://hub.test", local: false }] as never,
     roster: [{ hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false }] as never,
     rosterRead: true,
+    activeAgent: "h/kestrel",
     hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
   });
+  useDesk.setState({ view: "rooms", activeRoom: null });
+};
 
-/** The dock, with `columns` open on the stage's right. */
+/** The dock and the thread open on the stage's far right, with `columns`
+ *  more open there, as Desk's window places them. */
 function Dock({ columns = 0 }: { columns?: number }) {
-  return <ThreadsDock layout={useThreadsLayout(columns)} />;
+  const thread = useThreadPanel();
+  const layout = useThreadsLayout(columns + (thread ? 1 : 0));
+  return (
+    <>
+      <ThreadsDock layout={layout} />
+      {thread?.element}
+    </>
+  );
 }
 
 Element.prototype.scrollIntoView = () => {};
@@ -75,6 +93,7 @@ Element.prototype.scrollIntoView = () => {};
 const fresh = useThreads.getState();
 beforeEach(() => {
   useThreads.setState(fresh, true);
+  listed.of = {};
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
 });
 afterEach(cleanup);
@@ -135,7 +154,9 @@ describe("ThreadsDock", () => {
     expect(await within(tabs).findByRole("tab", { name: /Running/ })).toBeTruthy();
     expect(within(tabs).queryByRole("tab", { name: /Needs you/ })).toBeNull();
     expect(within(tabs).queryByRole("tab", { name: /Mine/ })).toBeNull();
-    expect(screen.getAllByText("A thread")).toHaveLength(2);
+    expect(await screen.findByText("Look at a's words")).toBeTruthy();
+    expect(await screen.findByText("Look at b's words")).toBeTruthy();
+    expect(screen.queryByText("A thread")).toBeNull();
   });
 
   it("sends a reply from the open thread into that thread", async () => {
@@ -151,64 +172,111 @@ describe("ThreadsDock", () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(threadKey("h/kestrel", "a"), "go ahead"));
   });
 
-  it("gives main back when something else is picked while it's covered", async () => {
+  it("goes with the agent's chat, leaving no gap, and comes back as it was left", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
-    useDesk.setState({ view: "rooms", activeRoom: null });
     useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
-    render(<Dock />);
+    const { container } = render(<Dock />);
     await screen.findByPlaceholderText("Reply in thread");
+    expect(container.querySelector(".threads")).toBeTruthy();
     act(() => useDesk.setState({ view: "board" }));
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+    expect(container.innerHTML).toBe("");
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { parent: "a" } });
+    act(() => useDesk.setState({ view: "rooms" }));
+    expect(container.querySelector(".threads")).toBeTruthy();
+    expect(await screen.findByPlaceholderText("Reply in thread")).toBeTruthy();
+    act(() => setThreadsOpen(false));
+    act(() => useDesk.setState({ activeRoom: "r1" }));
+    expect(screen.queryByRole("complementary", { name: "Threads, closed" })).toBeNull();
+    act(() => useDesk.setState({ activeRoom: null }));
+    expect(screen.getByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
   });
 
-  it("stays open while main is still loading what it shows", async () => {
+  it("is on no screen but an agent's chat", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
-    useDesk.setState({ view: "dashboard" });
-    useDashboards.setState({ dashboards: [] });
-    useThreads.setState({ open: true, selected: null });
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    const { container } = render(<Dock />);
+    await screen.findAllByText("Name of a");
+    for (const view of VIEWS.filter((v) => v !== "rooms")) {
+      act(() => useDesk.setState({ view }));
+      expect(container.innerHTML, view).toBe("");
+    }
+    act(() => useDesk.setState({ view: "rooms", activeRoom: "r1" }));
+    expect(container.innerHTML, "a room").toBe("");
+    act(() => useDesk.setState({ activeRoom: null }));
+    act(() => useUi.getState().setAgentTab("h/kestrel", "settings"));
+    expect(container.innerHTML, "the agent's settings").toBe("");
+    act(() => useUi.getState().setAgentTab("h/kestrel", "chat"));
+    act(() => useChat.setState({ activeAgent: null }));
+    expect(container.innerHTML, "no agent").toBe("");
+    act(() => useChat.setState({ activeAgent: "h/kestrel" }));
+    expect(await screen.findAllByText("Name of a")).toHaveLength(2);
+    expect(document.querySelectorAll(".thread-panel")).toHaveLength(1);
+  });
+
+  it("opens and closes with its shortcut over the agent's chat, and is left be on other screens", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: false });
     render(<Dock />);
-    await screen.findByText("Name of a");
-    act(() => useDashboards.setState({ dashboards: [{ id: "d1", name: "Overview" }] as never }));
+    await screen.findByRole("complementary", { name: "Threads, closed" });
+    const press = () => fireEvent.keyDown(window, { code: "Backslash", key: "\\", metaKey: true });
+    press();
     expect(useThreads.getState().open).toBe(true);
-    act(() => useDesk.setState({ view: "board" }));
+    press();
+    expect(useThreads.getState().open).toBe(false);
+    act(() => useDesk.setState({ view: "dashboard" }));
+    press();
     expect(useThreads.getState().open).toBe(false);
   });
 
-  it("says when a room thread couldn't be read, and tries again", async () => {
+  it("lists the open agent's threads alone, and closes one of another agent's when its chat goes", async () => {
     hub([FEATURES.threads]);
-    listed.threads = [];
-    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: at, replyCount: 1 } as RoomMessage;
-    const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockResolvedValue(parent);
-    const search = vi.fn(async () => []);
-    useDesk.setState({ hub: { roomMessage, search, roomMessages: async () => [] } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never, openThread: async () => undefined } as never);
-    useThreads.setState({ open: true, selected: { kind: "room", room: "r", thread: "p" } });
+    useChat.setState({
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", isDefault: true },
+        { hubId: "h", id: "wren", name: "Wren", isDefault: false },
+      ] as never,
+    });
+    listed.of = { kestrel: [thread("k1")], wren: [thread("w1")] };
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "k1" } });
     render(<Dock />);
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    await vi.waitFor(() => expect(roomMessage).toHaveBeenCalledTimes(2));
-    expect(screen.queryByText("This thread couldn’t be read.", { exact: false })).toBeNull();
-    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(screen.getAllByText("Name of k1").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Name of w1")).toBeNull();
+    act(() => useChat.setState({ activeAgent: "h/wren" }));
+    expect(await screen.findByText("Name of w1")).toBeTruthy();
+    expect(screen.queryByText("Name of k1")).toBeNull();
+    expect(document.querySelector(".thread-panel")).toBeNull();
+    expect(useThreads.getState().selected).toBeNull();
   });
 
-  it("pages on through replies that add no thread, to the end", async () => {
+  it("gives another agent's chat the stage when it is picked while the list covers main", async () => {
     hub([FEATURES.threads]);
-    listed.threads = [];
-    const ago = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
-    const parent = { id: "p", roomId: "r", author: "you", content: "the parent", createdAt: ago(999), replyCount: 250, lastReplyAt: ago(0) } as RoomMessage;
-    const replies = Array.from({ length: 250 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", author: "you", content: `reply ${i}`, createdAt: ago(i) }) as RoomMessage);
-    const search = vi.fn(async (f: { before?: string }, limit: number) =>
-      replies.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ roomId: "r", message, snippet: "" })),
-    );
-    useDesk.setState({ hub: { search, roomMessage: async () => parent } as never, connected: true, loaded: true, timelines: {}, rooms: { r: { id: "r", name: "ops" } } as never } as never);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useChat.setState({
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", isDefault: true },
+        { hubId: "h", id: "wren", name: "Wren", isDefault: false },
+      ] as never,
+    });
+    listed.of = { kestrel: [thread("k1")], wren: [thread("w1")] };
     useThreads.setState({ open: true });
     render(<Dock />);
-    await vi.waitFor(() => expect(screen.queryByText("Loading more threads…")).toBeNull());
-    expect(search).toHaveBeenCalledTimes(Math.ceil(250 / ROOM_PAGE));
-    expect(screen.getByText("the parent")).toBeTruthy();
-    useDesk.setState({ hub: null, rooms: {}, timelines: {} } as never);
+    await screen.findByText("Name of k1");
+    act(() => useChat.setState({ activeAgent: "h/wren" }));
+    expect(useThreads.getState().open).toBe(false);
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
+  it("shows in an ordinary agent's chat with no threads yet, saying how to start one", async () => {
+    hub([]);
+    listed.threads = [];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    expect(await screen.findByText("No threads with Kestrel yet")).toBeTruthy();
+    expect(screen.getByText(/Hover over a message and pick Reply in thread to start one/)).toBeTruthy();
   });
 
   it("gives the stage back when a column opens on it while it's covered, not when one shows late or comes back", async () => {
@@ -228,7 +296,7 @@ describe("ThreadsDock", () => {
     act(() => hub([FEATURES.threads]));
     expect(useThreads.getState().selected).toMatchObject({ parent: "b" });
     act(() => useDesk.setState({ openId: "s1" }));
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "b" } });
   });
 
   it("gives the stage back when what it covers is asked for again", async () => {
@@ -238,7 +306,116 @@ describe("ThreadsDock", () => {
     render(<Dock columns={2} />);
     await screen.findByPlaceholderText("Reply in thread");
     act(() => stageWanted());
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "a" } });
+  });
+});
+
+describe("the one thread open, on the far right", () => {
+  it("opens a row's thread as the one panel, another row's in its place, and closes it", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    expect(await screen.findByPlaceholderText("Reply in thread")).toBeTruthy();
+    expect(document.querySelectorAll(".thread-panel")).toHaveLength(1);
+    expect(document.querySelector(".thread-panel h2")!.textContent).toBe("Name of a");
+    fireEvent.click(screen.getByRole("button", { name: /^Name of b,/ }));
+    await vi.waitFor(() => expect(document.querySelector(".thread-panel h2")!.textContent).toBe("Name of b"));
+    expect(document.querySelectorAll(".thread-panel")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Close the thread" }));
+    expect(document.querySelector(".thread-panel")).toBeNull();
+    expect(useThreads.getState().selected).toBeNull();
+  });
+
+  it("fills the stage where a column would crowd main, closing as it goes back, not on a wide window", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useUi.setState({ panelFocus: null });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
+    expect(useThreads.getState().selected, "back to main closes it, leaving main whole").toBeNull();
+    expect(document.querySelector(".thread-panel")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open Threads/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));
+    expect(useUi.getState().panelFocus).toBeNull();
+  });
+
+  it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    act(() => useUi.getState().setDmThread("h/kestrel", "a"));
+    expect(useThreads.getState().selected).toBeNull();
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
+    expect(useUi.getState().dmThreads).toEqual({});
+    expect(document.querySelectorAll(".thread-panel")).toHaveLength(1);
+  });
+
+  it("heads the thread with what it's about, from its loaded start, never as just a thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("p", { name: null, snippet: null })];
+    useChat.setState({ histories: { "h/kestrel": { messages: [{ id: "p", role: "user", content: "#ok so rotate the signing key tonight?", at, status: "complete", tools: [] }], more: false, state: "ready" } } as never });
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "p" } });
+    render(<Dock />);
+    await vi.waitFor(() => expect(document.querySelector(".thread-panel h2")!.textContent).toBe("Rotate the signing key tonight?"));
+    useChat.setState({ histories: {} });
+  });
+});
+
+describe("a row's full line", () => {
+  const LONG = "Rotate the signing key tonight before the release goes out to every team";
+  it("shows in a popup on hover, gone as the pointer leaves", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { name: LONG })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Rotate the signing key/ });
+    expect(row.querySelector(".threads-name")!.textContent).not.toBe(LONG);
+    fireEvent.mouseEnter(row);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.textContent).toBe(LONG);
+    expect(row.getAttribute("aria-describedby")).toBe(tip.id);
+    fireEvent.mouseLeave(row);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("shows on no focus a click gives", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { name: LONG })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Rotate the signing key/ });
+    fireEvent.mouseDown(row);
+    act(() => row.focus());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("shows on keyboard focus at once, and Escape hides it without closing the list", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { name: LONG })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Rotate the signing key/ });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => row.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe(LONG);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(useThreads.getState().open).toBe(true);
   });
 });
 
