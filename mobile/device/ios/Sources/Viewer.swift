@@ -16,8 +16,9 @@ final class Viewer: NSObject, QLPreviewControllerDataSource, QLPreviewController
     let viewer = QLPreviewController()
     viewer.dataSource = self
     viewer.delegate = self
-    screen?.present(viewer, animated: true)
-    if viewer.presentingViewController == nil { closed(false) }
+    viewer.show(over: screen) { isShown in
+      if !isShown { self.closed(false) }
+    }
   }
 
   func numberOfPreviewItems(in _: QLPreviewController) -> Int { 1 }

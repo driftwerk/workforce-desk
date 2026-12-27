@@ -44,6 +44,7 @@ class DevicePlugin: Plugin {
       self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
       object: nil)
     DispatchQueue.global().async(execute: checkPicturesIfAsked)
+    checkShownIfAsked { self.inFront($0) }
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.

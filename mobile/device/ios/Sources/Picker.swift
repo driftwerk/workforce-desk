@@ -62,6 +62,8 @@ final class Picker: NSObject {
       how.preferredAssetRepresentationMode = .current
       let photos = PHPickerViewController(configuration: how)
       photos.delegate = self
+      // Swiped away, it tells its own delegate nothing.
+      photos.presentationController?.delegate = self
       show(photos, over: front)
     case .files:
       let files = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
@@ -90,9 +92,9 @@ final class Picker: NSObject {
 
   private func show(_ picker: UIViewController, over front: InFront) {
     front { screen in
-      screen?.present(picker, animated: true)
-      guard picker.presentingViewController != nil else { return self.end(nil) }
-      picker.presentationController?.delegate = self
+      picker.show(over: screen) { isShown in
+        if !isShown { self.end(nil) }
+      }
     }
   }
 
