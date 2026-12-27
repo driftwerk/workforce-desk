@@ -135,11 +135,8 @@ describe("where what's said to a boss aloud goes", () => {
     expect(spokenIn(BASE)).toBe(BASE);
   });
 
-  it("is any thread open there on a hub whose threads are helpers, else main", () => {
-    useChat.setState((s) => ({ channels: { [BASE]: [] }, conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set([FEATURES.dmThreads, FEATURES.threadsAreHelpers]) } } }));
-    viewing("row-5");
-    expect(spokenIn(BASE)).toBe(threadKey(BASE, "row-5"));
-    viewing(null);
+  it("is main where the thread open is a retired channel's, whose answers come to main", () => {
+    useChat.setState({ channels: { [BASE]: [{ ...BILLING, item: null, state: "archived", retiredAt: "2026-12-20T08:00:00Z" }] } });
     expect(spokenIn(BASE)).toBe(BASE);
   });
 

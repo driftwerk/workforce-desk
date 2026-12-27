@@ -45,8 +45,10 @@ const readArchived = async (key: string, again = false): Promise<void> => {
   if (begun.get(key) === ended && !again) return;
   begun.set(key, ended);
   if (ended === null) return void useArchivedChannels.setState({ [key]: [] });
-  const all = await fetchChannels(hub, agent.id, { [ended]: true }).catch(() => (begun.delete(key), null));
-  if (all) useArchivedChannels.setState({ [key]: all.filter((c) => isWorkChannel(c) && c.state === "archived" && (ended === "retired") === (c.retiredAt !== null)) });
+  const all = await fetchChannels(hub, agent.id, { [ended]: true }).catch(() => null);
+  if (begun.get(key) !== ended) return;
+  if (!all) return void begun.delete(key);
+  useArchivedChannels.setState({ [key]: all.filter((c) => isWorkChannel(c) && c.state === "archived" && (ended === "retired") === (c.retiredAt !== null)) });
 };
 
 /** DM `key`'s boss's work channels Desk has read: its children, then its

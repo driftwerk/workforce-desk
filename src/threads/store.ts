@@ -1,6 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { create } from "zustand";
+import type { WorkChannel } from "../chat/channels";
 import { fetchHistory, fromHub, readConversation } from "../chat/history";
 import { readAround } from "../chat/search";
 import { useChat } from "../chat/store";
@@ -451,6 +452,11 @@ export interface Listing {
   anchored: boolean;
 }
 
+/** Thread `t` once `helper` answers on it: an old channel's no more, by the
+ *  helper's name where it has one, else the channel's. */
+const helped = (t: ListedThread, helper: WorkChannel): ListedThread =>
+  t.origin === "retired" ? { ...t, name: helper.name ?? t.name, mark: null, origin: null } : t;
+
 /** Every thread read, as rows: agent `only`'s alone where given. */
 export const useListing = (only?: string): Listing => {
   const dms = useThreads((s) => s.dms);
@@ -475,8 +481,7 @@ export const useListing = (only?: string): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      const children = [...(channels[key] ?? []), ...(archived[key] ?? [])].filter((c) => c.retiredAt === null || !helpers?.has(c.anchor));
-      return withChannels(f.threads, children).flatMap((t) => {
+      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).flatMap((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
@@ -484,7 +489,7 @@ export const useListing = (only?: string): Listing => {
         const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k]?.lastAt === t.lastAt ? readReplies[k].read : undefined;
         const helper = helpers?.get(t.parent);
         const words = { anchor, replies, title: helper?.title ?? null, reading: !!reading[k] };
-        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
+        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(helped(t, helper), helper) : t, owner, reads[k], anchor, words)];
       });
     });
     const rows = mergeLists(feedRows);

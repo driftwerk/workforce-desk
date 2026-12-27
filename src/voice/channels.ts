@@ -2,7 +2,7 @@ import type { WorkChannel } from "../chat/channels";
 import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
-import { FEATURES, type DeliveryKind } from "../chat/types";
+import type { DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
 import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
 import { loadedSummary } from "../threads/list";
@@ -14,13 +14,11 @@ import { newsOf } from "./updates";
 // open in the Threads view, a switch command opens another there, and what
 // another tells you is announced by its name.
 
-/** The conversation of boss `base` what's said to it aloud goes to: the
- *  thread open beside its chat, on a hub whose threads are helpers, else
- *  its old work channel open there, else main. */
+/** The conversation of boss `base` what's said to it aloud goes to: its
+ *  old work channel open beside its chat, still a channel, else main. */
 export const spokenIn = (base: string): string => {
   const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
-  const helpers = !!useChat.getState().conversations[base]?.features?.has(FEATURES.threadsAreHelpers);
-  return anchor && (helpers || workChannelOn(knownChannels(base), anchor)) ? threadKey(base, anchor) : base;
+  return anchor && workChannelOn(knownChannels(base), anchor)?.retiredAt === null ? threadKey(base, anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;
