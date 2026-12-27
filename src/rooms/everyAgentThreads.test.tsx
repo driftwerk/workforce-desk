@@ -34,6 +34,7 @@ const { useReads } = await import("../unread/reads");
 const { useSettings } = await import("../settings/store");
 const { useUi } = await import("../shell/ui");
 const { Rooms } = await import("./Rooms");
+const { DmThreadPanel } = await import("./DmThread");
 
 Element.prototype.scrollIntoView = () => {};
 
@@ -63,7 +64,7 @@ const serve = () =>
 
 const open = async (agent: typeof ordinary, features: string[] | null) => {
   serve();
-  render(<Rooms />);
+  render(<ChatAndThread agent={agent} />);
   act(() => useChat.getState().openDm(`acme/${agent.id}`));
   await vi.waitFor(() => expect(FakeSocket.find("/ws", agent.id, "desk")).toBeDefined());
   if (features)
@@ -73,6 +74,17 @@ const open = async (agent: typeof ordinary, features: string[] | null) => {
     });
   await vi.waitFor(() => expect(screen.getByText(said)).toBeTruthy());
 };
+
+/** The chat, and the thread open beside it, as Desk lays them out. */
+function ChatAndThread({ agent }: { agent: typeof ordinary }) {
+  const parent = useUi((u) => u.dmThreads[`acme/${agent.id}`]);
+  return (
+    <>
+      <Rooms />
+      {parent && <DmThreadPanel agent={agent} hub={HUB} parent={parent} />}
+    </>
+  );
+}
 
 const actionsOf = (text: string) => screen.getByText(text).closest(".room-msg")?.querySelector(".msg-actions")?.textContent ?? "";
 
@@ -104,6 +116,36 @@ describe.each([
     expect(screen.queryByRole("note")).toBeNull();
   });
 
+  it("answers in the thread it was asked in, with what the thread is on, and not in the chat", async () => {
+    await open(agent, THREADS);
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Reply in thread" })));
+    await vi.waitFor(() => expect(FakeSocket.find("/ws", agent.id, "desk:thread:k0")).toBeDefined());
+    const thread = FakeSocket.find("/ws", agent.id, "desk:thread:k0")!;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+      thread.receive({ type: "connected", session_id: `s-${agent.id}-k0`, features: THREADS });
+    });
+    const box = await screen.findByRole("textbox", { name: `Reply in thread to ${agent.name}` });
+    fireEvent.change(box, { target: { value: "is it still failing?" } });
+    fireEvent.submit(box.closest("form")!);
+    await vi.waitFor(() => expect(thread.chats).toHaveLength(1));
+    expect(thread.chats[0]).toMatchObject({
+      content: "is it still failing?",
+      desk: { place: { kind: "dm", thread: "k0" }, context: [{ from: agent.name, text: said }] },
+    });
+    expect(FakeSocket.find("/ws", agent.id, "desk")!.chats).toHaveLength(0);
+    const ref = thread.chats[0]!.turn_ref as string;
+    await act(async () => {
+      thread.receive({ type: "stream_start", turn_ref: ref, id: "r1" });
+      thread.receive({ type: "stream_delta", turn_ref: ref, id: "r1", content: "Fixed since the cache was cleared." });
+      thread.receive({ type: "stream_end", turn_ref: ref, id: "r1" });
+    });
+    await screen.findByText("Fixed since the cache was cleared.");
+    const shown = screen.getAllByText("Fixed since the cache was cleared.");
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.closest(".thread-panel")).not.toBeNull();
+  });
+
   it("offers Always reply in a thread", async () => {
     await open(agent, THREADS);
     fireEvent.click(screen.getByRole("button", { name: `More for ${agent.name}` }));
@@ -118,8 +160,14 @@ describe.each([
 
   it("says why where its hub keeps no conversations for threads", async () => {
     await open(agent, BASE);
-    expect(screen.getByRole("note").textContent).toBe("Acme can’t keep threads: a hub keeps them only in Postgres, for a person signed in to it.");
+    expect(screen.getByRole("note").textContent).toBe("Acme can’t keep threads: they need a newer hub that keeps its conversations in Postgres, with you signed in to it.");
     expect(actionsOf(said)).not.toContain("Reply in thread");
+  });
+
+  it("says Desk needs updating where it is this computer's hub that can't keep them", async () => {
+    useChat.setState({ hubs: [{ ...HUB, label: "This computer", local: true }] });
+    await open(agent, OLDER);
+    expect(screen.getByRole("note").textContent).toBe("This computer’s hub can’t keep threads yet. Update Desk to have them here.");
   });
 
   it("starts threads while it connects, where its hub is known to keep them", async () => {

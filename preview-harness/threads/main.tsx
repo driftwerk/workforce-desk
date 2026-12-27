@@ -27,7 +27,8 @@ import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThre
 // main conversation is a boss's whose threads are helpers: hub=old drops
 // boss.threads_are_helpers, hub=h2 adds the paged listing), agent=<id> (the
 // chat open is that agent's, not Desk's), threads=older|none (its hub keeps
-// no threads: an older one, or one without Postgres).
+// no threads: an older one, or one without Postgres), remote=1 (the hub is
+// another computer's, not this one's).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -47,6 +48,7 @@ const PAGED = CHIPS ? H2 : !OLD;
 const MAIN = CHIPS ? "boss" : "desk";
 const SHOWN = q.get("agent") ?? MAIN;
 const THREADLESS = q.get("threads");
+const REMOTE = q.get("remote") === "1";
 const THREAD_FEATURES = ["desk.dm_threads", "desk.thread_starts", "desk.threads", "desk.threads_search"];
 const OFFERED = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
 const FEATURES = THREADLESS ? [...OFFERED.filter((f) => !THREAD_FEATURES.includes(f)), ...(THREADLESS === "older" ? ["desk.deliveries"] : [])] : OFFERED;
@@ -166,7 +168,7 @@ const localHub = {
   unread: async () => ({ rooms: [], sessions: [] }),
 };
 useChat.setState({
-  hubs: [{ id: HUB, label: "This computer", url: "http://dw.test", local: true, revision: "t" }] as never,
+  hubs: [{ id: HUB, label: REMOTE ? "Team hub" : "This computer", url: "http://dw.test", local: !REMOTE, revision: "t" }] as never,
   roster: AGENTS.map((a) => ({ hubId: HUB, id: a.id === "desk" ? MAIN : a.id, name: a.name, model: null, provider: null, isDefault: a.isDefault })) as never,
   rosterRead: true,
   hubFeatures: { [HUB]: new Set(FEATURES) } as never,

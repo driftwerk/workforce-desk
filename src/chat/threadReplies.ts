@@ -19,7 +19,7 @@ export const canStartThreads = (features: ReadonlySet<string> | null | undefined
  *  threads, said in it; null where it has them, or isn't connected yet.
  *  `group` names the group whose boss conversation it is. */
 export const whyNoThreads = (
-  hub: Pick<HubAccount, "label" | "machine">,
+  hub: Pick<HubAccount, "label" | "machine" | "local">,
   name: string,
   features: ReadonlySet<string> | null | undefined,
   group?: string,
@@ -28,7 +28,8 @@ export const whyNoThreads = (
   if (group !== undefined) return `Threads with ${name} are kept in your own chat with ${name}, not in this conversation about ${group}.`;
   if (features.has(FEATURES.dmThreads)) return null;
   if (hub.machine) return `${hub.label} keeps no threads: Desk reaches it with this computer’s key, and a hub keeps threads only for a person signed in to it.`;
-  if (!features.has(FEATURES.deliveries)) return `${hub.label} can’t keep threads: a hub keeps them only in Postgres, for a person signed in to it.`;
+  if (hub.local) return "This computer’s hub can’t keep threads yet. Update Desk to have them here.";
+  if (!features.has(FEATURES.deliveries)) return `${hub.label} can’t keep threads: they need a newer hub that keeps its conversations in Postgres, with you signed in to it.`;
   return `${hub.label} can’t keep threads yet: they come with a newer hub.`;
 };
 

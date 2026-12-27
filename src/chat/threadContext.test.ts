@@ -130,6 +130,55 @@ describe("A thread's read of its DM", () => {
     expect(useChat.getState().leads[key]).toBeUndefined();
   });
 
+  it("holds what the thread queued until it is read, then sends it with the context", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const key = threadKey("acme/scout", "p");
+    const socket = await opened(key, "scout");
+    useChat.getState().enqueue(key, "clear it?");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(socket.chats).toHaveLength(0);
+    answer(Response.json({ messages: [row("p", "agent", "the cache is stale")] }));
+    await vi.waitFor(() => expect(socket.chats).toHaveLength(1));
+    expect(sentTurn(socket)?.context).toEqual([{ from: "Scout", text: "the cache is stale" }]);
+  });
+
+  it("sends what the thread queued once its read failed, without context", async () => {
+    let refuse!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (refuse = resolve))));
+    const key = threadKey("acme/scout", "p");
+    const socket = await opened(key, "scout");
+    useChat.getState().enqueue(key, "clear it?");
+    refuse(new Response("", { status: 503 }));
+    await vi.waitFor(() => expect(socket.chats).toHaveLength(1));
+    expect(sentTurn(socket)?.context).toEqual([]);
+  });
+
+  it("is read again when the thread connects again after a read that failed", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) =>
+        !String(url instanceof Request ? url.url : url).includes("around=")
+          ? new Response("", { status: 404 })
+          : ++calls === 1
+            ? new Response("", { status: 503 })
+            : Response.json({ messages: [row("p", "user", "ship it?")] }),
+      ),
+    );
+    const key = threadKey("acme/scout", "p");
+    const first = await opened(key, "scout");
+    await vi.waitFor(() => expect(calls).toBe(1));
+    expect(useChat.getState().leads[key]).toBeUndefined();
+    first.drop();
+    await vi.waitFor(() => expect(FakeSocket.find("/ws", "scout", "desk:thread:p")).toBeDefined(), { timeout: 3000 });
+    const again = FakeSocket.find("/ws", "scout", "desk:thread:p")!;
+    await Promise.resolve();
+    again.receive({ type: "connected", session_id: "s-again", features: FEATURE_SET });
+    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeDefined());
+    expect(calls).toBe(2);
+  });
+
   it("leaves the turn without context where the hub can't read around a message", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
     const key = threadKey("acme/scout", "p");

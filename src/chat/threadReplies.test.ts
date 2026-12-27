@@ -135,7 +135,7 @@ describe("A new message that starts its own thread", () => {
 });
 
 describe("Why a chat has no threads", () => {
-  const hub = { label: "Acme" };
+  const hub = { label: "Acme", local: false };
   const threads = new Set(["desk.deliveries", "desk.dm_threads"]);
 
   it("is nothing where its hub keeps them, or before it has said what it offers", () => {
@@ -151,8 +151,11 @@ describe("Why a chat has no threads", () => {
 
   it("names the hub, and what it needs", () => {
     expect(whyNoThreads(hub, "Scout", new Set(["desk.deliveries"]))).toBe("Acme can’t keep threads yet: they come with a newer hub.");
-    expect(whyNoThreads(hub, "Scout", new Set(["desk.place"]))).toBe("Acme can’t keep threads: a hub keeps them only in Postgres, for a person signed in to it.");
-    expect(whyNoThreads({ label: "Studio Mac", machine: "m1" }, "Scout", new Set(["desk.place"]))).toBe(
+    expect(whyNoThreads(hub, "Scout", new Set(["desk.place"]))).toBe(
+      "Acme can’t keep threads: they need a newer hub that keeps its conversations in Postgres, with you signed in to it.",
+    );
+    expect(whyNoThreads({ label: "This computer", local: true }, "Scout", new Set(["desk.place"]))).toBe("This computer’s hub can’t keep threads yet. Update Desk to have them here.");
+    expect(whyNoThreads({ label: "Studio Mac", machine: "m1", local: false }, "Scout", new Set(["desk.place"]))).toBe(
       "Studio Mac keeps no threads: Desk reaches it with this computer’s key, and a hub keeps threads only for a person signed in to it.",
     );
   });

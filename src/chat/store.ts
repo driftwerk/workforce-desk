@@ -299,6 +299,9 @@ export const dmTurn = (voice?: DeskVoice): DeskTurn => ({
 });
 
 const live = new Map<string, Conversation>();
+/** The reads of threads' leads under way, by thread key. */
+const leading = new Set<string>();
+
 /** Each open DM's watch on whether its agent is a boss in one conversation. */
 const bossWatch = new Map<string, () => void>();
 
@@ -413,7 +416,7 @@ const drain = (key: string) => {
   // A queued message being edited that's gone (sent or taken out from
   // another window) holds nothing back.
   if (q?.editing && !q.items.some((i) => i.id === q.editing)) return useChat.getState().editingQueued(key, null);
-  if (!q?.items.length || q.paused || q.editing || !c.connected) return;
+  if (!q?.items.length || q.paused || q.editing || !c.connected || leading.has(key)) return;
   if (q.items.some((i) => i.sending)) return;
   const wait = held.get(key);
   if (wait && wait.until > now) return checkAgain(key, wait.until - now);
@@ -618,22 +621,20 @@ export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
   return { ...turn, place, context: contextBefore(chat, parent, "You", name ?? "The agent") };
 };
 
-/** The reads of threads' leads under way, by thread key. */
-const leading = new Set<string>();
-
 /** Reads the DM around the message thread `key` is on, for its turns'
  *  context, where Desk hasn't that message loaded: a thread opened from the
- *  Threads view or a search, or on a message older than the DM's page. */
+ *  Threads view or a search, or on a message older than the DM's page. What
+ *  the thread queued waits for it, and goes once it is read or failed. */
 const readLead = async (key: string): Promise<void> => {
   const { parent, boss } = splitKey(key);
   const s = useChat.getState();
   const at = whereIs(s, key);
   if (!parent || boss || !at || leading.has(key) || leadOf(s, key, parent)) return;
   leading.add(key);
-  const page = await readAround(at.hub, at.agent.id, parent, 2 * CONTEXT_LINES)
-    .catch(() => null)
-    .finally(() => leading.delete(key));
+  const page = await readAround(at.hub, at.agent.id, parent, 2 * CONTEXT_LINES).catch(() => null);
+  leading.delete(key);
   if (page?.messages.some((m) => m.id === parent) && live.has(key)) useChat.setState((st) => ({ leads: { ...st.leads, [key]: page.messages } }));
+  drain(key);
 };
 
 /** A live conversation with the agent, opened if it isn't yet; false for
@@ -683,6 +684,9 @@ const ensure = (key: string): boolean => {
       void useChat.getState().refreshHistory(key);
     }
     if (rejoined) everConnected = true;
+    // A thread's turns wait on its read of the DM, each time it connects
+    // until one is had.
+    if (rejoined && parent) void readLead(key);
     settleEdits(key, c);
     // Free again: what's queued goes next.
     queueMicrotask(() => drain(key));
@@ -732,7 +736,6 @@ const ensure = (key: string): boolean => {
   bossWatch.set(key, useBossStates.subscribe(follow));
   // A thread opened while its DM isn't on screen still learns how its boss runs.
   if (parent && !(base in useBossStates.getState())) void readBossState(base, hub, agent.id);
-  if (parent) void readLead(key);
   return true;
 };
 
