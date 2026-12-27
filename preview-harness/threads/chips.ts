@@ -52,6 +52,13 @@ const ASKS: Ask[] = [
     answers: [{ text: "Found it and fixed it: two schedulers ran after Monday's restart. Only one runs now, so the digest goes out once.", at: 280 }],
   },
   {
+    id: "a-ended",
+    text: "see whether the old billing exporter can be switched off",
+    at: 240,
+    helper: { name: "Old billing exporter", channel_state: "archived", replies: 1 },
+    thread: [{ from: "agent", text: "Two reports still read from it; I left it on and ended here.", at: 236 }],
+  },
+  {
     id: "a-run",
     text: "check the larkspur PRs and merge whatever is green, rebase the rest. dont touch anything that is still being reviewed",
     at: 120,
@@ -134,6 +141,21 @@ const ASKS: Ask[] = [
   },
 ];
 
+/** An ask from weeks ago, before main's loaded page: its thread is opened
+ *  from the list, its first message and its helper's answer read around
+ *  it. */
+const EARLIER: Ask = {
+  id: "a-earlier",
+  text: "find every cron job that still writes to the old reports bucket",
+  at: 30_000,
+  helper: { name: "Cron jobs on the old reports bucket", channel_state: "archived", replies: 2 },
+  thread: [
+    { from: "agent", text: "Three jobs write there: nightly-usage, invoices-export and audit-trail.", at: 29_990 },
+    { from: "agent", text: "Moved all three to the new bucket; the old one has had no writes since.", at: 29_000 },
+  ],
+  answers: [{ text: "All three cron jobs now write to the new bucket, and the old one gets nothing.", at: 28_990 }],
+};
+
 /** A plain thread on one of the person's messages, holding only working
  *  notes and a notice: it has no replies. */
 const NOTES = {
@@ -160,18 +182,25 @@ export const CHIP_HISTORY = [
 ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
 /** The boss's children, as `/channels` lists them. */
-export const CHIP_CHANNELS = ASKS.flatMap((a) => (a.helper ? [helper(a.id, { ...a.helper, last_at: a.thread?.at(-1) ? ago(a.thread.at(-1)!.at) : null })] : []));
+export const CHIP_CHANNELS = [...ASKS, EARLIER].flatMap((a) => (a.helper ? [helper(a.id, { ...a.helper, last_at: a.thread?.at(-1) ? ago(a.thread.at(-1)!.at) : null })] : []));
 
 /** The threads as `/threads` lists them: today's counts include notes; a
  *  hub with the paged listing counts replies alone, the answers in main
  *  among them. */
-export const chipThreads = (repliesOnly: boolean) => [...ASKS, NOTES]
+export const chipThreads = (repliesOnly: boolean) => [...ASKS, NOTES, EARLIER]
   .filter((a) => a.thread?.length)
   .map((a) => ({ parent: a.id, replies: repliesOnly ? a.thread!.filter((t) => !("note" in t && t.note)).length + ("answers" in a && a.answers ? a.answers.length : 0) : a.thread!.length, last_at: ago(a.thread!.at(-1)!.at), authors: [...new Set(a.thread!.map((t) => t.from))], working: !!a.helper?.running }))
   .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at));
 
 /** Thread `parent`'s own messages, oldest first. */
 export const chipThread = (parent: string) =>
-  ([...ASKS, NOTES].find((a) => a.id === parent)?.thread ?? []).map((t, i) => said(`${parent}-r-${i}`, t.from, t.text, t.at, t.note ? { note: true } : undefined));
+  ([...ASKS, NOTES, EARLIER].find((a) => a.id === parent)?.thread ?? []).map((t, i) => said(`${parent}-r-${i}`, t.from, t.text, t.at, t.note ? { note: true } : undefined));
 
-export const CHIP_IDS = new Set([...ASKS, NOTES].map((a) => a.id));
+/** What main reads around its ask from weeks ago: the ask, then its
+ *  helper's answer. */
+export const chipAround = (id: string) =>
+  id === EARLIER.id
+    ? [said(EARLIER.id, "user", EARLIER.text, EARLIER.at), ...EARLIER.answers!.map((x, i) => said(`${EARLIER.id}-ans-${i}`, "agent", x.text, x.at, { told: true, in_reply_to: EARLIER.id }))]
+    : null;
+
+export const CHIP_IDS = new Set([...ASKS, NOTES, EARLIER].map((a) => a.id));

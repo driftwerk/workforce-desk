@@ -201,7 +201,7 @@ describe("a boss's Work list", () => {
     expect((mainBox() as HTMLTextAreaElement).value).toBe("half a thought");
   });
 
-  it("opens a channel's thread in main's place, and a plain thread in the Threads view, never beside it as well", async () => {
+  it("opens a channel's thread in main's place, never beside it as well", async () => {
     await shown();
     useUi.getState().setDmThread(BASE, "row-1");
     openDmThread(BASE, "row-2");
@@ -210,8 +210,18 @@ describe("a boss's Work list", () => {
     fireEvent.click(row(/Billing export/));
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     openDmThread(BASE, "row-5");
+    expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
+    expect(useThreads.getState().selected).toBeNull();
+    expect(opened()).toBe("row-1");
+  });
+
+  it("opens a plain thread in the Threads view where its hub's threads are helpers, a channel's still in main's place", async () => {
+    await shown();
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...s.conversations[BASE]!, features: new Set([...FEATURED, FEATURES.threadsAreHelpers]) } } }));
+    openDmThread(BASE, "row-5");
     expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-5" } });
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
+    act(() => openDmThread(BASE, "row-1"));
     expect(opened()).toBe("row-1");
   });
 

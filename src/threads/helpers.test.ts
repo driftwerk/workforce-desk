@@ -6,6 +6,7 @@ import {
   answersByAnchor,
   answersTo,
   helperChip,
+  helpersByAnchor,
   helperName,
   helperOn,
   helperReplies,
@@ -13,7 +14,6 @@ import {
   helperState,
   isAnswerRow,
   isReply,
-  prLabel,
   SAID_MAX,
   withAnswers,
   withHelper,
@@ -73,6 +73,7 @@ describe("a helper's answers in main", () => {
     const answers = [answer("a1", "row-1", "2026-12-26T10:05:00Z"), answer("a2", "row-1", "2026-12-26T10:20:00Z"), msg("r2", { at: "2026-12-26T10:10:00Z" })];
     expect(withAnswers(replies, answers).map((m) => m.id)).toEqual(["r1", "a1", "r2", "a2"]);
     expect(withAnswers(replies, [])).toEqual(replies);
+    expect(withAnswers(replies, [...answers, answers[0]!]).map((m) => m.id)).toEqual(["r1", "a1", "r2", "a2"]);
   });
 
   it("count as replies, and notes, notices and reactions never do", () => {
@@ -116,19 +117,19 @@ describe("a helper's chip", () => {
   });
 });
 
-describe("a pull request's label", () => {
-  it.each([
-    ["https://git.example.com/acme/app/pull/42", "PR #42"],
-    ["#7", "PR #7"],
-    ["https://git.example.com/acme/app/merge_requests/9", "PR"],
-  ])("of %s is %s", (pr, label) => expect(prLabel(pr)).toBe(label));
-});
-
 describe("a boss's helpers", () => {
   it("are found by the row they are on, never a channel there", () => {
     const work = helper({ helps: null, item: "i-1", conversation: "c-0" });
     expect(helperOn([work, helper()], "row-1")?.conversation).toBe("c-1");
     expect(helperOn([work], "row-1")).toBeUndefined();
+  });
+
+  it("are the open one where a row has more, else the first", () => {
+    const ended = helper({ conversation: "c-0", state: "archived" });
+    const later = helper({ conversation: "c-2", state: "archived" });
+    expect(helpersByAnchor([ended, helper(), later]).get("row-1")?.conversation).toBe("c-1");
+    expect(helpersByAnchor([ended, later]).get("row-1")?.conversation).toBe("c-0");
+    expect([...helpersByAnchor([helper(), helper({ conversation: "c-3", anchor: "row-3" })]).keys()]).toEqual(["row-1", "row-3"]);
   });
 
   it("say how many work and how many need you", () => {

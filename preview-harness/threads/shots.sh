@@ -81,7 +81,8 @@ for theme in night day; do
     "chips-thread-running-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-run" "" \
     "chips-thread-done-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-done" "" \
     "chips-thread-failed-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-fail" "" \
-    "chips-thread-notes-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-notes" ""
+    "chips-thread-notes-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-notes" "" \
+    "chips-thread-earlier-$theme-1440" "theme=$theme&chips=1&open=1&pick=a-earlier" 'await new Promise(r => setTimeout(r, 1500));'
 done
 top='document.querySelector(".dm-scroll").scrollTop = 0; await new Promise(r => setTimeout(r, 400));'
 H=1800 W=1440 node shoot.mjs "$out" \

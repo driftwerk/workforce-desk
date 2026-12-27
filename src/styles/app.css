@@ -2414,6 +2414,9 @@ button.thread-chip.helper-chip:hover {
 }
 .helper-chip-fact {
   flex: none;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* Above a helper's answer in main: the message it answers, in a line. */
 .answer-quote {

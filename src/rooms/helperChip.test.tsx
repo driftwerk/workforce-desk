@@ -106,7 +106,23 @@ describe("a helper's chip under your message in main", () => {
   });
 });
 
+describe("a helper's chip on a message that started its thread", () => {
+  it("is the helper's", () => {
+    const started = [{ ...MAIN[0]!, startsThread: true }, ...MAIN.slice(1)];
+    seed([...HELPERS, FEATURES.threadStarts], [helperChild({ running: true })], { histories: { [BASE]: read(started) } });
+    render(<DirectMessage />);
+    expect(chip().classList.contains("helper-chip")).toBe(true);
+  });
+});
+
 describe("a helper's answer in main", () => {
+  it("quotes Desk's own row where its helper is on one", () => {
+    const own = [msg("row-9", 0, { content: "I'll watch the nightly build for you" }), answer("ans-9", "row-9", 5, "The nightly build is green.")];
+    seed(HELPERS, [helperChild({ anchor: "row-9" })], { histories: { [BASE]: read(own) }, threads: { [BASE]: [] } });
+    render(<DirectMessage />);
+    expect(screen.getByRole("button", { name: /answering/ }).textContent).toBe("↳ answering I'll watch the nightly build for you");
+  });
+
   it("quotes in a line the message it answers, opening its thread", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);

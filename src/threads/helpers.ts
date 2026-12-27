@@ -1,6 +1,7 @@
 import type { WorkChannel } from "../chat/channels";
 import type { ThreadSummary } from "../chat/thread";
 import type { ChatMessage } from "../chat/types";
+import { prLabel } from "../rooms/workList";
 import { firstLine, plural } from "../unread/rows";
 import { clip, NAME_MAX, nameOf, type ListedThread, type Mark } from "./list";
 
@@ -34,7 +35,7 @@ export const STATE_TONES: Readonly<Record<HelperState, string>> = {
   idle: "idle",
 };
 
-/** The longest line of a helper's a chip says. */
+/** The longest line a helper's chip says. */
 export const SAID_MAX = 120;
 
 /** Whether `m` is a helper's answer in main: its words to you, replying to
@@ -59,7 +60,7 @@ export const isReply = (m: ChatMessage): boolean => !m.note && !m.notice && !m.r
 /** `replies` with main's `answers` among them, each once, in time order. */
 export const withAnswers = (replies: readonly ChatMessage[], answers: readonly ChatMessage[]): ChatMessage[] => {
   const had = new Set(replies.map((m) => m.id));
-  const extra = answers.filter((m) => !had.has(m.id));
+  const extra = [...new Map(answers.filter((m) => !had.has(m.id)).map((m) => [m.id, m])).values()];
   if (!extra.length) return [...replies];
   const at = (m: ChatMessage) => Date.parse(m.at) || 0;
   return extra.reduce(
@@ -71,8 +72,16 @@ export const withAnswers = (replies: readonly ChatMessage[], answers: readonly C
   );
 };
 
+/** A boss's helpers among its `children`, by the row each is on: the open
+ *  one where a row has more. */
+export const helpersByAnchor = (children: readonly WorkChannel[]): ReadonlyMap<string, WorkChannel> =>
+  children.reduce((by, c) => {
+    const had = by.get(c.anchor);
+    return c.helps === null || (had && (had.state === "open" || c.state !== "open")) ? by : by.set(c.anchor, c);
+  }, new Map<string, WorkChannel>());
+
 /** The helper on row `anchor` among a boss's children. */
-export const helperOn = (children: readonly WorkChannel[], anchor: string): WorkChannel | undefined => children.find((c) => c.helps !== null && c.anchor === anchor);
+export const helperOn = (children: readonly WorkChannel[], anchor: string): WorkChannel | undefined => helpersByAnchor(children).get(anchor);
 
 /** Where helper `c` stands, its turn `live` here too, `answered` once it
  *  told you an answer. */
@@ -90,11 +99,8 @@ export const helperState = (c: WorkChannel, live: boolean, answered: boolean): H
  *  the start of the message it is on. */
 export const helperName = (c: WorkChannel, anchor: string | undefined): string => nameOf(c.name ?? (c.title ? clip(c.title, NAME_MAX) : null), anchor);
 
-/** "PR #42" for a pull request's link, else "PR". */
-export const prLabel = (pr: string): string => {
-  const n = /\/pull\/(\d+)/.exec(pr)?.[1] ?? /^#?(\d+)$/.exec(pr.trim())?.[1];
-  return n ? `PR #${n}` : "PR";
-};
+/** What a helper's chip reads of its thread's listing. */
+type Listed = Pick<ThreadSummary, "replies" | "snippet">;
 
 /** What a thread's chip says of a helper. */
 export interface HelperChip {
@@ -110,7 +116,7 @@ export interface HelperChip {
 /** How many replies a helper's thread has: the hub's count where it counts
  *  replies alone and main's answers with them (`repliesOnly`), else the
  *  helper's own words and yours, with its answers in main. */
-export const helperReplies = (c: WorkChannel, thread: ThreadSummary | undefined, answers: number, repliesOnly: boolean): number =>
+export const helperReplies = (c: WorkChannel, thread: Listed | undefined, answers: number, repliesOnly: boolean): number =>
   repliesOnly && thread ? thread.replies : c.replies + answers;
 
 /** Helper `c`'s chip on the thread `thread` lists, on a message saying
@@ -125,7 +131,7 @@ export const helperChip = ({
   repliesOnly,
 }: {
   helper: WorkChannel;
-  thread: ThreadSummary | undefined;
+  thread: Listed | undefined;
   anchor: string | undefined;
   answers: readonly ChatMessage[];
   live: boolean;

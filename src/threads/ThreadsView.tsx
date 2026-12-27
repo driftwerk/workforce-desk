@@ -1,14 +1,16 @@
 import { useShallow } from "zustand/react/shallow";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBoard } from "../board/store";
-import { isRunning, useChat } from "../chat/store";
+import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent } from "../hub/types";
-import { DmThreadBody, useAnswers, useHelperOn } from "../rooms/DmThread";
+import { DmThreadBody, useAnswers, useHelperChip, useHelperOn } from "../rooms/DmThread";
 import { resumeHelper, stopHelper, type WorkChannel } from "../chat/channels";
-import { helperChip, STATE_TONES, STATE_WORDS } from "./helpers";
+import { STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "./helpers";
+import { liftsPause } from "../rooms/bossState";
+import { plainError } from "../ui/plainError";
 import { RoomThreadBody } from "../rooms/RoomView";
 import { placeKey } from "../rooms/window";
 import { useMainKey } from "../shell/mainName";
@@ -314,23 +316,32 @@ function ListBody({ listing }: { listing: Listing }) {
   );
 }
 
-/** "Running · 2 sessions · 7 replies", or since when nothing ran. */
-/** Thread `row`'s state line, saying how many replies it has where its
- *  hub `counts` replies alone, never its notes. */
+/** A state line: `words` marked in `tone`, then `rest`. */
+const markedLine = (tone: string, words: string, rest: string): ReactNode => (
+  <>
+    <span className={`tone-${tone} threads-pane-mark`}>
+      <span className="status-dot" aria-hidden="true" /> {words}
+    </span>
+    {rest && ` · ${rest}`}
+  </>
+);
+
+/** "Running · 2 sessions · 7 replies", or since when nothing ran: its
+ *  replies said where its hub `counts` them. */
 const stateLine = (row: ThreadRow, counts: boolean): ReactNode => {
   const replies = counts ? plural(row.replies, "reply", "replies") : null;
   const sessions = row.helper?.sessions ? `${row.helper.sessions} session${row.helper.sessions === 1 ? "" : "s"}` : null;
   const rest = [row.paused, sessions, replies].filter(Boolean).join(" · ");
-  return row.mark ? (
-    <>
-      <span className={`tone-${MARK_TONES[row.mark]} threads-pane-mark`}>
-        <span className="status-dot" aria-hidden="true" /> {MARK_WORDS[row.mark]}
-      </span>
-      {rest && ` · ${rest}`}
-    </>
-  ) : (
-    [`Last reply ${clockOf(row.lastAt)}`, rest].filter(Boolean).join(" · ")
-  );
+  return row.mark ? markedLine(MARK_TONES[row.mark], MARK_WORDS[row.mark], rest) : [`Last reply ${clockOf(row.lastAt)}`, rest].filter(Boolean).join(" · ");
+};
+
+/** "Stopped · why · 2 sessions · 5 replies": the open thread's helper as
+ *  `chip` says it, why it is paused from `pausedSaid`. */
+const helperLine = (chip: Chip, pausedSaid: string | null): ReactNode => {
+  const words = STATE_WORDS[chip.state];
+  const paused = chip.state === "stopped" || chip.state === "failed" ? pausedSaid : null;
+  const rest = [paused, ...chip.facts, plural(chip.replies, "reply", "replies")].filter(Boolean).join(" · ");
+  return words ? markedLine(STATE_TONES[chip.state], `${words.charAt(0).toUpperCase()}${words.slice(1)}`, rest) : rest;
 };
 
 /** What of thread `picked` is yet to be read: a DM thread's earlier pages,
@@ -370,61 +381,38 @@ export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): 
   return useMemo(() => ({ state, read }), [state, read]);
 }
 
-/** The helper of the thread open, as its header says it: how it stands,
- *  why it is paused, its sessions, pull request and replies. */
-function HelperLine({ agent, parent, helper }: { agent: string; parent: string; helper: WorkChannel }) {
-  const answers = useAnswers(agent, { id: parent });
-  const live = useChat((s) => isRunning(s.conversations[threadKey(agent, parent)]));
-  const repliesOnly = useChat((s) => !!s.conversations[agent]?.features?.has(FEATURES.threads));
-  const chip = helperChip({ helper, thread: undefined, anchor: undefined, answers, live, repliesOnly });
-  const words = STATE_WORDS[chip.state];
-  const paused = chip.state === "stopped" || chip.state === "failed" ? helper.pausedSaid : null;
-  const rest = [paused, ...chip.facts, plural(chip.replies, "reply", "replies")].filter(Boolean).join(" · ");
-  return words ? (
-    <>
-      <span className={`tone-${STATE_TONES[chip.state]} threads-pane-mark`}>
-        <span className="status-dot" aria-hidden="true" /> {words.charAt(0).toUpperCase() + words.slice(1)}
-      </span>{" "}
-      · {rest}
-    </>
-  ) : (
-    rest
-  );
-}
-
 /** Stop for the open thread's helper at work, Resume for one paused that
- *  your Resume lifts; why it stays paused, or what went wrong, said
- *  beneath. */
-function HelperStop({ agent, hub, helper }: { agent: Agent; hub: HubAccount; helper: WorkChannel }) {
+ *  your Resume lifts, as `chip` says it stands; why it stays paused, or
+ *  what went wrong, said beneath. */
+function HelperStop({ agent, hub, helper, chip }: { agent: Agent; hub: HubAccount; helper: WorkChannel; chip: Chip }) {
   const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<string | null>(null);
-  const paused = !!helper.paused;
-  if (helper.state !== "open" || (paused && helper.resumable === false)) return null;
+  const [problem, setProblem] = useState<string | null>(null);
+  const stops = chip.state === "running" || chip.state === "waiting";
+  const resumes = helper.state === "open" && liftsPause(helper.paused, helper.resumable);
+  if (!stops && !resumes) return null;
+  const base = agentKey(agent);
   const act = async () => {
     setBusy(true);
-    setSaid(null);
+    setProblem(null);
     try {
-      if (!paused) await stopHelper(hub, agent.id, helper.conversation);
-      else {
-        const resumed = await resumeHelper(hub, agent.id, helper.conversation);
-        if (!resumed.lifted) setSaid(resumed.said ?? "It stays paused.");
-      }
+      const said = stops ? (await stopHelper(hub, agent.id, helper.conversation), null) : (await resumeHelper(hub, agent.id, helper.conversation)).said;
+      await useChat.getState().loadChannels(base);
+      const now = useChat.getState().channels[base]?.find((c) => c.conversation === helper.conversation);
+      if (said && now?.paused) setProblem(said);
     } catch (e) {
-      setSaid(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-      void useChat.getState().loadChannels(agentKey(agent));
-      threadsMoved(agent.hubId, agent.id);
+      setProblem(plainError(e));
     }
+    setBusy(false);
+    threadsMoved(agent.hubId, agent.id);
   };
   return (
     <>
       <button type="button" className="btn btn-sm threads-pane-stop" disabled={busy} onClick={() => void act()}>
-        {paused ? "Resume" : "Stop"}
+        {stops ? "Stop" : "Resume"}
       </button>
-      {said && (
+      {problem && (
         <p className="threads-pane-said small" role="status">
-          {said}
+          {problem}
         </p>
       )}
     </>
@@ -439,9 +427,15 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
   const roomReady = useDesk((s) => picked.kind === "room" && !!s.timelines[picked.room]?.some((m) => m.id === picked.thread));
   const opened = useThreads((s) => s.opened);
   const openedAnswers = useThreads((s) => s.openedAnswers);
-  const helper = useHelperOn(agent ? agentKey(agent) : "", picked.kind === "dm" ? picked.parent : "");
-  const counts = useChat((s) => picked.kind === "room" || !!(agent && s.conversations[agentKey(agent)]?.features?.has(FEATURES.threads)));
-  const loadedFirst = useChat((s) => picked.kind === "dm" && !!s.histories[`${picked.hub}/${picked.agent}`]?.messages.some((m) => m.id === picked.parent));
+  const base = picked.kind === "dm" ? `${picked.hub}/${picked.agent}` : "";
+  const parent = picked.kind === "dm" ? picked.parent : "";
+  const helper = useHelperOn(base, parent);
+  const counts = useChat((s) => picked.kind === "room" || !!s.conversations[base]?.features?.has(FEATURES.threads) || !s.conversations[base]?.features?.has(FEATURES.threadsAreHelpers));
+  const first = useChat((s) => s.histories[base]?.messages.find((m) => m.id === parent));
+  const loadedFirst = picked.kind === "dm" && !!first;
+  const anchor = first ?? (opened?.id === parent ? opened : { id: parent });
+  const summary = useChat((s) => s.threads[base]?.find((t) => t.parent === parent));
+  const chip = useHelperChip(base, anchor, helper, summary, useAnswers(base, anchor, openedAnswers));
   const connected = useDesk((s) => s.connected);
   const [tries, setTries] = useState(0);
   const [unreadable, setUnreadable] = useState(false);
@@ -468,15 +462,13 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
         )}
         <div className="threads-pane-title">
           <h2 className="display">{name}</h2>
-          {helper && agent && picked.kind === "dm" ? (
-            <p className="threads-pane-state small">
-              <HelperLine agent={agentKey(agent)} parent={picked.parent} helper={helper} />
-            </p>
+          {helper && chip ? (
+            <p className="threads-pane-state small">{helperLine(chip, helper.pausedSaid)}</p>
           ) : (
             row && <p className="threads-pane-state small">{stateLine(row, counts)}</p>
           )}
         </div>
-        {helper && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} />}
+        {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
         <button
           type="button"
           className="threads-icon-btn"

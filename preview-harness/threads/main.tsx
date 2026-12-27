@@ -15,7 +15,7 @@ import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
-import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipThread, chipThreads } from "./chips";
+import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -89,6 +89,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       return json({ messages: said.slice(Math.max(0, end - limit), end), more: end > limit });
     }
     if (around) {
+      const read = CHIPS ? chipAround(around) : null;
+      if (read) return json({ messages: read, more: false, more_after: false });
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
       return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
     }

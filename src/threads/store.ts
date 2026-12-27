@@ -300,12 +300,12 @@ const readAnchors = async (key: string, threads: readonly ListedThread[]): Promi
   useThreads.setState((s) => ({ anchors: { ...s.anchors, ...found } }));
 };
 
-/** The first message of DM thread `ref` open in the view, read from its
- *  hub when its DM hasn't it loaded. */
 /** How many messages of a DM are read around a thread's first one: enough
  *  for its helper's answers after it. */
 const AROUND = 40;
 
+/** The first message of DM thread `ref` open in the view, and its helper's
+ *  answers after it, read from its hub when its DM hasn't it loaded. */
 export const readOpened = async (ref: Extract<ThreadRef, { kind: "dm" }>): Promise<void> => {
   const at = target(`${ref.hub}/${ref.agent}`);
   const around = at && (await readAround(at.hub, at.agent.id, ref.parent, AROUND).catch(() => null));

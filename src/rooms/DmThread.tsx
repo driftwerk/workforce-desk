@@ -41,7 +41,7 @@ import type { WorkChannel } from "../chat/channels";
 import { plural } from "../unread/rows";
 import { nameOf, type ThreadRef } from "../threads/list";
 import { parentOpenIn, selectThread, useThreads } from "../threads/store";
-import { answersByAnchor, answersTo, helperChip, helperOn, isReply, STATE_TONES, STATE_WORDS, withAnswers } from "../threads/helpers";
+import { answersByAnchor, answersTo, helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, withAnswers, type HelperChip as Chip } from "../threads/helpers";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own
@@ -89,13 +89,31 @@ const mainMessages = (s: ReturnType<typeof useChat.getState>, key: string): Chat
 };
 
 /** A helper's answers in DM `key` to `anchor`, oldest first, where its
- *  boss's threads are helpers. */
-export const useAnswers = (key: string, anchor: Pick<ChatMessage, "id" | "clientId">): readonly ChatMessage[] =>
-  useChat(
+ *  boss's threads are helpers: those loaded in main, and `read` around it
+ *  where main hasn't it loaded. */
+export const useAnswers = (key: string, anchor: Pick<ChatMessage, "id" | "clientId">, read: readonly ChatMessage[] = NO_MESSAGES): readonly ChatMessage[] => {
+  const loaded = useChat(
     useShallow((s) =>
       s.conversations[key]?.features?.has(FEATURES.threadsAreHelpers) ? answersTo(answersByAnchor(mainMessages(s, key)), anchor) : NO_MESSAGES,
     ),
   );
+  return useMemo(() => (read.length ? withAnswers(loaded, read) : loaded), [loaded, read]);
+};
+
+/** What helper `helper` on row `anchor` of DM `agent` says on its chip and
+ *  its thread's header, its thread listed as `thread`, answered in main by
+ *  `answers`; none without a helper. */
+export const useHelperChip = (
+  agent: string,
+  anchor: Pick<ChatMessage, "id"> & { content?: string },
+  helper: WorkChannel | undefined,
+  thread: Parameters<typeof helperChip>[0]["thread"],
+  answers: readonly ChatMessage[],
+): Chip | null => {
+  const live = useChat((s) => isRunning(s.conversations[threadKey(agent, anchor.id)]) || answeringIn(s.conversations[agent]) === anchor.id);
+  const repliesOnly = useChat((s) => !!s.conversations[agent]?.features?.has(FEATURES.threads));
+  return helper ? helperChip({ helper, thread, anchor: anchor.content, answers, live, repliesOnly }) : null;
+};
 
 /** Whether thread `parent` of DM `agent` is open: beside the DM, or in the
  *  Threads view. */
@@ -106,12 +124,14 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 };
 
 /** Thread `parent` of DM `key` as the Threads view has it, where that view
- *  shows it: in Desk's main window, for an agent's own DM. */
+ *  shows it: in Desk's main window, for an agent's own DM whose threads
+ *  are helpers. */
 const inView = (key: string, parent: string): ThreadRef | null => {
-  if (useDesk.getState().detached) return null;
+  const chat = useChat.getState();
+  if (useDesk.getState().detached || !chat.conversations[key]?.features?.has(FEATURES.threadsAreHelpers)) return null;
   const { boss, parent: within } = splitKey(key);
   if (boss || within !== undefined) return null;
-  const agent = useChat.getState().roster.find((a) => agentKey(a) === key);
+  const agent = chat.roster.find((a) => agentKey(a) === key);
   return agent ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
 };
 
@@ -122,10 +142,10 @@ const wordsOf = (key: string, id: string): string | undefined => {
 };
 
 /** Opens thread `parent` of agent `agent`'s DM in the Threads view, by
- *  `named` or the start of its message; where that view can't show it, or
- *  it is one of its boss's work channels, beside the DM in Rooms or in its
- *  place: from a grid's pane or the side panel (`inPane`), which have no
- *  room for it, the DM opens there first. */
+ *  `named` or the start of its message; where that view doesn't show it,
+ *  or it is one of its boss's work channels, beside the DM in Rooms or in
+ *  its place: from a grid's pane or the side panel (`inPane`), which have
+ *  no room for it, the DM opens there first. */
 export const openDmThread = (agent: string, parent: string, inPane = false, named?: string): void => {
   const ref = inView(agent, parent);
   const channel = listedIn(useChat.getState().channels[agent] ?? [], parent);
@@ -280,18 +300,17 @@ export const HelperChip = memo(function HelperChip({
   message,
   helper,
   thread,
+  answers,
   inPane,
 }: {
   agent: string;
   message: ChatMessage;
   helper: WorkChannel;
   thread: ThreadSummary | undefined;
+  answers: readonly ChatMessage[];
   inPane?: boolean;
 }) {
-  const live = useChat((s) => isRunning(s.conversations[threadKey(agent, message.id)]) || answeringIn(s.conversations[agent]) === message.id);
-  const answers = useAnswers(agent, message);
-  const repliesOnly = useChat((s) => !!s.conversations[agent]?.features?.has(FEATURES.threads));
-  const chip = helperChip({ helper, thread, anchor: message.content, answers, live, repliesOnly });
+  const chip = useHelperChip(agent, message, helper, thread, answers)!;
   const words = STATE_WORDS[chip.state];
   return (
     <ThreadOpener agent={agent} parent={message.id} inPane={inPane} named={chip.name} className={`helper-chip tone-${STATE_TONES[chip.state]}`}>
@@ -312,14 +331,12 @@ export const HelperChip = memo(function HelperChip({
   );
 });
 
-/** Above a helper's answer in main: the message it answers, in a line,
- *  opening its thread. */
-export function AnswerQuote({ agent, message, inPane }: { agent: string; message: ChatMessage; inPane?: boolean }) {
-  const parent = message.replyTo!;
-  const asked = useChat((s) => mainMessages(s, agent).find((m) => m.role === "user" && (m.id === parent || m.clientId === parent)));
+/** Above a helper's answer in main: `asked`, the message it answers, in a
+ *  line, opening its thread. */
+export function AnswerQuote({ agent, message, asked, inPane }: { agent: string; message: ChatMessage; asked: ChatMessage | undefined; inPane?: boolean }) {
   const words = asked ? nameOf(null, asked.content) : null;
   return (
-    <button type="button" className="answer-quote small" onClick={() => openDmThread(agent, asked?.id ?? parent, inPane)}>
+    <button type="button" className="answer-quote small" onClick={() => openDmThread(agent, asked?.id ?? message.replyTo!, inPane)}>
       <span aria-hidden="true">↳</span> answering {words ? <q>{words}</q> : "an earlier message"}
     </button>
   );
@@ -551,9 +568,9 @@ export function DmThreadBody({
       : onceEach(withHistory(history?.messages ?? [], liveShown, history?.loadedAt ?? null)),
   );
   // A helper's answers are rows of main, shown here too among the replies.
-  const mainAnswers = useAnswers(base, first ?? { id: parent });
-  const fromMain = useMemo(() => new Set([...mainAnswers, ...openedAnswers].map((m) => m.id)), [mainAnswers, openedAnswers]);
-  const replies = useMemo(() => withAnswers(own, [...mainAnswers, ...openedAnswers]), [own, mainAnswers, openedAnswers]);
+  const answers = useAnswers(base, first ?? { id: parent }, openedAnswers);
+  const fromMain = useMemo(() => new Set(answers.map((m) => m.id)), [answers]);
+  const replies = useMemo(() => withAnswers(own, answers), [own, answers]);
   // A boss's working notes here follow your setting, as in its DM.
   const conversation = conversing(useBossStates((s) => s[base]));
   const updates = useBossUpdates(conversation ? base : null, hub, agent.id, inSight);
@@ -578,8 +595,8 @@ export function DmThreadBody({
   const sentOn = useMemo<Parameters<typeof relayedOf>[1]>(() => ({ local: hub.local ?? false, crew: [], overseer: null, person: null }), [hub.local]);
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const helper = useHelperOn(base, parent);
-  const repliesOnly = !!convo?.features?.has(FEATURES.threads);
-  const listed = repliesOnly ? summary?.replies : helper ? helper.replies + mainAnswers.length : history?.more ? summary?.replies : undefined;
+  const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
+  const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
   const count = Math.max(listed ?? 0, replies.filter(isReply).length);
   return (
     <>
