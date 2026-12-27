@@ -100,18 +100,16 @@ describe("groups in the sidebar", () => {
     expect(row("Ada").textContent).toContain("Office");
   });
 
-  it("nests the work of the boss shown under its row in a narrow window, outside the rows you sort", () => {
+  it("nests no work channels under the boss shown, even in a narrow window", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.startsWith("(max-width"), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
     const work = { item: "i1", helps: null, name: null, handle: "w1", ticket: null, pr: null, state: "open" as const, paused: null, pausedSaid: null, resumable: null, running: false, queued: false, sessions: [], replies: 1, lastAt: null };
     const more = { doneEvidence: null, ticketTitle: null, openedAt: null, archivesAt: null, slack: null, read: null, unread: null };
     useDesk.setState({ view: "rooms", activeRoom: null, inbox: false });
     useChat.setState({ activeAgent: "remote/ada", channels: { "remote/ada": [{ ...work, ...more, conversation: "c1", anchor: "a1", title: "Billing export", needs: 1 }] } });
     groups();
-    const nest = screen.getByRole("navigation", { name: "Ada’s work" });
-    expect(row("Ada").closest("li")!.nextElementSibling).toBe(nest.closest("li"));
-    expect(within(nest).getByRole("button", { name: /Billing export/ })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Ada’s work" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Billing export/ })).toBeNull();
     expect(rows("Ungrouped")).toEqual(["Ada", "web-release"]);
-    expect(screen.queryByRole("navigation", { name: "Scout’s work" })).toBeNull();
     vi.unstubAllGlobals();
     useChat.setState({ activeAgent: null, channels: {} });
   });

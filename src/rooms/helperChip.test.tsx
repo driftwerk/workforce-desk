@@ -54,7 +54,7 @@ const chip = () => screen.getByRole("button", { name: /Larkspur PRs|replies/ });
 beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null, detached: false });
-  useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
+  useUi.setState({ dmThreads: {} });
   useThreads.setState({ open: false, selected: null, named: null });
 });
 afterEach(cleanup);

@@ -8,7 +8,7 @@ vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () =
 vi.mock("./ring", () => ({ conduct: () => () => undefined }));
 vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn(), openInRooms: vi.fn() }));
 vi.mock("../shell/navigate", () => ({ openTarget: vi.fn() }));
-vi.mock("../rooms/DmThread", () => ({ openDmThread: vi.fn() }));
+vi.mock("../rooms/openThread", () => ({ openDmThread: vi.fn() }));
 vi.mock("../hub/client", async (original) => ({ ...(await original<typeof import("../hub/client")>()), hubCall: vi.fn(() => new Promise(() => undefined)) }));
 const action = vi.hoisted(() => ({ ask: null as ((a: AlarmAction) => void) | null }));
 
@@ -32,7 +32,7 @@ const { headsUp, notifying, ringing, together } = await import("./alarm");
 const { sendAlarmState } = await import("./window");
 const { openTarget } = await import("../shell/navigate");
 const { openAgent, openInRooms } = await import("../rooms/AgentPanel");
-const { openDmThread } = await import("../rooms/DmThread");
+const { openDmThread } = await import("../rooms/openThread");
 const { focusMainWindow } = await import("../platform");
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");

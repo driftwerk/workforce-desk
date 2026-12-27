@@ -99,3 +99,30 @@ W=1440 node shoot.mjs "$out" \
   chips-closed-bar-1440 "chips=1&pick=a-run" ""
 W=1100 node shoot.mjs "$out" chips-thread-1100 "chips=1&open=1&pick=a-run" ""
 W=800 node shoot.mjs "$out" chips-thread-800 "chips=1&open=1&pick=a-run" ""
+# Old work channels (DW-1231 D4): no Work column; a boss that still runs
+# channels has each listed in Threads by its work, marked and counted, its
+# question in Needs you too; and a hub that retired them (h0).
+# At 800 Threads covers main, so it is opened after main has been read, as
+# a person does; channels-cold-800 is Threads open from the start, before
+# Desk has read the boss's channels: plain threads until main is opened.
+threads='await new Promise(r => setTimeout(r, 1500)); [...document.querySelectorAll("button")].find(b => /Threads/.test(b.textContent)).click(); await new Promise(r => setTimeout(r, 1500));'
+oldch='const s = document.querySelector("select[aria-label=Where]"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "retired"); s.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 600));'
+for theme in night day; do
+  for w in 1440 1100 800; do
+    W=$w node shoot.mjs "$out" \
+      "channels-main-$theme-$w" "theme=$theme&channels=1" "" \
+      "channels-list-$theme-$w" "theme=$theme&channels=1" "$threads" \
+      "channels-question-$theme-$w" "theme=$theme&channels=1&open=1&pick=p-o-spam" "" \
+      "channels-needs-$theme-$w" "theme=$theme&channels=1&view=needs" ""
+  done
+done
+W=1440 node shoot.mjs "$out" \
+  channels-only-old-1440 "channels=1&open=1" "$oldch" \
+  channels-running-1440 "channels=1&open=1&pick=p-o-larkspur" "" \
+  channels-failing-1440 "channels=1&open=1&pick=p-o-restore" "" \
+  channels-stopped-day-1440 "theme=day&channels=1&open=1&pick=p-o-key" "" \
+  channels-archived-1440 "channels=1&open=1&pick=p-o-audit" "" \
+  channels-h0-list-1440 "channels=1&hub=h0&open=1" "" \
+  channels-h0-thread-1440 "channels=1&hub=h0&open=1&pick=p-o-spam" "" \
+  channels-h0-main-day-1440 "theme=day&channels=1&hub=h0" ""
+W=800 node shoot.mjs "$out" channels-cold-800 "theme=day&channels=1&open=1" ""
