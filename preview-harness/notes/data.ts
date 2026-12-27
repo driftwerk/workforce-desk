@@ -1,6 +1,7 @@
 // A boss's DM, made up and messy on purpose: working notes between and
 // after what it tells you (some long, with tables and code), its words to
-// you, a card, a question, your own words and a notice row.
+// you, a card, a question, your own words, and notice rows its hub weighed
+// routine and important.
 
 const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 
@@ -31,13 +32,14 @@ export const BOSS_HISTORY = [
   note("n-2", CODE, 178, "t-1"),
   told("t-1-told", "Two schedulers ran after Monday's restart and each sent the digest once. I've turned the lock on, so only one sends from now on.", 177, "t-1"),
   note("n-3", "Done. Lock on, one replica sends.", 176, "t-1"),
-  said("x-1", "agent", "Turn finished · 3 tools", 176, { noticed: true, notice: "turn_end" }),
+  said("x-1", "agent", "Turn finished · 3 tools", 176, { noticed: true, notice: "turn_end", weight: "routine" }),
   said("u-2", "user", "ok. can you merge whatever larkspur PRs are green and rebase the rest", 120),
   note("n-4", "Listing the open PRs.", 119, "t-2"),
   note("n-5", TABLE, 118, "t-2"),
   note("n-6", "Rebasing #486 in a session.", 117, "t-2"),
   told("t-2-told", "Merged **#490** and **#482**. **#486** conflicted with main, so a session is rebasing it now.", 110, "t-2"),
   note("n-7", "Watching the rebase session.", 109, "t-2"),
+  said("x-2", "agent", "The rebase session stopped: the push was refused.", 100, { noticed: true, notice: "failed", weight: "important" }),
   note("n-8", "Rebase pushed; CI started.", 60, "t-3"),
   note("n-9", "CI at 9 of 12.", 40, "t-3"),
   said("u-3", "user", "ship the quarry release tonight if the checks are green", 30),

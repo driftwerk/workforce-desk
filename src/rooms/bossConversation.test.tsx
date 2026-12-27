@@ -339,6 +339,17 @@ describe("a boss's DM as its conversation", () => {
     expect(on.closest(".room-msg")?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("u1");
   });
 
+  it("offers what came earlier when the page it has read is all working notes, never that the conversation starts there", async () => {
+    serve(() => json(conversation(standing())));
+    seed([msg("w1", { content: "Checking ticket 3.", note: true }), msg("w2", { content: "Watching CI.", note: true })]);
+    useChat.setState((s) => ({ histories: { "dw/allan": { ...s.histories["dw/allan"]!, more: true } }, loadEarlier: async () => undefined }));
+    const { container } = render(<Rooms />);
+    await screen.findByRole("status", { name: "Where Allan is" });
+    expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeTruthy();
+    expect(container.querySelectorAll("article.msg")).toHaveLength(0);
+    expect(container.textContent).not.toContain("This is the start of your conversation");
+  });
+
   it("shows no working note, live or kept, when the hub keeps what streamed live", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show(

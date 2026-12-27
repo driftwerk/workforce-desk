@@ -18,7 +18,8 @@ import { BOSS_HISTORY, LIVE_FRAMES } from "./data";
 
 // A boss's DM that runs as one conversation, against a fake hub, its
 // working notes among what it tells you. Query: theme=night|day, live=1
-// (a turn of its own runs, saying words and running tools as it goes).
+// (a turn of its own runs, saying words and running tools as it goes),
+// activity=everything (its turn's card in the chat).
 
 const q = new URLSearchParams(location.search);
 const LIVE = q.get("live") === "1";
@@ -87,7 +88,7 @@ useChat.setState({
   rosterRead: true,
   hubFeatures: { [HUB]: new Set(FEATURES) } as never,
 });
-useSettings.setState({ threadReplies: [] } as never);
+useSettings.setState({ threadReplies: [], chatActivity: q.get("activity") ?? "normal" } as never);
 useReads.setState({ local: {}, dms: {}, loaded: true } as never);
 useDesk.setState({
   view: "rooms",
