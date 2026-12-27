@@ -546,7 +546,7 @@ async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
 
     speaker.keep_voices("{}").unwrap();
     assert_eq!(speaker.voices().unwrap().as_deref(), Some("{}"));
-    let mut chosen = speaker.chosen();
+    let chosen = speaker.chosen();
     app.computers.save(id, Name::Drafts, "{}").unwrap();
     assert!(!chosen.has_changed().unwrap());
     app.computers.save(id, Name::VoiceChoices, "[]").unwrap();
