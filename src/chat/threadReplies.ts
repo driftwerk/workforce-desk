@@ -1,7 +1,7 @@
 import { emit } from "@tauri-apps/api/event";
 import { inApp, listen } from "../platform";
 import { useSettings } from "../settings/store";
-import { FEATURES } from "./types";
+import { FEATURES, type HubAccount } from "./types";
 
 // "Always reply in a thread", per agent: each new message you send in the
 // agent's DM starts a thread on itself and the agent answers in it, as in
@@ -14,6 +14,24 @@ const CHANGED = "desk-thread-replies";
  *  and keeps a message that starts one in the DM as its parent. */
 export const canStartThreads = (features: ReadonlySet<string> | null | undefined): boolean =>
   !!features?.has(FEATURES.dmThreads) && !!features.has(FEATURES.threadStarts);
+
+/** Why the chat with agent `name` on `hub`, whose DM is offered `features`,
+ *  has no threads, said in it; null where it has them, or before the hub
+ *  has said what it offers. `group` names the group whose boss conversation
+ *  it is, which keeps none of its own. */
+export const whyNoThreads = (
+  hub: Pick<HubAccount, "label" | "machine" | "local">,
+  name: string,
+  features: ReadonlySet<string> | null | undefined,
+  group?: string,
+): string | null => {
+  if (!features) return null;
+  if (features.has(FEATURES.dmThreads)) return group === undefined ? null : `Threads with ${name} are kept in your own chat with ${name}, not in this conversation about ${group}.`;
+  if (hub.machine) return `${hub.label} keeps no threads: Desk reaches it with this computer’s key, and a hub keeps threads only for a person signed in to it.`;
+  if (hub.local) return "Agents on this computer can’t keep threads yet. Update Desk to have them here.";
+  if (!features.has(FEATURES.deliveries)) return `${hub.label} can’t keep threads: they need a newer hub that keeps its conversations in Postgres, with you signed in to it.`;
+  return `${hub.label} can’t keep threads yet: they come with a newer hub.`;
+};
 
 /** Whether agent `key` always replies in a thread (the setting alone). */
 export const useRepliesInThreads = (key: string | null | undefined): boolean =>

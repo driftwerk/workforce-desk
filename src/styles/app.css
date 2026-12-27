@@ -1924,6 +1924,11 @@ body.side-resizing * {
   text-align: center;
   padding: 6px 0;
 }
+/* Above the chat, outside its scroller: kept off the stage's edges as
+   the messages are. */
+.history-note.no-threads {
+  padding: 6px 28px;
+}
 .thread-bar {
   align-self: flex-start;
   margin-left: 46px;
@@ -3143,6 +3148,21 @@ button.thread-chip.helper-chip:hover {
 
 /* ── Sidebar groups ─────────────────────────────────────────────────────── */
 
+.tip {
+  position: fixed;
+  z-index: 70;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 8px 24px var(--shadow);
+  pointer-events: none;
+}
 .sr-only {
   position: absolute;
   width: 1px;

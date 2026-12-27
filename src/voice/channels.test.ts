@@ -6,6 +6,7 @@ import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES, type Agent, type ChatMessage } from "../chat/types";
+import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
 import { parentOpenIn, useThreads } from "../threads/store";
 import { useUi } from "../shell/ui";
@@ -66,7 +67,7 @@ const live = (messages: ChatMessage[] = []): ConversationState => ({
   ...emptyConversation(),
   connected: true,
   endsOwn: true,
-  features: new Set([FEATURES.workChannels]),
+  features: new Set([FEATURES.dmThreads, FEATURES.workChannels]),
   messages,
 });
 const answer = (content: string): ChatMessage => ({ id: "a1", role: "assistant", content, status: "complete", at: "", tools: [], replyTo: "u1" });
@@ -95,11 +96,12 @@ beforeEach(() => {
   useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
   useSettings.setState({ voice: true, writtenReplies: [], voiceEngine: "cascade" });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false, talkingWith: null, status: { state: "listening", conversation: null } });
-  useUi.setState({ dmThreads: {} });
+  useUi.setState({ dmThreads: {}, agentTabs: {}, settings: null });
+  useDesk.setState({ view: "rooms", activeRoom: null });
   viewing("row-1");
   useChat.setState({
     roster: [allan],
-    activeAgent: null,
+    activeAgent: BASE,
     channels: { [BASE]: CHANNELS },
     conversations: { [BASE]: live(), [IN_BILLING]: live() },
     openDm: vi.fn(),
@@ -124,6 +126,11 @@ describe("where what's said to a boss aloud goes", () => {
     expect(spokenIn(BASE)).toBe(BASE);
     viewing("row-1");
     useThreads.setState({ open: false });
+    expect(spokenIn(BASE)).toBe(IN_BILLING);
+    useDesk.setState({ view: "dashboard" });
+    expect(spokenIn(BASE)).toBe(BASE);
+    useDesk.setState({ view: "rooms" });
+    useChat.setState({ activeAgent: "dw/kestrel" });
     expect(spokenIn(BASE)).toBe(BASE);
   });
 
@@ -196,7 +203,7 @@ describe("the switch command", () => {
   });
 
   it("is no command for an agent without work channels", () => {
-    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set<string>() } } }));
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set([FEATURES.dmThreads]) } } }));
     fresh().heard({ agent: "Allan", text: "back to main" });
     expect(useChat.getState().send).toHaveBeenCalledWith(IN_BILLING, "back to main", expect.anything());
   });
@@ -229,7 +236,7 @@ describe("what another of the boss's conversations says while you talk with it",
       "Billing retries needs you. Shall I retry the failed charges?",
     );
     expect(announcement(BASE, BASE, "update", told(), "Merged.")).toBe("Main has an update.");
-    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("A thread has an update.");
+    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("One of your threads has an update.");
     expect(announcement(BASE, retries, "update", told({ notify: false }), "Merged.")).toBeNull();
     expect(announcement(BASE, retries, "update", { id: "n", from: "agent", text: "Looked.", mark: { note: true } }, "Looked.")).toBeNull();
   });

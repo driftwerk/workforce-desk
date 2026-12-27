@@ -139,12 +139,20 @@ jobs:
         run: |
           app=xyz.driftwerk.desk.mobile
           came="$(xcrun simctl get_app_container booted "$app" data)/tmp/show-check.txt"
-          rm -f "$came"
+          rm -f "${came%.txt}"*
           SIMCTL_CHILD_DESK_SHOW_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
-          until=$((SECONDS + 150))
-          until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
-          cat "$came"
+          until=$((SECONDS + 230)); seen=; shown="$RUNNER_TEMP/logs/shown"
+          until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do
+            if [ -z "$seen" ] && [ -s "${came%.txt}-viewing.txt" ]; then
+              xcrun simctl io booted screenshot "$shown.png" 2>/dev/null \
+                && sips -s format bmp -z 32 16 "$shown.png" --out "$shown.bmp" >/dev/null \
+                && python3 scripts/is-red.py "$shown.bmp" && seen=1 || true
+            fi
+            sleep 1
+          done
+          cat "$came" "${came%.txt}"-again-*.txt 2>/dev/null || true
           grep -q '^passed' "$came"
+          [ -n "$seen" ] || { echo "::error::The picture that was viewed was never on the screen"; exit 1; }
       # The only run of the microphone and speaker's own code (audio/src/check.rs).
       # A simulator's microphone gives only silence, and simctl passes on nothing
       # the app writes, so it keeps a file of what came of it.

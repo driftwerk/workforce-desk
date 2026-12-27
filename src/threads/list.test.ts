@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { RoomMessage } from "../hub/types";
+import type { ChatMessage } from "../chat/types";
 import {
+  anchorOf,
   clockOf,
   dayLabel,
   dmRow,
@@ -8,16 +9,18 @@ import {
   frontier,
   groupByDay,
   mergeLists,
-  nameOf,
   nextSource,
+  notesOnly,
   parseThread,
+  READING,
+  readRepliesOf,
   refKey,
   refOf,
-  roomRow,
   sortRows,
   tabCounts,
   unreadThreads,
   wholeRows,
+  WORDLESS,
   type ListedThread,
   type ThreadRow,
 } from "./list";
@@ -44,6 +47,8 @@ const row = (key: string, over: Partial<ThreadRow> = {}): ThreadRow => ({
   ref: { kind: "dm", hub: "h1", agent: "desk", parent: key },
   key,
   name: `Thread ${key}`,
+  line: `Thread ${key}`,
+  reading: false,
   who: "Desk",
   snippet: "",
   lastAt: "2026-12-26T12:00:00Z",
@@ -98,11 +103,39 @@ describe("parseThread", () => {
 });
 
 describe("dmRow", () => {
-  it("names a thread by its work, else by the message it hangs on, clipped", () => {
-    expect(dmRow(listed("p", { name: "Quarry deploy" }), owner, undefined).name).toBe("Quarry deploy");
-    expect(nameOf(null, "a".repeat(80))).toHaveLength(48);
-    expect(nameOf(null, "")).toBe("A thread");
-    expect(dmRow(listed("p"), owner, undefined, { text: "check the larkspur PRs\nand more", mine: true }).name).toBe("check the larkspur PRs");
+  it("names a thread by its work, else by what the message it hangs on is about", () => {
+    expect(dmRow(listed("p", { name: "Quarry deploy" }), owner, undefined)).toMatchObject({ name: "Quarry deploy", line: "Quarry deploy" });
+    expect(dmRow(listed("p"), owner, undefined, { text: "check the larkspur PRs\nand more", mine: true, note: false })).toMatchObject({ name: "Check the larkspur PRs", line: "Check the larkspur PRs" });
+    expect(dmRow(listed("p"), owner, undefined, { text: "a".repeat(80), mine: true, note: false }).name).toHaveLength(48);
+  });
+
+  it("never names a thread by a working note, but by its first reply that says something", () => {
+    const note = { text: "Working note, 27 December, about 09:40: reading the cache keys", mine: false, note: true };
+    expect(dmRow(listed("p"), owner, undefined, note, { replies: { first: "The nightly is slow because the cache key moved", count: 2, whole: true } })).toMatchObject({
+      name: "The nightly is slow because the cache key…",
+      replies: 2,
+    });
+    expect(dmRow(listed("p"), owner, undefined, note, { title: "Speed up the nightly" }).name).toBe("Speed up the nightly");
+  });
+
+  it("never names a thread by what the listing says an agent said, which may be an unmarked working note", () => {
+    const at = "2026-12-26T12:00:00Z";
+    const noted = listed("p", { anchor: { who: "agent", text: "Working note — retried the restore drill", at }, snippet: { who: "agent", text: "Working note — still reading", at } });
+    expect(dmRow(noted, owner, undefined)).toMatchObject({ name: WORDLESS });
+    expect(dmRow(noted, owner, undefined, undefined, { replies: { first: "Restored in 11 minutes", count: 1, whole: true } }).name).toBe("Restored in 11 minutes");
+    expect(dmRow(listed("p", { anchor: { who: "user", text: "rotate the signing key tonight?", at } }), owner, undefined).name).toBe("Rotate the signing key tonight?");
+  });
+
+  it("names a wordless thread by what's known so far, never as just a thread", () => {
+    expect(dmRow(listed("p"), owner, undefined, undefined, { reading: true })).toMatchObject({ name: READING, reading: true });
+    expect(dmRow(listed("p"), owner, undefined)).toMatchObject({ name: WORDLESS, reading: false });
+    expect(dmRow(listed("p", { snippet: { who: "user", text: "#ok merged both PRs", at: "2026-12-26T12:00:00Z" } }), owner, undefined).name).toBe("Merged both PRs");
+    expect(dmRow(listed("p"), owner, undefined, { text: "", mine: true, note: false }).name).toBe(WORDLESS);
+  });
+
+  it("counts replies without working notes once every reply is read", () => {
+    expect(dmRow(listed("p", { replies: 7 }), owner, undefined, undefined, { replies: { first: "x", count: 3, whole: true } }).replies).toBe(3);
+    expect(dmRow(listed("p", { replies: 70 }), owner, undefined, undefined, { replies: { first: "x", count: 30, whole: false } }).replies).toBe(70);
   });
 
   it("marks an older hub's working thread running, and counts nothing unread there", () => {
@@ -131,16 +164,6 @@ describe("dmRow", () => {
     const helper = { conversation: "c", state: "paused", said: "It stopped after two failed turns.", sessions: 0, pr: null };
     expect(dmRow(listed("p", { mark: "stopped", helper }), owner, undefined).paused).toBe("It stopped after two failed turns.");
     expect(dmRow(listed("p", { mark: "running", helper }), owner, undefined).paused).toBeNull();
-  });
-});
-
-describe("roomRow", () => {
-  const msg = (over: Partial<RoomMessage>): RoomMessage => ({ id: "m", roomId: "r1", threadId: null, author: "you", content: "", hop: 0, createdAt: "2026-12-26T09:00:00Z", ...over });
-  it("is a room thread's row, by its newest reply", () => {
-    const parent = msg({ id: "p", content: "Ask the vendor about SSO", replyCount: 4, lastReplyAt: "2026-12-26T09:47:00Z" });
-    const newest = msg({ id: "n", threadId: "p", author: "h1/quarry", content: "Sent the questions", createdAt: "2026-12-26T09:47:00Z" });
-    const r = roomRow({ room: "r1", roomName: "releases", parent, newest, unread: 1 }, (k) => (k === "h1/quarry" ? "Quarry" : k));
-    expect(r).toMatchObject({ key: "room:r1/p", name: "Ask the vendor about SSO", who: "Quarry", snippet: "Sent the questions", replies: 4, origin: "room", where: "Room releases", unread: 1, mine: true });
   });
 });
 
@@ -258,5 +281,30 @@ describe("refs", () => {
     expect(refOf({ kind: "dm", hub: "h", agent: "a", parent: "p" })).toEqual({ kind: "dm", hub: "h", agent: "a", parent: "p" });
     expect(refOf({ kind: "dm", hub: "h" })).toBeNull();
     expect(refOf("x")).toBeNull();
+  });
+});
+
+const said = (over: Partial<ChatMessage>): ChatMessage => ({ id: "m", role: "assistant", content: "Merged both", at: "", status: "complete", tools: [], ...over });
+
+describe("a thread's words and working notes", () => {
+  it("reads a message as an anchor: a note marked, a file named where it has no words", () => {
+    expect(anchorOf(said({ note: true }))).toEqual({ text: "Merged both", mine: false, note: true });
+    expect(anchorOf(said({ role: "user", content: "check it" }))).toEqual({ text: "check it", mine: true, note: false });
+    expect(anchorOf(said({ content: " ", attachments: [{ artifact_id: "a", media_type: "application/pdf", filename: "invoice-march.pdf", size: 1 }] })).text).toBe("invoice-march.pdf");
+  });
+
+  it("counts replies without working notes, notices or reactions, and keeps the first that says something", () => {
+    const replies = [said({ note: true, content: "Reading the loader" }), said({ content: "" }), said({ content: "Rebased it" }), said({ note: true, told: true, content: "CI is green" }), said({ reactsTo: "x", content: "👍" }), said({ notice: "turn_end" })];
+    expect(readRepliesOf(replies, true)).toEqual({ first: "Rebased it", count: 3, whole: true });
+    expect(readRepliesOf([said({ note: true })], false)).toEqual({ first: null, count: 0, whole: false });
+  });
+
+  it("knows a thread of notes alone only once its message is a note and every reply read is one", () => {
+    const note = { text: "x", mine: false, note: true };
+    expect(notesOnly({ anchor: note, replies: { first: null, count: 0, whole: true } })).toBe(true);
+    expect(notesOnly({ anchor: note, replies: { first: null, count: 0, whole: false } })).toBe(false);
+    expect(notesOnly({ anchor: note, replies: { first: "y", count: 1, whole: true } })).toBe(false);
+    expect(notesOnly({ anchor: { ...note, note: false }, replies: { first: null, count: 0, whole: true } })).toBe(false);
+    expect(notesOnly({ anchor: note })).toBe(false);
   });
 });

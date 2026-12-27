@@ -1,13 +1,14 @@
 import type { ChatMessage } from "../chat/types";
-import type { ReadPoint, RoomMessage } from "../hub/types";
+import type { ReadPoint } from "../hub/types";
 import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
+import { isWorkingNote } from "../chat/notes";
 import { firstLine, plural } from "../ui/glance";
 import { byName } from "./answers";
+import { firstSummary, namedSummary, type Summary } from "./summary";
 
-// The Threads view's list: every thread a person can see, each a row, as
-// pure functions over what the hubs list. A DM's threads come from its
-// agent's hub (`/threads`); a room's from this computer's hub.
+// The Threads view's list: an agent's DM threads, each a row, as pure
+// functions over what its hub lists (`/threads`).
 
 /** What a thread's row says of it: it waits on you, is at work, was stopped,
  *  or is finished. */
@@ -97,7 +98,12 @@ export const parseThread = (v: unknown): ListedThread | null => {
 export interface ThreadRow {
   ref: ThreadRef;
   key: string;
+  /** What it is about, in a few words. */
   name: string;
+  /** What it is about, in its whole line. */
+  line: string;
+  /** Its words are still being read. */
+  reading: boolean;
   /** Who said the newest of it, by name. */
   who: string;
   /** The start of its newest reply. */
@@ -130,17 +136,26 @@ export const refOf = (v: unknown): ThreadRef | null => {
   return null;
 };
 
-/** The longest a name made from the person's words is. */
-export const NAME_MAX = 48;
-
 export const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
-/** A thread's name where nothing names it. */
-export const UNNAMED = "A thread";
+/** What a thread is about: the name its work was given, else the first of
+ *  `words` that says something; null when none does. */
+export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));
 
-/** A thread's name: the one its work was given, else the start of the
- *  message it hangs on. */
-export const nameOf = (name: string | null, anchor: string | null | undefined): string => name ?? (clip(firstLine(anchor), NAME_MAX) || UNNAMED);
+/** What a thread is about from its words loaded: the name its work was
+ *  given, else the message it is on unless that is a working note, else its
+ *  first reply that says something. */
+export const loadedSummary = (name: string | null, first: ChatMessage | undefined, replies: readonly ChatMessage[] | undefined): Summary | null =>
+  summaryFor(name, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]);
+
+/** A row's name while its thread's words are read. */
+export const READING = "Reading…";
+/** A row's name when its thread holds no words to read. */
+export const WORDLESS = "No words yet";
+
+/** The words of row text: `summary`, else what's known of it so far. */
+const named = (summary: Summary | null, reading: boolean): Pick<ThreadRow, "name" | "line" | "reading"> =>
+  summary ? { name: summary.short, line: summary.full, reading: false } : { name: reading ? READING : WORDLESS, line: reading ? READING : WORDLESS, reading };
 
 /** Whether something newer than `lastAt` was read here. */
 const readSince = (read: ReadPoint | undefined, lastAt: string): boolean => !!read && !!lastAt && instant(read.at) >= instant(lastAt);
@@ -163,14 +178,50 @@ export const readDown = async (page: (before: string | null) => Promise<ListedTh
 export interface Anchor {
   text: string;
   mine: boolean;
+  /** It is a boss's working note, which never names a thread. */
+  note: boolean;
 }
 
-/** Message `m` as the anchor of the thread on it. */
-export const anchorOf = (m: Pick<ChatMessage, "content" | "role">): Anchor => ({ text: m.content, mine: m.role === "user" });
+/** Message `m` as the anchor of the thread on it: its words, and its files'
+ *  names where it has no words. */
+export const anchorOf = (m: ChatMessage): Anchor => ({
+  text: m.content.trim() || (m.attachments ?? []).map((a) => a.filename).join(", "),
+  mine: m.role === "user",
+  note: isWorkingNote(m),
+});
+
+/** A DM thread's replies as read for its row: the first one that says
+ *  something to you, how many do, and whether every reply was read. */
+export interface ReadReplies {
+  first: string | null;
+  count: number;
+  whole: boolean;
+}
+
+/** `messages`, a thread's replies oldest first, as its row reads them, every
+ *  one of them read where `whole`: working notes are no replies. */
+export const readRepliesOf = (messages: readonly ChatMessage[], whole: boolean): ReadReplies => {
+  const said = messages.filter((m) => !isWorkingNote(m) && !m.notice && !m.reactsTo);
+  return { first: said.find((m) => m.content.trim())?.content ?? null, count: said.length, whole };
+};
+
+/** What a DM thread's row knows of its words beyond its listing: the
+ *  message it hangs on, its replies, its helper's title, and whether more is
+ *  being read. */
+export interface Words {
+  anchor?: Anchor;
+  replies?: ReadReplies;
+  title?: string | null;
+  reading?: boolean;
+}
+
+/** Whether a thread holds only working notes, as far as is known: its
+ *  message is a note and every reply read is one too. */
+export const notesOnly = (w: Words): boolean => !!w.anchor?.note && !!w.replies?.whole && w.replies.count === 0;
 
 /** What `messages` of DM `key` hold of the messages threads `wanted` hang
  *  on, by thread key; null for one they don't hold. */
-export const anchorsIn = (key: string, wanted: readonly string[], messages: readonly Pick<ChatMessage, "id" | "clientId" | "content" | "role">[]): Record<string, Anchor | null> => {
+export const anchorsIn = (key: string, wanted: readonly string[], messages: readonly ChatMessage[]): Record<string, Anchor | null> => {
   const byId = byName(messages);
   return Object.fromEntries(
     wanted.map((id) => {
@@ -189,23 +240,29 @@ export interface DmOwner {
   main: boolean;
 }
 
+/** What the listing says was said, where the person said it: an agent's
+ *  words there may be a working note the listing doesn't mark. */
+export const yours = (s: Said | null): string | null => (s && (s.who === "user" || s.who === "you") ? s.text : null);
+
 /** The person's name for who said something in a DM thread. */
 const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);
 
 /** DM thread `t` of `owner` as its row, read here up to `read`, with
- *  `anchor` the message it hangs on where it is loaded. */
-export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: Anchor): ThreadRow => {
+ *  `anchor` the message it hangs on where it is loaded, and the rest of
+ *  `words` read of it. */
+export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: Anchor, words: Words = {}): ThreadRow => {
   const origin = t.origin ?? (owner.main ? "main" : "dm");
   const mark = t.mark ?? (t.working ? "running" : null);
   const ref: ThreadRef = { kind: "dm", hub: owner.hub, agent: owner.agent, parent: t.parent };
+  const replies = words.replies?.whole ? words.replies.count : t.replies;
   return {
     ref,
     key: refKey(ref),
-    name: nameOf(t.name, t.anchor?.text ?? anchor?.text),
+    ...named(summaryFor(t.name, [yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]), !!words.reading),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
-    snippet: t.snippet ? firstLine(t.snippet.text) : plural(t.replies, "reply", "replies"),
+    snippet: t.snippet ? firstLine(t.snippet.text) : plural(replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,
-    replies: t.replies,
+    replies,
     mark,
     origin,
     where: WHERE[origin](owner.name),
@@ -222,37 +279,6 @@ const WHERE: Readonly<Record<Origin, (owner: string) => string>> = {
   slack: () => "Slack",
   retired: () => "Old channel",
   room: (room) => `Room ${room}`,
-};
-
-/** A room's thread: its parent, its newest reply where read, and what's
- *  unread in it. */
-export interface RoomThread {
-  room: string;
-  roomName: string;
-  parent: RoomMessage;
-  newest: RoomMessage | null;
-  unread: number;
-}
-
-/** Room thread `t` as its row, its authors named by `nameOf`. */
-export const roomRow = (t: RoomThread, nameOfAuthor: (key: string) => string): ThreadRow => {
-  const latest = t.newest ?? t.parent;
-  return {
-    ref: { kind: "room", room: t.room, thread: t.parent.id },
-    key: refKey({ kind: "room", room: t.room, thread: t.parent.id }),
-    name: nameOf(null, t.parent.content),
-    who: nameOfAuthor(latest.author),
-    snippet: firstLine(latest.content),
-    lastAt: t.parent.lastReplyAt ?? latest.createdAt,
-    replies: t.parent.replyCount ?? 0,
-    mark: null,
-    origin: "room",
-    where: WHERE.room(t.roomName),
-    unread: t.unread,
-    mine: t.parent.author === "you",
-    helper: null,
-    paused: null,
-  };
 };
 
 const newer = (a: string, b: string): number => {

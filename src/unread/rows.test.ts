@@ -100,6 +100,8 @@ describe("DM threads in the Unread page", () => {
     ref: { kind: "dm" as const, hub: "dw", agent: "kestrel", parent: "p1" },
     key: "dw/kestrel#p1",
     name: "Release notes",
+    line: "Release notes",
+    reading: false,
     who: "Kestrel",
     snippet: "Draft is in the folder",
     lastAt: at(6),
