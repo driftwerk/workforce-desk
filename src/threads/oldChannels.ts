@@ -34,13 +34,16 @@ export const endedOf = (features: ReadonlySet<string>): Ended =>
 /** What was last asked of each DM's ended channels, by its key. */
 const begun = new Map<string, Ended>();
 
+/** Which kind of each DM's ended channels Desk shows, by its key. */
+const shown = new Map<string, Ended>();
+
 /** How many reads of each DM's ended channels have begun: only the latest
  *  one's answer is kept. */
 const reads = new Map<string, number>();
 
 /** Reads DM `key`'s boss's ended work channels, once for what its hub
- *  lists unless `again`, once its link says what that is; what was read
- *  for another kind is gone at once. */
+ *  lists unless `again`, once its link says what that is; what is shown
+ *  of another kind is gone at once. */
 const readEnded = async (key: string, again = false): Promise<void> => {
   const { roster, hubs } = useChat.getState();
   const agent = roster.find((a) => agentKey(a) === key);
@@ -49,7 +52,10 @@ const readEnded = async (key: string, again = false): Promise<void> => {
   if (!agent || !hub || !features) return;
   const ended = endedOf(features);
   if (begun.get(key) === ended && !again) return;
-  if (begun.get(key) !== ended) useEndedChannels.setState({ [key]: [] });
+  if (shown.has(key) && shown.get(key) !== ended) {
+    shown.delete(key);
+    useEndedChannels.setState({ [key]: [] });
+  }
   begun.set(key, ended);
   const read = (reads.get(key) ?? 0) + 1;
   reads.set(key, read);
@@ -57,6 +63,7 @@ const readEnded = async (key: string, again = false): Promise<void> => {
   const all = await fetchChannels(hub, agent.id, { [ended]: true }).catch(() => null);
   if (reads.get(key) !== read) return;
   if (!all) return void begun.delete(key);
+  shown.set(key, ended);
   useEndedChannels.setState({ [key]: all.filter((c) => isWorkChannel(c) && c.state === "archived" && (ended === "retired") === (c.retiredAt !== null)) });
 };
 
@@ -76,6 +83,7 @@ export const useChannelOn = (key: string, anchor: string): WorkChannel | undefin
 /** Forgets what was read, for a test. */
 export const forgetEnded = (): void => {
   begun.clear();
+  shown.clear();
   reads.clear();
   useEndedChannels.setState({}, true);
 };

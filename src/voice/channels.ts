@@ -19,7 +19,7 @@ import { newsOf } from "./updates";
 export const spokenIn = (base: string): string => {
   const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
   const channel = anchor ? workChannelOn(knownChannels(base), anchor) : undefined;
-  return anchor && channel && isLiveChannel(channel) ? threadKey(base, anchor) : base;
+  return channel && isLiveChannel(channel) ? threadKey(base, channel.anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;

@@ -90,6 +90,8 @@ class FakeHub {
   held: Promise<void> | null = null;
   /** The retired ones can't be read. */
   failRetired = false;
+  /** The archived ones can't be read. */
+  failArchived = false;
   channels: Channel[] = [
     { conversation: "c-1", item: "i-1", anchor: "row-1", title: "Billing export", channel_state: "open", needs: 0, running: false, replies: 2, last_at: "2026-12-19T09:30:00Z", unread: UNREAD },
     { conversation: "c-2", item: "i-2", anchor: "row-2", title: "Friday's release", channel_state: "open", needs: 1, running: false, replies: 1, last_at: "2026-12-19T09:10:00Z", unread: READ },
@@ -115,6 +117,7 @@ class FakeHub {
     if (path === "/api/desk/boss/wren/updates") return json({ settings: { channels: "on" }, preset: null, options: [], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "person" });
     if (path === "/api/desk/conversations/wren/channels" && method === "GET") {
       const archived = !!url.searchParams.get("archived");
+      if (archived && this.failArchived && !this.retired) return json({ error: "unavailable" }, 503);
       const held = archived ? this.held : null;
       if (held) {
         this.held = null;
@@ -372,6 +375,22 @@ describe("a boss's old work channels, end to end", () => {
     await vi.waitFor(() => expect(rowNamed(/^Export helper, 1 unread, Running, Wren’s DM$/)).toBeTruthy());
     expect(rowNamed(/^Friday's release, Running, Wren’s DM$/)).toBeTruthy();
     expect(within(list()).queryByRole("button", { name: /^Billing export/ })).toBeNull();
+  });
+
+  it("keeps the archived ones shown while reading them again fails", async () => {
+    hub.listed = [];
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
+    hub.failArchived = true;
+    const archive = async (conversation: string, reads: number) => {
+      hub.channels = hub.channels.map((c) => (c.conversation === conversation ? { ...c, channel_state: "archived" as const } : c));
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      await vi.waitFor(() => expect(hub.asked.filter((a) => a.endsWith("/channels?archived"))).toHaveLength(reads));
+    };
+    await archive("c-1", 2);
+    await archive("c-2", 3);
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy();
   });
 
   it("clears what it read of the archived ones when its hub retires them, though the retired ones can't be read", async () => {
