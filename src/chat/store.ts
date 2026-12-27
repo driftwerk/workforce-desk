@@ -619,11 +619,12 @@ const ensure = (key: string): boolean => {
   if (!agent || !hub) return false;
   const kept = useChat.getState().queues[key] ? null : readQueue(key);
   // Desk's file read after the window opened: what it kept joins the queue.
-  void deskState.loaded?.then(() => {
-    if (!live.has(key)) return;
-    const late = keptItems(deskState.get(draftKey.queue(key)));
-    if (late.length) putQueue(key, (q) => withKept(q, late));
-  });
+  if (!deskState.fileRead)
+    void deskState.loaded?.then((held) => {
+      if (!live.has(key)) return;
+      const late = keptItems(held[draftKey.queue(key)]?.value);
+      if (late.length) putQueue(key, (q) => withKept(q, late));
+    });
   if (!unwatch.has(key)) unwatch.set(key, deskState.watch(draftKey.queue(key), (v) => adopt(key, v)));
   useChat.setState((s) => ({
     conversations: { ...s.conversations, [key]: s.conversations[key] ?? emptyConversation() },

@@ -1,8 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HubError, KEY_REFUSED, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { VOICE_ENGINES } from "../voice/engines";
+import { deskState } from "../restore/boot";
+import { followVoiceChoices } from "../voice/choices";
 import { Voices } from "./Voices";
 
 vi.mock("../platform", async (original) => ({
@@ -64,6 +66,17 @@ it("gives the provider's reason in place when it refused the key, and keeps what
   expect(screen.queryByText("· connected")).toBeNull();
   expect((screen.getByLabelText("ElevenLabs API key") as HTMLInputElement).value).toBe("el-wrong");
   expect(useDesk.getState().error).toBeNull();
+});
+
+it("makes a voice the default from its Use button", async () => {
+  const stop = followVoiceChoices();
+  await open("OpenAI");
+  const nova = screen.getByText("Nova").closest<HTMLElement>(".voice-row")!;
+  fireEvent.click(within(nova).getByRole("button", { name: "Use" }));
+  expect(deskState.get("voice.default")).toEqual({ provider: "openai", model: "gpt-4o-mini-tts", voice: "nova" });
+  expect(within(nova).getByText("default")).toBeTruthy();
+  deskState.remove("voice.default");
+  stop();
 });
 
 it("shows Checking… while the provider is asked", async () => {

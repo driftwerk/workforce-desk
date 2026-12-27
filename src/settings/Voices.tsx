@@ -5,7 +5,7 @@ import { ProblemNote } from "../ui/ProblemNote";
 import { AddVoiceById } from "./AddVoiceById";
 import { Calls } from "./Calls";
 import { tryVoice } from "../voice/api";
-import { addCustomVoice, removeCustomVoice, useSettings } from "./store";
+import { addCustomVoice, chooseDefaultVoice, removeCustomVoice, useVoiceChoices } from "../voice/choices";
 import {
   describeVoice,
   isLiveProvider,
@@ -31,7 +31,7 @@ const GEMINI_KEY = "speech/gemini/api_key";
  *  use. Agents use the default voice unless they have their own. */
 export function Voices() {
   const { hub, fail } = useDesk();
-  const { defaultVoice, customVoices, set } = useSettings();
+  const { defaultVoice, customVoices } = useVoiceChoices();
   // Voice (talking to agents) first; then each provider, for how they sound.
   const [selected, setSelected] = useState<string>(TALK);
   const [have, setHave] = useState<string[]>([]);
@@ -76,7 +76,7 @@ export function Voices() {
           onKeySaved={() => hub?.vaultPaths().then(setHave).catch(fail)}
           isLive={isLiveProvider(provider.id)}
           defaultVoiceLabel={describeVoice(defaultVoice, withCustom([], customVoices[defaultVoice.provider]))}
-          onUse={(voice, model) => set({ defaultVoice: { provider: provider.id, model, voice } })}
+          onUse={(voice, model) => chooseDefaultVoice({ provider: provider.id, model, voice })}
           currentDefault={defaultVoice.provider === provider.id ? defaultVoice.voice : undefined}
         />
       )}
@@ -113,7 +113,7 @@ function ProviderDetail({
   const [trying, setTrying] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const custom = useSettings((s) => s.customVoices[provider.id]);
+  const custom = useVoiceChoices((s) => s.customVoices[provider.id]);
   const shown = withCustom(voices, custom);
 
   useEffect(() => {

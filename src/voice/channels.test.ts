@@ -8,6 +8,7 @@ import { threadKey } from "../chat/thread";
 import { FEATURES, type Agent, type ChatMessage } from "../chat/types";
 import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
+import { useVoiceChoices } from "./choices";
 import { announcement, spokenIn, switchAsked, switchSaid } from "./channels";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
@@ -84,7 +85,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();
   useMic.setState(QUIET);
-  useSettings.setState({ voice: true, agentVoices: {}, voiceSpeeds: {}, writtenReplies: [], voiceEngine: "cascade" });
+  useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
+  useSettings.setState({ voice: true, writtenReplies: [], voiceEngine: "cascade" });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false, talkingWith: null, status: { state: "listening", conversation: null } });
   useUi.setState({ channels: { [BASE]: "row-1" }, dmThreads: {} });
   useChat.setState({

@@ -1,8 +1,7 @@
 import { useChat } from "../chat/store";
 import { agentKey } from "../chat/types";
 import { invoke, type VoiceSpec } from "../platform";
-import { useSettings } from "../settings/store";
-import { voiceFor } from "../voice/route";
+import { spokenVoiceOf, useVoiceChoices } from "../voice/choices";
 import { gainAt, soundsUntil, type AlarmTone, type Ringing } from "./alarm";
 import { useAlarms } from "./store";
 
@@ -31,9 +30,8 @@ export const clipOf = (r: Ringing, voice: VoiceSpec) => ({
 
 /** The voice `key`'s agent speaks with. */
 const voiceOf = (key: string): VoiceSpec => {
-  const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
   const agent = useChat.getState().roster.find((a) => agentKey(a) === key);
-  return agent ? voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds) : defaultVoice;
+  return agent ? spokenVoiceOf(agent) : useVoiceChoices.getState().defaultVoice;
 };
 
 /** Desk's own player: the voice engine, or the speakers while voice is off. */
