@@ -182,7 +182,7 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
     if (scene === "thread") at("works", "scout", parents[0]!, { q: "retry loop", at: works.saidWith(`scout#${parents[0]}`)[1]!.id });
     if (scene === "notes") {
       works.threads.scout = [{ parent: parents[3], replies: 0, last_at: ago(3), authors: [], name: "Late orders", anchor: { who: "user", text: WORKS[3]!.asked, at: ago(60) } }];
-      works.dms[`scout#${parents[3]}`] = [];
+      works.dms[`scout#${parents[3]}`] = [{ id: "note-1", from: "assistant", text: "Checked the courier’s page.", at: ago(3), mark: { note: true } as HubMessage["mark"] }];
       at("works", "scout", parents[3]!);
     }
     if (scene === "rich") at("works", "ledger", ledger[0]!);
