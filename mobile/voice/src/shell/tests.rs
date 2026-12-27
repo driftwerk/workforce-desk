@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{ThreadId, current};
 
 use desk_mobile_sound::State;
@@ -52,7 +52,7 @@ impl Keeps for Files {
 
 /// What the phone is heard by where the person can be told from others.
 #[derive(Default)]
-struct Tested(Mutex<Vec<(Route, Mode)>>, watch::Sender<()>);
+struct Tested(Mutex<Vec<(Route, Mode)>>, watch::Sender<()>, AtomicUsize);
 
 impl Tested {
     fn are(&self, by: &[(Route, Mode)]) {
@@ -71,6 +71,10 @@ impl Knows for Tested {
 
     fn changed(&self) -> watch::Receiver<()> {
         self.1.subscribe()
+    }
+
+    fn makes_way(&self) {
+        self.2.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -402,6 +406,36 @@ async fn what_its_own_voice_cant_say_the_built_in_one_says_whole_and_once() {
         lacks,
         json!({ "why": "noCredit", "provider": "Fish Audio" })
     );
+}
+
+/// The phone still says one sentence as the next is asked for: who interrupts
+/// meanwhile waited for nothing, and the voice isn't slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_waited_for_while_the_phone_still_speaks_isnt_slow() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    desk.next(Comes::After(Duration::ZERO));
+    desk.next(Comes::Never);
+    test.says().await;
+    let id = test.sent(1).await;
+    let long = "It is all green ".repeat(15);
+    peer.say(delta(id, &format!("{}. Nothing is waiting. ", long.trim())))
+        .await;
+    until("being asked", || (desk.asked().len() == 2).then_some(())).await;
+    sleep(Duration::from_millis(2_700)).await;
+    test.talks.asks(Person::Interrupt).unwrap();
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(own(&test.phone), 1);
+    assert_eq!(test.view().lacks, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_begins_ends_what_else_is_done_with_the_voice() {
+    let (mut test, _peer) = Test::talking(&["Hi"]).await;
+    let made_way = |test: &Test| test.knows.2.load(Ordering::SeqCst);
+    assert_eq!(made_way(&test), 1);
+    test.starts("another", Vec::new(), &["Hi"]).unwrap_err();
+    assert_eq!(made_way(&test), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -137,7 +137,10 @@ fn aligned(read: &[(usize, &str)], heard: &[String]) -> (usize, usize, Vec<bool>
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::speech::tests::told_listener;
 
     fn heard(sentences: &[&str]) -> String {
         sentences.join(" ")
@@ -150,6 +153,23 @@ mod tests {
     fn wrong(heard: &str) -> (usize, usize) {
         let Came { wrong, .. } = came_through(&COMMANDS, heard, 0.0);
         (wrong.errors, wrong.trials)
+    }
+
+    #[test]
+    fn it_stops_where_it_is_told_to() {
+        let (mut listener, _) = told_listener("");
+        let given = Cell::new(0);
+        let is_idle = || {
+            given.set(given.get() + 1);
+            true
+        };
+        let audio = [0.0; BLOCK * 10];
+        replayed(&mut listener, &is_idle, &|| given.get() < 3, &audio);
+        assert_eq!(given.take(), 3);
+        replayed(&mut listener, &is_idle, &|| true, &audio);
+        assert_eq!(given.take(), 10);
+        replayed(&mut listener, &is_idle, &|| false, &audio);
+        assert_eq!(given.take(), 0);
     }
 
     #[test]

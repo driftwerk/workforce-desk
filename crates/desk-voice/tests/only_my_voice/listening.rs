@@ -192,6 +192,9 @@ impl Judge for Follows {
     fn admits(&mut self, from: u64, to: u64, lead: Option<u64>) -> bool {
         self.judge.admits(from, to, lead)
     }
+    fn began(&mut self, from: u64, to: u64) -> Option<u64> {
+        self.judge.began(from, to)
+    }
     fn heard_you(&self, since: u64) -> Option<u64> {
         let like = self.judge.heard_you(since);
         if let Some(until) = like

@@ -36,6 +36,9 @@ const MAX_ANEW: u64 = MAX_SPEECH_SECONDS as u64 * SPEECH_RATE as u64;
 /// How long a turn that is over waits for the voice model to report the speech
 /// that may have just begun, in samples.
 pub(crate) const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
+/// How long ago what the person said over others may have begun to be acted on
+/// still, in samples: a "stop" that comes later could stop something else.
+const STALE: u64 = SPEECH_RATE as u64 * 5;
 /// How loud that speech is at least, next to the turn.
 const BEGINS_AT: f32 = 0.5;
 /// How long a stretch of that speech tells it by how loud it is, in samples: a
@@ -715,8 +718,10 @@ struct Held {
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
-    /// What was heard of it so far was shown as the person's.
+    /// What `samples` say was shown as the person's.
     is_shown: bool,
+    /// Something shown as the person's was then judged someone else's.
+    is_broken: bool,
     /// Some of it is the person's and couldn't be told from what others said,
     /// as that has fallen behind (`true`) or was cut off.
     mixed: Option<bool>,
@@ -742,6 +747,11 @@ impl Held {
 
     fn so_far(&self) -> String {
         joined(self.settled.as_deref(), &self.words)
+    }
+
+    /// Whether any of it was shown as the person's, or judged theirs.
+    fn was_theirs(&self) -> bool {
+        self.is_shown || self.is_broken || self.settled.is_some()
     }
 
     /// Whether its words are those of a whole sentence, where that can be told.
@@ -929,7 +939,9 @@ impl Listener {
     /// Whatever is being said comes to nothing, but for what is held to say:
     /// whose that is was never asked.
     fn drops_turn(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
-        let is_begun = self.held.take().is_some() || self.talking;
+        let held = self.held.take();
+        let is_begun = held.is_some() || self.talking;
+        let was_theirs = held.is_some_and(|held| held.was_theirs());
         self.floor = Floor::Free;
         self.barge.end();
         if self.push_to_talk.is_some() {
@@ -939,7 +951,9 @@ impl Listener {
         self.ears.reset();
         self.talking = false;
         self.conversation.speech_ended(now);
-        if is_begun {
+        if was_theirs {
+            out(Heard::Unclear);
+        } else if is_begun {
             out(Heard::Nothing);
         }
     }
@@ -1071,7 +1085,7 @@ impl Listener {
             && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
-            out(match held.is_shown {
+            out(match held.was_theirs() {
                 true => Heard::Unclear,
                 false => self.unclear(span),
             });
@@ -1105,6 +1119,7 @@ impl Listener {
             is_someones: false,
             is_unplaced: false,
             is_shown: false,
+            is_broken: false,
             mixed: None,
             words: String::new(),
             settled: None,
@@ -1132,6 +1147,7 @@ impl Listener {
             judged: judged.as_ref().map(|_| ended.elapsed()),
             ..held.times
         };
+        let is_someone = matches!(judged, Some(Judged::Someone));
         let mixed = match judged {
             Some(Judged::Mixed { behind }) => Some(behind),
             _ => None,
@@ -1147,6 +1163,8 @@ impl Listener {
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
         Held {
             samples: Vec::new(),
+            is_shown: false,
+            is_broken: held.is_broken || held.is_shown && is_someone,
             mixed: held.mixed.max(mixed),
             words: String::new(),
             settled: match (held.settled, theirs) {
@@ -1172,7 +1190,7 @@ impl Listener {
             settled,
             times,
             is_unplaced,
-            is_shown,
+            is_broken,
             mixed,
             ..
         } = self.settled(held);
@@ -1185,12 +1203,14 @@ impl Listener {
             });
             return;
         }
+        if is_broken {
+            tracing::info!("voice: only some of it is the person after all; not sent");
+            out(Heard::Unclear);
+            return;
+        }
         let Some(text) = settled else {
-            tracing::info!(is_shown, "voice: not the person; ignored");
-            out(match is_shown {
-                true => Heard::Unclear,
-                false => Heard::Ignored,
-            });
+            tracing::info!("voice: not the person; ignored");
+            out(Heard::Ignored);
             return;
         };
         if self.judge.is_some() {
@@ -1534,7 +1554,12 @@ impl Listener {
                     } else {
                         // A word is too short to be noticed as others talk on.
                         if let Some(theirs) = self.theirs(span) {
-                            self.segment(&theirs, span, who, now, out);
+                            if self.is_stale(span) {
+                                tracing::info!("voice: a word of the person's from too long ago");
+                                out(Heard::Unclear);
+                            } else {
+                                self.segment(&theirs, span, who, now, out);
+                            }
                         }
                         self.taken = span.1;
                     }
@@ -1594,6 +1619,14 @@ impl Listener {
             Judged::You { audio } => Some(audio),
             Judged::Someone | Judged::Mixed { .. } => None,
         }
+    }
+
+    /// Whether what of `[from, to)` is the person's began too long ago to be
+    /// acted on.
+    fn is_stale(&mut self, (from, to): (u64, u64)) -> bool {
+        let now = self.clock + samples_of(self.behind);
+        let began = self.judge.as_mut().and_then(|j| j.began(from, to));
+        began.is_some_and(|at| now.saturating_sub(at) > STALE)
     }
 
     fn is_yours(&mut self, (from, to): (u64, u64)) -> bool {
@@ -2076,7 +2109,7 @@ impl Speaker {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     mod turns;
@@ -2096,7 +2129,7 @@ mod tests {
 
     /// Ears that hear what they're told to, when they're told to.
     #[derive(Default)]
-    struct Told {
+    pub(crate) struct Told {
         sounds: Vec<Sound>,
         says: String,
         /// What each transcription was asked to hear in.
@@ -2242,7 +2275,7 @@ mod tests {
     }
 
     /// A listener on told ears, and the ears.
-    fn told_listener(says: &str) -> (Listener, std::sync::Arc<std::sync::Mutex<Told>>) {
+    pub(crate) fn told_listener(says: &str) -> (Listener, std::sync::Arc<std::sync::Mutex<Told>>) {
         let told = std::sync::Arc::new(std::sync::Mutex::new(Told {
             says: says.into(),
             ..Told::default()

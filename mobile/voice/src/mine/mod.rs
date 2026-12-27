@@ -652,6 +652,10 @@ impl Knows for Mine {
     fn changed(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
     }
+
+    fn makes_way(&self) {
+        self.stop();
+    }
 }
 
 /// What tells the person's voice from others' in one conversation, still to be

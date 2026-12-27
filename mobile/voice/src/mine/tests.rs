@@ -223,6 +223,7 @@ async fn a_voice_is_taught_kept_and_forgotten() {
     let test = Test::new();
     assert_eq!(test.mine.learns().await, Err(words::NOT_ALL_READ.into()));
     test.learns().await;
+    assert!(locked(&test.mine.work).tells.is_none());
     let shown = test.shown();
     assert!(shown.taught_at.is_some() && shown.is_wanted && shown.steps.is_empty());
     assert_eq!(
@@ -473,7 +474,7 @@ async fn a_setup_that_loses_what_the_person_says_doesnt_pass() {
         test.mine.at(Route::Phone, Mode::Standard),
         Err(Everyone::LosesThem)
     );
-    test.mine.stop();
+    test.mine.makes_way();
     assert_eq!(
         tries([1.0, 1.0], began).err(),
         Some(words::CANCELLED.to_owned())

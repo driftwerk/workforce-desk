@@ -64,17 +64,13 @@ pub fn talk_start(
         speaker,
         when: When { page, at },
     };
-    let mine = app.state::<Arc<Mine>>();
     let telling = myvoice::telling(&app);
     app.state::<Arc<Talks>>().start(
         start,
         Arc::new(Reached { places, id: place }),
         || audio.open().map(|sound| sound as SharedSound).map_err(said),
         move |events, opens| load(models, telling, events, opens),
-    )?;
-    // What it still made of a test takes what the conversation needs.
-    mine.stop();
-    Ok(())
+    )
 }
 
 /// It takes the request itself, `{page, at, asks}`: whatever is wrong with that,

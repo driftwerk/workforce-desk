@@ -75,6 +75,11 @@ describe("teaching Desk the person’s voice", () => {
     await waitFor(() => expect(native.fetched).toEqual([["myVoice", "free"]]));
   });
 
+  it("says plainly, before anything is read, what it still gets wrong", async () => {
+    await open(NOT_TAUGHT);
+    expect(over().getByText(/Even there it can mishear you, take in a few words from somebody close by, or miss something you say without telling you, most of all over loud music\.$/)).toBeDefined();
+  });
+
   it("reads five passages, and learns the voice after the last by itself", async () => {
     await open(NOT_TAUGHT);
     press("Start");

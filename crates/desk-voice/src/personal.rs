@@ -151,6 +151,11 @@ pub trait Judge: Send {
     fn heard_you(&self, _since: u64) -> Option<u64> {
         None
     }
+    /// Where in `[from, to)` the first of what is the person's begins, if any of
+    /// it is: up to a second and a half early for a word by itself.
+    fn began(&mut self, _from: u64, _to: u64) -> Option<u64> {
+        None
+    }
     /// Judges at `thresholds` from now on.
     fn retune(&mut self, _thresholds: Thresholds) {}
     /// Something the person should hear about, once: what is no longer
@@ -656,6 +661,11 @@ impl Judge for Personal {
         scored
             .find(|(_, score)| theirs(score))
             .map(|(at, _)| at + WINDOW as u64)
+    }
+
+    fn began(&mut self, from: u64, to: u64) -> Option<u64> {
+        let theirs = self.judge(from, to, None, false)?;
+        theirs.spans.first().map(|first| from + first.start as u64)
     }
 
     fn retune(&mut self, thresholds: Thresholds) {

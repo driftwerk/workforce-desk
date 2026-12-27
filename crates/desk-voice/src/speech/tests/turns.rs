@@ -449,8 +449,13 @@ struct ByLevel {
     heard: Vec<f32>,
     /// Where the person was last heard, so far as that is known by now.
     last: Option<u64>,
-    comes_to: Judged,
+    /// What each part that is judged for good comes to, the last again and
+    /// again.
+    comes_to: VecDeque<Judged>,
 }
+
+/// The least of the person's voice that is noticed as others talk, in samples.
+const NOTICED: usize = RATE as usize / 5;
 
 impl ByLevel {
     fn is_you(level: &f32) -> bool {
@@ -465,7 +470,11 @@ impl Judge for ByLevel {
         self.heard.extend_from_slice(samples);
         let since = &self.heard[was..known(self.heard.len())];
         let last = since.iter().rposition(Self::is_you);
-        self.last = last.map(|at| (was + at + 1) as u64).or(self.last);
+        let last = last.map(|at| was + at + 1).filter(|end| {
+            let from = end.checked_sub(NOTICED);
+            from.is_some_and(|from| self.heard[from..*end].iter().all(Self::is_you))
+        });
+        self.last = last.map(|end| end as u64).or(self.last);
     }
     fn speaking(&mut self, _on: bool) {}
     fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, commit: bool) -> Judged {
@@ -473,22 +482,34 @@ impl Judge for ByLevel {
         let audio: Vec<f32> = said.iter().copied().filter(Self::is_you).collect();
         match (audio.is_empty(), commit) {
             (true, _) => Judged::Someone,
-            (false, true) => self.comes_to.clone(),
+            (false, true) => match self.comes_to.len() {
+                1 => self.comes_to[0].clone(),
+                _ => self.comes_to.pop_front().unwrap(),
+            },
             (false, false) => Judged::You { audio },
         }
     }
     fn heard_you(&self, since: u64) -> Option<u64> {
         self.last.filter(|last| *last >= since)
     }
+    fn began(&mut self, from: u64, to: u64) -> Option<u64> {
+        let said = &self.heard[from as usize..to as usize];
+        let first = said.iter().position(Self::is_you);
+        first.map(|at| from + at as u64)
+    }
     fn retune(&mut self, _thresholds: Thresholds) {}
 }
 
 fn among_others(says: &[&str], comes_to: Judged) -> Talk {
+    in_parts(says, &[comes_to])
+}
+
+fn in_parts(says: &[&str], comes_to: &[Judged]) -> Talk {
     Talk::with(says, |listener| {
         listener.with_judge(Box::new(ByLevel {
             heard: Vec::new(),
             last: None,
-            comes_to,
+            comes_to: comes_to.to_vec().into(),
         }))
     })
 }
@@ -582,6 +603,24 @@ fn what_was_shown_as_theirs_never_goes_without_a_word() {
 }
 
 #[test]
+fn a_long_turn_of_which_a_part_shown_isnt_theirs_after_all_is_never_sent_as_whole() {
+    for (parts, comes) in [
+        ([Judged::Someone, theirs()], Heard::Unclear),
+        ([theirs(), Judged::Someone], Heard::Unclear),
+        ([theirs(), theirs()], sent("One. One.")),
+    ] {
+        let mut talk = in_parts(&["One."], &parts);
+        talk.pauses(300);
+        assert_eq!(talk.talks(21_000), [early("One.")]);
+        let heard = talk.pauses(1_300);
+        assert_eq!(heard.last(), Some(&comes), "{heard:?}");
+        let is_sent = |heard: &&Heard| matches!(heard, Heard::Utterance(_));
+        let is_whole = comes != Heard::Unclear;
+        assert_eq!(heard.iter().filter(is_sent).count(), usize::from(is_whole));
+    }
+}
+
+#[test]
 fn what_was_shown_is_answered_though_all_of_it_sounds_like_its_own_voice() {
     let says = ["Fix the build now.", "Two tests timed out again."];
     let mut talk = among_others(&says, theirs());
@@ -609,6 +648,41 @@ fn a_word_too_short_to_be_noticed_as_others_talk_is_heard_when_they_stop() {
         assert_eq!(talk.pauses(1_500), comes);
         let transcribed = &talk.script.lock().unwrap().transcribed;
         assert!(transcribed.first().is_none_or(|seconds| *seconds == 0.15));
+    }
+}
+
+/// By then a "stop" could stop something else.
+#[test]
+fn a_word_over_others_talk_is_asked_for_again_once_it_is_too_old_to_act_on() {
+    for (then, comes) in [
+        (3_000, vec![early("Stop."), Heard::You, sent("Stop.")]),
+        (8_000, vec![Heard::Unclear]),
+    ] {
+        let mut talk = among_others(&["Stop."], theirs());
+        talk.pauses(300);
+        assert_eq!(talk.hears(OTHERS, 3_000), [Heard::Ignored]);
+        talk.talks(150);
+        assert_eq!(talk.hears(OTHERS, then), []);
+        assert_eq!(talk.pauses(1_500), comes);
+    }
+}
+
+#[test]
+fn what_was_shown_never_goes_without_a_word_as_who_is_heard_changes() {
+    for (from, to) in [
+        (None, Some(Thresholds::MEASURED)),
+        (Some(Thresholds::MEASURED), None),
+    ] {
+        let mut talk = among_others(&["Fix the build."], theirs());
+        let now = Instant::now();
+        talk.listener.set_judging(from, now, &mut |_| {});
+        talk.pauses(300);
+        talk.talks(1_000);
+        assert_eq!(talk.pauses(400), [early("Fix the build.")]);
+        let heard = &mut talk.heard;
+        talk.listener.set_judging(to, now, &mut |h| heard.push(h));
+        assert_eq!(talk.told(), [Heard::Unclear]);
+        assert_eq!(talk.pauses(2_000), []);
     }
 }
 

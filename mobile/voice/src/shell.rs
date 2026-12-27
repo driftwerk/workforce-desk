@@ -163,6 +163,10 @@ pub trait Knows: Send + Sync + 'static {
 
     /// Told each time that may have changed.
     fn changed(&self) -> watch::Receiver<()>;
+
+    /// A conversation begins: what else is done with the person's voice stops,
+    /// and leaves the phone to it.
+    fn makes_way(&self);
 }
 
 /// The spoken conversations of this phone, one at a time.
@@ -264,6 +268,7 @@ impl Talks {
             loads(events, opens)
         });
 
+        knows.makes_way();
         let heat = *locked(&self.heat);
         if heat != Heat::Fine {
             let _ = inputs.send(Input::Heat(heat));

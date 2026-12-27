@@ -1435,6 +1435,7 @@ fn a_phone_that_fell_behind_isnt_trusted_again_in_the_same_conversation() {
     test.hears(Voice::Hears(true));
     let acts = test.hears(Voice::Lost);
     assert!(says_it_cant_tell(&acts, Everyone::Behind));
+    assert!(said(acts.clone())[0].starts_with("I missed what you just said"));
     assert_eq!(listening(acts), PUT_OFF);
     for input in [
         Input::Voice(Voice::Lost),
