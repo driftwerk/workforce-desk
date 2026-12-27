@@ -170,6 +170,8 @@ async fn a_connection_that_died_unnoticed_is_made_anew_and_the_voice_had_again()
 async fn one_that_is_lost_again_and_again_is_waited_for_once_in_a_while() {
     let test = Test::new().await;
     let is_lost = async |then| {
+        // What was made before isn't heard any more.
+        sleep(SECOND).await;
         test.desk.answers_after(None);
         assert_eq!(test.says(Uuid::new_v4()).await, SLOW);
         sleep(ANSWERS_WITHIN).await;
