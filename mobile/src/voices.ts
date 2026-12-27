@@ -117,7 +117,8 @@ export const agentKey = ({ place, agent }: Whose): string => `${place}/${agent}`
 
 const choiceKey = (whose: Whose | null): string => (whose ? agentKey(whose) : DEFAULT);
 
-const untakenKey = (computer: string, choice: string): string => `${computer}/${choice}`;
+/** A choice, by its {@link choiceKey}, at one computer. */
+const keyAt = (computer: string, choice: string): string => `${computer}/${choice}`;
 
 const putVoices = (computer: string, voices: Voices): void => useVoices.setState((s) => ({ voices: { ...s.voices, [computer]: voices } }));
 
@@ -219,7 +220,7 @@ export interface Choosing {
 export const useChoosing = (computer: string, whose: Whose | null): Choosing => {
   const key = choiceKey(whose);
   const choices = useVoices((s) => s.choices[computer]) ?? NO_CHOICES;
-  const isUntaken = useVoices((s) => s.untaken[untakenKey(computer, key)] ?? false);
+  const isUntaken = useVoices((s) => s.untaken[keyAt(computer, key)] ?? false);
   const isAway = useComputer(computer)?.link !== "online";
   const waits = !choiceIn(choices, key) ? null : isAway ? "away" : isUntaken ? "untaken" : null;
   return { waits, isVoice: !whose || choices.agents[key]?.voice !== undefined, problem: choices.refused[key] ?? null };
@@ -259,7 +260,7 @@ const keep = (computer: string, voices: Voices): void => {
 
 const setUnread = (computer: string, unread: boolean): void => useVoices.setState((s) => ({ unread: { ...s.unread, [computer]: unread } }));
 
-const setUntaken = (computer: string, choice: string, untaken: boolean): void => useVoices.setState((s) => ({ untaken: { ...s.untaken, [untakenKey(computer, choice)]: untaken } }));
+const setUntaken = (computer: string, choice: string, untaken: boolean): void => useVoices.setState((s) => ({ untaken: { ...s.untaken, [keyAt(computer, choice)]: untaken } }));
 
 const freshVoices = async (computer: string): Promise<Voices> => {
   const voices = await ask<unknown>(computer, "GET");
@@ -290,12 +291,31 @@ const keepChoices = (computer: string): void => {
   save(computer, "voiceChoices", useVoices.getState().choices[computer] ?? NO_CHOICES).catch((e: unknown) => console.warn("a chosen voice wasn’t kept:", e));
 };
 
+/** How often a voice was chosen for each agent, and as each default. */
+const voicesChosen = new Map<string, number>();
+
+const countVoice = (computer: string, choice: string): void => {
+  const key = keyAt(computer, choice);
+  voicesChosen.set(key, (voicesChosen.get(key) ?? 0) + 1);
+};
+
+/** Asked later, whether the person chose no other voice for `whose` since. */
+export const noVoiceSince = (computer: string, whose: Whose | null): (() => boolean) => {
+  const key = keyAt(computer, choiceKey(whose));
+  const count = voicesChosen.get(key);
+  return () => voicesChosen.get(key) === count;
+};
+
 export const chooseVoice = (computer: string, change: Change): void => {
   const key = agentKey(change);
+  if (change.voice !== undefined) countVoice(computer, key);
   choose(computer, key, (was) => ({ ...was, agents: { ...was.agents, [key]: { ...was.agents[key], ...change } } }));
 };
 
-export const chooseDefault = (computer: string, voice: Voice): void => choose(computer, DEFAULT, (was) => ({ ...was, default: voice }));
+export const chooseDefault = (computer: string, voice: Voice): void => {
+  countVoice(computer, DEFAULT);
+  choose(computer, DEFAULT, (was) => ({ ...was, default: voice }));
+};
 
 const choiceIn = (choices: Choices, key: string): Change | Voice | undefined => (key === DEFAULT ? choices.default : choices.agents[key]);
 

@@ -201,12 +201,22 @@ enum Stands {
     Dead,
 }
 
+/// The voices as the computer had them when the choices had changed so often.
+struct Read {
+    said: String,
+    voices: Voices,
+    changes: u64,
+}
+
 #[derive(Default)]
 struct Inside {
     /// None while they aren't known, or Desk there makes none for phones.
     voices: Option<Voices>,
-    /// What the person chose that the computer hasn't taken yet.
+    /// What the person chose that isn't among the voices yet.
     choices: Choices,
+    /// What of it the computer hasn't taken yet, and how often that changed.
+    untaken: Choices,
+    changes: u64,
     /// The voices as the computer said them last.
     said: Option<String>,
     /// It told that they changed, and they weren't read since.
@@ -640,13 +650,28 @@ impl Cloud {
             match choices.map_err(|why| why.to_string()).flatten() {
                 Ok(choices) => {
                     let choices = choices.as_deref().and_then(read);
-                    self.inside().choices = choices.unwrap_or_default();
+                    self.are_untaken(choices.unwrap_or_default());
                 }
                 Err(why) => tracing::warn!(error = %why, "the voices chosen can't be read"),
             }
             if chosen.changed().await.is_err() {
                 return;
             }
+        }
+    }
+
+    /// One that the computer took, or refused, counts until it said how its
+    /// voices are since: else the voice before would be back for a moment.
+    fn are_untaken(&self, untaken: Choices) {
+        let is_any_settled = {
+            let mut inside = self.inside();
+            inside.choices = untaken.over(&inside.choices);
+            inside.untaken = untaken;
+            inside.changes += 1;
+            inside.choices != inside.untaken
+        };
+        if is_any_settled {
+            self.is_stale.notify_one();
         }
     }
 
@@ -671,7 +696,7 @@ impl Cloud {
     }
 
     async fn hears(&self, mut wire: Wire) {
-        let mut reads: Option<Coming<Option<(String, Voices)>>> = None;
+        let mut reads: Option<Coming<Option<Read>>> = None;
         let mut unread = 0;
         loop {
             let read = async {
@@ -703,9 +728,9 @@ impl Cloud {
                 }
                 () = self.is_stale.notified() => reads = Some(self.reads(Duration::ZERO)),
                 read = read => match read {
-                    Some((said, voices)) => {
+                    Some(read) => {
                         (reads, unread) = (None, 0);
-                        self.are(said, voices);
+                        self.are(read);
                     }
                     None => {
                         let doubled = 1 << unread.min(MOST_AGAIN);
@@ -718,14 +743,19 @@ impl Cloud {
     }
 
     /// The voices as the computer has them, asked for `after` a while.
-    fn reads(&self, after: Duration) -> Coming<Option<(String, Voices)>> {
+    fn reads(&self, after: Duration) -> Coming<Option<Read>> {
+        let changes = self.inside().changes;
         let computer = Arc::clone(&self.computer);
         Box::pin(async move {
             sleep(after).await;
             let answer = computer.ask("GET", VOICES.to_owned(), None).await.ok()?;
             let said = String::from_utf8(answer.body.to_vec()).ok()?;
             let voices = read(&said).filter(|_| answer.status == 200)?;
-            Some((said, voices))
+            Some(Read {
+                said,
+                voices,
+                changes,
+            })
         })
     }
 
@@ -739,9 +769,18 @@ impl Cloud {
 
     /// The computer is there, and says what its voices are. Where something of
     /// them changed, the agent's is asked for again at once.
-    fn are(&self, said: String, voices: Voices) {
+    fn are(&self, read: Read) {
+        let Read {
+            said,
+            voices,
+            changes,
+        } = read;
         let (is_new, may_be_had) = {
             let mut inside = self.inside();
+            if inside.changes == changes {
+                inside.choices = inside.untaken.clone();
+            }
+            inside.voices = Some(voices);
             let is_new = inside.said.as_ref() != Some(&said);
             let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
             let may_be_had = is_changed && inside.rests != Some(Rests::Over);
@@ -754,7 +793,6 @@ impl Cloud {
         if may_be_had || self.lacks.borrow().is_some_and(was_away) {
             self.says(None);
         }
-        self.knows(Some(voices));
         if is_new {
             self.inside().said = Some(said.clone());
             self.keeps(said);

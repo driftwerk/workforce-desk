@@ -42,7 +42,7 @@ struct Own {
 
 /// What the person chose that the computer hasn't taken yet: for each agent only
 /// what they changed.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Choices {
     #[serde(default, deserialize_with = "readable")]
     default: Option<VoiceSpec>,
@@ -50,7 +50,7 @@ pub struct Choices {
     agents: Vec<Change>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 struct Change {
     place: String,
     agent: String,
@@ -59,6 +59,32 @@ struct Change {
     voice: Option<Option<VoiceSpec>>,
     #[serde(default, deserialize_with = "readable")]
     speed: Option<f64>,
+}
+
+impl Choices {
+    /// These, and what there was `before` that they don't say otherwise.
+    pub fn over(&self, before: &Self) -> Self {
+        fn is_of(a: &Change, b: &Change) -> bool {
+            a.place == b.place && a.agent == b.agent
+        }
+        let changed = self.agents.iter().map(|change| {
+            let was = before.agents.iter().find(|was| is_of(was, change));
+            Change {
+                voice: change
+                    .voice
+                    .clone()
+                    .or_else(|| was.and_then(|was| was.voice.clone())),
+                speed: change.speed.or(was.and_then(|was| was.speed)),
+                ..change.clone()
+            }
+        });
+        let is_left = |was: &&Change| !self.agents.iter().any(|change| is_of(change, was));
+        let left = before.agents.iter().filter(is_left).cloned();
+        Self {
+            default: self.default.clone().or_else(|| before.default.clone()),
+            agents: changed.chain(left).collect(),
+        }
+    }
 }
 
 fn changed<'de, D, T>(from: D) -> Result<Option<Option<T>>, D::Error>
@@ -287,6 +313,30 @@ mod tests {
         let mut both = to_default;
         both["default"] = emma;
         assert_eq!(speaks(&fish, both), of_emma(0.9));
+    }
+
+    #[test]
+    fn a_choice_that_was_taken_holds_until_another_is_made() {
+        let choices = |choices: Value| -> Choices { serde_json::from_value(choices).unwrap() };
+        let change = |agent: &str, change: Value| {
+            let mut whole = change;
+            whole["place"] = json!("computer");
+            whole["agent"] = json!(agent);
+            whole
+        };
+        let emma = json!({ "provider": "kokoro", "voice": "bf_emma" });
+        let nova = change("nova", json!({ "voice": emma, "speed": 1.25 }));
+        let before = choices(json!({ "default": emma, "agents": { "nova": nova } }));
+        assert_eq!(choices(json!({ "agents": {} })).over(&before), before);
+        assert_eq!(before.over(&Choices::default()), before);
+        let quick = change("nova", json!({ "speed": 1.5 }));
+        let echo = change("echo", json!({ "voice": null }));
+        let now = choices(json!({ "agents": { "echo": echo, "nova": quick } }));
+        let both = change("nova", json!({ "voice": emma, "speed": 1.5 }));
+        assert_eq!(
+            now.over(&before),
+            choices(json!({ "default": emma, "agents": { "echo": echo, "nova": both } }))
+        );
     }
 
     #[test]

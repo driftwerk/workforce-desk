@@ -529,8 +529,29 @@ async fn a_voice_of_the_phone_is_spoken_in_from_when_it_was_chosen() {
     test.desk.is_to_take(&emma(1.5));
     sleep(SECOND).await;
     assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+    test.desk.is_online(true);
+    sleep(AGAIN_AFTER + SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+
+    // It takes the choice, and says so a little later.
+    let mut taken = voices();
+    taken["agents"][0]["voice"] = json!({ "provider": "kokoro", "voice": "bf_emma" });
+    taken["agents"][0]["speed"] = json!(0.75);
+    test.desk.has(taken);
+    test.desk.answers_after(Some(SECOND * 2));
     test.desk.is_to_take(&json!({ "agents": {} }));
     sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+    sleep(SECOND * 2).await;
+    assert_eq!(speaks(), ("Kokoro", Some(0.75)));
+
+    // And one that it refuses is let go of too.
+    test.desk.has(voices());
+    test.desk.is_to_take(&emma(1.25));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.25)));
+    test.desk.is_to_take(&json!({ "agents": {} }));
+    sleep(SECOND * 3).await;
     assert_eq!(speaks(), ("Fish Audio", None));
 }
 

@@ -240,6 +240,20 @@ describe("while the computer can’t be asked", () => {
     expect((await now()).getByText("Saved on your computer when it’s connected.")).toBeDefined();
   });
 
+  it("says of an agent on the default that a new one waits", async () => {
+    await open({ page: "defaultVoice", computer: "mac" });
+    await now();
+    act(() => native.set("mac", { link: "asleep" }));
+    await press(/^Sarah/);
+    const { push } = await import("./nav");
+    act(() => push({ page: "sounds", at: "mac/desk" }));
+    expect((await now()).getByText("Used once your computer is connected.")).toBeDefined();
+    await press(/^My own voice/);
+    await press(/^Kokoro/);
+    await press(/^Emma/);
+    expect((await now()).getByText("Saved on your computer when it’s connected.")).toBeDefined();
+  });
+
   it("changes only what the person changed", async () => {
     hub.voices.agents = [mine()];
     await open();
@@ -491,6 +505,18 @@ describe("samples", () => {
 
 describe("a voice by its id", () => {
   const add = { page: "addVoice", computer: "mac", for: "mac/desk" } as const;
+  /** Leaves for `page` while a voice is added; what lets the add end. */
+  const leftWhileAdding = async (page?: Page, whose: string = add.for): Promise<() => void> => {
+    await open(page);
+    const { push } = await import("./nav");
+    await act(async () => push({ ...add, for: whose }));
+    await adding(LIGHTHOUSE);
+    let takes = (): void => undefined;
+    hub.holds.set("POST /api/desk/voices/custom", new Promise((resolve) => (takes = resolve)));
+    await press("Add voice");
+    await press("Back");
+    return () => takes();
+  };
 
   it("is looked up, heard, added under a name and given to the agent", async () => {
     await open(add);
@@ -528,18 +554,48 @@ describe("a voice by its id", () => {
   });
 
   it("is given to the agent though the screen is left while it is added", async () => {
-    await open(add);
-    await adding(LIGHTHOUSE);
-    let takes = (): void => undefined;
-    hub.holds.set("POST /api/desk/voices/custom", new Promise((resolve) => (takes = resolve)));
-    await press("Add voice");
-    await press("Back");
-    const { useNav } = await import("./nav");
-    const over = useNav.getState().over;
+    const takes = await leftWhileAdding();
     takes();
     await waitFor(() => expect(hub.voices.agents[0]?.voice?.voice).toBe(LIGHTHOUSE));
     await later();
-    expect(useNav.getState().over).toEqual(over);
+    expect(screen.getByRole("heading", { name: /^How .+ sounds$/ })).toBeDefined();
+  });
+
+  it("isn’t given to the agent if another was chosen while it was added", async () => {
+    const takes = await leftWhileAdding();
+    await press(/^Sarah/);
+    await press("1.25×");
+    takes();
+    await waitFor(() => expect(hub.voices.custom.map((c) => c.id)).toContain(LIGHTHOUSE));
+    await later();
+    expect(hub.voices.agents).toEqual([{ ...DESK, voice: { provider: FISH, model: "s2.1-pro", voice: SARAH }, speed: 1.25 }]);
+  });
+
+  it("is given to the agent if only its speed was chosen meanwhile", async () => {
+    const takes = await leftWhileAdding();
+    await press("1.25×");
+    takes();
+    await waitFor(() => expect(hub.voices.agents).toEqual([{ ...DESK, voice: { provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }, speed: 1.25 }]));
+  });
+
+  it("doesn’t become the default if another did while it was added", async () => {
+    const takes = await leftWhileAdding({ page: "defaultVoice", computer: "mac" }, "default");
+    await press(/^Sarah/);
+    takes();
+    await waitFor(() => expect(hub.voices.custom.map((c) => c.id)).toContain(LIGHTHOUSE));
+    await later();
+    expect(hub.voices.default?.voice).toBe(SARAH);
+  });
+
+  it.each([
+    [{ status: 429, body: { error: "It can’t.", code: "daily_limit" } }, /^“Lighthouse keeper” wasn’t added\. This phone has reached today’s limit/],
+    [{ status: 200, body: { state: "not-found" } }, /^“Lighthouse keeper” wasn’t added\. Fish Audio has no voice with that id\./],
+  ])("says that it wasn’t added though the screen was left", async (answer, words) => {
+    hub.fails.set("POST /api/desk/voices/custom", answer);
+    const takes = await leftWhileAdding();
+    takes();
+    expect(await screen.findByText(words)).toBeDefined();
+    expect(hub.voices.agents).toEqual([]);
   });
 
   it("isn’t heard once the screen is left while it is looked up", async () => {

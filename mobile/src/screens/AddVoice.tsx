@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { linkWithoutId, voiceIdFrom } from "../../../src/voice/voiceId";
 import { useComputer } from "../computers";
+import { useLive } from "../live";
 import type { Computer } from "../native";
 import { back } from "../nav";
 import { partsOf } from "../keys";
@@ -8,7 +9,7 @@ import { placeOf } from "../places";
 import { playSample, stopSample, Unplayed } from "../sample";
 import { useSilence } from "../VoiceRows";
 import { Bar, Button, Problem } from "../ui";
-import { addVoice, chooseDefault, chooseVoice, DEFAULT, lookUp, ownOf, spokenIn, useSpeaker, type Lookup, type Provider, type Voices } from "../voices";
+import { addVoice, chooseDefault, chooseVoice, DEFAULT, lookUp, noVoiceSince, ownOf, spokenIn, useSpeaker, type Lookup, type Provider, type Voices } from "../voices";
 import { addKey, askedWords, cantSpeak, lookupWords, UNPLAYED } from "../voiceWords";
 import { NoSpeaker, VoicesOf } from "./Sounds";
 
@@ -79,8 +80,9 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
     change();
   };
 
-  /** Does `ask`, unless something was changed or left meanwhile. */
-  const doing = async (step: "looking" | "adding", ask: (isMine: () => boolean) => Promise<void>, why: (e: unknown) => string) => {
+  /** Does `ask`, unless something was changed or left meanwhile; says `why` it
+   *  failed. */
+  const doing = async (step: "looking" | "adding", ask: (isMine: () => boolean) => Promise<void>, why: (e: unknown, isMine: () => boolean) => void) => {
     const mine = ++asked.current;
     const isMine = () => mine === asked.current;
     setBusy(step);
@@ -89,7 +91,7 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
       await ask(isMine);
     } catch (e) {
       console.warn("a voice wasn’t looked up or added:", e);
-      if (isMine()) setProblem(why(e));
+      why(e, isMine);
     }
     if (isMine()) setBusy(null);
   };
@@ -118,26 +120,27 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
         setFound({ ...of, speaks: false });
         await hears(isMine, of);
       },
-      (e) => askedWords(e, isOnline),
+      (e, isMine) => isMine() && setProblem(askedWords(e, isOnline)),
     );
   };
 
-  const adds = () =>
+  const isntAdded = (isMine: () => boolean, why: string) => (isMine() ? setProblem(why) : useLive.setState({ news: `“${name}” wasn’t added. ${why}` }));
+
+  const adds = () => {
+    const isLatest = noVoiceSince(computer.id, own);
     void doing(
       "adding",
       async (isMine) => {
         const added = await addVoice(computer.id, provider.id, id, name.trim());
-        if (added.state !== "found") {
-          if (isMine()) setProblem(lookupWords(added, provider));
-          return;
-        }
+        if (added.state !== "found") return isntAdded(isMine, lookupWords(added, provider));
         const voice = { provider: provider.id, ...(model ? { model } : {}), voice: id };
-        if (own) chooseVoice(computer.id, { place: own.place, agent: own.agent, voice });
-        if (whose === DEFAULT) chooseDefault(computer.id, voice);
+        if (own && isLatest()) chooseVoice(computer.id, { place: own.place, agent: own.agent, voice });
+        if (whose === DEFAULT && isLatest()) chooseDefault(computer.id, voice);
         if (isMine()) back();
       },
-      (e) => askedWords(e, isOnline),
+      (e, isMine) => isntAdded(isMine, askedWords(e, isOnline)),
     );
+  };
 
   return (
     <>

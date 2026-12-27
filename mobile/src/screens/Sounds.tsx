@@ -84,7 +84,9 @@ function OfAgent({ computer, voices, place, agent, name, at }: { computer: strin
   const own = ownOf(voices, place, agent);
   const isOwn = isSpoken(voices, own.voice);
   const voice = spokenIn(voices, own.voice);
-  const choosing = useChoosing(computer, own);
+  const ofOwn = useChoosing(computer, own);
+  const ofDefault = useChoosing(computer, null);
+  const choosing = isOwn || !ofDefault.waits ? ofOwn : { ...ofOwn, waits: ofOwn.waits ?? ofDefault.waits, isVoice: true };
   const chooses = (change: Omit<Change, keyof Whose>) => chooseVoice(computer, { place, agent, ...change });
   return (
     <>
