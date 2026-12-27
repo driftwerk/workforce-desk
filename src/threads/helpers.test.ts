@@ -3,6 +3,7 @@ import type { WorkChannel } from "../chat/channels";
 import { helperChild as helper } from "./testing";
 import type { ChatMessage } from "../chat/types";
 import {
+  helped,
   helperChip,
   helpersByAnchor,
   helperName,
@@ -11,6 +12,7 @@ import {
   helpersLine,
   helperState,
   isReply,
+  prLabel,
   SAID_MAX,
   withHelper,
 } from "./helpers";
@@ -44,9 +46,9 @@ describe("a helper's name", () => {
     expect(named.endsWith("…")).toBe(true);
   });
 
-  it("is else the start of the message it is on", () => expect(helperName(helper({ name: null }), "check the PRs\nand more")).toBe("check the PRs"));
+  it("is else the start of the message it is on", () => expect(helperName(helper({ name: null }), "check the PRs\nand more")).toBe("Check the PRs"));
 
-  it("is a thread where nothing names it", () => expect(helperName(helper({ name: null }), undefined)).toBe("A thread"));
+  it("is a helper where nothing names it", () => expect(helperName(helper({ name: null, title: undefined }), undefined)).toBe("Helper"));
 });
 
 describe("a helper's answers in main", () => {
@@ -116,14 +118,31 @@ describe("a boss's helpers", () => {
 
   it("give a listed thread their name, mark and themselves where its hub doesn't", () => {
     const listed = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z" })!;
-    expect(withHelper(listed, helper({ paused: "failing", pausedSaid: "Its turns failed." }), "check")).toMatchObject({
+    expect(withHelper(listed, helper({ paused: "failing", pausedSaid: "Its turns failed." }))).toMatchObject({
       name: "Larkspur PRs",
       mark: "stopped",
       helper: { conversation: "c-1", said: "Its turns failed.", sessions: 0 },
     });
-    expect(withHelper(listed, helper({ queued: true }), "check").mark).toBe("running");
-    expect(withHelper(listed, helper(), "check").mark).toBeNull();
+    expect(withHelper(listed, helper({ queued: true })).mark).toBe("running");
+    expect(withHelper(listed, helper()).mark).toBeNull();
     const h2 = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name", mark: "needs" })!;
-    expect(withHelper(h2, helper({ running: true }), "check")).toMatchObject({ name: "Hub's name", mark: "needs" });
+    expect(withHelper(h2, helper({ running: true }))).toMatchObject({ name: "Hub's name", mark: "needs" });
+  });
+
+  it("take an old channel's thread over, by their name, else the channel's, keeping what's unread", () => {
+    const unread = { count: 2, for_you: 1, first: null, last: null, capped: false };
+    const old = { ...parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z" })!, name: "Billing export", origin: "retired" as const, unread };
+    expect(helped(old, helper({ name: "Export helper" }))).toMatchObject({ name: "Export helper", mark: null, origin: null, unread });
+    expect(helped(old, helper({ name: null }))).toMatchObject({ name: "Billing export", origin: null });
+    const plain = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name" })!;
+    expect(helped(plain, helper({ name: "Export helper" }))).toBe(plain);
+  });
+});
+
+describe("a helper's PR", () => {
+  it("is said by its number where it has one", () => {
+    expect(prLabel("driftwerk/workforce#612")).toBe("PR #612");
+    expect(prLabel("https://github.com/driftwerk/workforce/pull/612/")).toBe("PR #612");
+    expect(prLabel(" the billing PR ")).toBe("the billing PR");
   });
 });

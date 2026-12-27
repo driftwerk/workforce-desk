@@ -319,6 +319,10 @@ export const FEATURES = {
    *  helper's answers are rows of the DM replying to the message it is on,
    *  and a helper stops and resumes on its own routes (./channels.ts). */
   threadsAreHelpers: "boss.threads_are_helpers",
+  /** The hub lists the work channels it retired, read-only, when asked
+   *  (`/channels?retired=1`), each by its work's title with what's unread
+   *  in it (./channels.ts). */
+  retiredChannels: "boss.retired_channels",
   /** The hub link says when a boss's work channel or thread begins a turn
    *  you didn't start there (`channels_changed`). */
   channelsPushed: "desk.channels",

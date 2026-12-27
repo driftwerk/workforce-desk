@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment, ChatMessage } from "../chat/types";
 import type { BossUpdates } from "../hub/types";
 
-// A thread of a boss's DM and one of its work channels take files as its
+// A thread of a boss's DM and one of its old work channels take files as its
 // DM does (📎, a paste, a drop, with the same chips, limits and problems),
 // sent to their own conversation; and show its working notes as your
 // setting for its DM says, as it changes.
@@ -40,8 +40,7 @@ const { FEATURES } = await import("../chat/types");
 const { MAX_FILE_BYTES } = await import("../attachments/upload");
 const { DropRouter, setNativeDrops, ZONE_ATTR } = await import("../drop/route");
 const { readBossUpdates, useBossStates, useBossUpdatesOf } = await import("./bossState");
-const { DmThreadPanel } = await import("./DmThread");
-const { WorkSplit } = await import("./WorkChannels");
+const { DmThreadBody, DmThreadPanel } = await import("./DmThread");
 const { DirectMessage } = await import("./Rooms");
 const { useUi } = await import("../shell/ui");
 const { useDesk } = await import("../hub/store");
@@ -107,19 +106,18 @@ const PLACES = [
     },
   },
   {
-    name: "one of its work channels",
+    name: "one of its old work channels",
     to: "#Billing export",
     box: "Message #Billing export",
     key: threadKey(BASE, "row-1"),
     channel: "desk:thread:row-1",
-    open: (_hub: { id: string; local: boolean }, rows: ChatMessage[]) => {
-      useUi.getState().setChannel(BASE, "row-1");
+    open: (hub: { id: string; local: boolean }, rows: ChatMessage[]) => {
       useChat.setState({
         channels: { [BASE]: [channel] },
         conversations: { [BASE]: live(), [threadKey(BASE, "row-1")]: live() },
         histories: { [BASE]: read([]), [threadKey(BASE, "row-1")]: read(rows) },
       });
-      return render(<WorkSplit base={BASE} main={<p>main</p>} />);
+      return render(<DmThreadBody agent={agent} hub={{ ...hub, label: "Driftwerk", url: "https://dw", revision: "t" }} parent="row-1" channel={channel.title} />);
     },
   },
 ] as const;
@@ -148,6 +146,7 @@ const channel = {
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
+  retiredAt: null,
   slack: null,
   read: null,
   unread: null,
@@ -169,7 +168,7 @@ beforeEach(() => {
   enqueue.mockClear();
   setNativeDrops(false);
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
-  useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
+  useUi.setState({ dmThreads: {} });
   useBossStates.setState({ [BASE]: { runtime: "conversation", conversations: [] } }, true);
   useBossUpdatesOf.setState({}, true);
   useChat.setState({

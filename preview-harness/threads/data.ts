@@ -1,5 +1,7 @@
 // Seeded, made-up threads for the Threads view's screenshots: messy on
-// purpose (long names, every mark, unread, old channels, Slack, rooms).
+// purpose (long names, every mark, unread, old channels, Slack, rooms, and
+// starts that are working notes, "#ok" openings, quotes, markdown, long
+// lines, or not there at all).
 
 const NOW = Date.now();
 export const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -9,6 +11,7 @@ export const AGENTS = [
   { id: "kestrel", name: "Kestrel", isDefault: false },
   { id: "northwind", name: "Northwind", isDefault: false },
   { id: "bramble", name: "Bramble", isDefault: false },
+  { id: "wren", name: "Wren", isDefault: false },
 ];
 
 const NAMES = [
@@ -58,7 +61,7 @@ const ORIGINS = ["main", "main", "main", "slack", "main", "main", "main", "main"
 
 /** Threads per agent, newest first: most on Desk's main conversation. */
 export const threadsOf = (agent: string, n: number) => {
-  const share = agent === "desk" ? Math.round(n * 0.7) : Math.round(n * 0.1);
+  const share = agent === "wren" ? 0 : agent === "desk" ? Math.round(n * 0.7) : Math.round(n * 0.1);
   const offset = AGENTS.findIndex((a) => a.id === agent);
   return Array.from({ length: share }, (_, i) => {
     const k = i + offset * 7;
@@ -78,10 +81,26 @@ export const threadsOf = (agent: string, n: number) => {
       helper: mark ? { conversation: `c-${agent}-${i}`, state: mark, said: mark === "stopped" ? "Its turns failed twice: permission denied" : null, sessions: mark === "running" ? [{ id: "s1" }, { id: "s2" }].slice(0, 1 + (k % 2)) : [], pr: null } : null,
       origin,
       unread: i < 9 && k % 2 === 0 ? { count: 2, for_you: 1 + (k % 3), first: null, last: { at, message_id: `r-${agent}-${i}` }, capped: false } : { count: 0, for_you: 0, first: null, last: null, capped: false },
-      anchor: { who: k % 4 === 1 ? "agent" : "user", text: agent === "desk" && i === 0 ? ASKS[0]! : `${NAMES[k % NAMES.length]}: can you take this on?`, at: ago(i * 97 + 300) },
+      anchor: { who: k % 4 === 1 || STARTS[k % STARTS.length]!.note ? "agent" : "user", text: agent === "desk" && i === 0 ? ASKS[0]! : STARTS[k % STARTS.length]!.text, note: agent !== "desk" || i ? !!STARTS[k % STARTS.length]!.note : false, at: ago(i * 97 + 300) },
+      /** Its start is nowhere its hub can find it. */
+      lost: i > 0 && k % 9 === 4,
     };
   });
 };
+
+/** How threads start, as messy as they come. */
+const STARTS: readonly { text: string; note?: boolean }[] = [
+  { text: "Working note, 26 Dec 14:02 — checked the build box disk again", note: true },
+  { text: "#ok I looked at the flaky checkout test and it is the clock in the fixture" },
+  { text: "hey can you look at why the nightly is so slow since the base image moved, it has been like this all week and nobody has had a look at it yet" },
+  { text: "> the date column came out US format again\nfix the invoice export date column before Friday's run" },
+  { text: "**Quarry deploy**: the migration locks the orders table for about 40 seconds, run it at 18:00?" },
+  { text: "ok so rotate the signing key tonight?" },
+  { text: "Status update 09:30 about the weekly digest: 3 PRs merged, 2 stalled" },
+  { text: "please ask the vendor whether the SSO metadata can be rotated without downtime and what their rate limit is on the metadata endpoint, and put the answer in the contract folder" },
+  { text: "Working note — retried the restore drill, 11 minutes", note: true },
+  { text: "alert thresholds: raise disk warning to 85%" },
+];
 
 const ASKS = [
   "check the larkspur PRs and merge whatever is green, rebase the rest. dont touch anything that is still being reviewed",
@@ -102,8 +121,8 @@ export const repliesOf = (t: ReturnType<typeof threadsOf>[number]) =>
     ? FIRST(t.parent)
     : Array.from({ length: t.replies }, (_, k) => ({
         id: `${t.parent}-${k}`,
-        from: k === t.replies - 1 ? (t.snippet.who === "user" ? "user" : "agent") : STEPS[k % STEPS.length] === "ok, go ahead" ? "user" : "agent",
-        text: k === t.replies - 1 ? t.snippet.text : STEPS[k % STEPS.length]!,
+        from: k === t.replies - 1 || k === 0 ? (t.snippet.who === "user" ? "user" : "agent") : STEPS[k % STEPS.length] === "ok, go ahead" ? "user" : "agent",
+        text: k === t.replies - 1 || k === 0 ? t.snippet.text : STEPS[k % STEPS.length]!,
         at: new Date(Date.parse(t.last_at) - (t.replies - 1 - k) * 7 * 60_000).toISOString(),
       }));
 
@@ -123,6 +142,17 @@ export const HISTORY = [
   { id: "h-4", from: "agent", text: "10:30, 45 minutes. The agenda is in the calendar invite, and last week's notes are linked from it.", at: ago(22) },
   { id: "h-5", from: "agent", text: "The Quarry deploy needs your OK. The migration locks the orders table for about 40 seconds, so I'd run it at 18:00 when traffic is lowest.", at: ago(21) },
 ];
+
+/** An ordinary agent's chat: the messages its newest threads are on, each
+ *  with the agent's answer in the chat, oldest first. */
+export const historyOf = (agent: string) =>
+  threadsOf(agent, 300)
+    .slice(0, 4)
+    .reverse()
+    .flatMap((t, i) => [
+      { id: t.parent, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: ago(240 - i * 50) },
+      { id: `${t.parent}-said`, from: t.anchor.who === "user" ? "agent" : "user", text: SNIPPETS[(i * 5) % SNIPPETS.length]!, at: ago(238 - i * 50) },
+    ]);
 
 export const ROOMS = [
   { id: "r-releases", name: "releases" },

@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
-import { NO_FILTERS, useThreadFind, type FoundMatch, type FoundThread } from "./search";
-import { openMatch, ThreadFindBar, type Unloaded } from "./SearchResults";
-import { selectThread, useThreads } from "./store";
-import { ThreadsDock, useThreadsLayout } from "./ThreadsView";
+import { NO_FILTERS, useThreadFind } from "./search";
+import { ThreadFindBar, type Unloaded } from "./SearchResults";
+import { useThreads } from "./store";
+import { ThreadsDock, useThreadPanel, useThreadsLayout } from "./ThreadsView";
 
 // The Threads view's search, as the person meets it: results for what's
 // typed, grouped by thread; a match opening its thread at the reply; an
@@ -27,11 +27,11 @@ vi.mock("../chat/history", async (orig) => ({
   ...(await orig<typeof import("../chat/history")>()),
   fetchHistory: async () => ({ messages: [], more: false }),
 }));
-const answers = vi.hoisted(() => ({ threads: {} as unknown, dm: [] as unknown[] }));
+const answers = vi.hoisted(() => ({ threads: {} as unknown, dm: [] as unknown[], status: 200 }));
 vi.mock("../hub/net", async (orig) => ({
   ...(await orig<typeof import("../hub/net")>()),
   pairedHub: () => ({
-    fetch: async () => new Response(JSON.stringify(answers.threads), { status: 200 }),
+    fetch: async () => new Response(JSON.stringify(answers.threads), { status: answers.status }),
     socket: () => {
       throw new Error("no sockets here");
     },
@@ -42,16 +42,26 @@ vi.mock("../chat/search", async (orig) => ({
   searchDm: async () => ({ matches: answers.dm, more: false }),
 }));
 
-const hub = (features: string[]) =>
+/** A hub with `features` and its agent Kestrel, whose chat main shows. */
+const hub = (features: string[]) => {
   useChat.setState({
     hubs: [{ id: "h", label: "Team hub", url: "http://hub.test", local: false }] as never,
     roster: [{ hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false }] as never,
     rosterRead: true,
+    activeAgent: "h/kestrel",
     hubFeatures: { h: new Set([FEATURES.dmThreads, ...features]) },
   });
+  useDesk.setState({ view: "rooms", activeRoom: null });
+};
 
 function Dock() {
-  return <ThreadsDock layout={useThreadsLayout(0)} />;
+  const thread = useThreadPanel();
+  return (
+    <>
+      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0)} />
+      {thread?.element}
+    </>
+  );
 }
 
 Element.prototype.scrollIntoView = () => {};
@@ -136,18 +146,15 @@ describe("searching threads", () => {
     expect(screen.getByRole("group", { name: "Your DM with Kestrel" }).textContent).toContain("· message");
   });
 
-  it("names, in one line, a source that didn't answer, and still shows the others", async () => {
+  it("names, in one line, its hub when it didn't answer", async () => {
     hub([FEATURES.threads, FEATURES.threadsSearch]);
-    useDesk.setState({ hub: { search: async () => Promise.reject(new Error("down")) } as never });
-    answers.threads = {
-      threads: [{ agent: "kestrel", parent: "p1", name: "Kestrel duplicate alerts", rank: 0.5, matches: [{ id: "r1", who: { kind: "agent", id: "kestrel", name: "Kestrel" }, at: new Date().toISOString(), kind: "reply", excerpt: "rate limit" }] }],
-      more: false,
-    };
+    answers.status = 503;
     render(<Dock />);
     type("rate limit");
-    expect(await screen.findByText("Left out, as they didn’t answer: This computer’s rooms.")).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Kestrel duplicate alerts" })).toBeTruthy();
+    expect(await screen.findByText("Left out, as they didn’t answer: Team hub.")).toBeTruthy();
+    answers.status = 200;
   });
+
 
   it("goes back to the list when the field is cleared with Escape", async () => {
     hub([FEATURES.threads, FEATURES.threadsSearch]);
@@ -286,41 +293,32 @@ describe("searching inside a thread", () => {
   });
 });
 
-describe("a room thread's match", () => {
-  it("has its thread's replies read around it before the thread opens at it", async () => {
-    const page = vi.fn(async () => undefined);
-    useChat.setState({ hubs: [] as never, roster: [] as never, hubFeatures: {} });
-    useDesk.setState({
-      hub: { search: async () => [{ roomId: "r1", message: { id: "m9", roomId: "r1", threadId: "t1", author: "desk", content: "rate limit again", createdAt: new Date().toISOString() }, snippet: "\uE000rate limit\uE001 again" }] } as never,
-      rooms: { r1: { id: "r1", name: "releases" } } as never,
-      page,
-    } as never);
+describe("a search", () => {
+  it("covers the open agent's threads alone, its rooms and other agents left out", async () => {
+    useChat.setState({
+      hubs: [{ id: "h", label: "Team hub", url: "http://hub.test", local: false }] as never,
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", isDefault: false },
+        { hubId: "h", id: "wren", name: "Wren", isDefault: true },
+      ] as never,
+      rosterRead: true,
+      activeAgent: "h/kestrel",
+      hubFeatures: { h: new Set([FEATURES.dmThreads, FEATURES.threads, FEATURES.threadsSearch]) },
+    });
+    const search = vi.fn(async () => []);
+    useDesk.setState({ view: "rooms", activeRoom: null, hub: { search } as never });
+    answers.threads = {
+      threads: [
+        { agent: "kestrel", parent: "p1", name: "Kestrel duplicate alerts", rank: 0.5, matches: [{ id: "r1", who: { kind: "agent", id: "kestrel", name: "Kestrel" }, at: new Date().toISOString(), kind: "reply", excerpt: "rate limit" }] },
+        { agent: "wren", parent: "w1", name: "Wren rate limits", rank: 0.6, matches: [{ id: "r2", who: { kind: "agent", id: "wren", name: "Wren" }, at: new Date().toISOString(), kind: "reply", excerpt: "rate limit" }] },
+      ],
+      more: false,
+    };
     render(<Dock />);
     type("rate limit");
-    const group = await screen.findByRole("group", { name: "A thread" });
-    fireEvent.click(within(group).getAllByRole("button")[0]!);
-    await act(async () => undefined);
-    expect(page).toHaveBeenCalledWith("r1", "t1", { around: "m9" });
-    expect(useThreads.getState()).toMatchObject({ selected: { kind: "room", room: "r1", thread: "t1" }, find: { q: "rate limit", at: "m9" } });
-  });
-
-  it("opens only if nothing else was opened while its replies were read", async () => {
-    let done = () => undefined as void;
-    useDesk.setState({ page: vi.fn(() => new Promise<void>((r) => (done = r))) } as never);
-    selectThread(null);
-    const thread = (room: string) => ({ name: room, target: { kind: "thread", ref: { kind: "room", room, thread: "t" } } }) as FoundThread;
-    const match = { id: "m" } as FoundMatch;
-    const slow = openMatch(thread("slow"), match, "q");
-    selectThread({ kind: "dm", hub: "h", agent: "a", parent: "p" });
-    done();
-    await slow;
-    expect(useThreads.getState().selected).toMatchObject({ kind: "dm" });
-    const first = openMatch(thread("first"), match, "q");
-    const firstDone = done;
-    const second = openMatch(thread("second"), match, "q");
-    done();
-    firstDone();
-    await Promise.all([first, second]);
-    expect(useThreads.getState().selected).toMatchObject({ room: "second" });
+    expect(await screen.findByRole("group", { name: "Kestrel duplicate alerts" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Wren rate limits" })).toBeNull();
+    expect(search).not.toHaveBeenCalled();
   });
 });
+

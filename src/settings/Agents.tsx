@@ -4,7 +4,7 @@ import { useSyncHubs } from "../board/syncStore";
 import { useChat } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { syncHubId } from "../hub/boardSync";
-import { talksOf, type GrantView, type TalkSettings } from "../talks/api";
+import { TALKS_HELD_FEATURE, talksOf, type GrantView, type TalkSettings } from "../talks/api";
 import { inWords, keepsTalks, useTalks } from "../talks/store";
 import { HubError } from "../hub/client";
 import { PairMarks } from "../talks/TalkCard";
@@ -45,8 +45,9 @@ export function Agents() {
 }
 
 /** One pair: who, how long they may talk, about what, when last, and
- *  Revoke (Remove for a single talk's OK), or Undo once revoked here. */
-function PairRow({ grant, names, gone, busy, onRevoke, onUndo }: { grant: GrantView; names: Names; gone: boolean; busy: boolean; onRevoke: () => void; onUndo: () => void }) {
+ *  Revoke (Remove for a single talk's OK), or Undo once revoked here,
+ *  where its hub holds the pair to its limits. */
+function PairRow({ grant, names, gone, busy, onRevoke, onUndo }: { grant: GrantView; names: Names; gone: boolean; busy: boolean; onRevoke: () => void; onUndo: (() => void) | null }) {
   const { scope, sub } = gone ? { scope: "Revoked", sub: "just now" } : scopeWords(grant);
   return (
     <tr className={gone ? "talk-pair-gone" : undefined}>
@@ -72,13 +73,18 @@ function PairRow({ grant, names, gone, busy, onRevoke, onUndo }: { grant: GrantV
       <td className="muted">{grant.topics.length ? grant.topics.join(", ") : "Nothing yet"}</td>
       <td className="faint">{lastTalked(grant.lastTalkedAt)}</td>
       <td className="talk-pair-act">
-        <button type="button" className="btn btn-sm" aria-disabled={busy} onClick={gone ? onUndo : onRevoke} aria-label={`${gone ? "Undo revoking" : grant.scope === "once" ? "Remove" : "Revoke"} ${names.agent} and ${names.peer}`}>
-          {gone ? "Undo" : grant.scope === "once" ? "Remove" : "Revoke"}
-        </button>
+        {(!gone || onUndo) && (
+          <button type="button" className="btn btn-sm" aria-disabled={busy} onClick={gone ? onUndo! : onRevoke} aria-label={`${gone ? "Undo revoking" : grant.scope === "once" ? "Remove" : "Revoke"} ${names.agent} and ${names.peer}`}>
+            {gone ? "Undo" : grant.scope === "once" ? "Remove" : "Revoke"}
+          </button>
+        )}
       </td>
     </tr>
   );
 }
+
+/** Whether `hub` holds talks to the limits a request's card promises. */
+const useHeld = (hub: HubAccount): boolean => useChat((s) => !!s.hubFeatures[hub.id]?.has(TALKS_HELD_FEATURE));
 
 /** `hub`'s pairs and talk settings, read when shown and whenever its talks
  *  change. */
@@ -93,6 +99,7 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
   const roster = useChat((s) => s.roster);
   const hubs = useChat((s) => s.hubs);
   const kept = useSyncHubs((s) => s.hubs);
+  const held = useHeld(hub);
   const api = talksOf(hub);
 
   const load = useCallback(async () => {
@@ -197,7 +204,7 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
                   gone={!!revoked[g.id]}
                   busy={busy === g.id}
                   onRevoke={() => void revoke(g)}
-                  onUndo={() => void undo(g)}
+                  onUndo={held ? () => void undo(g) : null}
                 />
               ))}
             </tbody>
@@ -215,6 +222,7 @@ function HubAgents({ hub, named }: { hub: HubAccount; named: boolean }) {
 /** How new pairs ask, and how talks run: kept on `hub` as you change them. */
 function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings }) {
   const hubs = useChat((s) => s.hubs);
+  const held = useHeld(hub);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const put = async (change: Partial<TalkSettings>) => {
@@ -243,10 +251,10 @@ function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings 
             </span>
           </label>
           <label className="move-opt">
-            <input type="radio" name={`ask-${hub.id}`} checked={settings.ownHubsFree} disabled={saving} onChange={() => void put({ ownHubsFree: true })} />
+            <input type="radio" name={`ask-${hub.id}`} checked={settings.ownHubsFree} disabled={saving || !held} onChange={() => void put({ ownHubsFree: true })} />
             <span className="need-opt">
               <b>Allow agents on my own machines, ask for the rest</b>
-              <span className="small muted">Hubs on your own machines don’t need a card.</span>
+              <span className="small muted">{held ? "Hubs on your own machines don’t need a card." : settings.ownHubsFree ? "You can switch this off. You can’t switch it back on until the workspace that keeps it is updated." : "The workspace that keeps these needs updating before you can choose this."}</span>
             </span>
           </label>
         </div>
@@ -261,7 +269,7 @@ function TalkRules({ hub, settings }: { hub: HubAccount; settings: TalkSettings 
           saving={saving}
           onChange={(on) => void put({ stopAfterMinutes: on ? STOP_AFTER : null })}
         />
-        <p className="small faint">Keys, passwords and sign-ins are never shared, whatever is allowed here.</p>
+        <p className="small faint">{held && "Agents are told never to share keys, passwords or sign-ins, whatever is allowed here. "}Keys and passwords Desk recognises are taken out of what your agents send.</p>
         {problem && (
           <p className="small state-blocked" role="alert">
             {problem}

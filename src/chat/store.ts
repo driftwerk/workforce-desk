@@ -24,7 +24,7 @@ import { conversing, readBossState, useBossStates } from "../rooms/bossState";
 import { HubError } from "../hub/client";
 import { deleteMessage } from "./remove";
 import { fetchChannels, type WorkChannel } from "./channels";
-import { channelOf, contextBefore, copyToChat, fetchThreads, mainKey, splitKey, threadKey, type ThreadSummary } from "./thread";
+import { channelOf, CONTEXT_LINES, contextBefore, copyToChat, fetchThreads, mainKey, splitKey, threadKey, type ThreadSummary } from "./thread";
 import { readAround, type Around } from "./search";
 import { emptyQueue, heldRetryMs, keepQueue, keptItems, merged, readQueue, withKept, type Queue } from "./queue";
 import { deskState } from "../restore/boot";
@@ -206,6 +206,10 @@ interface ChatStore {
   /** In each DM, by agent key: the stretch of it shown around a search
    *  match that isn't loaded, in place of its newest messages. */
   around: Record<string, Around>;
+  /** In each open thread, by thread key: the DM around the message it is
+   *  on, read from the hub where Desk hasn't that message loaded; "reading"
+   *  while that read is under way. */
+  leads: Record<string, ChatMessage[] | "reading">;
   /** Shows the DM around message `id`, read from the hub. */
   showAround: (key: string, id: string) => Promise<void>;
   /** Back to the DM's newest messages. */
@@ -297,6 +301,7 @@ export const dmTurn = (voice?: DeskVoice): DeskTurn => ({
 });
 
 const live = new Map<string, Conversation>();
+
 /** Each open DM's watch on whether its agent is a boss in one conversation. */
 const bossWatch = new Map<string, () => void>();
 
@@ -413,7 +418,7 @@ const drain = (key: string) => {
   // A queued message being edited that's gone (sent or taken out from
   // another window) holds nothing back.
   if (q?.editing && !q.items.some((i) => i.id === q.editing)) return useChat.getState().editingQueued(key, null);
-  if (!q?.items.length || q.paused || q.editing || !c.connected) return;
+  if (!q?.items.length || q.paused || q.editing || !c.connected || useChat.getState().leads[key] === "reading") return;
   if (q.items.some((i) => i.sending)) return;
   const wait = held.get(key);
   if (wait && wait.until > now) return checkAgain(key, wait.until - now);
@@ -593,21 +598,64 @@ const whereIs = (
 export const startedByParent = (s: Pick<ChatStore, "histories" | "starting">, base: string, parent: string): boolean =>
   !!s.starting[base]?.some((m) => m.id === parent) || !!s.histories[base]?.messages.some((m) => m.id === parent && m.startsThread);
 
+/** The stretch of the DM that holds `parent`, the message thread `key` is
+ *  on: what's loaded of it, else what's shown around a match, else the
+ *  thread's own read of it; what an edit or a delete set aside left out. */
+const leadOf = (s: Pick<ChatStore, "histories" | "conversations" | "around" | "leads" | "setAside">, key: string, parent: string): ChatMessage[] | undefined => {
+  const base = mainKey(key);
+  const seen = new Set<string>();
+  const loaded = [...(s.histories[base]?.messages ?? []), ...(s.conversations[base]?.messages ?? [])].filter((m) => !seen.has(m.id) && !!seen.add(m.id));
+  const read = s.leads[key];
+  const aside = new Set(s.setAside[base]);
+  return [loaded, s.around[base]?.messages, Array.isArray(read) ? read : undefined]
+    .find((chat) => chat?.some((m) => m.id === parent))
+    ?.filter((m) => !aside.has(m.id) && !(m.clientId && aside.has(m.clientId)));
+};
+
+/** Whether what's sent to `key` now waits in its queue whatever the agent
+ *  is doing: behind what's queued there, or for a thread's read of its DM. */
+export const waitsHere = (s: Pick<ChatStore, "queues" | "leads">, key: string): boolean =>
+  (!!s.queues[key]?.items.length && !s.queues[key]!.paused) || s.leads[key] === "reading";
+
+/** What agent `a`'s DM is offered: as its own connection said, else as its
+ *  hub said on another while this one connects. */
+export const offersOf = (s: Pick<ChatStore, "conversations" | "hubFeatures">, a: Pick<Agent, "hubId" | "id">): ReadonlySet<string> | undefined =>
+  s.conversations[agentKey(a)]?.features ?? s.hubFeatures[a.hubId];
+
 /** The turn `key`'s conversation sends: a DM turn, or in a thread one placed
  *  there, carrying the chat up to the thread's first message. A thread its
  *  parent started carries none: its own conversation began with it. */
 export const turnOf = (key: string, voice?: DeskVoice): DeskTurn => {
   const { agent, parent } = splitKey(key);
-  const base = mainKey(key);
   const turn = dmTurn(voice);
   if (!parent) return turn;
   const s = useChat.getState();
   const place = { kind: "dm", thread: parent } as const;
-  if (startedByParent(s, base, parent)) return { ...turn, place };
+  const chat = leadOf(s, key, parent) ?? [];
+  if (startedByParent(s, mainKey(key), parent) || chat.some((m) => m.id === parent && m.startsThread)) return { ...turn, place };
   const name = s.roster.find((a) => agentKey(a) === agent)?.name;
-  const seen = new Set<string>();
-  const chat = [...(s.histories[base]?.messages ?? []), ...(s.conversations[base]?.messages ?? [])].filter((m) => !seen.has(m.id) && !!seen.add(m.id));
   return { ...turn, place, context: contextBefore(chat, parent, "You", name ?? "The agent") };
+};
+
+/** Reads the DM around the message thread `key` is on, for its turns'
+ *  context, where Desk hasn't that message loaded: a thread opened from the
+ *  Threads view or a search, or on a message older than the DM's page. What
+ *  is sent to the thread waits for it, and goes once it is read or failed.
+ *  A thread its own message started needs none. */
+const readLead = async (key: string): Promise<void> => {
+  const { parent, boss } = splitKey(key);
+  const s = useChat.getState();
+  const at = whereIs(s, key);
+  const convo = live.get(key);
+  if (!parent || boss || !at || !convo || s.leads[key] === "reading" || leadOf(s, key, parent) || startedByParent(s, mainKey(key), parent)) return;
+  const put = (lead?: ChatStore["leads"][string]) =>
+    useChat.setState(({ leads: { [key]: _was, ...leads } }) => ({ leads: lead ? { ...leads, [key]: lead } : leads }));
+  put("reading");
+  const page = await readAround(at.hub, at.agent.id, parent, 2 * CONTEXT_LINES).catch(() => null);
+  // The thread forgotten meanwhile, or opened again: this read isn't its.
+  if (live.get(key) !== convo) return;
+  put(page?.messages.some((m) => m.id === parent) ? page.messages : undefined);
+  drain(key);
 };
 
 /** A live conversation with the agent, opened if it isn't yet; false for
@@ -657,6 +705,9 @@ const ensure = (key: string): boolean => {
       void useChat.getState().refreshHistory(key);
     }
     if (rejoined) everConnected = true;
+    // A thread's turns wait on its read of the DM, each time it connects
+    // until one is had.
+    if (rejoined && parent) void readLead(key);
     settleEdits(key, c);
     // Free again: what's queued goes next.
     queueMicrotask(() => drain(key));
@@ -1103,6 +1154,7 @@ export const useChat = create<ChatStore>((set, get) => ({
   setAside: {},
   orphans: {},
   around: {},
+  leads: {},
   showAround: async (key, id) => {
     const target = whereIs(get(), key);
     if (!target) return;
@@ -1241,6 +1293,7 @@ export const useChat = create<ChatStore>((set, get) => ({
       const { [key]: _aside, ...setAside } = s.setAside;
       const { [key]: _orphans, ...orphans } = s.orphans;
       const { [key]: _around, ...around } = s.around;
+      const { [key]: _lead, ...leads } = s.leads;
       const { [key]: _back, ...editBack } = s.editBack;
       const { [key]: _threads, ...threads } = s.threads;
       const { [key]: _channels, ...channels } = s.channels;
@@ -1255,6 +1308,7 @@ export const useChat = create<ChatStore>((set, get) => ({
         setAside,
         orphans,
         around,
+        leads,
         editBack,
         activeAgent: s.activeAgent === key ? null : s.activeAgent,
         panelAgent: s.panelAgent === key ? null : s.panelAgent,

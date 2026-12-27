@@ -25,7 +25,7 @@ import { BOSS_HISTORY, ENDED_FRAMES, LIVE_FRAMES } from "./data";
 const q = new URLSearchParams(location.search);
 const LIVE = q.get("live") === "1";
 const FRAMES = q.get("ended") === "1" ? [...LIVE_FRAMES, ...ENDED_FRAMES] : LIVE_FRAMES;
-const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.reads", "desk.search"];
+const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.reads", "desk.search", "desk.dm_threads", "desk.thread_starts"];
 const HUB = "dw";
 const BOSS = "boss";
 

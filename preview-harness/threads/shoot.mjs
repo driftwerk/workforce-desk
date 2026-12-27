@@ -1,6 +1,6 @@
 // node shoot.mjs <outdir> <name> <query> [js-before-shot] ...  (repeats in triples)
 // W and H set the window; CHROME a Chrome or headless shell to drive; PAGE
-// the harness page (the Threads one unless said).
+// the harness page, else the Threads one on HARNESS_PORT (5207 unless said).
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ const W = Number(process.env.W ?? 1440);
 const H = Number(process.env.H ?? 900);
 const profile = mkdtempSync(join(tmpdir(), "threads-shot-"));
 const port = Number(process.env.DEBUG_PORT ?? 9341);
-const harness = process.env.PAGE ?? "http://127.0.0.1:5207/preview-harness/threads/index.html";
+const harness = process.env.PAGE ?? `http://127.0.0.1:${process.env.HARNESS_PORT ?? 5207}/preview-harness/threads/index.html`;
 const chrome = spawn(process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", [
   "--headless=new",
   `--remote-debugging-port=${port}`,

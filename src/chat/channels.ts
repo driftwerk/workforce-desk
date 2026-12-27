@@ -70,6 +70,9 @@ export interface WorkChannel {
   /** What's unread in it, on a hub that counts it; null on one that
    *  doesn't, whose rows are told unread by `lastAt` alone. */
   unread: ConversationUnread | null;
+  /** When its hub retired it: a work channel kept, read-only, as the
+   *  thread on its row, its work main's again. */
+  retiredAt: string | null;
 }
 
 const STATES: readonly ChannelState[] = ["open", "done", "archived"];
@@ -118,6 +121,7 @@ const listed = (v: unknown): WorkChannel[] => {
       slack: text(c.slack),
       read: pointOf(c.read),
       unread: conversationUnreadOf(c.unread),
+      retiredAt: text(c.retired_at),
     },
   ];
 };
@@ -136,18 +140,6 @@ const post = async (hub: HubAccount, agentId: string, rest: string, body?: unkno
   if (!res.ok) throw await refusal(res);
   return (await res.json()) as Record<string, unknown>;
 };
-
-/** Opens a channel for new work called `title` beside your main
- *  conversation with `agentId`: its conversation. */
-export const startChannel = async (hub: HubAccount, agentId: string, title: string): Promise<string> => {
-  const { conversation } = await post(hub, agentId, "", { title });
-  if (typeof conversation !== "string") throw new Error("The hub didn't say which channel it opened.");
-  return conversation;
-};
-
-/** Marks channel `conversation` done, archives it, or opens it again. */
-export const setChannelState = async (hub: HubAccount, agentId: string, conversation: string, state: ChannelState): Promise<void> =>
-  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/state`, { state }));
 
 /** Stops channel `conversation`'s turn, and pauses it until you resume it. */
 export const stopChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
@@ -179,14 +171,16 @@ export const stopHelper = async (hub: HubAccount, agentId: string, conversation:
 export const resumeHelper = (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => resume(hub, agentId, conversation, "helpers");
 
 /** The channels of your main conversation with `agentId` over `scope`
- *  (`archived` too when asked); null on a hub without them, or
- *  where `agentId` is no conversing boss of yours. */
+ *  (`archived` too when asked), or, on a hub with
+ *  `boss.retired_channels`, the work channels it retired (`retired`);
+ *  null on a hub without them, or where `agentId` is no conversing boss of
+ *  yours. */
 export async function fetchChannels(
   hub: HubAccount,
   agentId: string,
-  { scope = MAIN_SCOPE, archived = false }: { scope?: string; archived?: boolean } = {},
+  { scope = MAIN_SCOPE, archived = false, retired = false }: { scope?: string; archived?: boolean; retired?: boolean } = {},
 ): Promise<WorkChannel[] | null> {
-  const query = new URLSearchParams({ scope, ...(archived ? { archived: "1" } : {}) });
+  const query = new URLSearchParams({ scope, ...(archived ? { archived: "1" } : {}), ...(retired ? { retired: "1" } : {}) });
   const res = await pairedHub(hub).fetch("GET", `/api/desk/conversations/${encodeURIComponent(agentId)}/channels?${query}`);
   if (absent(res)) return null;
   if (!res.ok) throw await refusal(res);

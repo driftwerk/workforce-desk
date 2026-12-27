@@ -7,7 +7,8 @@ import { instant, justBefore } from "../rooms/time";
 import { firstLine, plural } from "../ui/glance";
 import type { Place } from "./places";
 import type { UnreadSummary } from "../hub/types";
-import type { ThreadRow } from "../threads/list";
+import { WORDLESS, type ThreadRow } from "../threads/list";
+import { firstSummary } from "../threads/summary";
 
 // The Unread page's rows: one per place with something unread, what's for
 // you before what's only new, then newest first. Each says who and what in
@@ -167,14 +168,14 @@ export const unreadRows = (s: RowSources): UnreadRow[] => {
     for (const t of r.threads) {
       if (!t.unread.count) continue;
       const reply = timeline.find((m) => m.id === t.unread.first);
-      const topic = firstLine(t.parent.content);
+      const topic = firstSummary([t.parent.content, reply?.content])?.short ?? WORDLESS;
       rows.push({
         key: `thread:${room.id}/${t.parent.id}`,
         place: { kind: "thread", room: room.id, thread: t.parent.id },
         urgency: t.unread.forYou ? "forYou" : "new",
         count: t.unread.forYou || t.unread.count,
         at: t.unread.lastAt,
-        title: topic || "A thread",
+        title: topic,
         where: `Thread in ${room.name}`,
         line: (reply && said(nameOf(reply.author), firstLine(reply.content))) || `${plural(t.unread.count, "new reply", "new replies")}`,
         mark: { kind: "room", name: room.name },

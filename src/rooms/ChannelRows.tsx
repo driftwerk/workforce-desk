@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { WorkChannel } from "../chat/channels";
 import { readConversation, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
@@ -9,34 +10,43 @@ import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
 import { CardsOn } from "./cards";
 import { useSettled } from "./settled";
-import { usePicked } from "./picked";
-import { pointerOf, titleOf } from "./workList";
+import { holdsAnything, isLiveChannel, titleOf } from "../threads/channels";
+import { useEndedChannels } from "../threads/oldChannels";
+import { parentOpenIn, useThreads } from "../threads/store";
+import { openDmThread } from "./openThread";
+import { pointerOf } from "./oldRows";
 
-// What a boss's main DM shows of its work channels (DW-927 §6, §9.4): a
-// line pointing to what one said or asks, your words moved to one, and the
-// card offering to move them there.
+// What a boss's main DM shows of its old work channels (DW-927 §6, §9.4):
+// a line pointing to what one said or asks, your words moved to one, and
+// the card offering to move them there; Open shows its thread in Threads.
 
-/** The work channel of `conversation` and the DM it is of, where a Work
- *  list has it. */
+/** The work channel of `conversation` among each boss's `children`, and
+ *  the DM it is of. */
+const channelIn = (children: Readonly<Record<string, readonly WorkChannel[]>>, conversation: string): { base: string; c: WorkChannel } | undefined =>
+  Object.entries(children).flatMap(([base, all]) => all.filter((c) => c.conversation === conversation).map((c) => ({ base, c })))[0];
+
+/** The work channel of `conversation` and the DM it is of, where Desk has
+ *  read it: with its boss's children, or archived. */
 const useChannelOf = (conversation: string): { base: string; c: WorkChannel } | undefined => {
-  const base = useChat((s) => Object.keys(s.channels).find((b) => s.channels[b]!.some((x) => x.conversation === conversation)));
-  const c = useChat((s) => (base ? s.channels[base]?.find((x) => x.conversation === conversation) : undefined));
-  return base && c ? { base, c } : undefined;
+  const listed = useChat(useShallow((s) => channelIn(s.channels, conversation)));
+  const ended = useEndedChannels(useShallow((s) => channelIn(s, conversation)));
+  return listed ?? ended;
 };
 
-/** Open: boss `base`'s channel on `anchor`, where this is drawn. */
+/** Open: boss `base`'s old channel on `anchor`, its thread in Threads. */
 function OpenOf({ base, anchor, label }: { base: string; anchor: string; label: string }) {
-  const [, open] = usePicked(base);
   return (
-    <button type="button" className="link small ptr-open" onClick={() => open(anchor)}>
+    <button type="button" className="link small ptr-open" onClick={() => openDmThread(base, anchor)}>
       {label}
     </button>
   );
 }
 
-/** Open, where the channel is listed. */
+/** Open, where the channel is listed, holds anything to show and isn't
+ *  the thread open already. */
 function OpenIt({ found, label = "Open" }: { found: { base: string; c: WorkChannel } | undefined; label?: string }) {
-  return found ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
+  const shown = useThreads((s) => !!found && parentOpenIn(found.base)(s) === found.c.anchor);
+  return found && !shown && holdsAnything(found.c) ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
 }
 
 /** The card `itemId` among `messages`, where one carries it. */
@@ -123,7 +133,7 @@ export const PointerRow = memo(function PointerRow({ message }: { message: ChatM
   const card = useCardOf(found, settled ? undefined : itemId);
   const asks = card && answerable(card.item) ? card : null;
   const { name, what, needs } = pointerOf(message.content, found?.c.title);
-  const open = <OpenIt found={found} label={needs ? "Open channel" : "Open"} />;
+  const open = <OpenIt found={found} label={needs && found && isLiveChannel(found.c) ? "Open channel" : "Open"} />;
   return (
     <div className={`ptr${needs ? " ptr-needs" : ""}${asks ? " ptr-asks" : ""}`} data-message-id={message.id}>
       <span className="ptr-hash" aria-hidden="true">

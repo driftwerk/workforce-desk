@@ -54,7 +54,7 @@ const chip = () => screen.getByRole("button", { name: /Larkspur PRs|replies/ });
 beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null, detached: false });
-  useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
+  useUi.setState({ dmThreads: {} });
   useThreads.setState({ open: false, selected: null, named: null });
 });
 afterEach(cleanup);
@@ -86,7 +86,7 @@ describe("a helper's chip under your message in main", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
     fireEvent.click(chip());
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "wren", parent: "row-1" }, named: "Larkspur PRs" });
+    expect(useThreads.getState()).toMatchObject({ selected: { kind: "dm", hub: "dw", agent: "wren", parent: "row-1" }, named: "Larkspur PRs" });
     expect(chip().getAttribute("aria-current")).toBe("true");
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
   });
@@ -127,7 +127,7 @@ describe("a helper's answer in main", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
     const quote = screen.getByRole("button", { name: /answering/ });
-    expect(quote.textContent).toBe("↳ answering check the larkspur PRs and merge whatever is gr…");
+    expect(quote.textContent).toBe("↳ answering Check the larkspur PRs and merge whatever…");
     expect(screen.getAllByText("Merged 2, rebasing 2.").filter((e) => !e.closest(".helper-chip"))).toHaveLength(1);
     fireEvent.click(quote);
     expect(useThreads.getState().selected).toMatchObject({ parent: "row-1" });

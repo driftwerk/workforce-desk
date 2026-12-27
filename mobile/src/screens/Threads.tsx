@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { dayClock, dayName, useMinute } from "../../../src/floor/time";
-import { anyOf, findTerms, foundOf, MATCH_WORDS, summaryOf, type FindFilters, type FoundMatch, type FoundThread } from "../../../src/threads/found";
+import { anyOf, findTerms, foundName, foundOf, MATCH_WORDS, summaryOf, type FindFilters, type FoundMatch, type FoundThread } from "../../../src/threads/found";
 import { clockOf, filterRows, groupByDay, MARK_TONES, MARK_WORDS, tabCounts, type Mark, type Tab, type ThreadRow, type Where } from "../../../src/threads/list";
 import { excerptParts } from "../../../src/ui/marks";
 import { Marked } from "../../../src/ui/Marked";
@@ -269,9 +269,9 @@ function FoundCard({ found: t, q, terms, now }: { found: FoundThread; q: string;
     openThread(hub, agent, parent, { q, at: m.id });
   };
   return (
-    <section className="card found" aria-label={t.name}>
+    <section className="card found" aria-label={foundName(t)}>
       <div className="found-head">
-        <b>{t.name}</b>
+        <b>{foundName(t)}</b>
         <MarkTag mark={t.mark} />
       </div>
       <p className="muted thread-where">

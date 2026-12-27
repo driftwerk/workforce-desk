@@ -15,7 +15,7 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, offersOf, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
@@ -48,16 +48,16 @@ import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch } from "./DmSearch";
 import { useSearchMarks } from "../ui/searchMarks";
-import { WorkSplit } from "./WorkChannels";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
 import { SlackDraftCard } from "./SlackDraft";
-import { offersMove } from "./workList";
-import { AnswerQuote, HelperChip, openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads, useThreadsAreHelpers } from "./DmThread";
+import { offersMove } from "./oldRows";
+import { AnswerQuote, HelperChip, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads, useThreadsAreHelpers } from "./DmThread";
+import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, isAnswerRow } from "../threads/answers";
 import { helpersByAnchor, helpersLine } from "../threads/helpers";
 import { parentOpenIn, useThreads } from "../threads/store";
 import type { WorkChannel } from "../chat/channels";
-import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
+import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads, whyNoThreads } from "../chat/threadReplies";
 import { splitKey } from "../chat/thread";
 import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
@@ -169,7 +169,7 @@ export function Rooms() {
   if (room) return <RoomView key={room.id} room={room} />;
   // A room put back on launch shows once the hub says what rooms it has.
   if (activeRoom && !loaded) return <Waiting />;
-  return <WorkSplit key={activeAgent ?? ""} base={activeAgent ?? ""} main={<DirectMessage />} />;
+  return <DirectMessage key={activeAgent ?? ""} />;
 }
 
 /** In place of a room or DM that's open but not loaded yet: not the empty
@@ -223,6 +223,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const local = hub?.local ?? false;
   // Its notifications and reminders have a tab where its hub keeps them.
   const notifies = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE));
+  const offered = useChat((s) => (agent ? offersOf(s, agent) : undefined));
   const desk = useDesk((s) => s.hub);
   const drafts = useDrafts((s) => s.drafts);
   const { brain, provider } = useAgentBrain(agent, local);
@@ -495,9 +496,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
   // A group's boss conversation has no threads: its hub keeps them on the DM.
-  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const threadable = !around && !overGroup && !!offered?.has(FEATURES.dmThreads);
   // A boss with work channels gives each piece of work its own already.
-  const canThread = !overGroup && canStartThreads(convo.features) && !channelsOn(bossUpdates, convo.features);
+  const canThread = !overGroup && canStartThreads(offered) && !channelsOn(bossUpdates, offered);
+  const noThreads = hub ? whyNoThreads(hub, agent.name, offered, overGroup ? (groupName ?? "the group") : undefined) : null;
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
@@ -659,6 +661,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         <>
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
+          {noThreads && (
+            <div className="history-note no-threads" role="note">
+              <span className="faint small">{noThreads}</span>
+            </div>
+          )}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">

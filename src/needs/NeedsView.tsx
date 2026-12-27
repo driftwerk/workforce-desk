@@ -16,6 +16,7 @@ import { NeedsPage } from "./NeedsPage";
 import { heldKeyOf } from "./list";
 import { needTitle } from "./title";
 import { actOnNeed, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held } from "./store";
+import { choicesOffCard } from "./waiting";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
@@ -49,7 +50,9 @@ const decisionOf = (hub: HubAccount | undefined, need: Need) =>
  *  settled only by deciding it, on its own card. */
 export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const hub = useChat((s) => s.hubs.find((h) => h.id === hubId));
-  const [picked, setPicked] = useState<string | null>(need.choices.find((c) => c.suggested)?.label ?? null);
+  // Its own card, when there is one, is what decides it.
+  const choices = choicesOffCard(need);
+  const [picked, setPicked] = useState<string | null>(choices.find((c) => c.suggested)?.label ?? null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -119,6 +122,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
           )}
         </div>
       </div>
+      {need.state === "snoozed" && need.talk && decision && <div className="need-decision">{decision}</div>}
       {need.state === "snoozed" ? (
         <div className="need-actions">
           <span className="small muted">Snoozed until {need.snoozedUntil ? backAt(need.snoozedUntil) : "later"}</span>
@@ -130,12 +134,12 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
       ) : (
         <>
           {decision && <div className="need-decision">{decision}</div>}
-          {!decision && (need.choices.length > 0 || !need.forYou) && (
+          {!decision && (choices.length > 0 || !need.forYou) && (
             <div className="need-form">
               {need.plan && <p className="small muted">Desk shows a plan whole only from this computer's hub, and this one is on {hub?.label ?? "another hub"}: decide it here.</p>}
-              {need.choices.length > 0 && (
+              {choices.length > 0 && (
                 <div className="move-opts" role="radiogroup" aria-label="Your answer">
-                  {need.choices.map((c) => (
+                  {choices.map((c) => (
                     <label key={c.label} className="move-opt">
                       <input type="radio" name={`need-${need.id}`} checked={picked === c.label && !typed.trim()} disabled={busy} onChange={() => setPicked(c.label)} />
                       <span className="need-opt">

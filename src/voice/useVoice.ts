@@ -6,7 +6,6 @@ import type { HubMessage } from "../chat/history";
 import { isWorkingNote } from "../chat/notes";
 import { mainKey, threadKey } from "../chat/thread";
 import { agentKey, FEATURES, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
-import { openChannel } from "../rooms/picked";
 import { deskCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
@@ -40,9 +39,9 @@ import {
   type Hearing,
   type LearnLanguage,
 } from "./api";
-import { announcement, movedRows, movedTo, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
+import { titleOf } from "../threads/channels";
+import { announcement, movedRows, movedTo, showSpoken, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
 import { spokenVoiceOf, useVoiceChoices } from "./choices";
-import { titleOf } from "../rooms/workList";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";
@@ -724,7 +723,7 @@ export class Turns {
    *  could be are named, for the person to say which. */
   private switched(base: string, asked: SwitchAsked, reply: Reply) {
     if ("to" in asked) {
-      openChannel(base, asked.to.anchor);
+      showSpoken(base, asked.to.anchor);
       const to = spokenIn(base);
       for (const [key, wait] of [...this.waiting]) if (mainKey(key) === base && key !== to) wait.done();
     }
