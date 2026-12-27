@@ -208,6 +208,7 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .tag[data-tone="done"] { background: var(--raised); color: var(--done); }
 .tag[data-tone="working"] { background: var(--sunken); color: var(--working); }
 .tag[data-tone="idle"] { background: var(--sunken); color: var(--muted); }
+.card .tag[data-tone="done"], .thread-chip .tag[data-tone="done"] { background: var(--sunken); }
 
 .find { flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; border: 1px solid var(--border); border-radius: 23px; background: var(--raised); color: var(--muted); }
 .find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: max(16px, 1rem); }

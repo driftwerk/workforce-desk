@@ -4,8 +4,9 @@ import type { Person, SharedHub } from "./hub";
 import type { StubNative } from "./native";
 import { RemoteHub } from "./remote";
 
-// Threads for the browser: `?threads=list`, `empty`, `search`, `older`,
-// `none`, `thread`, `rich`, `notes`, `computer`, `refused` or `chat`, each with threads of
+// Threads for the browser: `?threads=list` (`end` scrolled to its end),
+// `empty`, `search`, `older`, `none`, `thread`, `rich`, `notes`, `computer`,
+// `refused` or `chat`, each with threads of
 // every kind and length on a computer and on workspaces, one too old to list
 // them and, for a search, one that doesn't answer.
 
@@ -169,6 +170,10 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
       return show("chat");
     }
     show("threads");
+    if (scene === "end") {
+      await settle();
+      return document.querySelector(".tabbed > .screen")?.scrollTo(0, 1e6);
+    }
     if (scene === "search" || scene === "older" || scene === "none") {
       setFindText(scene === "none" ? "kangaroo invoices" : scene === "older" ? "orders" : "retry loop");
       return;
