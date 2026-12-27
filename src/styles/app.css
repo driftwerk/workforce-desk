@@ -1323,8 +1323,7 @@ body.side-resizing * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .typing,
-  .thread-bar {
+  .typing {
     margin-left: 0;
   }
 }
@@ -2356,6 +2355,102 @@ button.thread-bar:hover {
 .thread-chip .thread-marks > * + * {
   margin-left: -8px;
 }
+/* A helper's chip under the person's message in main: tinted by how it
+   stands, then its name, its state, its newest line to you and its facts,
+   on one line, the line cut short first. The thread open is marked. */
+.thread-chip.helper-chip {
+  max-width: min(100% - 46px, 720px);
+  gap: 0;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--border));
+  background: color-mix(in srgb, var(--tone) 12%, var(--surface));
+  color: var(--tone);
+  white-space: nowrap;
+  overflow: hidden;
+}
+button.thread-chip.helper-chip:hover {
+  background: color-mix(in srgb, var(--tone) 20%, var(--surface));
+  color: var(--tone);
+}
+.thread-chip.helper-chip[aria-current="true"] {
+  --tone: var(--signal-soft-text);
+  background: var(--signal-soft);
+}
+.helper-chip > * + *::before {
+  content: "·";
+  padding: 0 6px;
+  opacity: 0.7;
+}
+.helper-chip-name {
+  flex: none;
+  min-width: 4em;
+  max-width: 18em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.helper-chip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.helper-chip-state::before {
+  margin-right: -5px;
+}
+.helper-chip-said {
+  min-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container chat (max-width: 620px) {
+  .helper-chip-name {
+    flex-shrink: 1;
+  }
+  .helper-chip-said {
+    display: none;
+  }
+}
+.helper-chip-fact {
+  flex: none;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Above a helper's answer in main: the message it answers, in a line. */
+.answer-quote {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 0 2px 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.answer-quote:hover {
+  color: var(--text);
+}
+.answer-quote q {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A message without its picture: its chips and quotes flush with it. */
+@container chat (max-width: 360px) {
+  .thread-bar,
+  .answer-quote {
+    margin-left: 0;
+  }
+  .thread-chip.helper-chip {
+    max-width: 100%;
+  }
+}
+
 /* A message that started a thread of its own: a conversation in the DM's
    list of them, opened by a click anywhere on it. */
 .room-msg.thread-start {

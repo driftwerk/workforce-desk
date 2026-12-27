@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyConversation } from "../chat/conversation";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES } from "../chat/types";
@@ -11,6 +12,7 @@ import type { RoomMessage } from "../hub/types";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { ROOM_PAGE, selectThread, stageWanted, useThreads } from "./store";
+import { helperChild } from "./testing";
 import { ThreadsDock, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 
 // The view between the sidebar and main: folded to its slim bar, open as a
@@ -29,6 +31,13 @@ vi.mock("../chat/thread", async (orig) => ({
 vi.mock("../chat/history", async (orig) => ({
   ...(await orig<typeof import("../chat/history")>()),
   fetchHistory: async () => ({ messages: [], more: false }),
+}));
+
+const helpers = vi.hoisted(() => ({ stop: vi.fn(async () => undefined), resume: vi.fn(async () => ({ lifted: null as string | null, said: null as string | null })) }));
+vi.mock("../chat/channels", async (orig) => ({
+  ...(await orig<typeof import("../chat/channels")>()),
+  stopHelper: helpers.stop,
+  resumeHelper: helpers.resume,
 }));
 
 const at = new Date().toISOString();
@@ -230,6 +239,114 @@ describe("ThreadsDock", () => {
     await screen.findByPlaceholderText("Reply in thread");
     act(() => stageWanted());
     expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+});
+
+describe("a helper's thread", () => {
+  const open = (features: string[], over: Parameters<typeof helperChild>[0], extra: Record<string, unknown> = {}) => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("row-1")];
+    useChat.setState({
+      connected: true,
+      watchDm: () => undefined,
+      release: () => undefined,
+      loadChannels: async () => undefined,
+      channels: { "h/kestrel": [helperChild(over)] },
+      threads: {},
+      histories: {},
+      conversations: { "h/kestrel": { ...emptyConversation(), connected: true, features: new Set(features) } },
+      ...extra,
+    } as never);
+    useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "row-1" } });
+    render(<Dock />);
+  };
+  const asked = { id: "row-1", role: "user" as const, content: "restore the backup", at, status: "complete" as const, tools: [] };
+  const answer = { id: "ans-1", role: "assistant" as const, content: "Restored, and the row counts match.", at, status: "complete" as const, tools: [], told: true, replyTo: "row-1" };
+  beforeEach(() => {
+    helpers.stop.mockClear();
+    helpers.resume.mockClear();
+  });
+
+  it("stops a helper at work", async () => {
+    open([FEATURES.threadsAreHelpers], { running: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await vi.waitFor(() => expect(helpers.stop).toHaveBeenCalledWith(expect.anything(), "kestrel", "c-1"));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("resumes a paused helper, saying what holds it when nothing was lifted", async () => {
+    helpers.resume.mockResolvedValueOnce({ lifted: null, said: "Your plan's limit holds it until 18:00." });
+    open([FEATURES.threadsAreHelpers], { paused: "limit", pausedSaid: "Paused at its plan's limit." });
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Your plan's limit holds it until 18:00.");
+    expect(helpers.resume).toHaveBeenCalledWith(expect.anything(), "kestrel", "c-1");
+  });
+
+  it("stops a helper at work that needs you too", async () => {
+    open([FEATURES.threadsAreHelpers], { needs: 1, running: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await vi.waitFor(() => expect(helpers.stop).toHaveBeenCalled());
+  });
+
+  it("says why it is paused on a line of its own", async () => {
+    open([FEATURES.threadsAreHelpers], { paused: "failing", pausedSaid: "Its turns failed twice: permission denied on the vault path." });
+    await screen.findByRole("button", { name: "Resume" });
+    expect(document.querySelector(".threads-pane-state")!.textContent!.trim()).toBe("Failed · 0 replies");
+    expect(document.querySelector(".threads-pane-said")!.textContent).toBe("Its turns failed twice: permission denied on the vault path.");
+  });
+
+  it("draws no answer read with its first message on an older hub", async () => {
+    open([], { state: "archived" });
+    act(() => useThreads.setState({ opened: asked, openedAnswers: [answer] }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(screen.queryByText("Restored, and the row counts match.")).toBeNull();
+  });
+
+  it("says nothing more once a Resume finds it running", async () => {
+    open([FEATURES.threadsAreHelpers], { paused: "stop" });
+    useChat.setState({ loadChannels: async () => useChat.setState({ channels: { "h/kestrel": [helperChild({ running: true })] } }) } as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await vi.waitFor(() => expect(helpers.resume).toHaveBeenCalled());
+    expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says a refusal in plain words", async () => {
+    helpers.stop.mockRejectedValueOnce(new Error("refused"));
+    open([FEATURES.threadsAreHelpers], { queued: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    expect((await screen.findByRole("status")).textContent).toBeTruthy();
+  });
+
+  it("agrees in its header and its count on an answer read with its first message, once in the thread", async () => {
+    open([FEATURES.threadsAreHelpers], { state: "archived", replies: 1 });
+    act(() => useThreads.setState({ opened: asked, openedAnswers: [answer] }));
+    await vi.waitFor(() => expect(document.querySelector(".threads-pane-state")!.textContent!.trim()).toBe("Done · 2 replies"));
+    expect(document.querySelector(".thread-count-rule")!.textContent).toContain("2 replies");
+    expect(screen.getAllByText("Restored, and the row counts match.")).toHaveLength(1);
+  });
+
+  it("goes by its hub's count of replies alone in its header and its count", async () => {
+    const summary = { parent: "row-1", replies: 5, lastAt: at, authors: ["agent"], working: true };
+    open([FEATURES.threadsAreHelpers, FEATURES.threads], { running: true, replies: 1 }, { threads: { "h/kestrel": [summary] } });
+    await screen.findByRole("button", { name: "Stop" });
+    expect(document.querySelector(".threads-pane-state")!.textContent!.trim()).toBe("Running · 5 replies");
+    expect(document.querySelector(".thread-count-rule")!.textContent).toContain("5 replies");
+  });
+
+  it("offers neither once it can't resume, has ended, has nothing to stop, or on an older hub", async () => {
+    for (const [features, over] of [
+      [[FEATURES.threadsAreHelpers], {}],
+      [[FEATURES.threadsAreHelpers], { needs: 1 }],
+      [[FEATURES.threadsAreHelpers], { paused: "budget", resumable: false }],
+      [[FEATURES.threadsAreHelpers], { state: "archived" }],
+      [[], { running: true }],
+    ] as const) {
+      open([...features], over);
+      await screen.findByPlaceholderText("Reply in thread");
+      expect(screen.queryByRole("button", { name: /^(Stop|Resume)$/ })).toBeNull();
+      cleanup();
+    }
   });
 });
 

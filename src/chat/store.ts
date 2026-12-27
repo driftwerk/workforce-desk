@@ -1072,7 +1072,9 @@ export const useChat = create<ChatStore>((set, get) => ({
       const read = (channelsBegun.get(key) ?? 0) + 1;
       channelsBegun.set(key, read);
       try {
-        const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope });
+        // Ended helpers are archived: their chips still say how they ended.
+        const archived = !!get().conversations[key]?.features?.has(FEATURES.threadsAreHelpers);
+        const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope, archived });
         if (channelsBegun.get(key) !== read || !get().conversations[key]) return;
         set((s) => {
           const { [key]: _was, ...rest } = s.channels;

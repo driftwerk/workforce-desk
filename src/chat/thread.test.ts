@@ -88,7 +88,7 @@ describe("The hub's threads", () => {
       ok: true,
       json: async () => ({ threads: [{ parent: "p1", replies: 3, last_at: "2026-11-12T10:00:00Z", authors: ["user", "agent", "x"], working: true }, { nope: 1 }] }),
     });
-    expect(await fetchThreads(hub, "scout")).toEqual([{ parent: "p1", replies: 3, lastAt: "2026-11-12T10:00:00Z", authors: ["user", "agent"], working: true }]);
+    expect(await fetchThreads(hub, "scout")).toEqual([{ snippet: null, parent: "p1", replies: 3, lastAt: "2026-11-12T10:00:00Z", authors: ["user", "agent"], working: true }]);
     expect(net.fetch).toHaveBeenCalledWith("GET", "/api/desk/conversations/scout/threads");
   });
 

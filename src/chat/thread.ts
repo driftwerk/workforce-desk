@@ -76,14 +76,9 @@ export const channelOf = (key: string): string | undefined => {
   return parent ? threadChannel(parent) : boss && `${BOSS_CHANNEL}${boss.scope}`;
 };
 
-/** One thread of the DM, as the hub lists it. */
-export interface ThreadSummary {
-  parent: string;
-  replies: number;
-  lastAt: string;
-  authors: ("user" | "agent")[];
-  working: boolean;
-}
+/** One thread of the DM, as the hub lists it: its newest reply where the
+ *  hub says. */
+export type ThreadSummary = Pick<ListedThread, "parent" | "replies" | "lastAt" | "authors" | "working"> & Partial<Pick<ListedThread, "snippet">>;
 
 const base = (agentId: string) => `/api/desk/conversations/${encodeURIComponent(agentId)}`;
 
@@ -100,7 +95,7 @@ export async function fetchThreadPage(hub: HubAccount, agentId: string, page: { 
 
 /** The threads of your DM with `agentId`, the one with the newest reply first. */
 export const fetchThreads = async (hub: HubAccount, agentId: string): Promise<ThreadSummary[]> =>
-  (await fetchThreadPage(hub, agentId)).map(({ parent, replies, lastAt, authors, working }) => ({ parent, replies, lastAt, authors, working }));
+  (await fetchThreadPage(hub, agentId)).map(({ parent, replies, lastAt, authors, working, snippet }) => ({ parent, replies, lastAt, authors, working, snippet }));
 
 /** Your reply in a thread, also sent to the DM: the hub appends it there,
  *  marked as the thread's, and starts no turn. The id it has in the DM. */

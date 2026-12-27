@@ -11,6 +11,7 @@ import { SearchMemory } from "../memory/SearchMemory";
 import { servePictures } from "../pictures/testing";
 import { useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
+import { useThreads } from "../threads/store";
 import { useBossUpdatesOf } from "./bossState";
 import { DirectMessage } from "./Rooms";
 import { DmThreadPanel, openDmThread } from "./DmThread";
@@ -47,6 +48,8 @@ const agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: 
 const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title,
@@ -131,6 +134,7 @@ beforeEach(() => {
   servePictures();
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
   useUi.setState({ channels: {}, workDoneOpen: {}, dmThreads: {} });
+  useThreads.setState({ open: false, selected: null });
   useChat.setState({
     hubs: [hub],
     roster: [agent],
@@ -207,6 +211,17 @@ describe("a boss's Work list", () => {
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     openDmThread(BASE, "row-5");
     expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
+    expect(useThreads.getState().selected).toBeNull();
+    expect(opened()).toBe("row-1");
+  });
+
+  it("opens a plain thread in the Threads view where its hub's threads are helpers, a channel's still in main's place", async () => {
+    await shown();
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...s.conversations[BASE]!, features: new Set([...FEATURED, FEATURES.threadsAreHelpers]) } } }));
+    openDmThread(BASE, "row-5");
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-5" } });
+    expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
+    act(() => openDmThread(BASE, "row-1"));
     expect(opened()).toBe("row-1");
   });
 
