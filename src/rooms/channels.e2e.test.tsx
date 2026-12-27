@@ -1,12 +1,12 @@
-// A boss's work channels, end to end against a fake hub: Desk's own client
-// over the hub's routes, kept as the hub keeps them. Allan, on a paired
-// hub, runs one conversation with a channel for each piece of work. The
-// person opens one from the Work list and writes in it, which goes to that
-// channel alone while main stays as it was; marks it done; then turns
-// channels off in Allan's Settings, and "Always reply in a thread" (chosen
-// before) comes back to the chat. Over the hub link, a channel turning on
-// its own is heard at once, each row counts what's unread in it, and one
-// paused for failing turns is resumed on its own.
+// A boss's old work channels, end to end against a fake hub that still runs
+// them: Desk's own client over the hub's routes. Wren, on a paired hub,
+// runs one conversation with a channel for each piece of work. Desk shows
+// no Work column: each channel is a thread in the Threads view, named by
+// its work, marked by what it waits on, counting what's unread in it, its
+// archived ones too; Open on main's pointer shows it there; writing in it
+// goes to that channel alone; Stop and Resume work on it; and its marks
+// follow the hub without a push. A hub that retired its channels lists them
+// as plain threads, with nothing of a channel left.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -43,80 +43,80 @@ const { useUi } = await import("../shell/ui");
 const { useBossStates, useBossUpdatesOf, useBossWorks } = await import("./bossState");
 const { Rooms } = await import("./Rooms");
 const { followHubs } = await import("../hubs/follow");
+const { ThreadsDock, useThreadsLayout } = await import("../threads/ThreadsView");
+const { useThreads } = await import("../threads/store");
+const { forgetArchived } = await import("../threads/oldChannels");
 
 Element.prototype.scrollIntoView = () => {};
 
-const KEY = "dw/allan";
-const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "boss.work_channels", "boss.channel_resume", "desk.reads"];
+const KEY = "dw/wren";
+const TODAY = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "boss.work_channels", "boss.channel_resume", "desk.reads"];
+const RETIRED = [...TODAY, "boss.threads_are_helpers"];
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 interface Channel {
   conversation: string;
-  item: string;
+  item: string | null;
+  helps?: string | null;
   anchor: string;
   title: string;
   channel_state: "open" | "done" | "archived";
   needs: number;
   running: boolean;
+  replies?: number;
+  last_at?: string | null;
   paused?: string | null;
   unread?: { count: number; for_you: number; first: string | null; last: { at: string; message_id: string } | null; capped: boolean } | null;
 }
 
-/** Allan's hub, as far as his conversation and its work channels go. */
+const UNREAD = { count: 2, for_you: 1, first: "m-1", last: { at: "2026-12-19T09:30:00Z", message_id: "m-2" }, capped: false };
+const READ = { count: 0, for_you: 0, first: null, last: null, capped: false };
+
+/** Wren's hub, as far as its conversation, its threads and its work
+ *  channels go: one that still runs channels, or (`retired`) one that
+ *  retired them, listing only its helpers. */
 class FakeHub {
   asked: string[] = [];
-  settings: Record<string, unknown> = { channels: "on", pointers: "line", move: "propose", max_parallel: 3, working_notes: "important" };
+  retired = false;
   channels: Channel[] = [
-    { conversation: "c-1", item: "i-1", anchor: "row-1", title: "Billing export", channel_state: "open", needs: 0, running: false },
-    { conversation: "c-2", item: "i-2", anchor: "row-2", title: "Friday's release", channel_state: "open", needs: 1, running: false },
+    { conversation: "c-1", item: "i-1", anchor: "row-1", title: "Billing export", channel_state: "open", needs: 0, running: false, replies: 2, last_at: "2026-12-19T09:30:00Z", unread: UNREAD },
+    { conversation: "c-2", item: "i-2", anchor: "row-2", title: "Friday's release", channel_state: "open", needs: 1, running: false, replies: 1, last_at: "2026-12-19T09:10:00Z", unread: READ },
+    { conversation: "c-3", item: "i-3", anchor: "row-3", title: "Flaky deploys", channel_state: "open", needs: 0, running: false, paused: "failing", replies: 1, last_at: "2026-12-19T08:50:00Z", unread: READ },
+    { conversation: "c-4", item: "i-4", anchor: "row-4", title: "Old invoices", channel_state: "archived", needs: 0, running: false, replies: 3, last_at: "2026-12-12T08:00:00Z", unread: READ },
   ];
-  history = [{ id: "k0", from: "assistant", text: "Morning. Two pieces of work are going.", at: "2026-12-19T09:00:00Z" }];
-  threads: Record<string, unknown[]> = {};
-  reads: Record<string, unknown>[] = [];
-
-  updates = () => ({
-    settings: this.settings,
-    preset: "balanced",
-    options: ["needs_you_off", "stopped", "working_notes", "very_quiet", "channels"],
-    nextRoundup: null,
-    held: { roundup: 0, kept: 0, needsYou: 0 },
-    quietNow: false,
-    store: "person",
-  });
+  history = [
+    { id: "k0", from: "assistant", text: "Morning. Two pieces of work are going.", at: "2026-12-19T09:00:00Z" },
+    { id: "p1", from: "assistant", text: "#Friday's release · asks you something", at: "2026-12-19T09:10:00Z", mark: { pointer: { conversation: "c-2", updates: 1 } } },
+  ];
+  threads: Record<string, unknown[]> = {
+    "desk:thread:row-1": [{ id: "t1", from: "agent", text: "The export is half done.", at: "2026-12-19T09:30:00Z" }],
+  };
+  /** The threads `/threads` lists, as an older hub does. */
+  listed = [{ parent: "row-1", replies: 4, last_at: "2026-12-19T09:30:00Z", authors: ["agent"], working: false }];
 
   fetch = async (input: string, init?: RequestInit): Promise<Response> => {
     const url = new URL(input);
     const method = init?.method ?? "GET";
     const path = url.pathname;
-    this.asked.push(`${method} ${path}`);
-    if (path === "/api/desk/boss/allan/state") return json({ runtime: "conversation", conversations: [] });
-    if (path === "/api/desk/boss/allan/updates" && method === "GET") return json(this.updates());
-    if (path === "/api/desk/boss/allan/updates" && method === "PUT") {
-      this.settings = { ...this.settings, ...(JSON.parse(String(init!.body)) as Record<string, unknown>) };
-      return json(this.updates());
+    this.asked.push(`${method} ${path}${url.searchParams.get("archived") ? "?archived" : ""}`);
+    if (path === "/api/desk/boss/wren/state") return json({ runtime: "conversation", conversations: [] });
+    if (path === "/api/desk/boss/wren/updates") return json({ settings: { channels: "on" }, preset: null, options: [], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "person" });
+    if (path === "/api/desk/conversations/wren/channels" && method === "GET") {
+      const archived = !!url.searchParams.get("archived");
+      const shown = this.channels.filter((c) => (this.retired ? c.helps : archived || c.channel_state !== "archived"));
+      return json({ conversations: [{ channels: shown }] });
     }
-    if (path === "/api/desk/conversations/allan/channels" && method === "GET")
-      return json({ conversations: [{ channels: this.settings.channels === "on" ? this.channels.filter((c) => c.channel_state !== "archived") : [] }] });
-    const state = /^\/api\/desk\/conversations\/allan\/channels\/([^/]+)\/state$/.exec(path);
-    if (state && method === "POST") {
-      const { state: next } = JSON.parse(String(init!.body)) as { state: Channel["channel_state"] };
-      this.channels = this.channels.map((c) => (c.conversation === state[1] ? { ...c, channel_state: next } : c));
-      return json({ conversation: state[1], state: next });
+    const act = /^\/api\/desk\/conversations\/wren\/channels\/([^/]+)\/(stop|resume)$/.exec(path);
+    if (act && method === "POST") {
+      const was = this.channels.find((c) => c.conversation === act[1]);
+      this.channels = this.channels.map((c) => (c.conversation === act[1] ? { ...c, paused: act[2] === "stop" ? "stop" : null, running: false } : c));
+      return json(act[2] === "stop" ? {} : { conversation: act[1], resumed: was?.paused ?? null });
     }
-    const resume = /^\/api\/desk\/conversations\/allan\/channels\/([^/]+)\/resume$/.exec(path);
-    if (resume && method === "POST") {
-      const lifted = this.channels.find((c) => c.conversation === resume[1])?.paused ?? null;
-      this.channels = this.channels.map((c) => (c.conversation === resume[1] ? { ...c, paused: null } : c));
-      return json({ conversation: resume[1], resumed: lifted });
-    }
-    if (path.endsWith("/threads")) return json({ threads: [] });
+    if (path === "/api/desk/conversations/wren/threads") return json({ threads: this.listed });
     if (path.startsWith("/api/desk/boss/")) return json({ error: "Not Found" }, 404);
-    if (path === "/api/desk/conversations/allan/read" && method === "PUT") {
-      this.reads.push(JSON.parse(String(init!.body)) as Record<string, unknown>);
-      return json({});
-    }
-    if (path === "/api/desk/conversations/allan") {
+    if (path === "/api/desk/conversations/wren/read" && method === "PUT") return json({});
+    if (path === "/api/desk/conversations/wren") {
       const channel = url.searchParams.get("channel");
       return json({ messages: channel?.startsWith("desk:thread:") ? (this.threads[channel] ?? []) : this.history, more: false });
     }
@@ -128,28 +128,54 @@ let hub: FakeHub;
 
 /** The live link of conversation `channel` ("desk:thread:<anchor>"), or main's. */
 const linkOf = (channel?: string) =>
-  FakeSocket.opened.find((s) => s.url.includes("allan") && (channel ? s.query.get("channel") === channel : !s.query.get("channel")?.startsWith("desk:thread:")));
+  FakeSocket.opened.find((s) => s.url.includes("wren") && (channel ? s.query.get("channel") === channel : !s.query.get("channel")?.startsWith("desk:thread:")));
 
-const connect = async (s: InstanceType<typeof FakeSocket>) =>
+const connect = async (s: InstanceType<typeof FakeSocket>, features: string[]) =>
   act(async () => {
     await new Promise((r) => setTimeout(r, 0));
-    s.receive({ type: "connected", session_id: `s-${s.query.get("channel") ?? "main"}`, features: FEATURES });
+    s.receive({ type: "connected", session_id: `s-${s.query.get("channel") ?? "main"}`, features });
   });
 
+function Stage() {
+  return (
+    <>
+      <ThreadsDock layout={useThreadsLayout(0)} />
+      <Rooms />
+    </>
+  );
+}
+
+/** Desk open on Wren's DM, its hub saying `features`, the Threads view open. */
+const opened = async (features = TODAY) => {
+  render(<Stage />);
+  act(() => useChat.getState().openDm(KEY));
+  await vi.waitFor(() => expect(linkOf()).toBeDefined());
+  await connect(linkOf()!, features);
+  act(() => useThreads.setState({ open: true }));
+  await vi.waitFor(() => expect(screen.getByText("Morning. Two pieces of work are going.")).toBeTruthy());
+};
+
+const list = () => screen.getByRole("region", { name: "Threads" });
+const rowNamed = (name: RegExp) => within(list()).getByRole("button", { name });
+
+const fresh = useThreads.getState();
 beforeEach(() => {
   hub = new FakeHub();
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("fetch", vi.fn(hub.fetch));
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
   FakeSocket.reset();
   kept.state.clear();
+  forgetArchived();
+  useThreads.setState(fresh, true);
   useBossStates.setState({}, true);
   useBossUpdatesOf.setState({}, true);
   useBossWorks.setState({}, true);
-  useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
+  useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null, detached: false });
   for (const key of Object.keys(useChat.getState().conversations)) useChat.getState().forget(key);
   useChat.setState({
     hubs: [{ id: "dw", label: "Driftwerk", url: "https://dw.example.com", local: false, revision: "t" }],
-    roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
+    roster: [{ hubId: "dw", id: "wren", name: "Wren", model: null, provider: null, isDefault: false }],
     rosterRead: true,
     queues: {},
     histories: {},
@@ -157,8 +183,8 @@ beforeEach(() => {
     channels: {},
     hubFeatures: {},
   });
-  useSettings.setState({ loaded: false, threadReplies: [KEY] });
-  useUi.setState({ dmThreads: {}, channels: {}, workDoneOpen: {} });
+  useSettings.setState({ loaded: false, threadReplies: [] });
+  useUi.setState({ dmThreads: {} });
   useReads.setState({ local: {}, dms: {}, loaded: true });
 });
 afterEach(() => {
@@ -167,111 +193,104 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a boss's work channels, end to end", () => {
-  it("lists them, takes your words in the one open alone, marks it done, and gives way to threads once they're off", async () => {
-    render(<Rooms />);
-    act(() => useChat.getState().openDm(KEY));
-    await vi.waitFor(() => expect(linkOf()).toBeDefined());
-    await connect(linkOf()!);
-    await vi.waitFor(() => expect(screen.getByText("Morning. Two pieces of work are going.")).toBeTruthy());
-
-    // The Work list, and main's composer: no thread started on each message.
-    const work = await screen.findByRole("complementary", { name: "Allan’s work" });
-    await vi.waitFor(() => expect(within(work).getByRole("button", { name: /Billing export/ })).toBeTruthy());
-    expect(within(within(work).getByRole("group", { name: "Needs you" })).getByRole("button", { name: /Friday's release/ })).toBeTruthy();
-    expect(screen.getByPlaceholderText("Message Allan")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "More for Allan" }));
-    expect(screen.queryByRole("menuitemcheckbox", { name: /Always reply in a thread/ })).toBeNull();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-
-    // Open Billing export and write in it: its own link takes it, main's none.
-    fireEvent.click(within(work).getByRole("button", { name: /Billing export/ }));
-    expect(screen.getByRole("heading", { name: "Billing export" })).toBeTruthy();
-    await vi.waitFor(() => expect(linkOf("desk:thread:row-1")).toBeDefined());
-    const billing = linkOf("desk:thread:row-1")!;
-    await connect(billing);
-    const box = screen.getByRole("textbox", { name: "Message #Billing export" });
-    fireEvent.change(box, { target: { value: "how far along is it?" } });
-    fireEvent.keyDown(box, { key: "Enter" });
-    await vi.waitFor(() => expect(billing.chats).toHaveLength(1));
-    expect(billing.chats[0]).toMatchObject({ content: "how far along is it?" });
-    expect(linkOf()!.chats).toHaveLength(0);
-
-    // Done: the hub keeps it so, and the Work list shows it done.
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mark done" })));
-    await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/allan/channels/c-1/state"));
-    expect(hub.channels.find((c) => c.conversation === "c-1")?.channel_state).toBe("done");
-    await vi.waitFor(() => expect(within(work).getByRole("button", { name: /Done/ })).toBeTruthy());
-
-    // Channels off in Allan's Settings: the hub is told, and threads come back.
-    fireEvent.click(screen.getByRole("button", { name: "Allan · Main" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-    const channels = await screen.findByRole("switch", { name: "A channel for each piece of work" });
-    expect(channels.getAttribute("aria-checked")).toBe("true");
-    expect(screen.queryByRole("switch", { name: "Always reply in a thread" })).toBeNull();
-    await act(async () => fireEvent.click(channels));
-    await vi.waitFor(() => expect(hub.settings.channels).toBe("off"));
-    expect(await screen.findByRole("switch", { name: "Always reply in a thread" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
-    await vi.waitFor(() => expect(screen.getByPlaceholderText("Start a thread with Allan")).toBeTruthy());
+describe("a boss's old work channels, end to end", () => {
+  it("lists each as a thread, named, marked and counted, its archived ones too, with no Work column", async () => {
+    await opened();
+    expect(screen.queryByRole("complementary", { name: "Wren’s work" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Work channels" })).toBeNull();
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Old channel$/)).toBeTruthy());
+    expect(rowNamed(/^Friday's release, Needs you, Old channel$/)).toBeTruthy();
+    expect(rowNamed(/^Flaky deploys, Stopped, Old channel$/)).toBeTruthy();
+    await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
+    expect(hub.asked.filter((a) => a.endsWith("/channels?archived"))).toHaveLength(1);
+    expect(within(screen.getByRole("tablist", { name: "Which threads" })).getByRole("tab", { name: /Needs you/ })).toBeTruthy();
   });
 
-  it("hears a channel turn on its own over the hub link, counts what's unread in each, and resumes one that kept failing", async () => {
-    hub.channels = [
-      { ...hub.channels[0]!, unread: { count: 2, for_you: 1, first: "m-1", last: { at: "2026-12-19T09:30:00Z", message_id: "m-2" }, capped: false } },
-      { ...hub.channels[1]!, needs: 0, paused: "failing" },
-    ];
-    render(<Rooms />);
-    act(() => useChat.getState().openDm(KEY));
-    await vi.waitFor(() => expect(linkOf()).toBeDefined());
-    await connect(linkOf()!);
-    const work = await screen.findByRole("complementary", { name: "Allan’s work" });
-    const billing = () => within(work).getByRole("button", { name: /Billing export/ });
-    await vi.waitFor(() => expect(within(billing()).getByTitle("2 unread")).toBeTruthy());
+  it("opens one from main's pointer, takes your words in it alone, and keeps the reopening words in its box", async () => {
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-2" ? { ...c, paused: "stop" } : c));
+    await opened();
+    await vi.waitFor(() => expect(document.querySelector('[data-message-id="p1"] .ptr-open')).not.toBeNull());
+    fireEvent.click(document.querySelector('[data-message-id="p1"] .ptr-open')!);
+    expect(useThreads.getState().selected).toEqual({ kind: "dm", hub: "dw", agent: "wren", parent: "row-2" });
+    const pane = await screen.findByRole("region", { name: "Thread Friday's release" });
+    await vi.waitFor(() => expect(linkOf("desk:thread:row-2")).toBeDefined());
+    const release = linkOf("desk:thread:row-2")!;
+    await connect(release, TODAY);
+    const box = within(pane).getByRole("textbox", { name: "Message #Friday's release" });
+    expect(box.getAttribute("placeholder")).toBe("Writing here resumes the channel");
+    fireEvent.change(box, { target: { value: "ship it on Monday" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await vi.waitFor(() => expect(release.chats).toHaveLength(1));
+    expect(release.chats[0]).toMatchObject({ content: "ship it on Monday" });
+    expect(linkOf()!.chats).toHaveLength(0);
+    expect(within(pane).queryByRole("checkbox", { name: /also/i })).toBeNull();
+    expect(document.querySelector('[data-message-id="p1"] .ptr-open')).toBeNull();
+  });
 
-    // The hub link says it pushes; Billing export begins a turn by itself.
+  it("opens an archived one as a channel, its box saying writing reopens it", async () => {
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
+    fireEvent.click(rowNamed(/^Old invoices/));
+    const pane = await screen.findByRole("region", { name: "Thread Old invoices" });
+    const box = within(pane).getByRole("textbox", { name: "Message #Old invoices" });
+    expect(box.getAttribute("placeholder")).toBe("Writing here reopens the channel");
+    expect(within(pane).queryByRole("checkbox", { name: /also/i })).toBeNull();
+    expect(within(pane).queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("keeps one archived meanwhile, reading the archived ones again", async () => {
+    hub.listed = [];
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Old channel$/)).toBeTruthy());
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, channel_state: "archived" } : c));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.waitFor(() => expect(hub.asked.filter((a) => a.endsWith("/channels?archived"))).toHaveLength(2));
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Done, Old channel$/)).toBeTruthy());
+  });
+
+  it("stops one at work and resumes one that kept failing, saying why it waits, from its thread", async () => {
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, running: true } : c));
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Running/)).toBeTruthy());
+    fireEvent.click(rowNamed(/^Billing export/));
+    const billing = await screen.findByRole("region", { name: "Thread Billing export" });
+    await act(async () => fireEvent.click(within(billing).getByRole("button", { name: "Stop" })));
+    await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/wren/channels/c-1/stop"));
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Stopped/)).toBeTruthy());
+
+    fireEvent.click(rowNamed(/^Flaky deploys/));
+    const flaky = await screen.findByRole("region", { name: "Thread Flaky deploys" });
+    expect(within(flaky).getByText("Paused · its turns kept failing.")).toBeTruthy();
+    await act(async () => fireEvent.click(within(flaky).getByRole("button", { name: "Resume" })));
+    await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/wren/channels/c-3/resume"));
+    await vi.waitFor(() => expect(within(list()).queryByRole("button", { name: /^Flaky deploys, Stopped/ })).toBeNull());
+    expect(screen.queryByRole("status", { name: /stays paused/ })).toBeNull();
+  });
+
+  it("follows a channel's question as its hub reads it again, pushed or not", async () => {
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Old channel$/)).toBeTruthy());
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, needs: 1 } : c));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Needs you/)).toBeTruthy());
+
     followHubs(useChat.getState().hubs);
     await vi.waitFor(() => expect(FakeSocket.find("/ws/desk")).toBeDefined());
     const link = FakeSocket.find("/ws/desk")!;
     await act(async () => link.receive({ type: "hello", features: ["desk.deliveries", "desk.channels"] }));
-    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, running: true } : c));
-    await act(async () => link.receive({ type: "channels_changed", agent_id: "allan", channel: "desk:thread:row-1" }));
-    await vi.waitFor(() => expect(billing().textContent).toContain("thinking"));
-
-    // Friday's release kept failing: Resume lifts that, on its own.
-    fireEvent.click(within(work).getByRole("button", { name: /Friday's release/ }));
-    expect(within(work).getByRole("button", { name: /Friday's release/ }).textContent).toContain("its turns kept failing");
-    fireEvent.click(screen.getByRole("button", { name: "More for #Friday's release" }));
-    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Resume" })));
-    await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/allan/channels/c-2/resume"));
-    expect(hub.channels.find((c) => c.conversation === "c-2")?.paused).toBeNull();
-    await vi.waitFor(() => expect(within(work).getByRole("button", { name: /Friday's release/ }).textContent).not.toContain("failing"));
-    expect(screen.queryByRole("alert")).toBeNull();
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, needs: 0, running: true } : c));
+    await act(async () => link.receive({ type: "channels_changed", agent_id: "wren", channel: "desk:thread:row-1" }));
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Running/)).toBeTruthy());
   });
 
-  it("writes how far you've read a channel on its hub, on its thread, as you read it", async () => {
-    hub.threads["desk:thread:row-1"] = [{ id: "t1", from: "agent", text: "The export is half done.", at: "2026-12-19T09:20:00Z" }];
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(private readonly seen: IntersectionObserverCallback) {}
-        observe(el: Element) {
-          queueMicrotask(() => this.seen([{ target: el, isIntersecting: true, intersectionRatio: 1 } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver));
-        }
-        disconnect() {}
-      },
-    );
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    render(<Rooms />);
-    act(() => useChat.getState().openDm(KEY));
-    await vi.waitFor(() => expect(linkOf()).toBeDefined());
-    await connect(linkOf()!);
-    const work = await screen.findByRole("complementary", { name: "Allan’s work" });
-    await vi.waitFor(() => expect(within(work).getByRole("button", { name: /Billing export/ })).toBeTruthy());
-    fireEvent.click(within(work).getByRole("button", { name: /Billing export/ }));
-    await vi.waitFor(() => expect(screen.getByText("The export is half done.")).toBeTruthy());
-    await vi.waitFor(() => expect(hub.reads).toContainEqual(expect.objectContaining({ channel: "desk:thread:row-1", at: "2026-12-19T09:20:00Z", message: "t1" })), {
-      timeout: 2_000,
-    });
+  it("lists a retired hub's channels as plain threads, with no Stop of a channel", async () => {
+    hub.retired = true;
+    await opened(RETIRED);
+    await vi.waitFor(() => expect(within(list()).getAllByRole("button", { name: /Wren’s DM$/ }).length).toBeGreaterThan(0));
+    expect(within(list()).queryByRole("button", { name: /Old channel/ })).toBeNull();
+    fireEvent.click(within(list()).getAllByRole("button", { name: /Wren’s DM$/ })[0]!);
+    const pane = await screen.findByRole("region", { name: /^Thread / });
+    expect(within(pane).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(within(pane).getByRole("textbox", { name: /Reply in thread/ })).toBeTruthy();
   });
 });

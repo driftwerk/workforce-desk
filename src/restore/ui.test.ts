@@ -44,7 +44,6 @@ const saved: MainUi = {
   scroll: { sidebar: 120, unread: 40 },
   agentFiles: { "local/scout": "AGENTS.md" },
   roomThreads: { r1: "m7" },
-  channels: { "local/scout": "row-2" },
   anchors: { "dm:local/scout": { id: "m3", offset: -12 } },
   panelWidths: { session: 640 },
   panelFocus: { kind: "session", beside: "thread" },
@@ -80,7 +79,7 @@ const latest = () => FakeSocket.all.at(-1)!;
 const reset = () => {
   useDesk.setState({ view: "dashboard", activeRoom: null, openId: null, rooms: {}, sessions: {}, connected: false, hub: null, loaded: false });
   useChat.setState({ activeAgent: null, panelAgent: null, hubs: [], roster: [], rosterErrors: {}, rosterRead: false });
-  useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, channels: {}, anchors: {}, panelWidths: {}, panelFocus: null });
+  useUi.setState({ settings: null, agentTabs: {}, scroll: {}, agentFiles: {}, roomThreads: {}, anchors: {}, panelWidths: {}, panelFocus: null });
   useGrids.setState({ active: null });
   useLibrary.setState({ app: null });
   useDashboards.setState({ open: null });
@@ -107,11 +106,11 @@ describe("ui.main", () => {
     expect(sanitize({ v: 1, view: "floor" })).toEqual(DEFAULT_UI);
     expect(DEFAULT_UI.view).toBe("dashboard");
     expect(sanitize({ ...saved, view: "elsewhere" }).view).toBe(DEFAULT_UI.view);
-    const { inbox: _older, channels: _none, dashboard: _before, app: _app, ...fromOlderDesk } = saved;
+    const { inbox: _older, dashboard: _before, app: _app, ...fromOlderDesk } = saved;
     expect(sanitize(fromOlderDesk).inbox).toBe(false);
     expect(sanitize(fromOlderDesk).dashboard).toBeNull();
     expect(sanitize(fromOlderDesk).app).toBeNull();
-    expect(sanitize(fromOlderDesk).channels).toEqual({});
+    expect(sanitize({ ...saved, channels: { "local/scout": "row-2" } })).toEqual(saved);
     expect(
       sanitize({
         view: "grid",
@@ -133,7 +132,6 @@ describe("ui.main", () => {
       scroll: { other: 5 },
       agentFiles: { a: "SOUL.md" },
       roomThreads: { s: "m1" },
-      channels: { "local/ledger": "row-1" },
       anchors: { "dm:a": { id: "m1", offset: 4 } },
     });
   });
@@ -147,7 +145,6 @@ describe("ui.main", () => {
       scroll: { sidebar: 120, unread: 40 },
       agentFiles: { "local/scout": "AGENTS.md" },
       roomThreads: { r1: "m7" },
-      channels: { "local/scout": "row-2" },
       anchors: { "dm:local/scout": { id: "m3", offset: -12 } },
       panelWidths: { session: 640 },
       panelFocus: { kind: "session", beside: "thread" },

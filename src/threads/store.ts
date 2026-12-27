@@ -16,6 +16,7 @@ import { SETTINGS_SECTIONS } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { useUnread } from "../unread/summary";
 import { answersByAnchor, answersTo } from "./answers";
+import { withChannels } from "./channels";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
@@ -42,6 +43,7 @@ import {
   type ThreadRef,
   type ThreadRow,
 } from "./list";
+import { useArchivedChannels } from "./oldChannels";
 import { oneAtATime } from "./turns";
 
 // The Threads view's state: whether it is open, the thread open in it, its
@@ -413,6 +415,7 @@ export const useListing = (): Listing => {
   const rosterErrors = useChat((s) => s.rosterErrors);
   const histories = useChat((s) => s.histories);
   const channels = useChat((s) => s.channels);
+  const archived = useArchivedChannels();
   const helping = useChat(useShallow((s) => Object.keys(s.conversations).filter((k) => s.conversations[k]?.features?.has(FEATURES.threadsAreHelpers))));
   const reads = useReads((s) => s.dms);
   const local = useUnread((s) => s.local);
@@ -428,7 +431,7 @@ export const useListing = (): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = histories[key]?.messages ?? [];
       const helpers = helpersOf(key);
-      return f.threads.map((t) => {
+      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).map((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.find((x) => x.id === t.parent);
         const anchor = m ? { text: m.content, mine: m.role === "user" } : (anchors[k] ?? undefined);
@@ -469,10 +472,10 @@ export const useListing = (): Listing => {
       complete: !sources.some((x) => x.more),
       cursor: at,
       unreachable: [...new Set([...failed, ...(rooms.state === "failed" ? [hubs.find((h) => h.local)?.label ?? SETTINGS_SECTIONS.computer] : [])])],
-      marked: feeds.some((f) => f.paged),
+      marked: feeds.some((f) => f.paged) || dmRows.some((r) => r.origin === "retired"),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [dms, rooms, parents, anchors, roster, hubs, rosterErrors, histories, channels, helping, reads, local, roomList, timelines, hasLocal]);
+  }, [dms, rooms, parents, anchors, roster, hubs, rosterErrors, histories, channels, archived, helping, reads, local, roomList, timelines, hasLocal]);
 };
 
 /** Whether thread `ref` is gone for good: its agent or room is no more, or

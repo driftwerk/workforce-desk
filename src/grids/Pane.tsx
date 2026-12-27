@@ -11,7 +11,6 @@ import { hubFor, localSessions, useDesk } from "../hub/store";
 import { keyOf, machineOf, sessionKey, splitKey } from "../hub/machines";
 import type { Session } from "../hub/types";
 import { DirectMessage } from "../rooms/Rooms";
-import { PaneWork } from "../rooms/WorkChannels";
 import { MicBadge } from "../voice/DmVoice";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import { SubjectHistory } from "../board/History";
@@ -573,11 +572,7 @@ const PaneBody = memo(function PaneBody({ gridId, pane }: { gridId: string; pane
     case "terminal":
       return <TerminalBody gridId={gridId} pane={pane.id} content={c} />;
     case "agent":
-      return (
-        <PaneWork key={c.agent} base={c.agent}>
-          <DirectMessage agent={c.agent} />
-        </PaneWork>
-      );
+      return <DirectMessage key={c.agent} agent={c.agent} />;
     case "session":
       return <SessionPane id={sessionKeyIn(c)!} />;
     case "room":
