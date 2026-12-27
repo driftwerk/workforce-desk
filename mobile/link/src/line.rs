@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::poll_fn;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Instant;
 
@@ -22,11 +23,13 @@ pub(crate) struct Open {
     pub(crate) opened: oneshot::Sender<()>,
 }
 
-/// Carries the streams that `opens` gives until the connection ends: why.
+/// Carries the streams that `opens` gives until the connection ends: why. Each
+/// message that comes counts as `heard`.
 pub(crate) async fn carry(
     mut link: Connection,
     mut way: Way,
     mut opens: mpsc::Receiver<Open>,
+    heard: &AtomicU64,
 ) -> Reason {
     let mut streams = Streams::of_a_phone();
     let mut waiting: Option<Open> = None;
@@ -50,13 +53,16 @@ pub(crate) async fn carry(
         }
         tokio::select! {
             came = way.comes.recv() => match came {
-                Some(Ok(message)) => match link.receive(&message, Instant::now()) {
-                    Ok(event) => streams.hear(event),
-                    Err(why) => {
-                        tracing::warn!(error = %why, "a computer's connection failed");
-                        return Reason::Broke;
+                Some(Ok(message)) => {
+                    heard.fetch_add(1, Ordering::Relaxed);
+                    match link.receive(&message, Instant::now()) {
+                        Ok(event) => streams.hear(event),
+                        Err(why) => {
+                            tracing::warn!(error = %why, "a computer's connection failed");
+                            return Reason::Broke;
+                        }
                     }
-                },
+                }
                 Some(Err(reason)) => return reason,
                 None => return Reason::Lost,
             },

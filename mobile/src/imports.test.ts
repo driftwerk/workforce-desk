@@ -14,11 +14,14 @@ const files = new Map(
 );
 
 const SHARED = [
+  "src/attachments/kinds.ts",
   "src/chat/cards.ts",
   "src/chat/conversation.ts",
   "src/chat/forms.ts",
   "src/chat/history.ts",
+  "src/chat/search.ts",
   "src/chat/thinking.ts",
+  "src/chat/thread.ts",
   "src/chat/toolLine.ts",
   "src/chat/types.ts",
   "src/engines/engines.ts",
@@ -37,6 +40,7 @@ const SHARED = [
   "src/hubs/address.ts",
   "src/hubs/link.ts",
   "src/hubs/surface.ts",
+  "src/line/rows.ts",
   "src/needs/api.ts",
   "src/needs/list.ts",
   "src/needs/page.ts",
@@ -47,12 +51,24 @@ const SHARED = [
   "src/preview.ts",
   "src/restore/follow.ts",
   "src/restore/store.ts",
+  "src/rooms/time.ts",
   "src/session/pending.ts",
   "src/theme/builtin.ts",
   "src/theme/store.ts",
   "src/theme/tokens.ts",
   "src/theme/xterm.ts",
+  "src/threads/answers.ts",
+  "src/threads/found.ts",
+  "src/threads/list.ts",
+  "src/threads/turns.ts",
+  "src/ui/Marked.tsx",
+  "src/ui/glance.ts",
   "src/ui/graphemes.ts",
+  "src/ui/marks.ts",
+  "src/ui/plain.ts",
+  "src/ui/searchMarks.ts",
+  "src/voice/speed.ts",
+  "src/voice/voiceId.ts",
 ];
 
 const PACKAGES = ["@tauri-apps/api/core", "@workforce/rich", "culori", "react", "react-dom/client", "zustand"];

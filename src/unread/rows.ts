@@ -4,9 +4,10 @@ import { pointFrom, type ConversationUnread } from "../hubs/surface";
 import type { Target } from "../shell/navigate";
 import { authorOf } from "../rooms/names";
 import { instant, justBefore } from "../rooms/time";
-import { plain } from "../ui/plain";
+import { firstLine, plural } from "../ui/glance";
 import type { Place } from "./places";
 import type { UnreadSummary } from "../hub/types";
+import type { ThreadRow } from "../threads/list";
 
 // The Unread page's rows: one per place with something unread, what's for
 // you before what's only new, then newest first. Each says who and what in
@@ -48,13 +49,6 @@ export interface UnreadRow {
   version?: string;
 }
 
-/** A text's first line with anything in it, as plain words. */
-export const firstLine = (text: string | null | undefined): string =>
-  plain(text ?? "")
-    .split("\n")
-    .find((l) => l.trim())
-    ?.trim()
-    .slice(0, 200) ?? "";
 const before = (at: string | null): ReadPoint | null => (at ? { at: justBefore(at), message: null } : null);
 
 /** What Mark read writes for a DM: through its newest message. */
@@ -67,7 +61,6 @@ export const sessionReadPoint = (u: SessionUnread): ReadPoint => ({ at: u.since,
 /** What Mark unread writes for a session read already: from before it
  *  began, so what it did since is unread again. */
 export const sessionUnreadPoint = (s: Pick<Session, "createdAt">): ReadPoint => ({ at: justBefore(s.createdAt), message: null });
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Whether `s` reads as an id rather than a name: a uuid, or a long run of
  *  hex. */
@@ -88,6 +81,8 @@ export interface RowSources {
   sessionNames: Readonly<Record<string, string>>;
   timelines: Readonly<Record<string, readonly RoomMessage[]>>;
   brief: Brief | null;
+  /** The Threads view's rows, for the DM threads with something unread. */
+  threads?: readonly ThreadRow[];
   /** The version of Desk downloaded and ready, if any. */
   ready: string | null;
   /** When the ready version was first seen here (for its point). */
@@ -125,6 +120,24 @@ export const unreadRows = (s: RowSources): UnreadRow[] => {
       open: { kind: "agent", key },
       read: dmReadPoint(u),
       unread: before(u.last?.at ?? null),
+    });
+  }
+  for (const t of s.threads ?? []) {
+    if (t.ref.kind !== "dm" || !t.unread) continue;
+    const dm = `${t.ref.hub}/${t.ref.agent}`;
+    rows.push({
+      key: `dm-thread:${dm}/${t.ref.parent}`,
+      place: { kind: "dm-thread", hub: t.ref.hub, agent: t.ref.agent, anchor: t.ref.parent },
+      urgency: "forYou",
+      count: t.unread,
+      at: t.lastAt || null,
+      title: t.name,
+      where: `Thread · ${t.where}`,
+      line: said(t.who, t.snippet) || plural(t.unread, "new reply", "new replies"),
+      mark: { kind: "agent", agent: dm, name: nameOf(dm) },
+      open: { kind: "thread", ref: t.ref },
+      read: { at: t.lastAt || new Date(0).toISOString(), message: null },
+      unread: before(t.lastAt || null),
     });
   }
   for (const r of s.local?.rooms ?? []) {

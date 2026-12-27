@@ -1,5 +1,23 @@
 import { Component, type ReactNode } from "react";
+import { runningIn, useSpoken } from "./spoken";
+import { end, useStand } from "./talking";
+import { DIDNT_END, microphoneWords, standWords } from "./talkWords";
 import { Button } from "./ui";
+
+/** A conversation goes on whatever became of the page. */
+function StillTalking() {
+  const isRunning = useSpoken((s) => runningIn(s) !== null);
+  const view = useSpoken((s) => s.view);
+  const { stand, didntEnd } = useStand(view);
+  const isEnding = stand === "ending";
+  if (!isRunning) return null;
+  return (
+    <>
+      <p role="status">{`${didntEnd ? DIDNT_END : isEnding ? standWords(stand, view, "") : "You’re still talking with an agent."} ${microphoneWords(view, true)}.`}</p>
+      <Button busy={isEnding} onPress={end}>End the conversation</Button>
+    </>
+  );
+}
 
 /** Around the app: a screen that failed says so, and can be opened again. */
 export class Failed extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -19,6 +37,7 @@ export class Failed extends Component<{ children: ReactNode }, { failed: boolean
         <Button kind="main" onPress={() => location.reload()}>
           Open Desk again
         </Button>
+        <StillTalking />
       </main>
     );
   }

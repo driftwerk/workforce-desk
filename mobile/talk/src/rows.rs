@@ -130,7 +130,6 @@ fn last_unanswered(rows: &[Row]) -> Option<&Row> {
             .author
             .as_ref()
             .is_none_or(|by| !matches!(by.kind.as_str(), "overseer" | "agent"))
-        && row.attachments.is_empty()
         && row
             .mark
             .as_ref()

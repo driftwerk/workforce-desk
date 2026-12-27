@@ -9,7 +9,9 @@
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <key>NSCameraUsageDescription</key>
-  <string>Desk uses the camera to scan the code your computer shows, to connect to it.</string>
+  <string>Desk uses the camera to scan the code your computer shows, and to take pictures you send to an agent.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>Desk adds a picture to your photos when you save it.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Desk uses the microphone while you talk with an agent, until you end the conversation. Your voice is turned into words on this iPhone.</string>
   <key>UIBackgroundModes</key>

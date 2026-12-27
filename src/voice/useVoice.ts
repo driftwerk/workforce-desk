@@ -5,7 +5,6 @@ import { hubOf, useChat } from "../chat/store";
 import type { HubMessage } from "../chat/history";
 import { mainKey, threadKey } from "../chat/thread";
 import { agentKey, FEATURES, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
-import { openChannel } from "../rooms/picked";
 import { deskCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useSettings } from "../settings/store";
@@ -39,15 +38,16 @@ import {
   type Hearing,
   type LearnLanguage,
 } from "./api";
-import { announcement, movedRows, movedTo, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
+import { announcement, movedRows, movedTo, showSpoken, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
+import { spokenVoiceOf, useVoiceChoices } from "./choices";
 import { titleOf } from "../rooms/workList";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";
 import type { VoiceSpec } from "../platform";
-import { added, asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceFor, voiceRoster, wakeNames } from "./route";
+import { added, asked, failureIn, forModel, missingAgent, newAnswers, resolveAgent, saysWhenTurnsEnd, hearingIn, sameHearing, speechOf, turnsOver, voiceRoster, wakeNames } from "./route";
 import { ERROR_IN_CHAT, speakable } from "./speakable";
-import { atSpeed, NORMAL, withSpeed } from "./speed";
+import { atSpeed, NORMAL } from "./speed";
 import { atNight, heardBy, newsOf, SAMPLE_UPDATE, SPEECH_FEATURE, SPOKEN, updateInChat, type Spoken } from "./updates";
 import { useVoiceStore } from "./store";
 import { audioAmiss, NOTHING_AMISS } from "./view";
@@ -124,7 +124,7 @@ const aloud = (agent: Agent | null, held = false, voice?: VoiceSpec): Reply => (
     if (!text.trim()) return;
     useVoiceStore.setState({ speakingFor: agent && agentKey(agent) });
     if (held) replyStarted();
-    void toEngine(text, () => voice ?? (agent ? voiceOf(agent) : undefined), meanwhile).then(
+    void toEngine(text, () => voice ?? (agent ? spokenVoiceOf(agent) : undefined), meanwhile).then(
       () => {
         if (held) watchReply();
       },
@@ -153,12 +153,6 @@ const toModel = (callId: string): Reply => ({
 
 /** Dictated: the answer is on screen in the DM. */
 const inWriting: Reply = { answer: () => undefined };
-
-/** The voice an agent's answers are read in, from Desk's settings. */
-const voiceOf = (agent: Agent): VoiceSpec => {
-  const { agentVoices, defaultVoice, voiceSpeeds } = useSettings.getState();
-  return voiceFor(agent, agentVoices, defaultVoice, voiceSpeeds);
-};
 
 /** How `agent` (by key) answers what's said in its DM. */
 export const replyOf = (agent: string): "spoken" | "written" =>
@@ -196,16 +190,6 @@ export const setLearning = (agent: string, language: LearnLanguage | null): void
   useSettings.getState().set({ learning: language ? { ...others, [agent]: language } : others });
 };
 
-/** How fast `agent` (by key) speaks. */
-export const speedOf = (agent: string): number => useSettings.getState().voiceSpeeds[agent] ?? NORMAL;
-
-/** Has `agent` (by key) speak at `speed` from now on: what it says next is
- *  heard at it. */
-export const setSpeed = (agent: string, speed: number): void => {
-  const { voiceSpeeds, set } = useSettings.getState();
-  set({ voiceSpeeds: withSpeed(voiceSpeeds, agent, speed) });
-};
-
 /** How `agent`'s (by key) updates are read aloud, if they are. */
 export const spokenOf = (agent: string): Spoken | null => useSettings.getState().spokenUpdates[agent] ?? null;
 
@@ -230,7 +214,7 @@ export const readAloud = (agent: Agent, text: string, voice?: VoiceSpec): void =
 /** The voice `agent`'s updates are said in, as `spoken` chooses: another,
  *  at the agent's own speed, or its own. */
 const updateVoice = (agent: Agent, spoken: Spoken): VoiceSpec => {
-  const own = voiceOf(agent);
+  const own = spokenVoiceOf(agent);
   return spoken.voice ? atSpeed(spoken.voice, own.speed ?? NORMAL) : own;
 };
 
@@ -446,7 +430,7 @@ export const announceElsewhere = (agent: Agent, key: string, kind: DeliveryKind,
   if (words && !announced.has(once)) {
     announced.add(once);
     if (announced.size > UPDATES_KEPT) announced.delete(announced.values().next().value!);
-    sayInTurn(agent, Promise.resolve(words), voiceOf(agent));
+    sayInTurn(agent, Promise.resolve(words), spokenVoiceOf(agent));
   }
   return true;
 };
@@ -717,7 +701,7 @@ export class Turns {
     if (ack) reply.answer(ack, true);
     const voice: DeskVoice = written
       ? { reply: "written" }
-      : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(voiceOf(agent)) };
+      : { reply: "spoken", speech: u.callId ? { provider: voiceEngine(useSettings.getState().voiceEngine).id } : speechOf(spokenVoiceOf(agent)) };
     const done = this.awaitAnswer(to, agent.name, reply, quickly, Boolean(u.callId), u.text);
     if (ack) this.acked.add(to);
     const attempt = (n: number) => {
@@ -738,7 +722,7 @@ export class Turns {
    *  could be are named, for the person to say which. */
   private switched(base: string, asked: SwitchAsked, reply: Reply) {
     if ("to" in asked) {
-      openChannel(base, asked.to.anchor);
+      showSpoken(base, asked.to.anchor);
       const to = spokenIn(base);
       for (const [key, wait] of [...this.waiting]) if (mainKey(key) === base && key !== to) wait.done();
     }
@@ -988,7 +972,7 @@ let lastSomeone: number | null = null;
 export function useVoice(enabled: boolean) {
   const engine = voiceEngine(useSettings((s) => s.voiceEngine)).id;
   const roster = useChat((s) => s.roster);
-  const agentVoices = useSettings((s) => s.agentVoices);
+  const agentVoices = useVoiceChoices((s) => s.agentVoices);
   const formerNames = useSettings((s) => s.formerNames);
   const multilingual = useSettings((s) => s.multilingual);
   const learning = useSettings((s) => s.learning);
@@ -1019,7 +1003,7 @@ export function useVoice(enabled: boolean) {
       onSpeechStopped((reason) => turns.stopped(reason)),
       onVoiceError((message) => useVoiceStore.setState({ error: message })),
       onCloudVoiceFailed((failed) => {
-        const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useSettings.getState().agentVoices) };
+        const problem = { ...failed, agent: whoseVoice(failed, useVoiceStore.getState().speakingFor, useVoiceChoices.getState().agentVoices) };
         fellBack.forEach((f) => f(failed));
         if (told.has(failureKey(problem))) return;
         told.add(failureKey(problem));

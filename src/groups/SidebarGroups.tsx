@@ -1,6 +1,6 @@
 import { DragDropProvider, DragOverlay, useDraggable, useDroppable } from "@dnd-kit/react";
 import { useShallow } from "zustand/react/shallow";
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useChat } from "../chat/store";
 import { agentKey, describeAgent, type Agent } from "../chat/types";
 import { contentOfItem, dropOnGrid, endGridDrag, moveGridDrag, startGridDrag, useGridDrag, type GridTarget } from "../grids/drag";
@@ -10,7 +10,6 @@ import { itemOf, placesOf } from "../grids/where";
 import { InGrid, inGridSays, useGridNames } from "../grids/InGrid";
 import { addToGrid as placeInGrid } from "../grids/windows";
 import { openAgentSettings } from "../rooms/AgentPanel";
-import { SideWork } from "../rooms/WorkChannels";
 import { sortedSessions } from "../hub/sessions";
 import { useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
@@ -104,7 +103,9 @@ import { CloseSessions, RemoveSessions, type Closable } from "../session/CloseSe
 import { cannot, tally, talliedEntry, type Choice } from "./bulk";
 import { useSections } from "../shell/SideSection";
 import { advance, markUnread } from "../unread/reads";
-import { dmReadPoint, plural, sessionReadPoint, sessionUnreadPoint } from "../unread/rows";
+import { plural } from "../ui/glance";
+import { dmReadPoint, sessionReadPoint, sessionUnreadPoint } from "../unread/rows";
+import { stageWanted } from "../threads/store";
 
 const ENGINE = ENGINE_SHORT;
 
@@ -697,7 +698,10 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
       open: (key) => {
         hover(null);
         const item = items.get(key);
-        if (item && !justDragged.current) openItem(item);
+        if (item && !justDragged.current) {
+          stageWanted();
+          openItem(item);
+        }
       },
       startRename: (key) => {
         const item = items.get(key);
@@ -1053,27 +1057,25 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
               const item = items.get(key)!;
               const lineBefore = drop?.kind === "item" && drop.group === g.id && drop.before === key && dragging?.kind === "item";
               return (
-                <Fragment key={key}>
-                  <ItemRow
-                    item={item}
-                    name={nameOf(item)}
-                    badge={itemBadge(key, badges)}
-                    hint={`${hint}-${item.kind}`}
-                    lineBefore={lineBefore}
-                    lit={inFocus === key}
-                    away={item.kind !== "agent" && !!awayWord(machineOfRow(item))}
-                    on={isOn(item)}
-                    meta={metaOf(item)}
-                    boss={bossOf(item)}
-                    title={item.kind === "agent" ? titleOf(item) : `${nameOf(item)} · ${titleOf(item)}`}
-                    editing={editing?.kind === "session" && editing.key === key}
-                    register={register}
-                    actions={rowActions}
-                    removable={closable(item) || (bulk && picked.has(key))}
-                    selected={bulk ? picked.has(key) : undefined}
-                  />
-                  {item.kind === "agent" && <SideWork base={agentKey(item.agent)} name={nameOf(item)} />}
-                </Fragment>
+                <ItemRow
+                  key={key}
+                  item={item}
+                  name={nameOf(item)}
+                  badge={itemBadge(key, badges)}
+                  hint={`${hint}-${item.kind}`}
+                  lineBefore={lineBefore}
+                  lit={inFocus === key}
+                  away={item.kind !== "agent" && !!awayWord(machineOfRow(item))}
+                  on={isOn(item)}
+                  meta={metaOf(item)}
+                  boss={bossOf(item)}
+                  title={item.kind === "agent" ? titleOf(item) : `${nameOf(item)} · ${titleOf(item)}`}
+                  editing={editing?.kind === "session" && editing.key === key}
+                  register={register}
+                  actions={rowActions}
+                  removable={closable(item) || (bulk && picked.has(key))}
+                  selected={bulk ? picked.has(key) : undefined}
+                />
               );
             })}
           </GroupSection>

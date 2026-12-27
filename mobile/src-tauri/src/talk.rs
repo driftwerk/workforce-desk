@@ -4,10 +4,11 @@ use desk_mobile_core::{Front, Hubs, Places};
 use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
 use desk_mobile_voice::{
-    Asked, Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks, Times, View, load,
+    Asked, Computer, Ending, Heat, Listening, Person, Refusal, Refused, SharedSound, Start, Talks,
+    Times, View, When, load,
 };
 use tauri::async_runtime::spawn;
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_desk_audio::Audio;
 use tauri_plugin_desk_device::Heat as OfPhone;
@@ -29,6 +30,7 @@ const NO_PLACE: &str = "That isn’t connected to this phone any more.";
 
 // It isn't async: iOS lets the microphone be turned on only while the app is
 // in front, and by the time another thread gets to it that may be over.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn talk_start(
     app: AppHandle,
@@ -36,6 +38,9 @@ pub fn talk_start(
     agent: String,
     held: Vec<Outgoing>,
     listens: Option<Listening>,
+    speaker: Option<Uuid>,
+    page: Uuid,
+    at: u64,
 ) -> Result<(), Refusal> {
     let places = Arc::clone(app.state::<Arc<Places>>().inner());
     if !places.has(place) {
@@ -45,12 +50,18 @@ pub fn talk_start(
     let models = models.map_err(Refusal::missing)?;
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
+    let speaker = places.speaker(place, speaker).map(|speaker| {
+        let at = speaker.place.clone();
+        (Arc::new(speaker) as Arc<dyn Computer>, at)
+    });
     let audio = app.state::<Audio>();
     let start = Start {
         place,
         agent,
         listens,
         held,
+        speaker,
+        when: When { page, at },
     };
     app.state::<Arc<Talks>>().start(
         start,
@@ -60,9 +71,15 @@ pub fn talk_start(
     )
 }
 
+/// It takes the request itself, `{page, at, asks}`: whatever is wrong with that,
+/// the microphone goes off. `at` counts among what the page asked for, by which
+/// it is told which conversation is meant.
 #[tauri::command]
-pub fn talk_end(talks: Shared<'_>) {
-    talks.end();
+pub fn talk_end(talks: Shared<'_>, request: Request<'_>) {
+    talks.end(match request.body() {
+        InvokeBody::Json(said) => said.into(),
+        InvokeBody::Raw(_) => Ending::default(),
+    });
 }
 
 #[tauri::command]

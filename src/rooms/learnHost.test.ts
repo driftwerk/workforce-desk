@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { useSettings } from "../settings/store";
+import { useVoiceChoices } from "../voice/choices";
 import { exerciseHearing, listen, speakAs, stopListening } from "./learnHost";
 
 describe("speakAs", () => {
@@ -7,28 +8,28 @@ describe("speakAs", () => {
   const fallback = { provider: "elevenlabs", voice: "d" };
 
   it("says a word in the agent's own voice, through Desk's voice output", async () => {
-    useSettings.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback });
+    useVoiceChoices.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback });
     const play = vi.fn().mockResolvedValue(null);
     await speakAs("local/sarah", play)("a geladeira");
     expect(play).toHaveBeenCalledWith(fish, "a geladeira");
   });
 
   it("says a word at the agent's speed, for someone learning", async () => {
-    useSettings.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback, voiceSpeeds: { "local/sarah": 0.75 } });
+    useVoiceChoices.setState({ agentVoices: { "local/sarah": fish }, defaultVoice: fallback, voiceSpeeds: { "local/sarah": 0.75 } });
     const play = vi.fn().mockResolvedValue(null);
     await speakAs("local/sarah", play)("a geladeira");
     expect(play).toHaveBeenCalledWith({ ...fish, speed: 0.75 }, "a geladeira");
   });
 
   it("falls back to Desk's default voice, and says what went wrong", async () => {
-    useSettings.setState({ agentVoices: {}, defaultVoice: fallback, voiceSpeeds: {} });
+    useVoiceChoices.setState({ agentVoices: {}, defaultVoice: fallback, voiceSpeeds: {} });
     const play = vi.fn().mockResolvedValue("The workspace has no ElevenLabs key.");
     await expect(speakAs("local/sarah", play)("pão")).rejects.toThrow("no ElevenLabs key");
     expect(play).toHaveBeenCalledWith(fallback, "pão");
   });
 
   it("won't speak Portuguese in Kokoro, which speaks English only", async () => {
-    useSettings.setState({ agentVoices: { "local/sarah": { provider: "kokoro", voice: "af_heart" } }, defaultVoice: { provider: "kokoro", voice: "af_heart" } });
+    useVoiceChoices.setState({ agentVoices: { "local/sarah": { provider: "kokoro", voice: "af_heart" } }, defaultVoice: { provider: "kokoro", voice: "af_heart" } });
     const play = vi.fn();
     await expect(speakAs("local/sarah", play)("pão")).rejects.toThrow("English only");
     expect(play).not.toHaveBeenCalled();

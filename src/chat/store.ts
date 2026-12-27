@@ -619,11 +619,12 @@ const ensure = (key: string): boolean => {
   if (!agent || !hub) return false;
   const kept = useChat.getState().queues[key] ? null : readQueue(key);
   // Desk's file read after the window opened: what it kept joins the queue.
-  void deskState.loaded?.then(() => {
-    if (!live.has(key)) return;
-    const late = keptItems(deskState.get(draftKey.queue(key)));
-    if (late.length) putQueue(key, (q) => withKept(q, late));
-  });
+  if (!deskState.fileRead)
+    void deskState.loaded?.then((held) => {
+      if (!live.has(key)) return;
+      const late = keptItems(held[draftKey.queue(key)]?.value);
+      if (late.length) putQueue(key, (q) => withKept(q, late));
+    });
   if (!unwatch.has(key)) unwatch.set(key, deskState.watch(draftKey.queue(key), (v) => adopt(key, v)));
   useChat.setState((s) => ({
     conversations: { ...s.conversations, [key]: s.conversations[key] ?? emptyConversation() },
@@ -1071,7 +1072,9 @@ export const useChat = create<ChatStore>((set, get) => ({
       const read = (channelsBegun.get(key) ?? 0) + 1;
       channelsBegun.set(key, read);
       try {
-        const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope });
+        // Ended helpers are archived: their chips still say how they ended.
+        const archived = !!get().conversations[key]?.features?.has(FEATURES.threadsAreHelpers);
+        const channels = await fetchChannels(target.hub, target.agent.id, { scope: splitKey(key).boss?.scope, archived });
         if (channelsBegun.get(key) !== read || !get().conversations[key]) return;
         set((s) => {
           const { [key]: _was, ...rest } = s.channels;

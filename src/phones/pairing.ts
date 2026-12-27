@@ -4,7 +4,7 @@ import type { OfferState, PhoneOffer, PhonesApi } from "../hub/phones";
 import { plainError } from "../ui/plainError";
 import { useNow } from "../ui/useNow";
 import { useStable } from "../ui/useStable";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 
 /** How long a code is shown at most. */
 export const CODE_MS = 120_000;

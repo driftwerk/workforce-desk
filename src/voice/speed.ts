@@ -35,13 +35,6 @@ export const knownSpeeds = (saved: Readonly<Record<string, unknown>> | undefined
       .filter(([, speed]) => speed !== NORMAL),
   );
 
-/** `speeds` with agent `key` at `speed`: none kept at the voice's own pace. */
-export const withSpeed = (speeds: Readonly<Record<string, number>>, key: string, speed: number): Record<string, number> => {
-  const { [key]: _was, ...others } = speeds;
-  const now = asSpeed(speed);
-  return now === NORMAL ? others : { ...others, [key]: now };
-};
-
 /** `spec` spoken at `speed`; at the voice's own pace, with none. */
 export const atSpeed = (spec: VoiceSpec, speed: number): VoiceSpec => {
   const { speed: _was, ...voice } = spec;

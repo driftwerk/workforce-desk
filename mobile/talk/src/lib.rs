@@ -43,6 +43,7 @@ use tokio::time::{sleep_until, timeout};
 use uuid::Uuid;
 
 pub use clock::Clock;
+pub use desk_mobile_link::Answer;
 pub use event::{Asked, By, End, Event, OnScreen, Step};
 pub use messages::{Outgoing, Standing};
 pub use way::{Coming, Reached, Way};
@@ -136,7 +137,7 @@ impl Conversation {
     }
 
     fn has(&self, message: Outgoing, is_spoken: bool) {
-        if message.agent == self.agent && !message.text.trim().is_empty() {
+        if message.agent == self.agent && message.is_something() {
             let _ = self.commands.send(Command::Say { message, is_spoken });
         }
     }

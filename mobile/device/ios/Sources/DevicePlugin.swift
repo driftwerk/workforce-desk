@@ -13,6 +13,13 @@ private struct Room: Encodable { let bytes: Int64? }
 
 class DevicePlugin: Plugin {
   private weak var webview: WKWebView?
+  private weak var lastWindow: UIWindow?
+  /// The page's window. The page itself is out of it while the viewer, or
+  /// another that fills the screen, is over it.
+  private var window: UIWindow? {
+    lastWindow = webview?.window ?? lastWindow
+    return lastWindow
+  }
   private let cover = UIView()
   private let network = NWPathMonitor()
   private var active: Channel?
@@ -20,6 +27,8 @@ class DevicePlugin: Plugin {
   private var heat: Channel?
   private var asked: Invoke?
   private var scanner: Scanner?
+  private var picker: Picker?
+  private var viewer: Viewer?
 
   override func load(webview: WKWebView) {
     self.webview = webview
@@ -41,12 +50,14 @@ class DevicePlugin: Plugin {
     center.addObserver(
       self, selector: #selector(heated), name: ProcessInfo.thermalStateDidChangeNotification,
       object: nil)
+    DispatchQueue.global().async(execute: checkPicturesIfAsked)
+    checkShownIfAsked { self.inFront($0) }
   }
 
   /// iOS keeps a picture of the app as it leaves, for the app switcher.
   @objc private func hide() {
     tellFront(false)
-    guard let window = webview?.window else { return }
+    guard let window else { return }
     cover.frame = window.bounds
     window.addSubview(cover)
   }
@@ -131,6 +142,49 @@ class DevicePlugin: Plugin {
     asked = nil
   }
 
+  /// Gives what is in front, for something of iOS's to go over, once nothing
+  /// comes or goes there: iOS refuses that until then. None after a while.
+  private func inFront(tries: Int = 60, _ give: @escaping (UIViewController?) -> Void) {
+    var top = window?.rootViewController
+    while let over = top?.presentedViewController { top = over }
+    if let top, !top.isBeingDismissed, !top.isBeingPresented { return give(top) }
+    guard tries > 0 else { return give(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+      self.inFront(tries: tries - 1, give)
+    }
+  }
+
+  @objc func pick(_ invoke: Invoke) throws {
+    let pick = try invoke.parseArgs(Pick.self)
+    DispatchQueue.main.async {
+      guard self.picker == nil else { return invoke.reject("Something else is being chosen.") }
+      let picker = Picker(pick) { picked in
+        self.picker = nil
+        guard let picked else { return invoke.reject("The iPhone couldn't show that.") }
+        invoke.resolve(picked)
+      }
+      self.picker = picker
+      picker.begin { self.inFront($0) }
+    }
+  }
+
+  @objc func canPaste(_ invoke: Invoke) {
+    DispatchQueue.main.async { invoke.resolve(["is": Picker.canPaste]) }
+  }
+
+  @objc func show(_ invoke: Invoke) throws {
+    let file = URL(fileURLWithPath: try invoke.parseArgs(Path.self).path)
+    DispatchQueue.main.async {
+      guard self.viewer == nil else { return invoke.reject("Something else is being shown.") }
+      let viewer = Viewer(file) { shown in
+        self.viewer = nil
+        shown ? invoke.resolve() : invoke.reject("The iPhone couldn't show that.")
+      }
+      self.viewer = viewer
+      self.inFront { viewer.begin(over: $0) }
+    }
+  }
+
   @objc func followNetwork(_ invoke: Invoke) throws {
     let events = try invoke.parseArgs(Follow.self).events
     let kinds: [(NWInterface.InterfaceType, String)] = [
@@ -157,7 +211,7 @@ class DevicePlugin: Plugin {
     let styles: [String: UIUserInterfaceStyle] = ["light": .light, "dark": .dark]
     let style = styles[try invoke.parseArgs(Style.self).style] ?? .unspecified
     DispatchQueue.main.async {
-      self.webview?.window?.overrideUserInterfaceStyle = style
+      self.window?.overrideUserInterfaceStyle = style
       invoke.resolve()
     }
   }

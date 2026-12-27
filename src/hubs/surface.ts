@@ -32,6 +32,28 @@ export interface ConversationUnread {
   capped: boolean;
 }
 
+const textOf = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/** A hub's read point, or null when it isn't one. */
+export const conversationReadOf = (v: unknown): ConversationRead | null => {
+  const r = v as Record<string, unknown> | null;
+  return r && typeof r.at === "string" ? { at: r.at, message_id: textOf(r.message_id) } : null;
+};
+
+/** What a hub says is unread in a conversation, or null when it says nothing. */
+export const conversationUnreadOf = (v: unknown): ConversationUnread | null => {
+  const u = v as Record<string, unknown> | null;
+  return u && typeof u.count === "number"
+    ? {
+        count: u.count,
+        for_you: typeof u.for_you === "number" ? u.for_you : 0,
+        first: textOf(u.first),
+        last: conversationReadOf(u.last),
+        capped: u.capped === true,
+      }
+    : null;
+};
+
 /** A conversation of yours on a hub that changed, or has something unread. */
 export interface Active {
   agent_id: string;

@@ -10,8 +10,9 @@ use tokio::net::TcpListener;
 
 use super::fake::{CODE, FakeHub};
 use super::*;
+use crate::asks::Asks;
 use crate::vault::testing::Keychain;
-use crate::{Computers, Frame, Name, Places, Saved, Sockets, Why};
+use crate::{Computers, Frame, Name, Places, Saved, Sockets, Upload, Why};
 
 const REQUEST: &str = "POST /api/pair/device/request";
 const STATUS: &str = "GET /api/pair/device/status/";
@@ -1048,6 +1049,20 @@ async fn hubs_whose_folder_cant_be_made_are_read_once_it_can() {
     assert_eq!(app.now().hubs, []);
 }
 
+#[test]
+fn a_hubs_voices_are_kept_under_what_desk_keeps_them_under() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        address: String,
+        place: Option<String>,
+    }
+    let cases = include_str!("../../../../src/voice/cases/place_cases.json");
+    for Case { address, place } in serde_json::from_str::<Vec<Case>>(cases).unwrap() {
+        let at = Url::parse(&address).ok();
+        assert_eq!(at.as_ref().and_then(voices_at), place, "{address}");
+    }
+}
+
 #[tokio::test]
 async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     let (phone, hub) = (Phone::new(), FakeHub::start().await);
@@ -1097,6 +1112,26 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
             .is_err()
     );
     assert_eq!(hub.times("POST /api/pair/device/rotate"), 0);
+    while places.pace.lets(Asks::LooksUp) {}
+    let looked = places.request(computer, "POST", "/api/desk/voices/lookup", None);
+    let looked = looked.await.unwrap();
+    assert_eq!(looked.status, 429);
+    let refusal: Value = serde_json::from_slice(&looked.body).unwrap();
+    assert_eq!(refusal["code"], "too_fast");
+
+    let speaks = |id, chosen| {
+        places
+            .speaker(id, chosen)
+            .map(|speaker| (speaker.id, speaker.place))
+    };
+    assert_eq!(
+        speaks(computer, Some(id)),
+        Some((computer, "computer".to_owned()))
+    );
+    let address = app.now().hubs[0].address.clone();
+    for chosen in [None, Some(computer), Some(Uuid::nil())] {
+        assert_eq!(speaks(id, chosen), Some((computer, address.clone())));
+    }
 
     app.hubs.disconnect(id).await.unwrap();
     drop(places);
@@ -1107,6 +1142,8 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
 
     let id = app.connect(&hub).await;
     again.remove(computer).unwrap();
+    let places = Places::new(again, Arc::clone(&app.hubs));
+    assert!(places.speaker(id, Some(computer)).is_none());
     assert_eq!(phone.token(id), hub.inside().token.clone().unwrap());
     assert!(!phone.kept().contains(&format!("computer-{computer}")));
 }
@@ -1290,4 +1327,115 @@ async fn a_hub_is_reached_over_tls_alone() {
             why: End::NotSecure
         }
     );
+}
+
+fn places(phone: &Phone, app: &App) -> Places {
+    let saved = Saved::at(phone.folder.path().join("saved"));
+    let computers = Computers::new(
+        Box::new(phone.keychain.clone()),
+        saved,
+        Desk::new([]).dial(),
+    );
+    Places::new(computers, Arc::clone(&app.hubs))
+}
+
+const FILES: &str = "/api/agents/a%2Fb/attachments";
+const GOES: &str = "/api/agents/a%2Fb/attachments?channel=desk&filename=My+dog.json";
+
+#[tokio::test]
+async fn an_attached_file_is_kept_until_its_hub_has_it() {
+    let (phone, hub) = (Phone::new(), FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let places = places(&phone, &app);
+    let file = Uuid::from_u128(1);
+    let goes = || places.upload(id, "a/b", file, ("My dog.json", "application/json"));
+    assert_eq!(goes().await.unwrap(), Upload::Gone);
+    places
+        .keep_file(id, file, br#"{"is":"a dog"}"#.to_vec())
+        .unwrap();
+    for file in on_disk(&phone) {
+        let bytes = std::fs::read(file).unwrap();
+        assert!(!bytes.windows(5).any(|bytes| bytes == b"a dog"));
+    }
+
+    let later = |answered| Upload::Later { answered };
+    let refused = |status, words: Option<&str>| Upload::Refused {
+        status,
+        words: words.map(str::to_owned),
+    };
+    for (status, body, what) in [
+        (
+            413,
+            r#"{"error":"a file may be at most 5 MB"}"#,
+            refused(413, Some("a file may be at most 5 MB")),
+        ),
+        (403, "<html>", refused(403, None)),
+        (
+            404,
+            r#"{"error":"no such agent"}"#,
+            refused(404, Some("no such agent")),
+        ),
+        (404, "", Upload::TooOld),
+        (405, "", Upload::TooOld),
+        (200, "<!doctype html>", Upload::TooOld),
+        (401, "{}", later(false)),
+        (429, "{}", later(true)),
+        (502, "<html>", later(true)),
+        (307, "http://127.0.0.1:1/away", later(false)),
+    ] {
+        hub.inside().instead.insert(GOES, (status, body.into()));
+        assert_eq!(goes().await.unwrap(), what, "{status}");
+    }
+    let kept = json!({ "artifact_id": "f1", "size": 14 });
+    hub.inside().instead.insert(GOES, (201, kept.to_string()));
+    hub.inside().loses.insert(GOES);
+    assert_eq!(goes().await.unwrap(), later(false));
+    hub.inside().loses.clear();
+    assert_eq!(goes().await.unwrap(), Upload::Done { file: kept });
+    let asked = hub.inside().asked.last().unwrap().clone();
+    assert_eq!(asked.what, format!("POST {GOES}"));
+    assert_eq!(asked.body, json!({ "is": "a dog" }));
+    assert!(asked.token.is_some());
+
+    places.drop_files(id, &[file]).unwrap();
+    assert_eq!(places.read_file(id, file).unwrap(), None);
+    let nowhere = Uuid::from_u128(9);
+    assert!(places.keep_file(nowhere, file, vec![1]).is_err());
+}
+
+#[tokio::test]
+async fn a_file_kept_elsewhere_is_asked_for_there_once_and_without_the_token() {
+    let (phone, hub, store) = (Phone::new(), FakeHub::start().await, FakeHub::start().await);
+    let app = phone.start();
+    let id = app.connect(&hub).await;
+    let places = places(&phone, &app);
+    let get = |most| places.file(id, "a/b", "f1", most);
+    let at_hub: &str = Box::leak(format!("{FILES}/f1").into_boxed_str());
+    hub.inside().instead.insert(at_hub, (200, "a dog".into()));
+    let answer = get(5).await.unwrap();
+    assert_eq!((answer.status, &answer.body[..]), (200, &b"a dog"[..]));
+    assert!(get(4).await.is_err());
+
+    let elsewhere = store.address.join("/kept?signed=1").unwrap();
+    hub.inside().instead.insert(at_hub, (307, elsewhere.into()));
+    store
+        .inside()
+        .instead
+        .insert("/kept?signed=1", (200, "a dog".into()));
+    assert_eq!(&get(5).await.unwrap().body[..], b"a dog");
+    let asked = store.inside().asked.last().unwrap().clone();
+    assert_eq!(
+        (asked.what.as_str(), asked.token),
+        ("GET /kept?signed=1", None)
+    );
+
+    let again = (307, "/kept?signed=1".to_owned());
+    store.inside().instead.insert("/kept?signed=1", again);
+    assert_eq!(get(99).await.unwrap().status, 307);
+    assert_eq!(store.times("GET /kept"), 2);
+    hub.inside()
+        .instead
+        .insert(at_hub, (307, "ftp://127.0.0.1/kept".into()));
+    assert!(get(5).await.is_err());
 }

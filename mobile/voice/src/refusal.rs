@@ -18,6 +18,8 @@ pub enum Refused {
     Another,
     /// The last one is still ending.
     NotOver,
+    /// The page ended it before this came.
+    Ended,
     Missing,
     /// No such computer or workspace is connected to this phone.
     NoSuch,
@@ -66,12 +68,13 @@ mod tests {
         let codes = [
             Refused::Another,
             Refused::NotOver,
+            Refused::Ended,
             Refused::NoSuch,
             Refused::NoSound,
         ];
         assert_eq!(
             serde_json::to_value(codes).unwrap(),
-            json!(["another", "notOver", "noSuch", "noSound"])
+            json!(["another", "notOver", "ended", "noSuch", "noSound"])
         );
     }
 }

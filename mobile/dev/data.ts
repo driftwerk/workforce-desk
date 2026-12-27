@@ -1,4 +1,4 @@
-import type { BossView, Need, Session, ShownRequest } from "../../src/hub/types";
+import type { BossView, LineMessage, Need, Session, ShownRequest } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { Computer, Speech, SpeechModels, Workspace } from "../src/native";
 import type { Said } from "../src/talk";
@@ -24,6 +24,7 @@ export const session = (id: string, over: Partial<Session> = {}): Session => ({
   approvals: "desk",
   createdAt: ago(200),
   updatedAt: ago(10),
+  caps: { state: "hooks", approvals: "desk", resume: "byId", interrupt: "keys", plan: null, line: "submit", steer: "paste", notes: [] },
   ...over,
 });
 
@@ -65,6 +66,24 @@ export const item = (id: string, over: Partial<Item> = {}): Item => ({
   ...over,
 });
 
+/** A message on session `to`'s line, of the person's own. */
+export const tells = (id: string, to: string, text: string, over: Partial<LineMessage> = {}): LineMessage => ({
+  id,
+  at: new Date().toISOString(),
+  from: { kind: "you", id: "you", name: "You" },
+  to: { kind: "session", id: to, name: to },
+  kind: "tell",
+  text,
+  inReplyTo: null,
+  hop: 0,
+  delivery: "queued",
+  asked: null,
+  escalation: null,
+  deliveredAt: null,
+  updatedAt: new Date().toISOString(),
+  ...over,
+});
+
 export const boss = (over: Partial<BossView> = {}): BossView => ({
   scope: { kind: "ungrouped" },
   agent: "desk",
@@ -85,7 +104,7 @@ export const computer = (id: string, over: Partial<Computer> = {}): Computer => 
   ...over,
 });
 
-export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], dms: {}, agents: [{ id: "desk", name: "Desk", default: true }], talks: {}, working: [] });
+export const nobody = (): Person => ({ sessions: [], needs: [], items: [], bosses: [boss()], messages: [], dms: {}, agents: [{ id: "desk", name: "Desk", default: true }], talks: {}, lines: {}, working: [] });
 
 export const says = (id: string, role: Said["role"], text: string, over: Partial<Said> = {}): Said => ({ id, role, text, at: ago(9), tools: [], hidden: 0, ...over });
 

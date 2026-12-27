@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use desk_mobile_link::{Code, Dial, Erase, Known, Link, NotPaired, State, pair};
 use serde::Deserialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -32,6 +33,9 @@ pub struct Computers {
     dial: Dial,
     clock: fn() -> SystemTime,
     kept: Mutex<Kept>,
+    /// Told each time the person chose a voice that is yet to be taken, or one
+    /// was.
+    chosen: watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -75,6 +79,15 @@ impl Kept {
             .find(|entry| entry.record.id == id)
     }
 
+    /// What things of a computer that hasn't removed this phone are saved under.
+    fn key(&mut self, id: Uuid) -> Result<DataKey, String> {
+        self.entry(id)
+            .map(|entry| &entry.record)
+            .filter(|record| record.unsent.is_none())
+            .map(|record| record.key.clone())
+            .ok_or_else(|| Unknown.to_string())
+    }
+
     fn stands(&self, entry: &Entry) -> LinkState {
         match &entry.state {
             _ if entry.record.unsent.is_some() => LinkState::Removed,
@@ -87,12 +100,13 @@ impl Kept {
         }
     }
 
-    fn wake_all(&self) {
+    fn wake_all(&self, but: Option<Uuid>) {
         self.entries
             .iter()
             .flatten()
-            .filter_map(|entry| entry.link.as_ref())
-            .for_each(|link| link.wake());
+            .filter_map(|entry| Some((entry.record.id, entry.link.as_ref()?)))
+            .filter(|(id, link)| Some(*id) != but || matches!(link.state(), State::Down(_)))
+            .for_each(|(_, link)| link.wake());
     }
 
     fn tell(&self) {
@@ -124,6 +138,7 @@ impl Computers {
             dial,
             clock,
             kept: Mutex::default(),
+            chosen: watch::Sender::default(),
         });
         computers.open();
         tokio::spawn(counting(Arc::downgrade(&computers)));
@@ -239,23 +254,34 @@ impl Computers {
             #[serde(default)]
             tried: bool,
         }
+        let written: Vec<Outgoing> = Name::WRITTEN
+            .into_iter()
+            .flat_map(|name| self.waiting(record, name))
+            .collect();
+        let left = |tried: bool| {
+            written
+                .iter()
+                .filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"))
+                .filter(|m| m.tried == tried)
+                .count()
+        };
+        let parcels: Vec<IgnoredAny> = self.waiting(record, Name::Parcels);
+        let count = |messages| u32::try_from(messages).unwrap_or(u32::MAX);
+        Unsent {
+            never: count(left(false) + parcels.len()),
+            unsure: count(left(true)),
+        }
+    }
+
+    /// What is saved of a computer as `name`, a list; empty when that can't be
+    /// read.
+    fn waiting<T: DeserializeOwned>(&self, record: &Record, name: Name) -> Vec<T> {
         self.saved
-            .read(record.id, Name::Outbox, &record.key)
+            .read(record.id, name, &record.key)
             .ok()
             .flatten()
-            .and_then(|outbox| serde_json::from_str::<Vec<Outgoing>>(&outbox).ok())
-            .map_or_else(Unsent::default, |outbox| {
-                let count = |tried: bool| {
-                    let left = outbox.iter();
-                    let left = left.filter(|m| !matches!(m.state.as_str(), "kept" | "stopped"));
-                    let left = left.filter(|m| m.tried == tried).count();
-                    u32::try_from(left).unwrap_or(u32::MAX)
-                };
-                Unsent {
-                    never: count(false),
-                    unsure: count(true),
-                }
-            })
+            .and_then(|list| serde_json::from_str(&list).ok())
+            .unwrap_or_default()
     }
 
     fn count(&self, kept: &mut Kept) {
@@ -308,12 +334,13 @@ impl Computers {
         kept.tell();
     }
 
-    /// The app came to the front.
-    pub fn came_forward(self: &Arc<Self>) {
+    /// The app came to the front. All are connected to anew but the one `dialed`
+    /// since, unless that failed.
+    pub fn came_forward(self: &Arc<Self>, dialed: Option<Uuid>) {
         self.open();
         let mut kept = self.kept();
         self.count(&mut kept);
-        kept.wake_all();
+        kept.wake_all(dialed);
     }
 
     /// The phone is online `over` something, or over nothing. A connection
@@ -326,7 +353,7 @@ impl Computers {
         }
         let before = std::mem::replace(&mut kept.network, network);
         if before != Network::Unheard && kept.network != Network::None {
-            kept.wake_all();
+            kept.wake_all(None);
         }
         kept.tell();
     }
@@ -346,6 +373,15 @@ impl Computers {
             .filter(|entry| entry.record.unsent.is_none())
             .and_then(|entry| entry.link.clone())
             .ok_or(Unknown)
+    }
+
+    /// The first there is of those that may still be asked.
+    pub fn first(&self) -> Option<Uuid> {
+        let kept = self.kept();
+        let mut entries = kept.entries.iter().flatten();
+        entries
+            .find(|entry| entry.record.unsent.is_none() && entry.link.is_some())
+            .map(|entry| entry.record.id)
     }
 
     /// Whether `name` can be shown, and is what the computer is called now.
@@ -449,7 +485,7 @@ impl Computers {
             .collect();
         for old in &before {
             record.take_over(old);
-            self.move_outbox(old, &record)
+            self.move_unsent(old, &record)
                 .map_err(|why| why.to_string())?;
         }
         self.records
@@ -467,14 +503,27 @@ impl Computers {
         Ok(())
     }
 
-    /// What the person wrote before pairing again is still to be sent.
-    fn move_outbox(&self, from: &Record, to: &Record) -> std::io::Result<()> {
-        match self.saved.read(from.id, Name::Outbox, &from.key)? {
-            Some(outbox) => self
-                .saved
-                .write(to.id, Name::Outbox, &to.key, &doubted(outbox)),
-            None => Ok(()),
+    /// What the person wrote before pairing again is still to be sent, and what
+    /// they were writing is still being written.
+    fn move_unsent(&self, from: &Record, to: &Record) -> std::io::Result<()> {
+        let saved = |name| self.saved.read(from.id, name, &from.key);
+        Name::WRITTEN
+            .into_iter()
+            .try_for_each(|name| match saved(name)? {
+                Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
+                None => Ok(()),
+            })?;
+        for name in [Name::Drafts, Name::VoiceChoices] {
+            if let Some(theirs) = saved(name)? {
+                self.saved.write(to.id, name, &to.key, &theirs)?;
+            }
         }
+        let Some(parcels) = saved(Name::Parcels)? else {
+            return Ok(());
+        };
+        self.saved
+            .copy_files((from.id, &from.key), (to.id, &to.key))?;
+        self.saved.write(to.id, Name::Parcels, &to.key, &parcels)
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -490,14 +539,35 @@ impl Computers {
     /// Saves something of a computer that hasn't removed this phone.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
         let mut kept = self.kept();
-        let record = kept
-            .entry(id)
-            .map(|entry| &entry.record)
-            .filter(|record| record.unsent.is_none())
-            .ok_or_else(|| Unknown.to_string())?;
+        let key = kept.key(id)?;
         self.saved
-            .write(id, name, &record.key, value)
-            .map_err(|why| why.to_string())
+            .write(id, name, &key, value)
+            .map_err(|why| why.to_string())?;
+        if name == Name::VoiceChoices {
+            self.chosen.send_replace(());
+        }
+        Ok(())
+    }
+
+    /// Hears each time what is saved of the voices chosen changes.
+    pub(crate) fn chosen(&self) -> watch::Receiver<()> {
+        self.chosen.subscribe()
+    }
+
+    /// Where what is saved of a computer is, and the key it is under.
+    pub(crate) fn keeps(&self, id: Uuid) -> Result<(&Saved, DataKey), String> {
+        let key = self.kept().key(id)?;
+        Ok((&self.saved, key))
+    }
+
+    /// What the person attached at a computer as `file`.
+    pub(crate) fn read_file(&self, id: Uuid, file: Uuid) -> Result<Option<Vec<u8>>, String> {
+        let key = self.kept().entry(id).map(|entry| entry.record.key.clone());
+        key.map_or(Ok(None), |key| {
+            self.saved
+                .read_file(id, file, &key)
+                .map_err(|why| why.to_string())
+        })
     }
 }
 

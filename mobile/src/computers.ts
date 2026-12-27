@@ -24,4 +24,8 @@ export const computerOf = (id: string): Computer | undefined => useComputers.get
 
 export const useComputer = (id: string): Computer | undefined => useComputers((s) => s.list?.find((c) => c.id === id));
 
+/** Whether this phone may have `computer` run things: until it has said, it's
+ *  asked. */
+export const mayRunOn = ({ mayRun }: Pick<Computer, "mayRun">): boolean => mayRun !== false;
+
 export const isOnline = (id: string): boolean => computerOf(id)?.link === "online";

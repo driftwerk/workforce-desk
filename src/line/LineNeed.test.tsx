@@ -31,7 +31,7 @@ const tagged = { hubId: "local", local: true, stale: false };
 
 describe("a session's question in Needs you", () => {
   it("offers Go to session and Dismiss, not an answer", async () => {
-    const n = { ...need("line:q1", who("s1", "acme-web"), { ask: "May I push to main?" }), ...tagged, key: "local/line:q1" };
+    const n = { ...need("line:q1", who("s1", "acme-web"), { ask: "May I push to main?" }), ...tagged, askedAt: "", key: "local/line:q1" };
     render(<NeedRow need={n} now={Date.now()} />);
     expect(screen.getByText(/it’s paused until you answer/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Reply/ })).toBeNull();
@@ -71,6 +71,7 @@ describe("a session's question in Needs you", () => {
     const n = {
       ...need("line:w7", who("s1", "acme-web"), { ask: "Should PR 2 include the stub service?", chose: "include it, as the design says" }),
       ...tagged,
+      askedAt: "",
       key: "local/line:w7",
     };
     const { container } = render(<NeedRow need={n} now={Date.now()} />);

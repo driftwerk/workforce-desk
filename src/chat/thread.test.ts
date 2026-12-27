@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "./conversation";
 import { useChat, turnOf } from "./store";
-import { bossKey, channelOf, contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, mainKey, splitKey, threadChannel, threadKey } from "./thread";
+import { bossKey, channelOf, contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, mainKey, splitKey, threadKey } from "./thread";
+import { threadChannel } from "./types";
 import type { Agent, ChatMessage, HubAccount } from "./types";
 
 const net = vi.hoisted(() => ({ fetch: vi.fn() }));
@@ -88,7 +89,7 @@ describe("The hub's threads", () => {
       ok: true,
       json: async () => ({ threads: [{ parent: "p1", replies: 3, last_at: "2026-11-12T10:00:00Z", authors: ["user", "agent", "x"], working: true }, { nope: 1 }] }),
     });
-    expect(await fetchThreads(hub, "scout")).toEqual([{ parent: "p1", replies: 3, lastAt: "2026-11-12T10:00:00Z", authors: ["user", "agent"], working: true }]);
+    expect(await fetchThreads(hub, "scout")).toEqual([{ snippet: null, parent: "p1", replies: 3, lastAt: "2026-11-12T10:00:00Z", authors: ["user", "agent"], working: true }]);
     expect(net.fetch).toHaveBeenCalledWith("GET", "/api/desk/conversations/scout/threads");
   });
 

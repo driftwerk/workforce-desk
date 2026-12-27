@@ -94,3 +94,28 @@ describe("the Unread page's rows", () => {
     expect(groups[2]!.room).toBe(room);
   });
 });
+
+describe("DM threads in the Unread page", () => {
+  const thread = (unread: number) => ({
+    ref: { kind: "dm" as const, hub: "dw", agent: "kestrel", parent: "p1" },
+    key: "dw/kestrel#p1",
+    name: "Release notes",
+    who: "Kestrel",
+    snippet: "Draft is in the folder",
+    lastAt: at(6),
+    replies: 4,
+    mark: null,
+    origin: "dm" as const,
+    where: "Kestrel’s DM",
+    unread,
+    mine: true,
+    helper: null,
+    paused: null,
+  });
+
+  it("lists those with something unread, opening them in the Threads view", () => {
+    const rows = unreadRows({ ...base, threads: [thread(2), { ...thread(0), key: "x", ref: { ...thread(0).ref, parent: "p2" } }] }).filter((r) => r.place.kind === "dm-thread");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: "dm-thread:dw/kestrel/p1", count: 2, title: "Release notes", where: "Thread · Kestrel’s DM", open: { kind: "thread", ref: { parent: "p1" } } });
+  });
+});

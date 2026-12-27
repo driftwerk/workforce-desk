@@ -19,7 +19,7 @@ pub(crate) use door::Door;
 use door::{ANSWER_WITHIN, Look, Reach, Renewal, Revoked, Token};
 pub use joining::{End, Joining, Step};
 use joining::{Given, address, given};
-use record::{Access, Record, shown_address};
+use record::{Access, Record, shown_address, voices_at};
 pub use record::{Hub, HubState};
 
 use crate::records::Records;
@@ -844,6 +844,13 @@ impl Hubs {
             .is_ok()
     }
 
+    /// What the voices of the agents at the hub `id` are kept under.
+    pub fn voices_at(&self, id: Uuid) -> Option<String> {
+        let mut kept = self.kept();
+        kept.entry(id)
+            .and_then(|entry| voices_at(&entry.record.address))
+    }
+
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {
         let mut kept = self.kept();
         let key = kept.entry(id).and_then(|entry| entry.record.data.clone());
@@ -854,11 +861,25 @@ impl Hubs {
         })
     }
 
-    /// Saves something of a hub that is connected, under a key that is kept
-    /// before anything is. Nothing before the hub said whose it is: only by
-    /// that is it told from the next person's.
+    /// Saves something of a hub that is connected.
     pub fn save(&self, id: Uuid, name: Name, value: &str) -> Result<(), String> {
         let mut kept = self.kept();
+        let key = self.key(&mut kept, id)?;
+        self.saved
+            .write(id, name, &key, value)
+            .map_err(|why| why.to_string())
+    }
+
+    /// Where what is saved of a hub is, and the key it is under.
+    pub(crate) fn keeps(&self, id: Uuid) -> Result<(&Saved, DataKey), String> {
+        let key = self.key(&mut self.kept(), id)?;
+        Ok((&self.saved, key))
+    }
+
+    /// The key that something of a hub that is connected is saved under, which
+    /// is kept before anything is. None before the hub said whose it is: only
+    /// by that is it told from the next person's.
+    fn key(&self, kept: &mut Kept, id: Uuid) -> Result<DataKey, String> {
         let entry = kept
             .entry(id)
             .filter(|entry| entry.access().is_some())
@@ -866,22 +887,29 @@ impl Hubs {
         if entry.record.person_id.is_none() {
             return Err("That workspace hasn't said whose it is.".into());
         }
-        let key = match entry.record.data.clone() {
-            Some(key) => key,
-            None => {
-                let key = DataKey::generate();
-                let mut record = entry.record.clone();
-                record.data = Some(key.clone());
-                self.records
-                    .write(id, &record)
-                    .map_err(|why| why.to_string())?;
-                entry.record = record;
-                key
-            }
-        };
-        self.saved
-            .write(id, name, &key, value)
-            .map_err(|why| why.to_string())
+        if let Some(key) = entry.record.data.clone() {
+            return Ok(key);
+        }
+        let key = DataKey::generate();
+        let mut record = entry.record.clone();
+        record.data = Some(key.clone());
+        self.records
+            .write(id, &record)
+            .map_err(|why| why.to_string())?;
+        entry.record = record;
+        Ok(key)
+    }
+
+    /// What the person attached at a hub as `file`.
+    pub(crate) fn read_file(&self, id: Uuid, file: Uuid) -> Result<Option<Vec<u8>>, String> {
+        let mut kept = self.kept();
+        let key = kept.entry(id).and_then(|entry| entry.record.data.clone());
+        drop(kept);
+        key.map_or(Ok(None), |key| {
+            self.saved
+                .read_file(id, file, &key)
+                .map_err(|why| why.to_string())
+        })
     }
 
     pub(crate) fn has(&self, id: Uuid) -> bool {

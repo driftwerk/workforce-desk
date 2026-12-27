@@ -4,6 +4,7 @@ import { agentKey, describeAgent, type Agent } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { formerNamesOf } from "../rooms/mentions";
 import { AgentMark } from "../ui/Mark";
+import { stageWanted } from "../threads/store";
 
 /** `@name message`, sent as a DM (a bare name opens it). A name or id
  *  matches as typed so far; an old name only whole, when no name or id
@@ -42,6 +43,7 @@ export function QuickAsk({ onClose }: { onClose: () => void }) {
 
   const go = (agent: Agent) => {
     const key = agentKey(agent);
+    stageWanted();
     openDm(key);
     setView("rooms");
     if (parsed.text.trim()) {

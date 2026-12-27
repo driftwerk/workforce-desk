@@ -295,15 +295,14 @@ async fn start_postgres(
         std::mem::ManuallyDrop::into_inner(pg)
     } else {
         // The handle that started the server is left as it is (never
-        // dropped, which would stop it); the one with the password the
-        // database takes now is the one that signs in and stops it.
+        // dropped, which would stop it); one with the password the database
+        // takes now is kept, and stops it.
         PostgreSQL::new(postgres_settings(paths, port, now.clone()))
     };
-    for db in [config::DATABASE, memory::DATABASE] {
-        if !pg.database_exists(db).await? {
-            pg.create_database(db).await?;
-        }
-    }
+    database
+        .ensure_databases(&now, &[config::DATABASE, memory::DATABASE])
+        .await
+        .context("making the databases")?;
     Ok((pg, now))
 }
 

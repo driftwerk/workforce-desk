@@ -21,6 +21,16 @@ const AHEAD: Duration = Duration::from_secs(5 * 60);
 const NOT_SENT: &str = "Not sent";
 const NOT_KNOWN: &str = "Nobody can say whether this was sent.";
 
+/// A file a message carries, which its place has already.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Carried {
+    pub artifact_id: String,
+    pub media_type: String,
+    pub filename: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
 /// A message to an agent, as the page's outbox has it (`outbox.ts`), so that
 /// each can hand its own to the other. What only the page has of one stays
 /// with it.
@@ -41,6 +51,8 @@ pub struct Outgoing {
     /// nobody answered it: only while nobody does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Carried>,
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
@@ -57,8 +69,14 @@ impl Outgoing {
             tried: false,
             why: None,
             again: None,
+            files: Vec::new(),
             rest: Map::new(),
         }
+    }
+
+    /// Whether it says or carries anything.
+    pub fn is_something(&self) -> bool {
+        !self.text.trim().is_empty() || !self.files.is_empty()
     }
 
     /// It, once it didn't get there.
@@ -447,6 +465,7 @@ mod tests {
             "triedAt": "2026-12-25T21:00:01.000Z",
             "after": null,
             "again": "row-1",
+            "files": [{ "artifact_id": "a", "media_type": "image/jpeg", "filename": "Dog.jpeg", "size": 3 }],
         });
         let message: Outgoing = serde_json::from_value(said.clone()).unwrap();
         assert_eq!(message.state, Standing::Held);

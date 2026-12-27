@@ -17,6 +17,8 @@
 #   - --stop stops the hub and Postgres but leaves the holder (its
 #     terminals outlive the helper);
 #   - --remove-everything ends the holder and deletes the folder;
+#   - without --machine, all of it works with a Postgres password set by hand
+#     that has a URL's own characters in it, and no log has that password;
 #   - this computer's hub has its Desk agent, the overseer, and starts with
 #     the computer's name passed in, as WSL's launcher passes Windows'.
 #
@@ -82,7 +84,18 @@ fi
 ln -s "$version" "$DESK_HOME/bin/current"
 helper="$DESK_HOME/bin/current/desk-helper"
 start=("$helper")
-[ -n "$machine" ] || export DESK_COMPUTER_NAME="Smoke's PC"
+if [ -z "$machine" ]; then
+  export DESK_COMPUTER_NAME="Smoke's PC"
+  # A Postgres password set by hand, with what means something in a URL,
+  # where Desk's one change of it is long done.
+  hand_password='smoke/p?w#x@y:z%40'
+  mkdir -p "$DESK_HOME/hub"
+  (
+    umask 077
+    echo "hub-postgres-password = \"$hand_password\"" >"$DESK_HOME/secrets.toml"
+    : >"$DESK_HOME/hub/postgres-password-rotated"
+  )
+fi
 if [ -n "$machine" ]; then
   cp -R "$bin/claude-plugin" "$DESK_HOME/bin/$version/claude-plugin"
   start=("$helper" --machine)
@@ -219,6 +232,19 @@ if [ -n "$machine" ]; then
 elif until_ok 180 jq -e '.state == "ready"' "$DESK_HOME/hub/memory/model.json"; then
   until_ok 120 test -s "$DESK_HOME/hub/memory/moved.json" || fail "memories never moved into the memory store"
   until_ok 60 api "$device" /api/me || fail "the hub didn't come back on the memory store"
+fi
+
+if [ -z "$machine" ]; then
+  say "a Postgres password set by hand is kept, and in no log"
+  grep -qxF "hub-postgres-password = \"$hand_password\"" "$DESK_HOME/secrets.toml" ||
+    fail "the Postgres password set by hand was changed"
+  # As it is, and as a URL has it.
+  for said in "$hand_password" 'smoke%2Fp%3Fw%23x%40y%3Az%2540' 'p?w#x' 'w#x@y'; do
+    found=0
+    grep -rqF -- "$said" "$log" "$DESK_HOME/logs" || found=$?
+    # 1 is not found; anything above, that the logs couldn't be read.
+    [ "$found" = 1 ] || fail "a log has the Postgres password, or couldn't be read (grep: $found)"
+  done
 fi
 
 say "a terminal opens in a folder and runs a shell"

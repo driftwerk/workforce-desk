@@ -19,7 +19,7 @@ import {
   totalOf,
 } from "./badges";
 
-const tagged = (n: ReturnType<typeof need>, hubId = "dw"): FloorNeed => ({ ...n, hubId, local: hubId === "local", key: `${hubId}:${n.id}`, stale: false });
+const tagged = (n: ReturnType<typeof need>, hubId = "dw"): FloorNeed => ({ ...n, askedAt: n.since, hubId, local: hubId === "local", key: `${hubId}:${n.id}`, stale: false });
 const inRoomNeed = tagged(need("n1", agent("allan", "Allan"), { place: { kind: "room", room: "r1", thread: null } }));
 const dmNeed = tagged(need("n2", agent("allan", "Allan")));
 const blocked = tagged(need("n3", session("s1")), "local");

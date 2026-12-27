@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubMessage } from "../chat/history";
-import { threadChannel } from "../chat/thread";
-import { DESK_DM, type Agent } from "../chat/types";
+import { DESK_DM, threadChannel, type Agent } from "../chat/types";
 import { announceElsewhere, bossTold, quickTold, readAloud, readUpdate } from "../voice/useVoice";
 import { useDesk } from "../hub/store";
 import { drainer } from "../rooms/engine";

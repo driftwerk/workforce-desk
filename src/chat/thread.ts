@@ -1,6 +1,7 @@
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
-import type { ChatMessage, DeskLine, HubAccount } from "./types";
+import { parseThread, type ListedThread } from "../threads/list";
+import { threadChannel, type ChatMessage, type DeskLine, type HubAccount } from "./types";
 
 // A thread in a DM, on a hub with `desk.dm_threads`: a conversation of its
 // own on a message, kept under the agent's key and the parent's id, so it has
@@ -56,16 +57,6 @@ export const splitKey = (key: string): { agent: string; parent?: string; boss?: 
  *  is no thread. */
 export const mainKey = (key: string): string => (splitKey(key).parent === undefined ? key : key.slice(0, key.lastIndexOf("#")));
 
-/** What the channel of a thread of the DM starts with. */
-const THREAD_CHANNEL = "desk:thread:";
-
-/** The Desk channel of the thread on `parent`. */
-export const threadChannel = (parent: string): string => `${THREAD_CHANNEL}${parent}`;
-
-/** The message the thread kept on `channel` is on, when it is a thread's. */
-export const threadParent = (channel: string): string | undefined =>
-  (channel.startsWith(THREAD_CHANNEL) && channel.slice(THREAD_CHANNEL.length)) || undefined;
-
 /** What the channel of a group's boss conversation starts with. */
 export const BOSS_CHANNEL = "desk:boss:";
 
@@ -75,37 +66,26 @@ export const channelOf = (key: string): string | undefined => {
   return parent ? threadChannel(parent) : boss && `${BOSS_CHANNEL}${boss.scope}`;
 };
 
-/** One thread of the DM, as the hub lists it. */
-export interface ThreadSummary {
-  parent: string;
-  replies: number;
-  lastAt: string;
-  authors: ("user" | "agent")[];
-  working: boolean;
-}
+/** One thread of the DM, as the hub lists it: its newest reply where the
+ *  hub says. */
+export type ThreadSummary = Pick<ListedThread, "parent" | "replies" | "lastAt" | "authors" | "working"> & Partial<Pick<ListedThread, "snippet">>;
 
 const base = (agentId: string) => `/api/desk/conversations/${encodeURIComponent(agentId)}`;
 
-/** The threads of your DM with `agentId`, the one with the newest reply first. */
-export async function fetchThreads(hub: HubAccount, agentId: string): Promise<ThreadSummary[]> {
-  const res = await pairedHub(hub).fetch("GET", `${base(agentId)}/threads`);
+/** A page of the threads of your DM with `agentId`, newest activity
+ *  first: those before `before` when given, at most `limit` when given; an
+ *  older hub lists them all at once and takes neither. */
+export async function fetchThreadPage(hub: HubAccount, agentId: string, page: { before?: string; limit?: number } = {}): Promise<ListedThread[]> {
+  const query = new URLSearchParams({ ...(page.before ? { before: page.before } : {}), ...(page.limit ? { limit: String(page.limit) } : {}) }).toString();
+  const res = await pairedHub(hub).fetch("GET", `${base(agentId)}/threads${query ? `?${query}` : ""}`);
   if (!res.ok) throw await refusal(res);
   const body = (await res.json()) as { threads?: unknown };
-  if (!Array.isArray(body.threads)) return [];
-  return body.threads.flatMap((t: Record<string, unknown>) =>
-    t && typeof t.parent === "string" && typeof t.replies === "number"
-      ? [
-          {
-            parent: t.parent,
-            replies: t.replies,
-            lastAt: typeof t.last_at === "string" ? t.last_at : "",
-            authors: Array.isArray(t.authors) ? t.authors.filter((a): a is "user" | "agent" => a === "user" || a === "agent") : [],
-            working: t.working === true,
-          },
-        ]
-      : [],
-  );
+  return Array.isArray(body.threads) ? body.threads.flatMap((t) => parseThread(t) ?? []) : [];
 }
+
+/** The threads of your DM with `agentId`, the one with the newest reply first. */
+export const fetchThreads = async (hub: HubAccount, agentId: string): Promise<ThreadSummary[]> =>
+  (await fetchThreadPage(hub, agentId)).map(({ parent, replies, lastAt, authors, working, snippet }) => ({ parent, replies, lastAt, authors, working, snippet }));
 
 /** Your reply in a thread, also sent to the DM: the hub appends it there,
  *  marked as the thread's, and starts no turn. The id it has in the DM. */

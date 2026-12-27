@@ -7,7 +7,9 @@ import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES, type Agent, type ChatMessage } from "../chat/types";
 import { useSettings } from "../settings/store";
+import { parentOpenIn, useThreads } from "../threads/store";
 import { useUi } from "../shell/ui";
+import { useVoiceChoices } from "./choices";
 import { announcement, spokenIn, switchAsked, switchSaid } from "./channels";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
@@ -22,6 +24,8 @@ const BASE = "dw/allan";
 const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title,
@@ -53,6 +57,10 @@ const RELEASE = channel("row-3", "Friday's release", { state: "done" });
 const PLAIN = channel("row-5", "A plain thread", { item: null });
 const CHANNELS = [BILLING, RETRIES, RELEASE, PLAIN];
 const IN_BILLING = threadKey(BASE, "row-1");
+/** Shows the thread on `anchor` of Allan's DM in the Threads view; null shows none. */
+const viewing = (anchor: string | null) =>
+  useThreads.setState({ open: true, selected: anchor === null ? null : { kind: "dm", hub: "dw", agent: "allan", parent: anchor } });
+const shown = () => parentOpenIn(BASE)(useThreads.getState());
 
 const live = (messages: ChatMessage[] = []): ConversationState => ({
   ...emptyConversation(),
@@ -84,9 +92,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();
   useMic.setState(QUIET);
-  useSettings.setState({ voice: true, agentVoices: {}, voiceSpeeds: {}, writtenReplies: [], voiceEngine: "cascade" });
+  useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
+  useSettings.setState({ voice: true, writtenReplies: [], voiceEngine: "cascade" });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false, talkingWith: null, status: { state: "listening", conversation: null } });
-  useUi.setState({ channels: { [BASE]: "row-1" }, dmThreads: {} });
+  useUi.setState({ dmThreads: {} });
+  viewing("row-1");
   useChat.setState({
     roster: [allan],
     activeAgent: null,
@@ -104,11 +114,16 @@ afterEach(() => {
 });
 
 describe("where what's said to a boss aloud goes", () => {
-  it("is the work channel open in its DM, else main", () => {
+  it("is the old work channel open in the Threads view, else main", () => {
     expect(spokenIn(BASE)).toBe(IN_BILLING);
-    useUi.setState({ channels: { [BASE]: "row-9" } });
+    viewing("row-9");
     expect(spokenIn(BASE)).toBe(BASE);
-    useUi.setState({ channels: {} });
+    viewing("row-5");
+    expect(spokenIn(BASE)).toBe(BASE);
+    viewing(null);
+    expect(spokenIn(BASE)).toBe(BASE);
+    viewing("row-1");
+    useThreads.setState({ open: false });
     expect(spokenIn(BASE)).toBe(BASE);
   });
 
@@ -162,15 +177,15 @@ describe("the switch command", () => {
     expect(switchSaid(among("A", "B", "C"))).toBe("Which one: A, B or C?");
   });
 
-  it("opens the place in the boss's DM and says so, sending nothing to it", () => {
-    useUi.setState({ channels: {} });
+  it("opens the place in the Threads view and says so, sending nothing to it", () => {
+    viewing(null);
     const turns = fresh();
     turns.heard({ agent: "Allan", text: "switch to billing retries" });
-    expect(useUi.getState().channels[BASE]).toBe("row-2");
+    expect(shown()).toBe("row-2");
     turns.heard({ agent: "Allan", text: "back to main" });
-    expect(useUi.getState().channels[BASE]).toBeUndefined();
+    expect(shown()).toBeUndefined();
     turns.heard({ agent: "Allan", text: "switch to billing" });
-    expect(useUi.getState().channels[BASE]).toBeUndefined();
+    expect(shown()).toBeUndefined();
     expect(said()).toEqual(["Now in Billing retries.", "Back in main.", "Which one: Billing retries or Billing export?"]);
     expect(useChat.getState().send).not.toHaveBeenCalled();
   });
@@ -260,7 +275,7 @@ describe("your spoken words moved from main to a work channel", () => {
     }));
 
   beforeEach(() => {
-    useUi.setState({ channels: {} });
+    viewing(null);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [threadKey(BASE, "row-2")]: live() } }));
     history([movedRow("old", "how are the retries?", "c-row-2")]);
   });

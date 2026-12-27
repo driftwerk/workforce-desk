@@ -14,6 +14,7 @@ use eyre::{Context, Result, bail};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
+use crate::bootstrap::urlencode;
 use crate::config::MEMORY_TENANT;
 
 /// The store's own database in Desk's Postgres.
@@ -90,7 +91,10 @@ pub fn env(
 }
 
 /// The store's secrets, handed over on a pipe by the names it reads them
-/// under: its database (with Postgres's password) and its admin key.
+/// under: its database (with Postgres's password) and its admin key. The user
+/// and password are percent-encoded: a `/`, a `?` or a `#` in one would
+/// otherwise end the server's part of the URL early, and a `%40` would be
+/// read as an `@`.
 pub fn secrets(
     ports: &HubPorts,
     postgres_password: &str,
@@ -100,8 +104,9 @@ pub fn secrets(
         (
             "VELLEV_DATABASE_URL",
             format!(
-                "postgres://{}:{postgres_password}@127.0.0.1:{}/{DATABASE}",
-                crate::config::DATABASE_USER,
+                "postgres://{}:{}@127.0.0.1:{}/{DATABASE}",
+                urlencode(crate::config::DATABASE_USER),
+                urlencode(postgres_password),
                 ports.postgres
             ),
         ),
@@ -411,6 +416,44 @@ mod tests {
         );
         let args: Vec<&str> = std.get_args().filter_map(|a| a.to_str()).collect();
         assert_eq!(args, ["serve", "--secrets-fd", "3"]);
+    }
+
+    /// A password set by hand may hold characters that mean something in a
+    /// URL. The store, which reads the URL with sqlx (its own version of it),
+    /// still gets the same password, for the same server and database. Some
+    /// of these survive unencoded (`a@b`, `a:b`, `a%b`); they check the round
+    /// trip.
+    #[test]
+    fn any_password_reaches_the_store_whole() {
+        use sqlx::ConnectOptions;
+        use sqlx::postgres::PgConnectOptions;
+
+        for password in [
+            "a@b",
+            "a/b",
+            "a:b",
+            "a#b",
+            "a?b",
+            "a%b",
+            "a%40b",
+            "a b+c",
+            "pä$$",
+            "@/:#?%",
+            "x@evil.example:1/other?host=evil.example#",
+        ] {
+            let secrets = secrets(&ports(), password, "key-fixture");
+            let read: PgConnectOptions = secrets["VELLEV_DATABASE_URL"]
+                .parse()
+                .unwrap_or_else(|e| panic!("{password}: {e}"));
+            assert_eq!(read.get_host(), "127.0.0.1", "{password}");
+            assert_eq!(read.get_port(), 54001, "{password}");
+            assert_eq!(read.get_username(), "postgres", "{password}");
+            assert_eq!(read.get_database(), Some(DATABASE), "{password}");
+            // sqlx has no getter for the password, so the URLs it makes of
+            // its options are compared.
+            let meant = read.clone().password(password);
+            assert_eq!(read.to_url_lossy(), meant.to_url_lossy(), "{password}");
+        }
     }
 
     /// A store that refuses `--secrets-fd` is named as too old for this

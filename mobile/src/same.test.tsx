@@ -96,6 +96,7 @@ beforeEach(() => {
     observe(): void {}
     disconnect(): void {}
   });
+  vi.stubGlobal("fetch", () => new Promise(() => undefined));
   vi.setSystemTime(NOW);
   const hubs = PLACES.map(({ id }): HubAccount => ({ id, label: id, url: `https://${id}.example.com`, local: id === "mac", revision: "" }));
   resetNeeds();

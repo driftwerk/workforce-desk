@@ -1,6 +1,7 @@
 import { BUSY, foldTurn, newTurn, RICH_KINDS, type Turn } from "../../src/chat/conversation";
-import { DESK_DM, FEATURES, type ChatMessage, type DeskTurn, type ServerMessage } from "../../src/chat/types";
+import { DESK_DM, FEATURES, threadChannel, type ChatMessage, type DeskLine, type DeskTurn, type ServerMessage } from "../../src/chat/types";
 import { without } from "./keys";
+import type { Carried } from "./outbox";
 
 // What is said over a conversation's own connection to a workspace: the
 // rules alone, which hold no connection and no screen.
@@ -53,14 +54,29 @@ const STILL_RUNNING = /^(?:failed to process message: )?a turn for this conversa
 /** What it says as it restarts: it took nothing. */
 const LEAVING = /^(?:failed to process message: )?(?:server|hub) is shutting down\b/i;
 
-export const linePath = (agent: string): string =>
-  `/ws?${new URLSearchParams({ agent_id: agent, channel: DESK_DM, rich: RICH_KINDS.join(","), desk: "1", resync: "1", accept: "*/*" })}`;
+const channelOf = (thread: string | null): string => (thread ? threadChannel(thread) : DESK_DM);
+
+/** The connection to agent `agent`'s conversation: its DM, or the `thread`
+ *  of it on that message. */
+export const linePath = (agent: string, thread: string | null = null): string =>
+  `/ws?${new URLSearchParams({ agent_id: agent, channel: channelOf(thread), rich: RICH_KINDS.join(","), desk: "1", resync: "1", accept: "*/*" })}`;
+
+/** What goes with a message: its files, and in a thread the thread and
+ *  the lines of the chat it carries. */
+export interface Sending {
+  id: string;
+  text: string;
+  files?: readonly Carried[];
+  thread?: string | null;
+  context?: readonly DeskLine[];
+}
 
 /** The message `id` as it goes to a workspace, to wait for a turn that runs
  *  rather than join it. Its frames come back under `ref`. */
-export const sentAs = (line: Line, agent: string, { id, text, ref }: { id: string; text: string; ref: string }): object => {
-  const desk: DeskTurn = { place: { kind: "dm" }, speaker: { kind: "person" }, hop: 0, context: [], message: id, spoken: false };
-  return { type: "chat", content: text, session_id: line.session, channel: DESK_DM, agent_id: agent, desk, turn_ref: ref, mode: "queue" };
+export const sentAs = (line: Line, agent: string, { id, text, files = [], thread = null, context = [], ref }: Sending & { ref: string }): object => {
+  const desk: DeskTurn = { place: thread ? { kind: "dm", thread } : { kind: "dm" }, speaker: { kind: "person" }, hop: 0, context: [...context], message: id, spoken: false };
+  const attachments = files.map((f) => ({ filename: f.filename, mime_type: f.media_type, artifact_id: f.artifact_id }));
+  return { type: "chat", content: text, session_id: line.session, channel: channelOf(thread), agent_id: agent, desk, turn_ref: ref, mode: "queue", ...(attachments.length > 0 && { attachments }) };
 };
 
 const NEEDED = [FEATURES.place, FEATURES.stream, FEATURES.queue, FEATURES.clientIds];
@@ -224,7 +240,7 @@ export const isIdle = (line: Line): boolean => confirms(line) && line.isSettled 
 export const lastUnanswered = (messages: readonly ChatMessage[]): Unanswered | null => {
   const at = messages.findLastIndex((m) => m.role === "user");
   const message = messages[at];
-  if (!message?.clientId || !IS_ID.test(message.clientId) || message.attachments?.length || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
+  if (!message?.clientId || !IS_ID.test(message.clientId) || message.startsThread || message.moved || (message.author && message.author.kind !== "you")) return null;
   const after = messages.slice(at + 1);
   const isAnswered = after.some((m) => m.role === "assistant" && !m.note && !m.notice && !m.reactsTo);
   return isAnswered ? null : { message, failed: after.some((m) => m.role === "system" && m.status === "error"), isWhole: !TAKEN_OUT.test(message.content) };

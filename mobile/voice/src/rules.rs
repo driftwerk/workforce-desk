@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use desk_mobile_sound::State;
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
-use desk_voice::{ListenMode, StopReason};
+use desk_voice::{ListenMode, Made, StopReason};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::cloud::Lacks;
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
@@ -48,12 +49,16 @@ pub enum Input {
     Sound(State),
     Person(Person),
     Heat(Heat),
+    /// Why the built-in voice reads, or that it needn't any more.
+    Lacks(Option<Lacks>),
     /// The voice is loaded.
     Ready,
     /// It can't be.
     NoVoice,
-    /// The voice is gone, and tells of nothing more.
+    /// The voice is gone, with what it had yet to make out.
     Gone,
+    /// It is gone, and made out all that it heard.
+    HeardOut,
     /// The person let the place go.
     Removed,
     /// The messages as they stand, and whether this phone could keep them.
@@ -75,6 +80,7 @@ pub enum Voice {
     Nothing,
     Speaks {
         lag: Duration,
+        made: Option<Made>,
     },
     Spoke,
     Stopped(StopReason),
@@ -135,8 +141,8 @@ pub enum Act {
     Leave(String),
     /// Has the agent stop.
     Stop,
-    /// Gives the voice something to say.
-    Speak(Say),
+    /// Gives the voice something to say, and whose words they are.
+    Speak(Say, Whose),
     /// Has the voice drop all it was given.
     Hush,
     /// Whether the voice is given what the microphone hears.
@@ -174,6 +180,20 @@ enum GivenUp {
     Unknown,
 }
 
+/// What becomes of a hold that the conversation's end was the end of. The voice
+/// answers in turn, so what was held is the last it makes out.
+#[derive(Debug, Default, PartialEq)]
+enum LastHold {
+    /// There was none, or it is left to the person as all else they said.
+    #[default]
+    Left,
+    /// It is left to them, unless they take it back yet.
+    MayBeTakenBack,
+    /// It comes to nothing. This is what was made out last, which is it unless
+    /// more comes.
+    TakenBack(Option<String>),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Course {
     Goes,
@@ -196,8 +216,7 @@ pub struct Loop {
     mode: Listening,
     /// Since when the person holds to talk.
     held_since: Option<Instant>,
-    /// The conversation's end was what ended a hold.
-    was_held_to_the_end: bool,
+    last_hold: LastHold,
     /// Whether the voice is given what the microphone hears.
     is_hearing: bool,
     /// Whether someone talks.
@@ -219,6 +238,7 @@ pub struct Loop {
     doing: Option<String>,
     asks: Vec<Waits>,
     notice: Option<String>,
+    lacks: Option<Lacks>,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -237,7 +257,7 @@ impl Loop {
             was_connected: false,
             mode,
             held_since: None,
-            was_held_to_the_end: false,
+            last_hold: LastHold::default(),
             is_hearing: false,
             hears: false,
             talking: None,
@@ -254,6 +274,7 @@ impl Loop {
             doing: None,
             asks: Vec::new(),
             notice: None,
+            lacks: None,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -292,6 +313,7 @@ impl Loop {
                 Heat::Serious => self.notice = Some(words::IS_HOT.to_owned()),
                 Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
             },
+            Input::Lacks(lacks) => self.lacks = lacks,
             Input::Ready => {
                 self.is_ready = true;
                 self.sets_mode();
@@ -301,7 +323,7 @@ impl Loop {
             Input::NoVoice => self.is_over(End::NoVoice, now),
             Input::Gone => self.is_over(End::Failed, now),
             Input::Removed => self.is_over(End::Removed, now),
-            Input::Messages(..) | Input::Woken => {}
+            Input::HeardOut | Input::Messages(..) | Input::Woken => {}
         }
     }
 
@@ -332,23 +354,48 @@ impl Loop {
         match input {
             Input::Voice(voice @ (Voice::Hears(_) | Voice::Early(_))) => self.hears_of(voice, now),
             Input::Voice(Voice::Said(_, text, _)) => {
-                if self.ends_turn().is_some() && meaning(&text) == Meaning::Message {
-                    self.does(Act::Leave(text));
-                }
+                let is_theirs = self.ends_turn().is_some() && meaning(&text) == Meaning::Message;
+                self.made_out(is_theirs.then_some(text));
             }
-            Input::Voice(Voice::Nothing) => self.talking = None,
-            Input::Voice(Voice::Unclear) | Input::Gone => {
-                self.leaves_what_was_begun();
-            }
-            // Taken back as it ended, though that was known first.
-            Input::Person(Person::LetGo) if self.was_held_to_the_end => {
+            Input::Voice(Voice::Nothing) => {
                 self.talking = None;
-                self.given_up = GivenUp::Known;
+                self.made_out(None);
+            }
+            Input::Voice(Voice::Unclear) => {
+                let begun = self.what_was_begun();
+                self.made_out(begun);
+            }
+            Input::Gone | Input::HeardOut => {
+                // The last that was made out wasn't what they held, then.
+                if matches!(input, Input::Gone) {
+                    self.made_out(None);
+                }
+                let begun = self.what_was_begun();
+                self.acts.extend(begun.map(Act::Leave));
+            }
+            // They let go of it as it ended, though the end was known first.
+            Input::Person(asks @ (Person::Hold(false) | Person::LetGo))
+                if self.last_hold == LastHold::MayBeTakenBack =>
+            {
+                self.last_hold = match asks {
+                    Person::LetGo => LastHold::TakenBack(None),
+                    _ => LastHold::Left,
+                };
             }
             Input::Person(Person::Typed(message)) => self.types(message, now),
             Input::Person(Person::Interrupt) => self.does(Act::Stop),
             _ => {}
         }
+    }
+
+    /// Leaves the `message` that was made out, if it was one, to the person;
+    /// where they took back what they held, only once it is known not to be that.
+    fn made_out(&mut self, message: Option<String>) {
+        let is_left = match &mut self.last_hold {
+            LastHold::TakenBack(last) => std::mem::replace(last, message),
+            _ => message,
+        };
+        self.acts.extend(is_left.map(Act::Leave));
     }
 
     fn does(&mut self, act: Act) {
@@ -382,7 +429,7 @@ impl Loop {
             Voice::Said(id, text, spoken) => self.is_said(id, text, spoken, now),
             Voice::Unclear => self.is_unclear(now),
             Voice::Nothing => self.is_nothing(now),
-            Voice::Speaks { lag } => self.speaks(now + lag),
+            Voice::Speaks { lag, made } => self.speaks(now + lag, made),
             Voice::Spoke => {
                 if self.spoke() {
                     self.spoke_at = now;
@@ -417,12 +464,17 @@ impl Loop {
         self.turns.iter_mut().find(|turn| turn.id == id)
     }
 
-    fn speaks(&mut self, heard_at: Instant) {
+    fn speaks(&mut self, heard_at: Instant, made: Option<Made>) {
         if let Some(Timing { ended, times, .. }) =
             self.spoken_of().and_then(|turn| turn.timing.as_mut())
+            && times.first_sound.is_none()
         {
-            let after = heard_at.duration_since(*ended);
-            times.first_sound.get_or_insert(millis(after));
+            times.first_sound = Some(millis(heard_at.duration_since(*ended)));
+            times.voice = made.map(|made| made.by);
+            times.made = made.map(|made| millis(made.took));
+            let tried = made.and_then(|made| made.tried);
+            times.tried = tried.map(|(by, _)| by);
+            times.tried_for = tried.map(|(_, took)| millis(took));
         }
     }
 
@@ -933,12 +985,13 @@ impl Loop {
             self.queue.push(Rank::First, Whose::Desk, words::HELD_LONG);
         }
         if self.heard_by().is_some_and(|by| now >= by) {
-            self.given_up = match self.leaves_what_was_begun() {
-                true => {
+            self.given_up = match self.what_was_begun() {
+                Some(begun) => {
+                    self.does(Act::Leave(begun));
                     self.says_left();
                     GivenUp::Known
                 }
-                false => GivenUp::Unknown,
+                None => GivenUp::Unknown,
             };
             self.is_nothing(now);
         }
@@ -1008,7 +1061,7 @@ impl Loop {
         while self.may_speak()
             && let Some(line) = self.queue.give()
         {
-            self.does(Act::Speak(line.say));
+            self.does(Act::Speak(line.say, line.whose));
         }
     }
 
@@ -1047,20 +1100,16 @@ impl Loop {
     /// Hears nobody any more. What they were saying is yet to be known whole.
     fn stops_listening(&mut self, now: Instant) {
         if self.held_since.take().is_some() {
-            self.was_held_to_the_end = true;
+            self.last_hold = LastHold::MayBeTakenBack;
             self.does(Act::Hold(false));
         }
         self.hears_them(false, now);
     }
 
-    /// Leaves what is known of what the person was saying to them; whether
-    /// anything is.
-    fn leaves_what_was_begun(&mut self) -> bool {
+    /// What is known of what the person was saying, which is over.
+    fn what_was_begun(&mut self) -> Option<String> {
         let so_far = self.talking.take().map(|talking| talking.so_far);
-        let so_far = so_far.filter(|so_far| meaning(so_far) == Meaning::Message);
-        let is_left = so_far.is_some();
-        self.acts.extend(so_far.map(Act::Leave));
-        is_left
+        so_far.filter(|so_far| meaning(so_far) == Meaning::Message)
     }
 
     // What the page is told.
@@ -1123,6 +1172,7 @@ impl Loop {
             }),
             asks: self.asks.clone(),
             notice: self.notice.clone(),
+            lacks: self.lacks.filter(|_| !is_over),
             why: match (self.course, self.sound) {
                 (Course::Over(why) | Course::Ends(why, _), _) => Some(Reason::Ended(why)),
                 (_, State::Paused { why, .. }) => Some(Reason::Paused(why)),

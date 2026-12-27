@@ -6,6 +6,7 @@ import { backAt } from "../../../src/needs/words";
 import { paired, useComputers } from "../computers";
 import { Icon } from "../icons";
 import { ANSWERED_THERE, ItemAnswers, TakesComputer, Wake, type Giving } from "../ItemAnswers";
+import { mayRunOn } from "../computers";
 import { refreshNeeds, STALE, useLive } from "../live";
 import { push } from "../nav";
 import { PlaceLine, PlaceTrouble } from "../Place";
@@ -13,7 +14,7 @@ import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../pla
 import { Pull } from "../Pull";
 import { Still } from "../Still";
 import { Button, Empty, goOnFrom, IconButton, Mark, NoComputer, Title } from "../ui";
-import { askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
+import { askedBy, askedOf, asSeen, cameFrom, kindOf, putOffBy, repliesTo, shownIn, titleOf, toneOf, waitingFor, wordsOf, type Waiting } from "../waiting";
 import { FloorAnswers, shownWhole, useSawAsking } from "./Need";
 
 /** What every place said, as the person sees it. */
@@ -160,8 +161,9 @@ const useGoesOn = (card: RefObject<HTMLElement | null>, answered: RefObject<bool
 
 /** One thing waiting on the person: its body opens it on its own page, and
  *  under it its answers, each given in one tap. What a card can't show
- *  whole is read there first. */
-export function Card({ waiting, computer: place, now }: { waiting: Waiting; computer: Place; now: boolean }) {
+ *  whole is read there first. `alone`, no heading says that it was put
+ *  off; `inSession`, it stands over the conversation it was asked in. */
+export function Card({ waiting, computer: place, now, alone = false, inSession = false }: { waiting: Waiting; computer: Place; now: boolean; alone?: boolean; inSession?: boolean }) {
   const key = waiting.key;
   const how = useLive((s) => s.answers[`${place.id}/${key}`]);
   const name = useNameOf(place);
@@ -179,31 +181,37 @@ export function Card({ waiting, computer: place, now }: { waiting: Waiting; comp
   const from = waiting.from === "floor" ? cameFrom(waiting.need) : null;
   const whole = waiting.from === "list" || shownWhole(waiting.need, waiting.command);
   const putOff = putOffBy(waiting);
+  const replies = waiting.from === "floor" ? repliesTo(waiting.need) : null;
+  const isAskedHere = inSession && !!replies && !isWorkspace(place);
+  const back = putOff?.snoozedUntil && backAt(putOff.snoozedUntil);
+  const age = back ? `Back ${back}` : since(waiting.since);
   const words = wordsOf(waiting, waiting.from === "floor" && waiting.command ? [waiting.command] : []);
   return (
     <section ref={card} className={now ? "card need" : "card need past"} aria-label={titleOf(waiting)}>
       <button type="button" className="need-open" onClick={open}>
         <span className="need-top">
           <span className="tag" data-tone={toneOf(waiting)}>{kindOf(waiting)}</span>
-          <time>{putOff?.snoozedUntil ? `Back ${backAt(putOff.snoozedUntil)}` : since(waiting.since)}</time>
+          <time>{putOff && alone ? ["Snoozed", back && `back ${back}`].filter(Boolean).join(" · ") : age}</time>
         </span>
         <b>{titleOf(waiting)}</b>
         {words && <span className="own-words">{words}</span>}
         {waiting.from === "floor" && waiting.command && <code className={whole ? "command short" : "command one-line"}>{waiting.command}</code>}
         {waiting.from === "floor" && waiting.need.request?.cwd && <span className="muted">In {waiting.need.request.cwd}</span>}
         {waiting.from === "floor" && waiting.need.why && <span className="muted">{waiting.need.why}</span>}
-        {waiting.from === "floor" && !!waiting.need.options?.length && (
+        {!isAskedHere && waiting.from === "floor" && !!waiting.need.options?.length && (
           <span className="muted">
             Its options: {waiting.need.options.join(" · ")}
           </span>
         )}
         {from && <span className="muted">From {from}</span>}
-        <span className="who">
-          <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
-          <span className="muted">
-            {askedBy(waiting)} · {name}
+        {!inSession && (
+          <span className="who">
+            <Mark name={askedBy(waiting)} engine={waiting.from === "floor" ? waiting.need.who.engine : null} small />
+            <span className="muted">
+              {askedBy(waiting)} · {name}
+            </span>
           </span>
-        </span>
+        )}
       </button>
       {how?.state === "failed" && (
         <p className="problem" role="alert">
@@ -218,11 +226,16 @@ export function Card({ waiting, computer: place, now }: { waiting: Waiting; comp
           <Wake computer={place} item={putOff} at={key} giving={giving} />
         ) : waiting.from === "list" ? (
           <ItemAnswers computer={place} item={waiting.item} at={key} how={how} brief giving={giving} />
+        ) : replies && !inSession ? (
+          <Button kind="main" onPress={open}>
+            Answer it
+          </Button>
         ) : whole ? (
           <FloorAnswers computer={place} need={waiting.need} command={waiting.command} at={key} how={how} giving={giving} inline />
         ) : (
           <Button onPress={open}>Read it first</Button>
         )}
+        {isAskedHere && "ask" in replies && mayRunOn(place) && <Button onPress={open}>Answer in your own words</Button>}
       </Still>
     </section>
   );

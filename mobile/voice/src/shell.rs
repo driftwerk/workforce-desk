@@ -6,22 +6,24 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_core::Name;
+use desk_mobile_sound::State;
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
 use futures_util::FutureExt;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
-use crate::asked::{Asked, Page};
+use crate::asked::{Asked, Ending, Page, When};
+use crate::cloud::{Computer, Speaking};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
-use crate::queue::Say;
+use crate::queue::{Say, Whose};
 use crate::refusal::{Refusal, Refused};
 use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
@@ -40,6 +42,7 @@ const KEPT_SHOWN: usize = 10;
 
 const ANOTHER: &str = "Another conversation is going on.";
 const NOT_OVER_YET: &str = "The last conversation isn't over yet. Try again in a moment.";
+const ENDED_BEFORE: &str = "This conversation was ended before it began.";
 const NO_PAGE: &str = "This page isn't there any more.";
 const NONE: &str = "No conversation is going on.";
 
@@ -49,8 +52,28 @@ struct Beats {
     last: Instant,
     /// It was held, and its connection isn't made anew yet.
     must_wake: bool,
-    /// It was held since it was last in front.
-    was_held: bool,
+    dial: Dial,
+}
+
+/// Whether the computer that speaks is to be connected to anew.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Dial {
+    #[default]
+    Good,
+    /// The app was held since it was last in front.
+    Due,
+    /// It was, and this computer was connected to anew after it.
+    Done(Uuid),
+}
+
+/// How it was with a conversation while the app was away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// It has gone on all the while: its connection is as good as it was.
+    WentOn,
+    /// It was held, or there is none. What the phone is connected to may be
+    /// long gone, but for the computer that was `dialed` anew already.
+    Held { dialed: Option<Uuid> },
 }
 
 impl Beats {
@@ -60,7 +83,7 @@ impl Beats {
             last: clock.now(),
             clock,
             must_wake: false,
-            was_held: false,
+            dial: Dial::Good,
         }
     }
 
@@ -68,8 +91,18 @@ impl Beats {
         let now = self.clock.now();
         let is_held = now.duration_since(self.last) > HELD_AFTER;
         self.last = now;
-        self.must_wake |= is_held;
-        self.was_held |= is_held;
+        if is_held {
+            (self.must_wake, self.dial) = (true, Dial::Due);
+        }
+    }
+
+    /// Whether `speaker` is to be connected to anew now, which is done once.
+    fn dials(&mut self, speaker: Uuid) -> bool {
+        let is_due = self.dial == Dial::Due;
+        if is_due {
+            self.dial = Dial::Done(speaker);
+        }
+        is_due
     }
 }
 
@@ -77,10 +110,23 @@ impl Beats {
 struct Open {
     place: Uuid,
     agent: String,
+    /// When the page last began it.
+    begun: When,
     inputs: mpsc::UnboundedSender<Input>,
     sound: SharedSound,
     beats: Arc<Mutex<Beats>>,
     runs: JoinHandle<()>,
+}
+
+impl Open {
+    /// Whether what the page did at `when` was done to this one, `page` being
+    /// the one there is: not to one before it.
+    fn is_meant(&self, when: When, page: Option<Uuid>) -> bool {
+        match when.page == self.begun.page {
+            true => when.at > self.begun.at,
+            false => page.is_none_or(|page| page == when.page),
+        }
+    }
 }
 
 /// The phone's sound, which goes off with the conversation, however that ends.
@@ -101,6 +147,10 @@ pub struct Start {
     /// is.
     pub listens: Option<Listening>,
     pub held: Vec<Outgoing>,
+    /// The computer that makes the agent's voice, and what that is kept under
+    /// there; none where there is no computer.
+    pub speaker: Option<(Arc<dyn Computer>, String)>,
+    pub when: When,
 }
 
 /// The spoken conversations of this phone, one at a time.
@@ -108,6 +158,8 @@ pub struct Talks {
     held: Held,
     times: Arc<TimesKept>,
     open: Mutex<Option<Open>>,
+    /// The last time a page ended one, which may be known before it began.
+    ended: Mutex<Option<When>>,
     heat: Mutex<Heat>,
     /// The page there is, once it follows the conversation.
     page: Mutex<Option<Page>>,
@@ -129,6 +181,7 @@ impl Talks {
             held: Held::new(keeps),
             times: Arc::new(TimesKept::at(times)),
             open: Mutex::default(),
+            ended: Mutex::default(),
             heat: Mutex::default(),
             page: Mutex::default(),
             is_away: Mutex::default(),
@@ -158,9 +211,14 @@ impl Talks {
             agent,
             listens,
             held,
+            speaker,
+            when,
         } = start;
         let mut open = locked(&self.open);
-        if let Some(open) = open.as_ref().filter(|open| !open.runs.is_finished()) {
+        if locked(&self.ended).is_some_and(|ended| when.is_before(ended)) {
+            return Err(Refusal::new(Refused::Ended, ENDED_BEFORE));
+        }
+        if let Some(open) = open.as_mut().filter(|open| !open.runs.is_finished()) {
             let not_over = || Refusal::new(Refused::NotOver, NOT_OVER_YET);
             if open.inputs.is_closed() {
                 return Err(not_over());
@@ -168,6 +226,7 @@ impl Talks {
             if open.place != place || open.agent != agent {
                 return Err(Refusal::new(Refused::Another, ANOTHER));
             }
+            open.begun = when;
             return match listens.map(|how| Input::Person(Person::Listen(how))) {
                 Some(listens) => open.inputs.send(listens).map_err(|_| not_over()),
                 None => Ok(()),
@@ -198,6 +257,9 @@ impl Talks {
         }
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
+        let speaking = speaker.map(|(computer, place)| {
+            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
+        });
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
         let mut rules = Loop::new(place, &agent, listens.unwrap_or_default(), false, now);
@@ -209,6 +271,7 @@ impl Talks {
             agent: agent.clone(),
             rules,
             conversation,
+            speaking,
             sound: Sounding(Arc::clone(&sound)),
             ear,
             voice: None,
@@ -221,6 +284,7 @@ impl Talks {
         *open = Some(Open {
             place,
             agent,
+            begun: when,
             inputs,
             sound,
             beats,
@@ -274,14 +338,28 @@ impl Talks {
         }
     }
 
-    /// Ends the conversation, if there is one. The microphone is off once this
-    /// is back, whatever still runs.
-    pub fn end(&self) {
-        let sound = locked(&self.open).as_ref().map(|open| open.sound.clone());
-        if let Some(sound) = sound {
-            sound.end();
-            let _ = self.asks(Person::End);
+    /// Ends the conversation, if it is the one that was meant. The microphone is
+    /// off once this is back, whatever still runs. What wasn't answered yet is
+    /// done first: once the loop knows of the end, it can come too late.
+    pub fn end(&self, Ending { when, asks }: Ending) {
+        if let Some(when) = when {
+            let mut ended = locked(&self.ended);
+            *ended = Some(ended.filter(|last| when.is_before(*last)).unwrap_or(when));
         }
+        let page = locked(&self.page).as_ref().map(|page| page.id);
+        let is_meant = |open: &&Open| {
+            !open.inputs.is_closed() && when.is_none_or(|when| open.is_meant(when, page))
+        };
+        let ends = |open: &Open| (open.sound.clone(), open.inputs.clone());
+        let open = locked(&self.open).as_ref().filter(is_meant).map(ends);
+        let Some((sound, inputs)) = open else {
+            return;
+        };
+        if let Some(when) = when {
+            let _ = self.page_asks(when.page, asks);
+        }
+        sound.end();
+        let _ = inputs.send(Input::Person(Person::End));
     }
 
     /// The person can't be holding to talk any more. What they said until then
@@ -307,16 +385,22 @@ impl Talks {
         }
     }
 
-    /// Whether a conversation has gone on all the while the app was away, so
-    /// that its connection is as good as it was.
-    pub fn went_on(&self) -> bool {
+    /// The app is in front again. Whoever asks connects anew to all that was
+    /// held.
+    pub fn returns(&self) -> Since {
         let open = locked(&self.open);
         let Some(open) = open.as_ref().filter(|open| !open.inputs.is_closed()) else {
-            return false;
+            return Since::Held { dialed: None };
         };
         let mut beats = locked(&open.beats);
         beats.beat();
-        !std::mem::take(&mut beats.was_held)
+        match std::mem::take(&mut beats.dial) {
+            Dial::Good => Since::WentOn,
+            Dial::Due => Since::Held { dialed: None },
+            Dial::Done(speaker) => Since::Held {
+                dialed: Some(speaker),
+            },
+        }
     }
 
     pub fn read(&self, place: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -397,6 +481,7 @@ struct Shell {
     agent: String,
     rules: Loop,
     conversation: Conversation,
+    speaking: Option<Speaking>,
     sound: Sounding,
     ear: Arc<Ear>,
     voice: Option<Loaded>,
@@ -444,6 +529,7 @@ impl Shell {
     ) {
         let mut loading = Some(loading);
         let mut state = self.sound.0.state();
+        let mut lacks = self.speaking.as_ref().map(Speaking::lacks);
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -466,6 +552,14 @@ impl Shell {
                     None => pending().await,
                 }
             };
+            let lacked = async {
+                if let Some(lacks) = &mut lacks
+                    && lacks.changed().await.is_ok()
+                {
+                    return *lacks.borrow_and_update();
+                }
+                pending().await
+            };
             let input = tokio::select! {
                 biased;
                 // First, as what the person asks for next goes by it.
@@ -473,16 +567,22 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
+                lacks = lacked => Input::Lacks(lacks),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
                 }
                 _ = beats.tick() => {
-                    let must_wake = {
+                    let (must_wake, dials) = {
                         let mut beats = locked(&self.beats);
                         beats.beat();
-                        std::mem::take(&mut beats.must_wake)
+                        let speaking = self.speaking.as_ref();
+                        let dials = speaking.filter(|to| beats.dials(to.computer()));
+                        (std::mem::take(&mut beats.must_wake), dials)
                     };
+                    if let Some(speaking) = dials {
+                        speaking.wakes();
+                    }
                     if must_wake {
                         self.conversation.wake();
                     }
@@ -514,6 +614,14 @@ impl Shell {
     /// Does what follows of `input`; whether the conversation goes on.
     async fn takes(&mut self, input: Input) -> bool {
         let is_told = matches!(input, Input::Talk(_));
+        let is_cut = matches!(
+            input,
+            Input::Sound(State::Paused { .. })
+                | Input::Voice(Voice::Stopped(_) | Voice::Dropped(_) | Voice::Cut)
+        );
+        if let Some(speaking) = self.speaking.as_ref().filter(|_| is_cut) {
+            speaking.falls_silent();
+        }
         let now = locked(&self.beats).clock.now();
         for act in self.rules.takes(input, now) {
             if act == Act::End {
@@ -569,16 +677,32 @@ impl Shell {
                 let kept = Arc::clone(&self.talks.times);
                 spawn_blocking(move || kept.keep(times));
             }
-            Act::Speak(say) => self.tells_voice(|voice| match say {
-                Say::Words(words) => voice.speak(words, None),
-                Say::Tone => voice.play(tones::soft()),
-            }),
+            Act::Speak(Say::Tone, _) => self.tells_voice(|voice| voice.play(tones::soft())),
+            Act::Speak(Say::Words(words), Whose::Desk) => {
+                self.tells_voice(|voice| voice.speak(words, None));
+            }
+            Act::Speak(Say::Words(words), Whose::Agent(reply)) => self.reads(words, reply),
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
             Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
             Act::LetGo => self.tells_voice(Cascade::let_go),
             Act::End => {}
         }
+    }
+
+    /// Says the agent's `words`, of the answer to the message `reply`, in its
+    /// own voice.
+    fn reads(&self, words: String, reply: Option<Uuid>) {
+        let own = self.speaking.as_ref().and_then(|speaking| {
+            let voice = speaking.voice()?;
+            let is_cloud = voice.provider.is_cloud_speech();
+            Some((is_cloud.then(|| speaking.of(reply)), voice))
+        });
+        self.tells_voice(|voice| match own {
+            Some((Some(cloud), own)) => voice.speak_by(words, own, cloud),
+            Some((None, own)) => voice.speak(words, Some(own)),
+            None => voice.speak(words, None),
+        });
     }
 
     fn tells_voice(&self, tells: impl FnOnce(&Cascade)) {
@@ -653,27 +777,36 @@ impl Shell {
         } = self;
         drop(ear);
         let has_heard = voice.is_some();
+        let (tells, is_whole) = oneshot::channel();
         // It waits for its threads, and one that still loads has to be whole.
         let voice = tokio::spawn(async move {
             let loaded = match loading {
                 Some(loading) => loading.await.ok().and_then(Result::ok),
                 None => voice,
             };
-            let _ = spawn_blocking(move || drop(loaded)).await;
+            let finishes = move |loaded: Loaded| {
+                loaded.finish(|is_whole| {
+                    let _ = tells.send(is_whole);
+                });
+            };
+            let _ = spawn_blocking(move || loaded.map(finishes)).await;
         });
         let last_words = async {
             let mut acts = Vec::new();
+            let mut ends = Input::HeardOut;
             if has_heard {
                 let hears = async {
                     while let Some(voice) = heard.recv().await {
                         acts.extend(rules.takes(Input::Voice(voice), now));
                     }
+                    is_whole.await
                 };
-                if timeout(LAST_WORDS, hears).await.is_err() {
-                    tracing::warn!("the last words weren't made out in time");
+                if timeout(LAST_WORDS, hears).await != Ok(Ok(true)) {
+                    tracing::warn!("the last words weren't all made out");
+                    ends = Input::Gone;
                 }
             }
-            acts.extend(rules.takes(Input::Gone, now));
+            acts.extend(rules.takes(ends, now));
             acts
         };
         let (sent, acts) = tokio::join!(conversation.close(), last_words);

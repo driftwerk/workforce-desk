@@ -52,6 +52,18 @@ describe("settings", () => {
     expect(useSettings.getState().shortcuts).toEqual({});
   });
 
+  it("whose voices are on the hub is read, and saved with the rest, the voices themselves as they were", async () => {
+    vi.mocked(loadSettings).mockResolvedValue(older);
+    await useSettings.getState().load();
+    expect(useSettings.getState().voicesOnHub).toEqual([]);
+    vi.mocked(loadSettings).mockResolvedValue({ ...older, voicesOnHub: ["local"], voiceSpeeds: { "local/sam": 0.8 } });
+    await useSettings.getState().load();
+    useSettings.getState().set({ emoticons: false });
+    expect(saveSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ voicesOnHub: ["local"], voiceSpeeds: { "local/sam": 0.8 }, defaultVoice: { provider: "fish_audio" } }),
+    );
+  });
+
   it("chosen shortcuts load and save with the rest, defaults left out", async () => {
     vi.mocked(loadSettings).mockResolvedValue({ ...older, shortcuts: { pushToTalk: "Control+Alt+K", ask: "Alt+Space" } });
     await useSettings.getState().load();

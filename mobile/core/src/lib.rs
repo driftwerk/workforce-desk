@@ -6,10 +6,12 @@
 
 mod asks;
 mod computers;
+mod files;
 mod front;
 mod hubs;
 mod model;
 mod names;
+mod pace;
 mod page;
 mod places;
 mod record;
@@ -17,10 +19,12 @@ mod records;
 mod saved;
 mod screen;
 mod sockets;
+mod speaker;
 mod vault;
 mod wire;
 
 pub use computers::{Computers, Unknown};
+pub use files::Upload;
 pub use front::Front;
 pub use hubs::{End, Hub, HubState, Hubs, Joining, Shown, Step, Untold};
 pub use model::model_name;
@@ -30,5 +34,6 @@ pub use record::{Computer, LinkState};
 pub use saved::{Name, Saved};
 pub use screen::Screen;
 pub use sockets::{Frame, Gives, Sockets};
+pub use speaker::Speaker;
 pub use vault::{Unreadable, Vault};
 pub use wire::{Unanswered, Why, Wire};

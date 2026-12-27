@@ -1323,8 +1323,7 @@ body.side-resizing * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .typing,
-  .thread-bar {
+  .typing {
     margin-left: 0;
   }
 }
@@ -1979,197 +1978,17 @@ button.thread-bar:hover {
   margin: 0 12px 12px;
 }
 
-/* A boss's Work list (DW-927), as the mockup draws it: a column beside its
-   conversation, main above its channels grouped by what they need, each a
-   row with its dot, title, counts and one line of where it stands. */
-.work-split {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-}
-.work-channels {
-  flex: 0 0 248px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: calc(var(--title-h) + 8px) 10px 14px;
-  border-right: 1px solid var(--border);
-  background: var(--bg);
-}
-.work-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 8px;
-}
-.work-new {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0 8px;
-}
-.work-new .field-text {
-  width: 100%;
-  padding: 7px 10px;
-}
-.work-head h2 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.005em;
-}
-.work-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.work-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.work-row {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) auto;
-  column-gap: 9px;
-  row-gap: 1px;
-}
-.work-row > .dot {
-  justify-self: center;
-}
-.work-row-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
-}
-.work-row.unread .work-row-title {
-  font-weight: 700;
-}
-.work-row-line {
-  grid-column: 2 / 4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--faint);
-}
-.work-row-thinking {
-  color: var(--working);
-}
-.work-row-queued {
-  font-style: italic;
-}
-.work-icon {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-}
-.work-icon.faint {
-  color: var(--faint);
-}
-.work-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px 4px;
-}
-.work-fold {
-  border: 0;
-  background: transparent;
-  text-align: left;
-}
-.work-fold:hover {
-  color: var(--text);
-}
-.work-label-needs {
-  color: var(--blocked);
-  font-weight: 600;
-}
-.work-label-count {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-.work-empty {
-  padding: 2px 10px;
-}
-.work-foot {
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
+/* A Needs you item's head in main's place: its # name, title and chip. */
 .channel-hash {
   color: var(--faint);
   font-family: var(--font-mono);
   font-size: 20px;
 }
-/* Narrow (DW-927, §9.5, mockup 4): under 980px the Work list nests under
-   its boss in the app sidebar; in a grid's pane, a switcher at the top
-   opens it. */
-.side-work {
-  list-style: none;
-}
-.side-work .work-row {
-  padding-left: 28px;
-  min-height: 30px;
-}
-.side-work .work-row-line {
-  display: none;
-}
-.side-work .work-label {
-  padding-left: 28px;
-}
-.work-split-pane {
-  flex-direction: column;
-}
-.work-switch {
-  flex: none;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
-}
-.work-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-}
-.work-switch-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.popover.work-switch-list {
-  gap: 1px;
-  width: min(340px, calc(100vw - 16px));
-  padding: 6px;
-  border-radius: var(--radius-lg);
-}
-/* A channel in main's place (mockup 2): the way back to main, its title
-   and chip, what can be done to it, and the facts of its work. */
 .channel-head {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: calc(var(--title-h) + 2px) 28px 12px;
-}
-.channel-crumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--faint);
-}
-.channel-crumb:hover {
-  color: var(--text);
 }
 .channel-title-row {
   display: flex;
@@ -2184,50 +2003,13 @@ button.thread-bar:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.channel-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.channel-facts {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
-  color: var(--faint);
-}
-.channel-fact {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.channel-fact b {
-  color: var(--muted);
-  font-weight: 500;
-}
-.channel-done {
-  margin: 0 28px 10px;
-  padding: 9px 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-}
-.channel-done .link {
-  margin-left: auto;
-}
 
 /* What a boss's main DM shows of its channels (mockups 1 and 3): a line
    pointing to what one said, amber when it asks you; your words moved to
    one; the boss's one-line offer to move them there. */
 .ptr {
   display: grid;
-  grid-template-columns: 14px auto minmax(0, 1fr) auto auto;
+  grid-template-columns: 14px minmax(0, max-content) minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 9px;
   padding: 6px 10px;
@@ -2246,6 +2028,8 @@ button.thread-bar:hover {
 .ptr-name {
   color: var(--text);
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ptr-what {
@@ -2257,6 +2041,7 @@ button.thread-bar:hover {
   font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--faint);
+  white-space: nowrap;
 }
 .ptr-open {
   text-decoration: underline;
@@ -2273,7 +2058,7 @@ button.thread-bar:hover {
   color: var(--blocked);
 }
 .ptr.ptr-asks {
-  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  grid-template-columns: 14px minmax(0, max-content) minmax(0, 1fr) auto;
   row-gap: 8px;
 }
 .ptr-acts {
@@ -2356,6 +2141,102 @@ button.thread-bar:hover {
 .thread-chip .thread-marks > * + * {
   margin-left: -8px;
 }
+/* A helper's chip under the person's message in main: tinted by how it
+   stands, then its name, its state, its newest line to you and its facts,
+   on one line, the line cut short first. The thread open is marked. */
+.thread-chip.helper-chip {
+  max-width: min(100% - 46px, 720px);
+  gap: 0;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--border));
+  background: color-mix(in srgb, var(--tone) 12%, var(--surface));
+  color: var(--tone);
+  white-space: nowrap;
+  overflow: hidden;
+}
+button.thread-chip.helper-chip:hover {
+  background: color-mix(in srgb, var(--tone) 20%, var(--surface));
+  color: var(--tone);
+}
+.thread-chip.helper-chip[aria-current="true"] {
+  --tone: var(--signal-soft-text);
+  background: var(--signal-soft);
+}
+.helper-chip > * + *::before {
+  content: "·";
+  padding: 0 6px;
+  opacity: 0.7;
+}
+.helper-chip-name {
+  flex: none;
+  min-width: 4em;
+  max-width: 18em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.helper-chip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.helper-chip-state::before {
+  margin-right: -5px;
+}
+.helper-chip-said {
+  min-width: 6em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container chat (max-width: 620px) {
+  .helper-chip-name {
+    flex-shrink: 1;
+  }
+  .helper-chip-said {
+    display: none;
+  }
+}
+.helper-chip-fact {
+  flex: none;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Above a helper's answer in main: the message it answers, in a line. */
+.answer-quote {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  margin: 0 0 2px 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.answer-quote:hover {
+  color: var(--text);
+}
+.answer-quote q {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A message without its picture: its chips and quotes flush with it. */
+@container chat (max-width: 360px) {
+  .thread-bar,
+  .answer-quote {
+    margin-left: 0;
+  }
+  .thread-chip.helper-chip {
+    max-width: 100%;
+  }
+}
+
 /* A message that started a thread of its own: a conversation in the DM's
    list of them, opened by a click anywhere on it. */
 .room-msg.thread-start {

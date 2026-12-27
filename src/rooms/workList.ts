@@ -86,7 +86,7 @@ const PAUSED_LINES: Record<string, string> = {
   runaway: "paused · it ran far more turns than usual",
 };
 
-const pausedLine = (why: string): string => PAUSED_LINES[why] ?? "paused";
+export const pausedLine = (why: string): string => PAUSED_LINES[why] ?? "paused";
 
 /** The later of two read points, either of which may be missing. */
 const laterOf = (a: ReadPoint | null | undefined, b: ReadPoint | null | undefined): ReadPoint | null =>
