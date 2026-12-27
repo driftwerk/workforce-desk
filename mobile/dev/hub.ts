@@ -86,6 +86,7 @@ export class SharedHub {
         await Promise.allSettled([said, this.holds.get(route)]);
         return said;
       },
+      hasAgent: (agent) => this.hasAgent(person, agent),
       upload: (_agent, { id, name, type, size, preview }) => {
         if (!this.features.has("desk.phone_files")) return { status: 403, body: { error: "A phone can't do that. Do it in Desk on your computer.", code: "phone_not_allowed" } };
         const does = this.takes.shift();
@@ -165,6 +166,11 @@ export class SharedHub {
     return dms[agent] ?? (agent === bosses[0]?.agent ? messages : []);
   }
 
+  private hasAgent(person: string, agent: string): boolean {
+    const { agents, bosses } = this.people[person]!;
+    return agents.some((a) => a.id === agent) || bosses.some((b) => b.agent === agent);
+  }
+
   private say(person: string, agent: string, { id, text, files = [] }: { id: string; text: string; files?: string[] }): Reply {
     const next = this.says.shift();
     if (next === "lost") throw "The connection was lost.";
@@ -175,7 +181,7 @@ export class SharedHub {
     const was = this.saidWith(person, agent);
     const said = was.some((m) => m.client_id === client_id)
       ? was
-      : [...was, { id: `${agent}-row-${was.length}`, from: "user", text, at: new Date().toISOString(), client_id, ...(files.length > 0 && { attachments }) }];
+      : [...was, { id: crypto.randomUUID(), from: "user", text, at: new Date().toISOString(), client_id, ...(files.length > 0 && { attachments }) }];
     this.change(person, ({ bosses, dms }) => (agent === bosses[0]?.agent && !dms[agent] ? { messages: said } : { dms: { ...dms, [agent]: said } }));
     if (next === "keptButLost") throw "The connection was lost.";
     return ok({ kept: true });
@@ -354,7 +360,7 @@ export class SharedHub {
       }
     }
     if (of === "conversations") {
-      if (![...mine.agents.map((a) => a.id), ...mine.bosses.map((b) => b.agent)].includes(agent)) return refused(404, `no agent named "${agent}"`);
+      if (!this.hasAgent(person, agent)) return refused(404, `no agent named "${agent}"`);
       if (method === "GET" && !what) return this.page(person, agent, searchParams);
       if (method === "GET" && what === "threads") return ok({ threads: this.threads[agent] ?? [] });
       if (method === "PUT" && what === "read") return { status: 204 };

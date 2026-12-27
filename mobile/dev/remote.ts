@@ -119,7 +119,6 @@ export class RemoteHub {
   /** The files it has, by their ids. */
   readonly files = new Map<string, StubFile>();
   private readonly sockets = new Set<Socket>();
-  private rows = 0;
 
   constructor(
     readonly name: string,
@@ -138,6 +137,7 @@ export class RemoteHub {
   as(): StubHub {
     return {
       fetch: (method, path) => this.answer(method, new URL(path, "https://hub.example.com")),
+      hasAgent: (agent) => this.hasAgent(agent),
       upload: async (_agent, { name, type, size, preview }) => {
         await this.opensFiles;
         const does = this.takes.shift();
@@ -162,6 +162,10 @@ export class RemoteHub {
     };
   }
 
+  private hasAgent(agent: string): boolean {
+    return this.agents.some((a) => a.id === agent);
+  }
+
   private sessionOf(agent: string, channel = DESK_DM): string {
     return `${this.name}-${agent}${channel === DESK_DM ? "" : `-${channel}`}${this.begun ? `-${this.begun}` : ""}`;
   }
@@ -178,7 +182,7 @@ export class RemoteHub {
     if (this.hasConversations === "notFound") return { status: 404, body: { error: "not found" } };
     const [, at, what] = /^\/api\/desk\/conversations\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];
     const agent = decodeURIComponent(at ?? "");
-    if (!this.agents.some((a) => a.id === agent)) return { status: 404, body: { error: `no agent named "${agent}"` } };
+    if (!this.hasAgent(agent)) return { status: 404, body: { error: `no agent named "${agent}"` } };
     if (method === "PUT" && what === "read") return { status: 204 };
     if (what === "threads") return { status: 200, body: { threads: this.threads[agent] ?? [] } };
     if (what === "search") {
@@ -223,7 +227,7 @@ export class RemoteHub {
   }
 
   keep(agent: string, row: Partial<HubMessage>): void {
-    const id = `${this.name}-row-${++this.rows}`;
+    const id = crypto.randomUUID();
     this.dms[agent] = [...this.saidWith(agent), { id, from: "assistant", text: "", at: new Date().toISOString(), ...row }];
   }
 
@@ -256,7 +260,7 @@ export class RemoteHub {
 
   /** Its turn for `agent` goes on: by itself with no `ref`. */
   begin(agent: string, ref: string, channel = DESK_DM): void {
-    this.turn = { ref, agent, channel, id: `${this.name}-reply-${++this.rows}`, text: "" };
+    this.turn = { ref, agent, channel, id: crypto.randomUUID(), text: "" };
     this.say(agent, this.frame({ type: "stream_start" }), channel);
   }
 

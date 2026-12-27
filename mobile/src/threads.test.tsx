@@ -13,6 +13,7 @@ let close: (() => void) | undefined;
 
 const LISTS = ["desk.dm_threads", "desk.threads"];
 const SEARCHES = [...LISTS, "desk.threads_search", "desk.search"];
+const PIXEL = "data:image/png;base64,iVBORw0KGgo=";
 const NOW = "2026-12-27T10:00:00Z";
 
 const AGENTS = [
@@ -339,7 +340,7 @@ describe("a thread’s page", () => {
     const hub = joins("w", LISTS);
     const parent = threaded(hub, { replies: ["Three **don’t match**."] });
     hub.keep(`scout#${parent}`, { text: "", at: "2026-12-27T09:20:00Z", attachments: [{ artifact_id: "f9", media_type: "application/pdf", filename: "Reconciliation.pdf", size: 2_400_000 }] });
-    hub.files.set("f8", { type: "image/png", data: "data:image/png;base64,iVBORw0KGgo=" });
+    hub.files.set("f8", { type: "image/png", data: PIXEL });
     hub.keep(`scout#${parent}`, { text: "", at: "2026-12-27T09:20:30Z", attachments: [{ artifact_id: "f8", media_type: "image/png", filename: "Chart.png", size: 1_000, width: 4, height: 3 }] });
     hub.keep(`scout#${parent}`, { text: "Shall I write to the supplier?", at: "2026-12-27T09:21:00Z", desk: { item: { itemId: "ask-1", question: "Write to the supplier?" } } as never });
     await open();
@@ -356,6 +357,21 @@ describe("a thread’s page", () => {
     expect([...native.filesOf]).toEqual(["scout"]);
     const asks = (await within(log).findByText("Shall I write to the supplier?")).closest("article")!;
     expect(asks.textContent!.length).toBeGreaterThan("Shall I write to the supplier?".length);
+  });
+
+  it("shows the picture of the message it’s on without getting it again", async () => {
+    const hub = joins("w", LISTS);
+    hub.files.set("f1", { type: "image/png", data: PIXEL });
+    hub.keep("scout", { text: "Here is the chart.", at: "2026-12-27T09:00:00Z", attachments: [{ artifact_id: "f1", media_type: "image/png", filename: "Chart.png", size: 1_000, width: 4, height: 3 }] });
+    const parent = hub.saidWith("scout")[0]!.id;
+    hub.keep(`scout#${parent}`, { text: "It has no title.", at: "2026-12-27T09:10:00Z" });
+    hub.threads.scout = [{ parent, replies: 1, last_at: "2026-12-27T09:10:00Z", authors: ["agent"], name: "The chart", snippet: null }];
+    await open();
+    const shown = async (log: HTMLElement) => waitFor(() => expect(within(log).getByRole("button", { name: "Picture, Chart.png" }).querySelector("img")?.src).toMatch(/^data:image/));
+    await shown(await screen.findByRole("log"));
+    fireEvent.click(await screen.findByRole("button", { name: /The chart/ }));
+    await shown(await screen.findByRole("log", { name: "Thread: The chart" }));
+    expect(native.filesRead).toEqual(["f1"]);
   });
 
   it("marks the thread read up to the newest thing in it", async () => {
@@ -425,16 +441,36 @@ describe("a chat’s threads, by what their place counts", () => {
   });
 
   it("finds the message a thread and an answer are on by Desk’s own id", async () => {
+    const own = crypto.randomUUID();
     const hub = joins("w", LISTS);
-    hub.keep("scout", { from: "user", text: "Check the invoices", at: "2026-12-27T09:00:00Z", client_id: "c-1" });
-    hub.keep("scout#c-1", { text: "Two match.", at: "2026-12-27T09:10:00Z" });
-    hub.keep("scout", { text: "Both match now.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: "c-1" } as never });
-    hub.threads.scout = [{ parent: "c-1", replies: 2, last_at: "2026-12-27T09:40:00Z", authors: ["agent"], name: "Invoices", snippet: { who: "agent", text: "Two match.", at: "2026-12-27T09:10:00Z" } }];
+    hub.keep("scout", { from: "user", text: "Check the invoices", at: "2026-12-27T09:00:00Z", client_id: own });
+    hub.keep(`scout#${own}`, { text: "Two match.", at: "2026-12-27T09:10:00Z" });
+    hub.keep("scout", { text: "Both match now.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: own } as never });
+    hub.threads.scout = [{ parent: own, replies: 2, last_at: "2026-12-27T09:40:00Z", authors: ["agent"], name: "Invoices", snippet: { who: "agent", text: "Two match.", at: "2026-12-27T09:10:00Z" } }];
     await open();
     expect(await screen.findByText(/↳ answering “Check the invoices”/)).toBeDefined();
     const chip = await screen.findByRole("button", { name: /Invoices/ });
     expect(within(chip).getByText(/2 replies/)).toBeDefined();
     expect(chip.closest("article")?.textContent).toContain("Check the invoices");
+  });
+});
+
+describe("an agent whose own id holds a “#”", () => {
+  it("is asked for its files, heard and written to under all of it", async () => {
+    const hub = new RemoteHub("w", [{ id: "ops#2", name: "Ops", default: true }], () => native.cut("w"));
+    native.hubs.set("w", hub.as());
+    native.workspaces = { ...native.workspaces, hubs: [workspace("w")] };
+    hub.files.set("f1", { type: "image/png", data: PIXEL });
+    hub.keep("ops#2", { text: "", attachments: [{ artifact_id: "f1", media_type: "image/png", filename: "Chart.png", size: 1_000, width: 4, height: 3 }] });
+    await open();
+    const picture = await screen.findByRole("button", { name: "Picture, Chart.png" });
+    await waitFor(() => expect(picture.querySelector("img")).not.toBeNull());
+    fireEvent.click(picture);
+    await waitFor(() => expect(native.viewed).toEqual(["Chart.png"]));
+    await waitFor(() => expect(hub.connectedTo("ops#2")).toBe(1));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Thanks" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(hub.heard.filter((f) => f.type === "chat")).toMatchObject([{ agent_id: "ops#2", content: "Thanks", channel: "desk" }]));
   });
 });
 
@@ -460,7 +496,7 @@ describe("replying from the phone", () => {
   const place = (kind: "computer" | "workspace"): Place => ({ id: "c", kind, name: "Home Mac" }) as unknown as Place;
 
   it("isn’t for a thread on a computer, which takes no replies from a phone", () => {
-    expect(cannotReply("c/scout#m1", place("computer"), "Home Mac", "Scout")).toBe("Replies to a thread can’t go from this phone through Home Mac. Reply in Desk on your computer.");
+    expect(cannotReply(`c/scout#${crypto.randomUUID()}`, place("computer"), "Home Mac", "Scout")).toBe("Replies to a thread can’t go from this phone through Home Mac. Reply in Desk on your computer.");
   });
 
   it("needs a place that keeps threads", () => {

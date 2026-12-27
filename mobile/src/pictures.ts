@@ -1,4 +1,4 @@
-import { conversationOf } from "./keys";
+import { conversationOf, keyOf } from "./keys";
 import { readFile } from "./native";
 import type { Carried } from "./outbox";
 
@@ -25,7 +25,11 @@ const KEPT = 24 * 1024 * 1024;
 
 const kept = new Map<string, string>();
 
-const nameOf = (key: string, { artifact_id }: Carried): string => `${key}/${artifact_id}`;
+/** What a file is kept under: the same in an agent's chat and in its threads. */
+const nameOf = (key: string, { artifact_id }: Carried): string => {
+  const { place, agent } = conversationOf(key);
+  return `${keyOf(place, agent)}/${artifact_id}`;
+};
 
 /** What is shown of `file`, if it's at hand. */
 export const atHand = (key: string, file: Carried): string | null => kept.get(nameOf(key, file)) ?? null;

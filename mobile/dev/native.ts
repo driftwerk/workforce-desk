@@ -24,6 +24,8 @@ export type Say = (frame: unknown) => void;
 /** A computer's hub, as one phone paired with it is answered. */
 export interface StubHub {
   fetch: (method: string, path: string, body: unknown) => Reply | Promise<Reply>;
+  /** Whether `agent` is one of its own: it has no files of any other. */
+  hasAgent: (agent: string) => boolean;
   /** Takes a file for `agent`: what it answers, or that its answer is lost. */
   upload?: (agent: string, file: Attached) => Reply | "lost" | Promise<Reply | "lost">;
   /** Lets go of the files it was given as `ids`, on no message. */
@@ -36,6 +38,8 @@ export interface StubHub {
    *  says down it. */
   socket: (path: string, say: Say) => (() => void) | { closes: () => void; hears: (frame: unknown) => void };
 }
+
+const NO_AGENT: Reply = { status: 404, body: { error: "no such agent" } };
 
 const HERE = [
   { id: "af_heart", name: "Heart", description: "Warm American woman" },
@@ -109,6 +113,8 @@ export class StubNative {
   readonly viewed: string[] = [];
   /** The agents whose files were asked for. */
   readonly filesOf = new Set<string>();
+  /** The files the page read to show, by their ids. */
+  readonly filesRead: string[] = [];
   /** What a file of a conversation waits for on its way. */
   opensFile: Promise<void> = Promise.resolve();
   private opening: string | null = null;
@@ -361,7 +367,8 @@ export class StubNative {
   private async uploads(place: string, agent: string, file: string): Promise<unknown> {
     const has = this.attached.get(`${place}/${file}`);
     if (!has) return { type: "gone" };
-    const answer = await this.online(place).upload?.(agent, has);
+    const hub = this.online(place);
+    const answer = hub.upload && !hub.hasAgent(agent) ? NO_AGENT : await hub.upload?.(agent, has);
     if (!answer) return { type: "tooOld" };
     const words = (answer !== "lost" && (answer.body as { error?: string } | undefined)?.error) || null;
     if (answer === "lost" || answer.status >= 500 || answer.status === 429) return { type: "later", answered: answer !== "lost", moved: false, words: answer !== "lost" && answer.status === 429 ? words : null };
@@ -369,8 +376,10 @@ export class StubNative {
     return { type: "done", file: answer.body };
   }
 
-  private async gives(place: string, artifact: string): Promise<ArrayBuffer> {
-    const file = this.online(place).file?.(artifact);
+  private async gives(place: string, agent: string, artifact: string): Promise<ArrayBuffer> {
+    const hub = this.online(place);
+    this.filesRead.push(artifact);
+    const file = hub.hasAgent(agent) && hub.file?.(artifact);
     if (!file) return frame({ status: 404, body: { error: "not found" } });
     const bytes = file.data.startsWith("data:") ? Uint8Array.from(atob(file.data.split(",")[1]!), (c) => c.charCodeAt(0)) : new TextEncoder().encode(file.data);
     return framed({ status: 200, contentType: file.type }, bytes);
@@ -451,6 +460,7 @@ export class StubNative {
         return this.online(args.place as string).takeBack?.(args.files as string[]);
       case "file_open":
         this.filesOf.add(args.agent as string);
+        if (!this.online(args.place as string).hasAgent(args.agent as string)) throw "It isn’t there.";
         this.opening = args.opening as string;
         await Promise.race([this.opensFile, new Promise<void>((stops) => (this.stopsOpening = stops))]);
         if (this.opening !== args.opening) return;
@@ -464,7 +474,7 @@ export class StubNative {
         return;
       case "file_read":
         this.filesOf.add(args.agent as string);
-        return this.gives(args.place as string, args.artifact as string);
+        return this.gives(args.place as string, args.agent as string, args.artifact as string);
       case "computer_reconnect":
       case "pair_cancel":
         return;

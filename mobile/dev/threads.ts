@@ -115,12 +115,11 @@ const onWorkspace = (hub: RemoteHub, agent: string, seeds: readonly Seed[]): str
 };
 
 const onComputer = (hub: SharedHub, me: Person, agent: string, seeds: readonly Seed[]): string[] => {
-  let n = 0;
   return sow(
     seeds,
     (parent, row) => {
       const at = parent ? `${agent}#${parent}` : agent;
-      const id = `${agent}-thread-row-${++n}`;
+      const id = crypto.randomUUID();
       me.dms[at] = [...(me.dms[at] ?? (parent ? [] : hub.saidWith("sam", agent))), { id, from: "assistant", text: "", ...row }];
       return id;
     },
