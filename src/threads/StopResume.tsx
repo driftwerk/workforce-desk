@@ -4,8 +4,6 @@ import { useChat } from "../chat/store";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { liftsPause } from "../rooms/bossState";
 import { plainError } from "../ui/plainError";
-import { titleOf } from "../rooms/workList";
-import { clip, NAME_MAX } from "./list";
 import type { HelperChip } from "./helpers";
 import { threadsMoved } from "./store";
 
@@ -13,7 +11,7 @@ import { threadsMoved } from "./store";
 // it, or the old work channel it is on a hub that still runs channels.
 
 /** What a Resume that lifted nothing says, where its hub doesn't say why. */
-export const STAYS_PAUSED = "It stays paused while everything is stopped or work channels are off.";
+const STAYS_PAUSED = "It stays paused while everything is stopped or work channels are off.";
 
 /** How a boss's child is stopped and resumed, and what a Resume that left
  *  it paused says. */
@@ -83,11 +81,3 @@ export function ChannelStop({ agent, hub, c }: { agent: Agent; hub: HubAccount; 
     />
   );
 }
-
-/** Old work channel `c`'s name in its thread's reply box. */
-export const channelName = (c: WorkChannel): string => clip(titleOf(c), NAME_MAX);
-
-/** What writing in old work channel `c` does besides: reopens it once done,
- *  and lifts your Stop. */
-export const writingIn = (c: WorkChannel): string | undefined =>
-  c.state !== "open" ? "Writing here reopens the channel" : c.paused === "stop" ? "Writing here resumes the channel" : undefined;

@@ -14,7 +14,7 @@ import { isWorkChannel, leftOf, workChannelOn } from "./channels";
 
 /** How often a boss's channels are read again on a hub whose link says
  *  when one turns on its own. */
-export const CHANNELS_PUSHED_EVERY_MS = 60_000;
+const CHANNELS_PUSHED_EVERY_MS = 60_000;
 
 /** Each boss's archived work channels, by its DM's key, read once. */
 export const useArchivedChannels = create<Record<string, readonly WorkChannel[]>>(() => ({}));
@@ -27,7 +27,7 @@ const helpersHub = (key: string): boolean => !!useChat.getState().conversations[
 /** Reads DM `key`'s boss's archived work channels, once unless `again`;
  *  on a hub whose threads are helpers its children are read with them
  *  already. */
-export const readArchived = async (key: string, again = false): Promise<void> => {
+const readArchived = async (key: string, again = false): Promise<void> => {
   const { roster, hubs } = useChat.getState();
   const agent = roster.find((a) => agentKey(a) === key);
   const hub = agent && hubs.find((h) => h.id === agent.hubId);

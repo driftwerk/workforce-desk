@@ -8,7 +8,8 @@ import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent } from "../hub/types";
 import { DmThreadBody, useAnswers, useHelperChip, useHelperOn } from "../rooms/DmThread";
 import { STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "./helpers";
-import { ChannelStop, channelName, HelperStop, writingIn } from "./StopResume";
+import { ChannelStop, HelperStop } from "./StopResume";
+import { channelName, pausedWhy, writingIn } from "./channels";
 import { useChannelOn, useKeptChannels } from "./oldChannels";
 import { RoomThreadBody } from "../rooms/RoomView";
 import { placeKey } from "../rooms/window";
@@ -391,6 +392,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
   const parent = picked.kind === "dm" ? picked.parent : "";
   const helper = useHelperOn(base, parent);
   const channel = useChannelOn(base, parent);
+  const channelWhy = !helper && channel ? pausedWhy(channel) : null;
   const counts = useChat((s) => picked.kind === "room" || !!s.conversations[base]?.features?.has(FEATURES.threads) || !s.conversations[base]?.features?.has(FEATURES.threadsAreHelpers));
   const first = useChat((s) => s.histories[base]?.messages.find((m) => m.id === parent));
   const loadedFirst = picked.kind === "dm" && !!first;
@@ -432,6 +434,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
         {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
         {!helper && channel && agent && hub && <ChannelStop key={channel.conversation} agent={agent} hub={hub} c={channel} />}
         {helper?.pausedSaid && (chip?.state === "stopped" || chip?.state === "failed") && <p className="threads-pane-said small">{helper.pausedSaid}</p>}
+        {channelWhy && <p className="threads-pane-said small">{channelWhy}</p>}
         <button
           type="button"
           className="threads-icon-btn"

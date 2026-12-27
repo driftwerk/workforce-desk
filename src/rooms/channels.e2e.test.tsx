@@ -248,7 +248,7 @@ describe("a boss's old work channels, end to end", () => {
     await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Done, Old channel$/)).toBeTruthy());
   });
 
-  it("stops one at work and resumes one that kept failing, from its thread", async () => {
+  it("stops one at work and resumes one that kept failing, saying why it waits, from its thread", async () => {
     hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, running: true } : c));
     await opened();
     await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Running/)).toBeTruthy());
@@ -260,6 +260,7 @@ describe("a boss's old work channels, end to end", () => {
 
     fireEvent.click(rowNamed(/^Flaky deploys/));
     const flaky = await screen.findByRole("region", { name: "Thread Flaky deploys" });
+    expect(within(flaky).getByText("Paused · its turns kept failing.")).toBeTruthy();
     await act(async () => fireEvent.click(within(flaky).getByRole("button", { name: "Resume" })));
     await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/wren/channels/c-3/resume"));
     await vi.waitFor(() => expect(within(list()).queryByRole("button", { name: /^Flaky deploys, Stopped/ })).toBeNull());

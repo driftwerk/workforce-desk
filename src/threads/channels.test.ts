@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelMark, holdsAnything, isWorkChannel, leftOf, withChannel, withChannels, workChannelOn } from "./channels";
+import { channelMark, channelName, holdsAnything, isWorkChannel, leftOf, pausedWhy, withChannel, withChannels, workChannelOn, writingIn } from "./channels";
 import { dmRow, type ListedThread } from "./list";
 import { helperChild } from "./testing";
 
@@ -113,8 +113,19 @@ describe("a DM's threads with its old work channels", () => {
   });
 
   it("on a hub that lists threads a page at a time but still runs channels: its own words kept, the origin an old channel's", () => {
-    const [t] = withChannels([paged("row-9", { mark: "running" })], [{ ...channel, needs: 1 }]);
+    const [t] = withChannels([paged("row-9", { mark: "running" })], [channel]);
     expect(t).toMatchObject({ name: "Named by its hub", mark: "running", origin: "retired", replies: 1, unread: { for_you: 0 } });
+  });
+
+  it("marks a channel that waits on you so, whatever its hub's listing marks it", () => {
+    expect(withChannels([paged("row-9", { mark: "running" })], [{ ...channel, needs: 1 }])[0]!.mark).toBe("needs");
+    expect(withChannels([paged("row-9", { mark: "running" })], [{ ...channel, needs: 1, state: "done" }])[0]!.mark).toBe("running");
+  });
+
+  it("counts nothing unread its hub's read point has passed, where its hub doesn't count", () => {
+    const read = { at: "2026-12-19T09:31:00Z", message: null };
+    expect(withChannels([older("row-9")], [{ ...channel, read }])[0]!.unread).toBeNull();
+    expect(withChannels([older("row-9")], [{ ...channel, read: { ...read, at: "2026-12-19T09:00:00Z" } }])[0]!.unread).toMatchObject({ for_you: 1 });
   });
 
   it("on a hub that retired its channels, listing only helpers: every thread as it was", () => {
@@ -127,5 +138,23 @@ describe("a DM's threads with its old work channels", () => {
     const t = older("row-1");
     expect(withChannel(t, channel).origin).toBe("retired");
     expect(withChannels([t], [channel])[0]).toBe(t);
+  });
+});
+
+describe("an old channel's thread", () => {
+  it("names it by its work in the reply box, and says what writing there does besides", () => {
+    expect(channelName(channel)).toBe("Billing export");
+    expect(channelName({ ...channel, title: "" })).toBe("Untitled work");
+    expect(writingIn(channel)).toBeUndefined();
+    expect(writingIn({ ...channel, state: "archived" })).toBe("Writing here reopens the channel");
+    expect(writingIn({ ...channel, paused: "stop" })).toBe("Writing here resumes the channel");
+  });
+
+  it("says why an open one is paused: its hub's words, else the reason, your Stop left to its mark", () => {
+    expect(pausedWhy(channel)).toBeNull();
+    expect(pausedWhy({ ...channel, paused: "failing", pausedSaid: "Its turns kept failing; Resume tries again." })).toBe("Its turns kept failing; Resume tries again.");
+    expect(pausedWhy({ ...channel, paused: "failing" })).toBe("Paused · its turns kept failing.");
+    expect(pausedWhy({ ...channel, paused: "stop" })).toBeNull();
+    expect(pausedWhy({ ...channel, paused: "budget", state: "done" })).toBeNull();
   });
 });

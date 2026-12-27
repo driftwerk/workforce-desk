@@ -1,5 +1,7 @@
 import type { WorkChannel } from "../chat/channels";
 import type { ConversationUnread } from "../hubs/surface";
+import { pausedLine, titleOf } from "../rooms/workList";
+import { readBy } from "../unread/badges";
 import { clip, NAME_MAX, type ListedThread, type Mark } from "./list";
 
 // A boss's old work channels as threads, on a hub that still lists them:
@@ -25,18 +27,20 @@ export const channelMark = (c: WorkChannel): Mark | null => {
 };
 
 /** What's unread in channel `c`: its hub's count, else one reply once it
- *  has any, which a read since its last settles. */
+ *  has any and its hub's read point hasn't passed it, which a read here
+ *  since its last settles too. */
 const unreadOf = (c: WorkChannel): ConversationUnread | null =>
-  c.unread ?? (c.lastAt ? { count: 1, for_you: 1, first: null, last: null, capped: false } : null);
+  c.unread ?? (c.lastAt && !readBy(c.lastAt, c.read) ? { count: 1, for_you: 1, first: null, last: null, capped: false } : null);
 
 /** Thread `t` as channel `c`'s: listed as an old channel, by its work's
- *  title, with its mark and its unread where the listing has none, and
+ *  title, with its mark where the listing has none or it waits on you, its
+ *  unread where the listing has none, and
  *  the channel's count of replies where the listing counts notes too (an
  *  older one, which says no latest reply). */
 export const withChannel = (t: ListedThread, c: WorkChannel): ListedThread => ({
   ...t,
   name: t.name ?? (c.title ? clip(c.title, NAME_MAX) : null),
-  mark: t.mark ?? channelMark(c),
+  mark: channelMark(c) === "needs" ? "needs" : (t.mark ?? channelMark(c)),
   origin: "retired",
   replies: t.snippet ? t.replies : c.replies,
   unread: t.unread ?? unreadOf(c),
@@ -93,4 +97,22 @@ export const withChannels = (listed: readonly ListedThread[], children: readonly
     }),
     ...unlisted,
   ];
+};
+
+/** Old work channel `c`'s name in its thread's reply box. */
+export const channelName = (c: WorkChannel): string => clip(titleOf(c), NAME_MAX);
+
+/** What writing in old work channel `c` does besides: reopens it once done,
+ *  and lifts your Stop. */
+export const writingIn = (c: WorkChannel): string | undefined =>
+  c.state !== "open" ? "Writing here reopens the channel" : c.paused === "stop" ? "Writing here resumes the channel" : undefined;
+
+/** Why open channel `c` is paused, beyond your Stop its mark says: its
+ *  hub's words, else the reason in plain words. */
+export const pausedWhy = (c: WorkChannel): string | null => {
+  if (c.state !== "open" || !c.paused) return null;
+  if (c.pausedSaid) return c.pausedSaid;
+  if (c.paused === "stop" || c.paused === "global_stop") return null;
+  const line = pausedLine(c.paused);
+  return `${line[0]!.toUpperCase()}${line.slice(1)}.`;
 };
