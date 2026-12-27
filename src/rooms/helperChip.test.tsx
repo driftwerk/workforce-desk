@@ -176,6 +176,15 @@ describe("a thread's count", () => {
     expect(container.querySelector(".thread-count-rule")!.textContent).toContain("No replies yet");
   });
 
+  it("counts as today on an older hub, notes with the rest", () => {
+    seed(OLDER, [], {
+      threads: { [BASE]: [{ parent: "row-2", replies: 1, lastAt: at(33), authors: ["agent"], working: false }] },
+      histories: { [BASE]: read(MAIN), [threadKey(BASE, "row-2")]: read([msg("r-1", 32), msg("n-1", 33, { note: true })]) },
+    });
+    const { container } = render(<DmThreadBody agent={agent} hub={hub} parent="row-2" />);
+    expect(container.querySelector(".thread-count-rule")!.textContent).toContain("2 replies");
+  });
+
   it("goes by its hub's count while earlier replies are still to read", () => {
     seed(OLDER, [], {
       threads: { [BASE]: [{ parent: "row-2", replies: 7, lastAt: at(33), authors: ["agent"], working: false }] },

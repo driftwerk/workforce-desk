@@ -1323,8 +1323,7 @@ body.side-resizing * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .typing,
-  .thread-bar {
+  .typing {
     margin-left: 0;
   }
 }
@@ -2440,6 +2439,16 @@ button.thread-chip.helper-chip:hover {
 .answer-quote q {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A message without its picture: its chips and quotes flush with it. */
+@container chat (max-width: 360px) {
+  .thread-bar,
+  .answer-quote {
+    margin-left: 0;
+  }
+  .thread-chip.helper-chip {
+    max-width: 100%;
+  }
 }
 
 /* A message that started a thread of its own: a conversation in the DM's

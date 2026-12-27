@@ -94,6 +94,8 @@ H=1800 W=1440 node shoot.mjs "$out" \
 W=1440 node shoot.mjs "$out" \
   chips-older-hub-thread-1440 "chips=1&hub=old&open=1&pick=a-run" "" \
   chips-thread-resume-refused-1440 "chips=1&open=1&pick=a-stop" "$resume" \
+  chips-thread-needs-1440 "chips=1&open=1&pick=a-needs" "" \
+  chips-older-hub-earlier-1440 "chips=1&hub=old&open=1&pick=a-earlier" 'await new Promise(r => setTimeout(r, 1500));' \
   chips-closed-bar-1440 "chips=1&pick=a-run" ""
 W=1100 node shoot.mjs "$out" chips-thread-1100 "chips=1&open=1&pick=a-run" ""
 W=800 node shoot.mjs "$out" chips-thread-800 "chips=1&open=1&pick=a-run" ""

@@ -335,12 +335,11 @@ const stateLine = (row: ThreadRow, counts: boolean): ReactNode => {
   return row.mark ? markedLine(MARK_TONES[row.mark], MARK_WORDS[row.mark], rest) : [`Last reply ${clockOf(row.lastAt)}`, rest].filter(Boolean).join(" · ");
 };
 
-/** "Stopped · why · 2 sessions · 5 replies": the open thread's helper as
- *  `chip` says it, why it is paused from `pausedSaid`. */
-const helperLine = (chip: Chip, pausedSaid: string | null): ReactNode => {
+/** "Stopped · 2 sessions · 5 replies": the open thread's helper as `chip`
+ *  says it. */
+const helperLine = (chip: Chip): ReactNode => {
   const words = STATE_WORDS[chip.state];
-  const paused = chip.state === "stopped" || chip.state === "failed" ? pausedSaid : null;
-  const rest = [paused, ...chip.facts, plural(chip.replies, "reply", "replies")].filter(Boolean).join(" · ");
+  const rest = [...chip.facts, plural(chip.replies, "reply", "replies")].join(" · ");
   return words ? markedLine(STATE_TONES[chip.state], `${words.charAt(0).toUpperCase()}${words.slice(1)}`, rest) : rest;
 };
 
@@ -387,7 +386,7 @@ export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): 
 function HelperStop({ agent, hub, helper, chip }: { agent: Agent; hub: HubAccount; helper: WorkChannel; chip: Chip }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const stops = chip.state === "running" || chip.state === "waiting";
+  const stops = chip.working;
   const resumes = helper.state === "open" && liftsPause(helper.paused, helper.resumable);
   if (!stops && !resumes) return null;
   const base = agentKey(agent);
@@ -463,12 +462,13 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
         <div className="threads-pane-title">
           <h2 className="display">{name}</h2>
           {helper && chip ? (
-            <p className="threads-pane-state small">{helperLine(chip, helper.pausedSaid)}</p>
+            <p className="threads-pane-state small">{helperLine(chip)}</p>
           ) : (
             row && <p className="threads-pane-state small">{stateLine(row, counts)}</p>
           )}
         </div>
         {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
+        {helper?.pausedSaid && (chip?.state === "stopped" || chip?.state === "failed") && <p className="threads-pane-said small">{helper.pausedSaid}</p>}
         <button
           type="button"
           className="threads-icon-btn"

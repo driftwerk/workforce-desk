@@ -439,9 +439,7 @@
 .threads-pane-state {
   margin: 2px 0 0;
   color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .threads-pane-mark {
   display: inline-flex;

@@ -92,12 +92,9 @@ const mainMessages = (s: ReturnType<typeof useChat.getState>, key: string): Chat
  *  boss's threads are helpers: those loaded in main, and `read` around it
  *  where main hasn't it loaded. */
 export const useAnswers = (key: string, anchor: Pick<ChatMessage, "id" | "clientId">, read: readonly ChatMessage[] = NO_MESSAGES): readonly ChatMessage[] => {
-  const loaded = useChat(
-    useShallow((s) =>
-      s.conversations[key]?.features?.has(FEATURES.threadsAreHelpers) ? answersTo(answersByAnchor(mainMessages(s, key)), anchor) : NO_MESSAGES,
-    ),
-  );
-  return useMemo(() => (read.length ? withAnswers(loaded, read) : loaded), [loaded, read]);
+  const helping = useThreadsAreHelpers(key);
+  const loaded = useChat(useShallow((s) => (helping ? answersTo(answersByAnchor(mainMessages(s, key)), anchor) : NO_MESSAGES)));
+  return useMemo(() => (helping && read.length ? withAnswers(loaded, read) : loaded), [helping, loaded, read]);
 };
 
 /** What helper `helper` on row `anchor` of DM `agent` says on its chip and
@@ -596,8 +593,9 @@ export function DmThreadBody({
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const helper = useHelperOn(base, parent);
   const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
+  const helping = useThreadsAreHelpers(base);
   const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
-  const count = Math.max(listed ?? 0, replies.filter(isReply).length);
+  const count = helping ? Math.max(listed ?? 0, replies.filter(isReply).length) : Math.max(summary?.replies ?? 0, replies.length);
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>

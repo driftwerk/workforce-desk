@@ -111,6 +111,8 @@ export interface HelperChip {
   replies: number;
   /** Its sessions and pull request, where it has them. */
   facts: string[];
+  /** Its turn runs or waits for a slot, whether or not it needs you. */
+  working: boolean;
 }
 
 /** How many replies a helper's thread has: the hub's count where it counts
@@ -146,6 +148,7 @@ export const helperChip = ({
     said: said ? clip(firstLine(said), SAID_MAX) || null : null,
     replies: helperReplies(c, thread, answers.length, repliesOnly),
     facts: [c.sessions.length ? plural(c.sessions.length, "session", "sessions") : null, c.pr ? prLabel(c.pr) : null].filter((f): f is string => f !== null),
+    working: c.state === "open" && !c.paused && (c.running || c.queued || live),
   };
 };
 

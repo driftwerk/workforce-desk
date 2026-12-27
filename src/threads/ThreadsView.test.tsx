@@ -282,6 +282,26 @@ describe("a helper's thread", () => {
     expect(helpers.resume).toHaveBeenCalledWith(expect.anything(), "kestrel", "c-1");
   });
 
+  it("stops a helper at work that needs you too", async () => {
+    open([FEATURES.threadsAreHelpers], { needs: 1, running: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await vi.waitFor(() => expect(helpers.stop).toHaveBeenCalled());
+  });
+
+  it("says why it is paused on a line of its own", async () => {
+    open([FEATURES.threadsAreHelpers], { paused: "failing", pausedSaid: "Its turns failed twice: permission denied on the vault path." });
+    await screen.findByRole("button", { name: "Resume" });
+    expect(document.querySelector(".threads-pane-state")!.textContent!.trim()).toBe("Failed · 0 replies");
+    expect(document.querySelector(".threads-pane-said")!.textContent).toBe("Its turns failed twice: permission denied on the vault path.");
+  });
+
+  it("draws no answer read with its first message on an older hub", async () => {
+    open([], { state: "archived" });
+    act(() => useThreads.setState({ opened: asked, openedAnswers: [answer] }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(screen.queryByText("Restored, and the row counts match.")).toBeNull();
+  });
+
   it("says nothing more once a Resume finds it running", async () => {
     open([FEATURES.threadsAreHelpers], { paused: "stop" });
     useChat.setState({ loadChannels: async () => useChat.setState({ channels: { "h/kestrel": [helperChild({ running: true })] } }) } as never);

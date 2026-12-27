@@ -85,7 +85,7 @@ const ASKS: Ask[] = [
     id: "a-needs",
     text: "ship the quarry release tonight if the checks are green",
     at: 95,
-    helper: { name: "Quarry deploy", needs: 1, replies: 2 },
+    helper: { name: "Quarry deploy", needs: 1, running: true, replies: 2 },
     thread: [
       { from: "agent", text: "Checks are green. The migration locks the orders table for about 40 seconds.", at: 60 },
       { from: "agent", text: "OK to run it at 18:00, when traffic is lowest?", at: 59 },

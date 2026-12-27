@@ -15,7 +15,7 @@ import { instant } from "../rooms/time";
 import { SETTINGS_SECTIONS } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { useUnread } from "../unread/summary";
-import { answersByAnchor, answersTo, helperOn, withHelper } from "./helpers";
+import { answersByAnchor, answersTo, helpersByAnchor, withHelper } from "./helpers";
 import {
   dmRow,
   frontier,
@@ -478,17 +478,18 @@ export const useListing = (): Listing => {
   const hasLocal = useDesk((s) => !!s.hub);
   return useMemo(() => {
     const owners = new Map(roster.map((a) => [agentKey(a), a]));
-    const helpersOf = (key: string) => helping.includes(key);
+    const helpersOf = (key: string) => (helping.includes(key) ? helpersByAnchor(channels[key] ?? []) : null);
     const dmRows = Object.entries(dms).flatMap(([key, f]) => {
       const a = owners.get(key);
       if (!a) return [];
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = histories[key]?.messages ?? [];
+      const helpers = helpersOf(key);
       return f.threads.map((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.find((x) => x.id === t.parent);
         const anchor = m ? { text: m.content, mine: m.role === "user" } : (anchors[k] ?? undefined);
-        const helper = helpersOf(key) && helperOn(channels[key] ?? [], t.parent);
+        const helper = helpers?.get(t.parent);
         return dmRow(helper ? withHelper(t, helper, t.anchor?.text ?? anchor?.text) : t, owner, reads[k], anchor);
       });
     });
