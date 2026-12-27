@@ -8,6 +8,7 @@ import { SidePanel } from "../panels/Stage";
 import { useFocusRequest } from "../shell/focus";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
+import { snippetParts } from "../ui/marks";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { handle } from "./mentions";
 import { MemberMark } from "./MemberMark";
@@ -16,24 +17,6 @@ import { filtersText, isEmpty, parseSearch, type SearchFilters } from "./search"
 
 /** How long typing settles before the hub is asked. */
 export const SEARCH_DEBOUNCE_MS = 250;
-
-/** The hub's snippet as text and matches; never HTML. */
-const MATCH_START = "";
-const MATCH_END = "";
-export const snippetParts = (snippet: string): { text: string; match: boolean }[] => {
-  const parts: { text: string; match: boolean }[] = [];
-  for (const [i, chunk] of snippet.split(MATCH_START).entries()) {
-    if (i === 0) {
-      if (chunk) parts.push({ text: chunk, match: false });
-      continue;
-    }
-    const [hit = "", ...rest] = chunk.split(MATCH_END);
-    if (hit) parts.push({ text: hit, match: true });
-    const after = rest.join("");
-    if (after) parts.push({ text: after, match: false });
-  }
-  return parts;
-};
 
 type Result = { state: "idle" } | { state: "loading" } | { state: "done"; hits: SearchHit[] } | { state: "failed"; why: string };
 
