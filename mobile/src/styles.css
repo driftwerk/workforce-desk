@@ -190,9 +190,10 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .thread-row .row-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-row[data-unread] .row-top b { font-weight: 800; }
 .thread-row .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
-.thread-said, .thread-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
+.thread-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
 .thread-said .who { color: var(--text); font-weight: 500; }
-.thread-where { color: var(--faint); font-size: .8rem; }
+.thread-where { color: var(--faint); }
+.found .thread-where { font-size: .8rem; }
 .found { display: flex; flex-direction: column; gap: 6px; padding: 14px; }
 .found-head { display: flex; align-items: center; gap: 8px; }
 .found-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }

@@ -28,10 +28,10 @@ import {
 import { agentOn, agentsOn, firstOf } from "./agents";
 import { useChats } from "./chat";
 import { said } from "./errors";
-import { conversationOf, keyOf } from "./keys";
+import { conversationOf, keyOf, withoutPlace } from "./keys";
 import { confirms, mayBeCommand, overIn, type Word } from "./line";
-import { lineOf, sendOn, showNoMore } from "./lines";
-import { useLive, type Desk } from "./live";
+import { holdLine, lineOf, sendOn, showNoMore } from "./lines";
+import { useLive, type Desk, type Fresh } from "./live";
 import { refreshed, withEarlier, type Read } from "./pages";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, usePlaces, type Place } from "./places";
 import { takingTurns } from "./turns";
@@ -48,6 +48,10 @@ const PAGE = 50;
 const FIND_PAGES = 10;
 /** After a change, a DM's threads are read once things settle. */
 const MOVED_MS = 300;
+/** How many messages of a DM are read around the one a thread is on, where
+ *  its chat as read here hasn't it: enough for its helper's answers after
+ *  it and the lines a reply carries before it. */
+const AROUND = 40;
 
 type Reading = "loading" | "ready" | "failed";
 
@@ -63,8 +67,9 @@ export interface Feed extends Paged {
 export interface Opened {
   read: Read<ChatMessage> | null;
   state: Reading;
-  /** The message it hangs on, where its DM as read here hasn't it. */
-  anchor: ChatMessage | null;
+  /** Its DM around the message it hangs on, where its chat as read here
+   *  hasn't that message. */
+  around: readonly ChatMessage[];
   problem: string | null;
 }
 
@@ -72,6 +77,9 @@ export interface Opened {
 export interface Replying {
   sending: boolean;
   problem: string | null;
+  /** The last one sent, under the id it went with: sent again unchanged, it
+   *  goes as the same message. */
+  sent: { id: string; text: string } | null;
 }
 
 interface ThreadsState {
@@ -92,7 +100,12 @@ export const useThreads = create<ThreadsState>(() => ({ feeds: {}, anchors: {}, 
 
 export const setFilters = (f: Partial<Filters>): void => useThreads.setState((s) => ({ filters: { ...s.filters, ...f } }));
 
-const featuresOf = (place: string): ReadonlySet<string> | null => useLive.getState().fresh[place]?.features ?? null;
+const NO_FEATURES: ReadonlySet<string> = new Set();
+
+/** What place `fresh` said it can do; nothing, where it stays silent. */
+export const featuresIn = (fresh: Fresh | undefined): ReadonlySet<string> | null => fresh?.features ?? (fresh?.silent ? NO_FEATURES : null);
+
+const featuresOf = (place: string): ReadonlySet<string> | null => featuresIn(useLive.getState().fresh[place]);
 
 /** Whether a place that said `features` lists its DMs' threads. */
 export const keepsThreads = (features: ReadonlySet<string> | null | undefined): boolean => !!features?.has(FEATURES.dmThreads);
@@ -183,7 +196,7 @@ export const useReadingThreads = (): void => {
   const places = usePlaces();
   const keys = useLive((s) =>
     places
-      .flatMap((p) => (isReached(p) && keepsThreads(s.fresh[p.id]?.features) ? agentsAt(s.desks[p.id]).map((agent) => keyOf(p.id, agent)) : []))
+      .flatMap((p) => (isReached(p) && keepsThreads(featuresIn(s.fresh[p.id])) ? agentsAt(s.desks[p.id]).map((agent) => keyOf(p.id, agent)) : []))
       .join(" "),
   );
   useEffect(() => {
@@ -289,15 +302,15 @@ export const useListing = (): Listing => {
       rows,
       shown: wholeRows(rows, at),
       complete: !listed.some(([, f]) => f.more),
-      loading: listed.some(([, f]) => f.state === "loading") || places.some((p) => isReached(p) && !fresh[p.id]?.features),
+      loading: listed.some(([, f]) => f.state === "loading") || places.some((p) => isReached(p) && !featuresIn(fresh[p.id])),
       unreachable: places.filter((p) => !isReached(p) || failed.has(p.id)).map(name),
-      older: places.filter((p) => isReached(p) && fresh[p.id]?.features && !keepsThreads(fresh[p.id]?.features)).map(name),
+      older: places.filter((p) => isReached(p) && featuresIn(fresh[p.id]) && !keepsThreads(featuresIn(fresh[p.id]))).map(name),
       marked: listed.some(([, f]) => f.paged),
     };
   }, [places, feeds, anchors, seen, desks, fresh, chats]);
 };
 
-const NOT_READ: Opened = { read: null, state: "loading", anchor: null, problem: null };
+const NOT_READ: Opened = { read: null, state: "loading", around: [], problem: null };
 
 const putOpened = (key: string, f: (was: Opened) => Opened): void => useThreads.setState((s) => ({ opened: { ...s.opened, [key]: f(s.opened[key] ?? NOT_READ) } }));
 
@@ -340,15 +353,23 @@ export const readThreadEarlier = async (key: string, until?: string): Promise<vo
   }
 };
 
-/** Reads the message thread `key` hangs on, where its DM as read here
- *  hasn't it. */
-export const readAnchor = async (key: string): Promise<void> => {
+const mainOf = (key: string): readonly ChatMessage[] => {
+  const { place, agent } = conversationOf(key);
+  return useChats.getState().chats[keyOf(place, agent)]?.read?.messages ?? [];
+};
+
+/** The messages of its DM thread `key` is read with: its chat as read here
+ *  where that has the message it hangs on, else what was read around it. */
+export const besideOf = (main: readonly ChatMessage[], opened: Opened | undefined, parent: string): readonly ChatMessage[] =>
+  main.some((m) => m.id === parent) ? main : (opened?.around ?? []);
+
+/** Reads thread `key`'s DM around the message it hangs on, where its chat as
+ *  read here hasn't that message. */
+export const readBeside = async (key: string): Promise<void> => {
   const at = reachedOf(key);
-  const { place, agent, thread } = conversationOf(key);
-  if (!at || !thread || useChats.getState().chats[keyOf(place, agent)]?.read?.messages.some((m) => m.id === thread)) return;
-  const around = await readAround(hubOf(at.place), agent, thread, 1).catch(() => null);
-  const first = around?.messages.find((m) => m.id === thread);
-  if (first) putOpened(key, (o) => ({ ...o, anchor: first }));
+  if (!at?.thread || mainOf(key).some((m) => m.id === at.thread)) return;
+  const around = await readAround(hubOf(at.place), at.agent, at.thread, AROUND).catch(() => null);
+  if (around?.messages.length) putOpened(key, (o) => ({ ...o, around: around.messages }));
 };
 
 /** Tells its place that thread `key` was read up to `last`. */
@@ -398,19 +419,33 @@ export const contextFor = (main: readonly ChatMessage[], parent: string, agentNa
 /** Sends what the person wrote in thread `key`, kept until its place takes
  *  it: then it's read in the thread. */
 export const replyIn = async (key: string, agentName: string): Promise<void> => {
-  const { drafts, replying } = useThreads.getState();
+  const { drafts, replying, opened } = useThreads.getState();
   const text = (drafts[key] ?? "").trim();
   const { place, agent, thread } = conversationOf(key);
-  if (!text || !thread || replying[key]?.sending) return;
+  const was = replying[key];
+  if (!text || !thread || was?.sending) return;
   const put = (r: Replying) => useThreads.setState((s) => ({ replying: { ...s.replying, [key]: r } }));
-  if (mayBeCommand(text)) return put({ sending: false, problem: COMMANDS_NOT_HERE });
-  put({ sending: true, problem: null });
-  const main = useChats.getState().chats[keyOf(place, agent)]?.read?.messages ?? [];
-  const word = await sendOn(key, { id: crypto.randomUUID(), text, context: contextFor(main, thread, agentName) }).next();
+  if (mayBeCommand(text)) return put({ sending: false, problem: COMMANDS_NOT_HERE, sent: null });
+  const sent = was?.sent?.text === text ? was.sent : { id: crypto.randomUUID(), text };
+  put({ sending: true, problem: null, sent });
+  const release = holdLine(key, () => void readThread(key));
+  const word = await sendOn(key, { id: sent.id, text, context: contextFor(besideOf(mainOf(key), opened[key], thread), thread, agentName) }).next();
+  release();
   const problem = word.type === "refused" ? word.why : (WHY[word.type]?.(agentName) ?? null);
-  put({ sending: false, problem });
+  put({ sending: false, problem, sent: problem ? sent : null });
   if (problem) return;
   useThreads.setState((s) => ({ drafts: { ...s.drafts, [key]: "" } }));
   void readThread(key);
   threadsMoved(place, agent);
 };
+
+/** Forgets every thread of place `place`, which is no longer the person's. */
+export const forgetThreads = (place: string): void =>
+  useThreads.setState(({ feeds, anchors, seen, opened, drafts, replying }) => ({
+    feeds: withoutPlace(feeds, place),
+    anchors: withoutPlace(anchors, place),
+    seen: withoutPlace(seen, place),
+    opened: withoutPlace(opened, place),
+    drafts: withoutPlace(drafts, place),
+    replying: withoutPlace(replying, place),
+  }));

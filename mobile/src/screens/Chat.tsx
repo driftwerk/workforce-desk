@@ -131,7 +131,7 @@ const hearFront = (heard: () => void): (() => void) => {
   return () => document.removeEventListener("visibilitychange", heard);
 };
 
-const useInFront = (): boolean => useSyncExternalStore(hearFront, () => document.visibilityState === "visible");
+export const useInFront = (): boolean => useSyncExternalStore(hearFront, () => document.visibilityState === "visible");
 
 /** Whether the person's last words may still be answered: for a while
  *  after the phone saw them last in the conversation. */

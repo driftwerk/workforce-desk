@@ -25,7 +25,7 @@ import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Plac
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
-import { threadsMoved } from "./threads";
+import { forgetThreads, threadsMoved } from "./threads";
 import { takingTurns } from "./turns";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
@@ -298,6 +298,7 @@ const hearComputer = (computer: Computer): (() => void) => {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS), features });
         moved();
+        threadsMoved(computer.id);
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
       changed: (what, at) => (what === "appearance" ? void readAppearance(computer.id) : what === "threads" ? threadsMoved(computer.id, at?.agentId) : moved()),
@@ -359,6 +360,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
         hello: (features) => {
           following.get(id)!.keepsList = features.has(NEEDS_FEATURE);
           freshen(id, { features });
+          threadsMoved(id);
           void readAgents(id);
           void readNeeds(id);
           resumeChats(id);
@@ -375,6 +377,7 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
         closed: () => undefined,
         unavailable: () => {
           again = setTimeout(renew, NO_LINK_MS);
+          freshen(id, { features: new Set() });
           following.get(id)!.keepsList = false;
           void readNeeds(id);
           resumeChats(id);
@@ -457,6 +460,7 @@ const forget = (id: string): void => {
   following.delete(id);
   forgetSaves(id);
   forgetChats(id);
+  forgetThreads(id);
   forgetTalks(id);
   forgetTells(id);
   leaveComputer(id);

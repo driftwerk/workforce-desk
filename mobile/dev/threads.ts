@@ -49,13 +49,18 @@ const LEDGER: Seed[] = [{ name: "Supplier invoices that don’t match the purcha
 const HOME: Seed[] = [{ name: "Draft the newsletter", asked: "Draft this month’s newsletter", replies: ["Here is a first draft with the three stories you picked."], minutes: 30 }];
 
 /** Seeds `seeds` as `agent`'s threads, each on a message of the person's in
- *  its DM, the ids of those messages in order. */
+ *  its DM kept oldest first, the ids of those messages in `seeds`' order. */
 const sow = (seeds: readonly Seed[], keep: (at: string, row: Partial<HubMessage>) => string, list: (threads: object[]) => void): string[] => {
-  const parents = seeds.map((t) => {
-    const parent = keep("", { from: "user", text: t.asked, at: ago(t.minutes + 30) });
-    t.replies.forEach((text, i) => keep(parent, { text, at: ago(t.minutes + t.replies.length - i) }));
-    return parent;
-  });
+  const sown = new Map(
+    [...seeds]
+      .sort((a, b) => b.minutes - a.minutes)
+      .map((t) => {
+        const parent = keep("", { from: "user", text: t.asked, at: ago(t.minutes + 30) });
+        t.replies.forEach((text, i) => keep(parent, { text, at: ago(t.minutes + t.replies.length - i) }));
+        return [t, parent] as const;
+      }),
+  );
+  const parents = seeds.map((t) => sown.get(t)!);
   list(
     seeds.map((t, i) => ({
       parent: parents[i],

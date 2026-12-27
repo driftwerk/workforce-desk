@@ -14,8 +14,13 @@ const LISTS = ["desk.dm_threads", "desk.threads"];
 const SEARCHES = [...LISTS, "desk.threads_search", "desk.search"];
 const NOW = "2026-12-27T10:00:00Z";
 
+const AGENTS = [
+  { id: "scout", name: "Scout", default: true },
+  { id: "ledger", name: "Ledger" },
+];
+
 const joins = (id: string, link: string[], over: Parameters<typeof workspace>[1] = {}): RemoteHub => {
-  const hub = new RemoteHub(id, undefined, () => native.cut(id));
+  const hub = new RemoteHub(id, AGENTS, () => native.cut(id));
   hub.link = link;
   native.hubs.set(id, hub.as());
   native.workspaces = { ...native.workspaces, hubs: [...native.workspaces.hubs, workspace(id, over)] };
@@ -24,11 +29,11 @@ const joins = (id: string, link: string[], over: Parameters<typeof workspace>[1]
 
 /** Hub `hub` with the person's message `parent` in its DM, a thread on it
  *  named `name`, and `replies` in it. */
-const threaded = (hub: RemoteHub, { name = "Fix the flaky upload test", replies = ["Found it: the retry loop never waits."], mark = "needs", unread = 1 } = {}): string => {
-  hub.keep("scout", { from: "user", text: "Can you look at the upload test?", at: "2026-12-27T09:00:00Z" });
-  const parent = hub.saidWith("scout").at(-1)!.id;
-  replies.forEach((text, i) => hub.keep(`scout#${parent}`, { text, at: `2026-12-27T09:1${i}:00Z` }));
-  hub.threads.scout = [
+const threaded = (hub: RemoteHub, { name = "Fix the flaky upload test", replies = ["Found it: the retry loop never waits."], mark = "needs", unread = 1, agent = "scout" } = {}): string => {
+  hub.keep(agent, { from: "user", text: "Can you look at the upload test?", at: "2026-12-27T09:00:00Z" });
+  const parent = hub.saidWith(agent).at(-1)!.id;
+  replies.forEach((text, i) => hub.keep(`${agent}#${parent}`, { text, at: `2026-12-27T09:1${i}:00Z` }));
+  hub.threads[agent] = [
     {
       parent,
       replies: replies.length,
@@ -131,6 +136,16 @@ describe("the Threads page", () => {
     expect(await screen.findByText("No threads yet")).toBeDefined();
     expect(screen.getByText(/Old Works is too old to list threads/)).toBeDefined();
   });
+
+  it("names a place with no link as too old, rather than waiting on it", async () => {
+    joins("w", LISTS);
+    joins("v", LISTS, { name: "Linkless Works" }).hasLink = false;
+    await open();
+    await threadsTab();
+    expect(await screen.findByText(/Linkless Works is too old to list threads/)).toBeDefined();
+    expect(screen.getByText("No threads yet")).toBeDefined();
+    expect(screen.queryByText("Getting your threads…")).toBeNull();
+  });
 });
 
 describe("searching threads", () => {
@@ -224,6 +239,55 @@ describe("a thread’s page", () => {
     expect(await within(screen.getByRole("log")).findByText(`w heard: Ship it`)).toBeDefined();
     await waitFor(() => expect((screen.getByRole("textbox", { name: "Reply in the thread" }) as HTMLTextAreaElement).value).toBe(""));
     expect(hub.askedOf("scout")).toEqual(["Can you look at the upload test?"]);
+  });
+
+  it("reads a thread of a chat never opened with the messages around it, for its answers and a reply’s lines", async () => {
+    const hub = joins("w", LISTS);
+    hub.keep("ledger", { text: "The invoices are in.", at: "2026-12-27T08:50:00Z" });
+    const parent = threaded(hub, { agent: "ledger", name: "Invoice check", mark: "running" });
+    hub.keep("ledger", { text: "All three match now.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: parent } as never });
+    await open();
+    await threadsTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Invoice check/ }));
+    const log = await screen.findByRole("log", { name: "Thread: Invoice check" });
+    expect(await within(log).findByText("All three match now.")).toBeDefined();
+    expect(within(log).getByText("Can you look at the upload test?")).toBeDefined();
+    fireEvent.change(await screen.findByRole("textbox", { name: "Reply in the thread" }), { target: { value: "Thanks" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Send" })));
+    await waitFor(() => expect(hub.heard.filter((f) => f.type === "chat")).toHaveLength(1));
+    expect((hub.heard.find((f) => f.type === "chat")!.desk as { context: unknown[] }).context).toEqual([
+      { from: "Ledger", text: "The invoices are in." },
+      { from: "You", text: "Can you look at the upload test?" },
+    ]);
+  });
+
+  it("highlights the message a thread is on when a search opened it there", async () => {
+    const hub = joins("w", SEARCHES);
+    const parent = threaded(hub);
+    hub.found = [{ agent: "scout", parent, name: "Fix the flaky upload test", matches: [{ id: parent, at: "2026-12-27T09:00:00Z", who: { kind: "you" }, kind: "anchor", excerpt: "Can you look at the upload test?" }] }];
+    await open();
+    await threadsTab();
+    await search("upload");
+    fireEvent.click(within(await screen.findByRole("region", { name: "Fix the flaky upload test" })).getByRole("button"));
+    await waitFor(() => expect(document.querySelector(`[data-message-id="${parent}"]`)?.getAttribute("data-hit")).toBe("true"));
+    expect(screen.getByText(/1 of 1 for “upload”/)).toBeDefined();
+  });
+
+  it("sends a reply lost on its way again as the same message", async () => {
+    const hub = joins("w", LISTS);
+    threaded(hub);
+    hub.does.push("lostBefore");
+    await open();
+    await threadsTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Fix the flaky upload test/ }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Reply in the thread" }), { target: { value: "Ship it" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Send" })));
+    expect(await screen.findByText(/it may not have arrived/)).toBeDefined();
+    await pass(5_000);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Send" })));
+    await waitFor(() => expect(hub.heard.filter((f) => f.type === "chat")).toHaveLength(2));
+    const [first, again] = hub.heard.filter((f) => f.type === "chat").map((f) => (f.desk as { message: string }).message);
+    expect(again).toBe(first);
   });
 
   it("keeps a reply that wasn’t taken, and says why", async () => {

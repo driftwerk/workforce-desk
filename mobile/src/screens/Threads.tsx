@@ -167,9 +167,8 @@ function Row({ row }: { row: ThreadRow }) {
             <time>{clockOf(row.lastAt)}</time>
           </span>
           <span className="muted thread-said">
-            <span className="who">{row.who}</span> {row.snippet}
+            <span className="thread-where">{row.where}</span> · <span className="who">{row.who}</span> {row.snippet}
           </span>
-          <span className="thread-where">{row.where}</span>
         </span>
       </button>
     </li>
@@ -241,7 +240,7 @@ function Results({ q }: { q: string }) {
         </Button>
       )}
       {asked && !found.loading && found.answered && found.threads.length === 0 && (
-        <Empty title="No matches in your threads">{anyOf(q) ? "None of those words is in a thread." : "Try fewer words, or turn on Finished too."}</Empty>
+        <Empty title="No matches in your threads">{anyOf(q) ? "None of those words is in a thread." : filters.finished ? "Try fewer words." : "Try fewer words, or turn on Finished too."}</Empty>
       )}
       {(!asked || (found.loading && found.threads.length === 0)) && <Empty title="Searching…" />}
       <Button onPress={clearFind}>Clear the search</Button>

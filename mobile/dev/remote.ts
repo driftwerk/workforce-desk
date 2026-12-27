@@ -184,7 +184,7 @@ export class RemoteHub {
     if (what === "search") {
       const q = (searchParams.get("q") ?? "").toLowerCase();
       const matches = this.saidWith(agent).filter((m) => (m.text ?? "").toLowerCase().includes(q)).reverse();
-      return { status: 200, body: { matches: matches.map((m) => ({ id: m.id, excerpt: m.text, at: m.at })), more: false } };
+      return { status: 200, body: { matches: matches.map((m) => ({ id: m.id, from: m.from === "user" ? "user" : "agent", excerpt: m.text, at: m.at })), more: false } };
     }
     const all = this.saidWith(keptAt(agent, searchParams.get("channel")));
     const around = searchParams.get("around");
