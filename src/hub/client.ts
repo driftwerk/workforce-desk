@@ -321,6 +321,8 @@ export class HubError extends Error {
     readonly holder?: string,
     /** How many seconds to wait before asking again, when the hub says. */
     readonly retryIn?: number,
+    /** Which of the refusal's reasons it is, when the hub names one. */
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -354,20 +356,22 @@ export const refusal = async (res: Response): Promise<HubError> => {
   let hubs: string[] | undefined;
   let holder: string | undefined;
   let retryIn: number | undefined;
+  let reason: string | undefined;
   try {
     const body: unknown = JSON.parse(text);
     if (body && typeof body === "object") {
-      const { error, said, code: c, hubs: h, holder: held, retryInSeconds: wait } = body as Record<string, unknown>;
+      const { error, said, code: c, hubs: h, holder: held, retryInSeconds: wait, reason: which } = body as Record<string, unknown>;
       message = typeof said === "string" && said.trim() ? said : typeof error === "string" && error.trim() ? error : "";
       if (typeof c === "string" && c) code = c;
       if (Array.isArray(h) && h.length && h.every((x) => typeof x === "string")) hubs = h as string[];
       if (typeof held === "string" && held) holder = held;
       if (typeof wait === "number" && wait > 0) retryIn = wait;
+      if (typeof which === "string" && which) reason = which;
     }
   } catch {
     /* a plain-text body */
   }
-  return new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn);
+  return new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn, reason);
 };
 
 /** Chooses `image` as the picture at `path` on a hub (null: chooses none,

@@ -170,6 +170,19 @@ describe("the list", () => {
     expect(useNeedsYou.getState().reads.dw).toBeTruthy();
   });
 
+  it("keeps a newer list when an older read is refused after it", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const answer = hub.answer.bind(hub);
+    hub.items = [need("a")];
+    hub.answer = () => new Promise((_, no) => (refuse = no));
+    const older = needsMoved(dw);
+    hub.answer = answer;
+    await needsMoved(dw);
+    refuse(new HubError(403, "not allowed"));
+    await older;
+    expect(useNeedsYou.getState().items.dw?.map((x) => x.id)).toEqual(["a"]);
+  });
+
   it("opens an item in Needs you", () => {
     openNeed("dw", "a");
     expect(useDesk.getState().view).toBe("needs");
