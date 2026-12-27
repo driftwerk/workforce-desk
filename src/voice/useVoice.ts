@@ -3,6 +3,7 @@ import { acknowledgement } from "./ack";
 import { shown } from "./heard";
 import { hubOf, useChat } from "../chat/store";
 import type { HubMessage } from "../chat/history";
+import { isWorkingNote } from "../chat/notes";
 import { mainKey, threadKey } from "../chat/thread";
 import { agentKey, FEATURES, type Agent, type DeliveryKind, type DeskVoice } from "../chat/types";
 import { openChannel } from "../rooms/picked";
@@ -499,7 +500,7 @@ export const testUpdate = async (hub: HubRef, agent: Agent, onWritten: (heard: H
   testing.add(key);
   try {
     const spoken = spokenOf(key) ?? SPOKEN;
-    const last = useChat.getState().conversations[key]?.messages.findLast((m) => m.role === "assistant" && m.content.trim());
+    const last = useChat.getState().conversations[key]?.messages.findLast((m) => m.role === "assistant" && m.content.trim() && !isWorkingNote(m));
     const update = last?.content.trim() ?? SAMPLE_UPDATE;
     const voice = updateVoice(agent, spoken);
     const unwritten = (cause: unknown) => new Error(`${agent.name} couldn’t write it to be heard.`, { cause });

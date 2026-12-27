@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
-import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
+import { readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
 import type {
   DirectivesOpen,
@@ -446,7 +446,7 @@ function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   if (!updates) return null;
   return (
     <>
-      <span>{reportsOf(readUpdates(updates.settings).cadence, offeredBy(updates.options))}</span>
+      <span>{reportsOf(readUpdates(updates.settings).cadence)}</span>
       <button type="button" className="btn btn-sm rnd-foot-change" onClick={() => openAgentSettings(agent)}>
         Change how {boss ?? "it"} reports
       </button>

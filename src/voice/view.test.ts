@@ -263,6 +263,15 @@ describe("the last exchange", () => {
     expect(lastExchange([msg("1", "assistant", "Hello", 20)], 10_000)).toEqual({ you: null, agent: null });
   });
 
+  it("is never a boss's working note, and always its words to you", () => {
+    const asked = msg("1", "user", "how is the export?", 20);
+    const told = { ...msg("2", "assistant", "It's merged.", 21), told: true };
+    const note = { ...msg("3", "assistant", "Watching CI.", 22), note: true };
+    expect(lastExchange([asked, told, note], 10_000)).toEqual({ you: "how is the export?", agent: "It's merged." });
+    expect(lastExchange([asked, note], 10_000)).toEqual({ you: "how is the export?", agent: null });
+    expect(lastExchange([asked, { ...note, told: true }], 10_000)).toEqual({ you: "how is the export?", agent: "Watching CI." });
+  });
+
   it("takes the agent's answer whatever its hub's clock says", () => {
     expect(lastExchange([msg("1", "user", "hi", 20), msg("2", "assistant", "Hello", 2)], 10_000)).toEqual({ you: "hi", agent: "Hello" });
   });

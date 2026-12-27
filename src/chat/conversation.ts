@@ -19,6 +19,7 @@ import { backoff, detach, keepAlive, OPEN } from "../hub/socket";
 import type { DeskSocket } from "../hub/transport";
 import { clip } from "../ui/graphemes";
 import { sameCall } from "./toolLine";
+import { isWorkingNote } from "./notes";
 
 /** What a turn is doing: sending, waiting on the model, writing, running a
  *  tool, tidying its context, or held by a rate limit or a model switch. */
@@ -960,9 +961,10 @@ export const finishedAnswers = (before: ConversationState, after: ConversationSt
   finished(before, after).filter((m) => m.content.trim() !== "");
 
 /** Answers that finished in this step with something to say out loud, which may
- *  be nothing to read: a reply that was only `(laughing)`. */
+ *  be nothing to read: a reply that was only `(laughing)`. A boss's working
+ *  note is never said. */
 export const finishedSpeech = (before: ConversationState, after: ConversationState): ChatMessage[] =>
-  finished(before, after).filter((m) => (m.speech ?? m.content).trim() !== "");
+  finished(before, after).filter((m) => !isWorkingNote(m) && (m.speech ?? m.content).trim() !== "");
 
 const finished = (before: ConversationState, after: ConversationState): ChatMessage[] => {
   const was = new Map(before.messages.map((m) => [m.id, m.status]));

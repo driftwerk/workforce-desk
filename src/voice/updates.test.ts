@@ -35,8 +35,10 @@ describe("what news a delivery brings you", () => {
   });
 
   it("takes rows beside what's said to you, and anything else, as no news", () => {
-    for (const mark of [{ note: true }, { noticed: true }, { notice: "turn_end" }, { reacts_to: "m0" }])
+    for (const mark of [{ noticed: true }, { notice: "turn_end" }, { reacts_to: "m0" }])
       expect(newsOf("question", message({ mark: { ...mark, told: true, said: "problem" } }))).toBeNull();
+    expect(newsOf("question", message({ mark: { note: true, said: "problem" } }))).toBeNull();
+    expect(newsOf("update", message({ mark: { note: true, told: true, said: "problem" } }))).toEqual(["problem"]);
     for (const kind of ["notice", "reminder", "job", "monitor", "file"] as const) expect(newsOf(kind, message())).toBeNull();
   });
 });

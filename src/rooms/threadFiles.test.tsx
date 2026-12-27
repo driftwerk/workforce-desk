@@ -18,7 +18,7 @@ vi.mock("../platform", async (original) => ({
     return { artifact_id: `art_${file.name}`, media_type: file.type, filename: file.name, size: file.size };
   },
 }));
-const net = vi.hoisted(() => ({ notes: "important", fetch: vi.fn() }));
+const net = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("../hub/net", async (original) => ({
   ...(await original<typeof import("../hub/net")>()),
   pairedHub: () => net,
@@ -51,8 +51,8 @@ Element.prototype.scrollIntoView = () => {};
 const BASE = "dw/allan";
 const agent = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
 const OPTIONS = ["needs_you_off", "stopped", "working_notes", "very_quiet", "channels"];
-const updates = (notes: string): BossUpdates => ({
-  settings: { working_notes: notes, channels: "on" },
+const updates = (settings: Record<string, unknown> = {}): BossUpdates => ({
+  settings: { channels: "on", ...settings },
   preset: null,
   options: OPTIONS,
   nextRoundup: null,
@@ -83,8 +83,8 @@ const live = () => ({
 const ROWS = [
   row("u1", { role: "user", content: "Keep the export moving." }),
   row("w1", { content: "Checked the queue.", note: true, weight: "routine" }),
-  row("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4" }),
-  row("w2", { content: "Told them the export is merged.", note: true, turn: "c:4", weight: "routine" }),
+  row("p1", { content: "The export is merged.", delivery: "update", told: true }),
+  row("w2", { content: "Told them the export is merged.", note: true, weight: "routine" }),
   row("n1", { content: "The push failed.", delivery: "notice", notice: "failed", weight: "important" }),
   row("w3", { content: "Started ticket 4.", note: true, weight: "important" }),
 ];
@@ -161,10 +161,9 @@ const HUBS = [
 beforeEach(() => {
   uploads.fail = null;
   uploads.sent.length = 0;
-  net.notes = "important";
   net.fetch.mockReset();
   net.fetch.mockImplementation(async (_method: string, path: string) =>
-    json(path.includes("/updates") ? updates(net.notes) : path.includes("/state") || path.includes("/work") ? { runtime: "conversation", conversations: [] } : {}),
+    json(path.includes("/updates") ? updates() : path.includes("/state") || path.includes("/work") ? { runtime: "conversation", conversations: [] } : {}),
   );
   send.mockClear();
   enqueue.mockClear();
@@ -194,8 +193,6 @@ const pick = (...files: File[]) => fireEvent.change(document.querySelector('inpu
 const chips = () => [...document.querySelectorAll(".pending-file .att-name")].map((n) => n.textContent);
 const problem = () => document.querySelector(".pending-problem")?.textContent ?? null;
 const shownIds = () => [...document.querySelectorAll("[data-message-id]")].map((m) => m.getAttribute("data-message-id")).filter((id) => ROWS.some((r) => r.id === id));
-const runs = () => [...document.querySelectorAll(".dm-notes-hidden")].map((r) => r.textContent);
-const notesRead = () => waitFor(() => expect(useBossUpdatesOf.getState()[BASE]).toBeTruthy());
 
 describe.each(PLACES)("$name", (place) => {
   describe.each(HUBS)("on $label", (hub) => {
@@ -280,20 +277,14 @@ describe.each(PLACES)("$name", (place) => {
       await waitFor(() => expect(chips()).toEqual(["notes.txt"]));
     });
 
-    it("shows its working notes as your setting for its DM says, folded under what they told you, its notices compact, and as the setting changes", async () => {
+    it("never shows its working notes, whatever its hub still keeps of the old setting, and shows its notices compact", async () => {
       place.open(hub, ROWS);
-      await notesRead();
-      await waitFor(() => expect(runs()).toEqual(["1 working note · Show it"]));
-      expect(shownIds()).toEqual(["u1", "p1", "w2", "n1", "w3"]);
-      expect(document.querySelector('article[data-message-id="w2"] details.msg-note-fold')).not.toBeNull();
+      await waitFor(() => expect(shownIds()).toEqual(["u1", "p1", "n1"]));
       expect(document.querySelector('.dm-notice[data-message-id="n1"]')).not.toBeNull();
-      act(() => readBossUpdates.known(BASE, updates("all")));
-      expect(runs()).toEqual([]);
-      expect(shownIds()).toEqual(ROWS.map((r) => r.id));
-      act(() => readBossUpdates.known(BASE, updates("off")));
-      expect(runs()).toEqual(["1 working note · Show it", "2 working notes · Show them"]);
-      expect(shownIds()).toEqual(["u1", "p1", "w2"]);
-      expect(document.querySelector('article[data-message-id="w2"] details.msg-note-fold')).not.toBeNull();
+      for (const working_notes of ["all", "off"]) {
+        act(() => readBossUpdates.known(BASE, updates({ working_notes })));
+        expect(shownIds()).toEqual(["u1", "p1", "n1"]);
+      }
     });
   });
 });

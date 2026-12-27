@@ -1,3 +1,4 @@
+import { isWorkingNote } from "../chat/notes";
 import type { ChatMessage } from "../chat/types";
 import type { AudioNow, VoiceStatus } from "./api";
 import type { MicState } from "./mic";
@@ -224,7 +225,7 @@ export const clock = (ms: number): string => {
  *  computer's clock, which stamps what you send), and what the agent has
  *  answered to it since, whatever its hub's clock says. */
 export const lastExchange = (messages: readonly ChatMessage[], since: number): { you: string | null; agent: string | null } => {
-  const said = messages.filter((m) => m.status !== "error" && m.content.trim());
+  const said = messages.filter((m) => m.status !== "error" && m.content.trim() && !isWorkingNote(m));
   const at = said.findLastIndex((m) => m.role === "user");
   if (at < 0 || Date.parse(said[at]!.at) < since) return { you: null, agent: null };
   return { you: said[at]!.content, agent: said.slice(at + 1).findLast((m) => m.role === "assistant")?.content ?? null };

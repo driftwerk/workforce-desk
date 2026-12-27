@@ -10,7 +10,7 @@ import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { servePictures } from "../pictures/testing";
 import { useUi } from "../shell/ui";
-import { notesHidden } from "./BossConversation";
+import { shownInConversation } from "./BossConversation";
 import { useSettled } from "./settled";
 import { STAYS_PAUSED } from "./ChannelPane";
 import { DmMessage } from "./Rooms";
@@ -281,9 +281,9 @@ describe("main's lines about its channels", () => {
     expect(useUi.getState().channels[BASE]).toBe("row-1");
   });
 
-  it("is never folded away with working notes, which the hub already weighed it by", () => {
+  it("always shows in a boss's conversation, which the hub already weighed it by", () => {
     const pointer: ChatMessage = { id: "p", role: "assistant", content: "#Billing export · green", at: "", status: "complete", tools: [], delivery: "notice", pointer: { conversation: "c-1", updates: 1 } };
-    for (const notes of ["off", "important"] as const) expect(notesHidden(notes, true, new Set(), () => true)(pointer)).toBe(false);
+    expect(shownInConversation(pointer)).toBe(true);
   });
 
   it("marks what a channel asks you", () => {

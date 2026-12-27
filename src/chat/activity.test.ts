@@ -81,7 +81,7 @@ describe("an answer's chip", () => {
     const steps = [{ tool: "fs.read", ok: true, ms: 10 }];
     expect(lastTurn([m("a1", { steps }), m("u1", { role: "user" })], undefined)).toEqual({ id: "a1", label: "1 step" });
     expect(lastTurn([m("a1", { steps }), m("a2")], undefined)).toBeNull();
-    expect(lastTurn([m("a1"), m("n1", { note: true, steps })], { a1: { ms: 6_000, steps: 2 } })).toEqual({ id: "a1", label: "Thought for 6s · 2 steps" });
+    expect(lastTurn([m("a1"), m("u2", { role: "user" })], { a1: { ms: 6_000, steps: 2 } })).toEqual({ id: "a1", label: "Thought for 6s · 2 steps" });
   });
 });
 
