@@ -210,8 +210,8 @@ describe("a boss's Work list", () => {
     fireEvent.click(row(/Billing export/));
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     openDmThread(BASE, "row-5");
-    expect(useUi.getState().dmThreads[BASE]).toBe("row-5");
-    expect(useThreads.getState().selected).toBeNull();
+    expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
+    expect(useThreads.getState().selected).toMatchObject({ parent: "row-5" });
     expect(opened()).toBe("row-1");
   });
 

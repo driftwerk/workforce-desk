@@ -175,4 +175,14 @@ describe("a thread target", () => {
     expect(useDesk.getState()).toMatchObject({ openId: null, activeRoom: null });
     expect(openDm).toHaveBeenCalledWith("dw/kestrel");
   });
+
+  it("brings its agent's chat tab back where another of its tabs shows", () => {
+    const openDm = vi.fn();
+    useChat.setState({ openDm, activeAgent: "dw/kestrel" });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    useUi.getState().setAgentTab("dw/kestrel", "settings");
+    openTarget({ kind: "thread", ref: { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } });
+    expect(useUi.getState().agentTabs["dw/kestrel"]).toBe("chat");
+    expect(useThreads.getState().selected).toMatchObject({ parent: "p1" });
+  });
 });

@@ -234,6 +234,10 @@ export interface DmOwner {
   main: boolean;
 }
 
+/** What the listing says was said, where the person said it: an agent's
+ *  words there may be a working note the listing doesn't mark. */
+export const yours = (s: Said | null): string | null => (s && (s.who === "user" || s.who === "you") ? s.text : null);
+
 /** The person's name for who said something in a DM thread. */
 const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);
 
@@ -248,7 +252,7 @@ export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefin
   return {
     ref,
     key: refKey(ref),
-    ...named(summaryFor(t.name, [t.anchor?.text, anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, t.snippet?.text]), !!words.reading),
+    ...named(summaryFor(t.name, [yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]), !!words.reading),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
     snippet: t.snippet ? firstLine(t.snippet.text) : plural(replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,

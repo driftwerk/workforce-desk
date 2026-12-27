@@ -119,13 +119,13 @@ export const useColumnsOpen = (): string => {
 
 /** Keeps every agent's threads read: on start and as agents come and go,
  *  those nothing tells Desk of again as the roster is read again, and ⌘\
- *  opening and closing the view. */
-function useThreadsFeed(): void {
+ *  opening and closing the view while it shows (`shows`). */
+function useThreadsFeed(shows: boolean): void {
   const listed = useChat(listedSignature);
   const roster = useChat((s) => s.roster);
   useEffect(() => readThreads(), [listed]);
   useEffect(() => refreshThreads(), [roster]);
-  useAppShortcut("toggleThreads", toggleThreads, true, { fromFields: "composers" });
+  useAppShortcut("toggleThreads", toggleThreads, shows, { fromFields: "composers" });
 }
 
 const TABS: readonly { tab: Tab; label: string; marked?: true; anchored?: true }[] = [
@@ -577,9 +577,9 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
  *  shows; else one opened beside a room or a DM. Keeps every thread read
  *  meanwhile, for the view and the Unread page. */
 export function useThreadPanel(): OpenPanel | null {
-  useThreadsFeed();
-  useEffect(oneThreadOpen, []);
   const chat = useChatAgent();
+  useThreadsFeed(chat !== null);
+  useEffect(oneThreadOpen, []);
   const room = useOpenThread();
   const dm = useOpenDmThread();
   const selected = useThreads((s) => s.selected);
@@ -605,6 +605,19 @@ export function useThreadPanel(): OpenPanel | null {
     // Only a thread opening fills the stage, not the window narrowing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened]);
+  const filling = useUi((u) => u.panelFocus?.kind === "thread");
+  const filled = useRef(filling);
+  useEffect(() => {
+    const was = filled.current;
+    filled.current = filling;
+    if (!was || filling || !narrow) return;
+    if (shown) selectThread(null);
+    else if (room) useUi.getState().setRoomThread(room.room.id, null);
+    else if (dm) useUi.getState().setDmThread(agentKey(dm.agent), null);
+    // Going back from a thread filling a crowded stage closes it, so main
+    // isn't left crushed beside it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filling]);
   return useMemo((): OpenPanel | null => {
     const element =
       shown && !gone ? (

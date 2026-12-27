@@ -118,10 +118,18 @@ describe("dmRow", () => {
     expect(dmRow(listed("p"), owner, undefined, note, { title: "Speed up the nightly" }).name).toBe("Speed up the nightly");
   });
 
+  it("never names a thread by what the listing says an agent said, which may be an unmarked working note", () => {
+    const at = "2026-12-26T12:00:00Z";
+    const noted = listed("p", { anchor: { who: "agent", text: "Working note — retried the restore drill", at }, snippet: { who: "agent", text: "Working note — still reading", at } });
+    expect(dmRow(noted, owner, undefined)).toMatchObject({ name: WORDLESS });
+    expect(dmRow(noted, owner, undefined, undefined, { replies: { first: "Restored in 11 minutes", count: 1, whole: true } }).name).toBe("Restored in 11 minutes");
+    expect(dmRow(listed("p", { anchor: { who: "user", text: "rotate the signing key tonight?", at } }), owner, undefined).name).toBe("Rotate the signing key tonight?");
+  });
+
   it("names a wordless thread by what's known so far, never as just a thread", () => {
     expect(dmRow(listed("p"), owner, undefined, undefined, { reading: true })).toMatchObject({ name: READING, reading: true });
     expect(dmRow(listed("p"), owner, undefined)).toMatchObject({ name: WORDLESS, reading: false });
-    expect(dmRow(listed("p", { snippet: { who: "agent", text: "#ok merged both PRs", at: "2026-12-26T12:00:00Z" } }), owner, undefined).name).toBe("Merged both PRs");
+    expect(dmRow(listed("p", { snippet: { who: "user", text: "#ok merged both PRs", at: "2026-12-26T12:00:00Z" } }), owner, undefined).name).toBe("Merged both PRs");
     expect(dmRow(listed("p"), owner, undefined, { text: "", mine: true, note: false }).name).toBe(WORDLESS);
   });
 

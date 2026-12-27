@@ -215,6 +215,22 @@ describe("ThreadsDock", () => {
     expect(document.querySelectorAll(".thread-panel")).toHaveLength(1);
   });
 
+  it("opens and closes with its shortcut over the agent's chat, and is left be on other screens", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: false });
+    render(<Dock />);
+    await screen.findByRole("complementary", { name: "Threads, closed" });
+    const press = () => fireEvent.keyDown(window, { code: "Backslash", key: "\\", metaKey: true });
+    press();
+    expect(useThreads.getState().open).toBe(true);
+    press();
+    expect(useThreads.getState().open).toBe(false);
+    act(() => useDesk.setState({ view: "dashboard" }));
+    press();
+    expect(useThreads.getState().open).toBe(false);
+  });
+
   it("lists the open agent's threads alone, and closes one of another agent's when its chat goes", async () => {
     hub([FEATURES.threads]);
     useChat.setState({
@@ -294,7 +310,7 @@ describe("the one thread open, on the far right", () => {
     expect(useThreads.getState().selected).toBeNull();
   });
 
-  it("fills the stage where a column would crowd main, as main's place, not on a wide window", async () => {
+  it("fills the stage where a column would crowd main, closing as it goes back, not on a wide window", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a"), thread("b")];
     useUi.setState({ panelFocus: null });
@@ -305,7 +321,12 @@ describe("the one thread open, on the far right", () => {
     await screen.findByPlaceholderText("Reply in thread");
     expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
     act(() => useUi.getState().unfocusPanel());
-    act(() => window.dispatchEvent(new Event("resize")));
+    expect(useThreads.getState().selected, "back to main closes it, leaving main whole").toBeNull();
+    expect(document.querySelector(".thread-panel")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open Threads/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     act(() => window.dispatchEvent(new Event("resize")));
     act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));

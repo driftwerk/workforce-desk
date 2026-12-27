@@ -216,6 +216,23 @@ describe("readDm", () => {
     expect(result.current.rows.map((r) => [r.key, r.name, r.replies])).toEqual([["h/kestrel#t-5", "The loader retries twice on a timeout", 1]]);
   });
 
+  it("on a hub that pages, reads the start of a thread whose listing says an agent began it, hiding one of notes alone", async () => {
+    hubWith([FEATURES.threads]);
+    const at = minute(1);
+    pages.threads = [
+      { ...thread(7, null), anchor: { who: "agent", text: "Working note — reading the loader", at } },
+      { ...thread(8, null), anchor: { who: "agent", text: "Working note — still looking", at } },
+    ];
+    around.read = (id) => [said(id, "Working note — reading the loader", { note: true })];
+    replies.read = (channel) =>
+      channel.endsWith("t-7") ? { messages: [{ id: "r1", from: "agent", text: "The loader retries twice on a timeout" }], more: false } : { messages: [{ id: "r2", from: "agent", text: "hm", mark: { note: true } }], more: false };
+    useChat.setState({ histories: {} });
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(useThreads.getState().replies["h/kestrel#t-8"]).toBeDefined());
+    const { result } = renderHook(() => useListing());
+    expect(result.current.rows.map((r) => [r.key, r.name])).toEqual([["h/kestrel#t-7", "The loader retries twice on a timeout"]]);
+  });
+
   it("drops what an older hub no longer lists", async () => {
     hubWith([]);
     pages.threads = [thread(0), thread(1)];

@@ -30,6 +30,7 @@ import {
   refOf,
   sameRef,
   wholeRows,
+  yours,
   type Anchor,
   type Filters,
   type ListedThread,
@@ -289,7 +290,7 @@ export const readWords = async (key: string, threads: readonly ListedThread[]): 
   if (!at) return;
   const keyOf = (parent: string) => `${key}#${parent}`;
   const loaded = loadedOf(key);
-  const unnamed = threads.filter((t) => !t.name && !t.anchor).map((t) => t.parent);
+  const unnamed = threads.filter((t) => !t.name && !yours(t.anchor)).map((t) => t.parent);
   const anchorOfThread = (parent: string): Anchor | null | undefined => {
     const m = loaded.get(parent);
     return m ? anchorOf(m) : useThreads.getState().anchors[keyOf(parent)];
@@ -407,14 +408,20 @@ export const readOlder = (only?: string): Promise<void> => {
   return nextSource(sourcesOf(useThreads.getState().dms, listed))?.read() ?? Promise.resolve();
 };
 
-/** The agent whose chat main shows, on its chat tab and on a hub with DM
+/** Whether agent `a`'s DM has threads, as its hub or its chat says. */
+export const hasThreads = (s: ReturnType<typeof useChat.getState>, a: Agent): boolean => {
+  const said = (f: string) => !!s.hubFeatures[a.hubId]?.has(f) || !!s.conversations[agentKey(a)]?.features?.has(f);
+  return said(FEATURES.dmThreads) || said(FEATURES.threadsAreHelpers);
+};
+
+/** The agent whose chat main shows, on its chat tab, where its DM has
  *  threads, boss or not: the one whose threads the view lists. */
 export const useChatAgent = (): string | null => {
   const shows = useDesk((s) => s.view === "rooms" && !s.activeRoom);
   const tabs = useUi((u) => u.agentTabs);
   return useChat((s) => {
     const a = shows ? s.roster.find((r) => agentKey(r) === s.activeAgent) : undefined;
-    return a && (tabs[agentKey(a)] ?? "chat") === "chat" && s.hubFeatures[a.hubId]?.has(FEATURES.dmThreads) ? agentKey(a) : null;
+    return a && (tabs[agentKey(a)] ?? "chat") === "chat" && hasThreads(s, a) ? agentKey(a) : null;
   });
 };
 

@@ -42,7 +42,7 @@ import { plural } from "../ui/glance";
 import { READING, readRepliesOf, summaryFor, type ThreadRef } from "../threads/list";
 import { summaryOf, type Summary } from "../threads/summary";
 import { isWorkingNote } from "../chat/notes";
-import { parentOpenIn, selectThread, useThreads } from "../threads/store";
+import { hasThreads, parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
 
@@ -124,15 +124,15 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 };
 
 /** Thread `parent` of DM `key` as the Threads view has it, where that view
- *  shows it: in Desk's main window, for an agent's own DM whose threads
- *  are helpers. */
+ *  shows it: in Desk's main window, for an agent's own DM on a hub with DM
+ *  threads. */
 const inView = (key: string, parent: string): ThreadRef | null => {
   const chat = useChat.getState();
-  if (useDesk.getState().detached || !chat.conversations[key]?.features?.has(FEATURES.threadsAreHelpers)) return null;
+  if (useDesk.getState().detached) return null;
   const { boss, parent: within } = splitKey(key);
   if (boss || within !== undefined) return null;
   const agent = chat.roster.find((a) => agentKey(a) === key);
-  return agent ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
+  return agent && hasThreads(chat, agent) ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
 };
 
 /** The words of message `id` of DM `key`, where it is loaded. */
@@ -146,10 +146,11 @@ const wordsOf = (key: string, id: string): string | undefined => {
 export const showChat = (agent: string): void => {
   const chat = useChat.getState();
   const desk = useDesk.getState();
-  if (desk.view === "rooms" && !desk.activeRoom && chat.activeAgent === agent) return;
+  const ui = useUi.getState();
+  if (desk.view === "rooms" && !desk.activeRoom && chat.activeAgent === agent && (ui.agentTabs[agent] ?? "chat") === "chat") return;
   if (chat.panelAgent === agent) chat.setPanelAgent(null);
   void desk.openRoom(null);
-  useUi.getState().setAgentTab(agent, "chat");
+  ui.setAgentTab(agent, "chat");
   chat.openDm(agent);
 };
 
