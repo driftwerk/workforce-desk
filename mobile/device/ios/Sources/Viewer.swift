@@ -16,7 +16,7 @@ final class Viewer: NSObject, QLPreviewControllerDataSource, QLPreviewController
     let viewer = QLPreviewController()
     viewer.dataSource = self
     viewer.delegate = self
-    viewer.show(over: screen) { isShown in
+    viewer.show(over: screen, quiet: 0.5, gone: { self.end(true) }) { isShown in
       if !isShown { self.end(false) }
     }
   }

@@ -91,7 +91,8 @@ const again = async (): Promise<void> => {
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // What waits longer than a day is folded away: the needs below are of this time.
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-26T09:05:00Z") });
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     disconnect(): void {}
