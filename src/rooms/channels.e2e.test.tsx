@@ -224,6 +224,28 @@ describe("a boss's old work channels, end to end", () => {
     expect(release.chats[0]).toMatchObject({ content: "ship it on Monday" });
     expect(linkOf()!.chats).toHaveLength(0);
     expect(within(pane).queryByRole("checkbox", { name: /also/i })).toBeNull();
+    expect(document.querySelector('[data-message-id="p1"] .ptr-open')).toBeNull();
+  });
+
+  it("opens an archived one as a channel, its box saying writing reopens it", async () => {
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
+    fireEvent.click(rowNamed(/^Old invoices/));
+    const pane = await screen.findByRole("region", { name: "Thread Old invoices" });
+    const box = within(pane).getByRole("textbox", { name: "Message #Old invoices" });
+    expect(box.getAttribute("placeholder")).toBe("Writing here reopens the channel");
+    expect(within(pane).queryByRole("checkbox", { name: /also/i })).toBeNull();
+    expect(within(pane).queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  it("keeps one archived meanwhile, reading the archived ones again", async () => {
+    hub.listed = [];
+    await opened();
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Old channel$/)).toBeTruthy());
+    hub.channels = hub.channels.map((c) => (c.conversation === "c-1" ? { ...c, channel_state: "archived" } : c));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.waitFor(() => expect(hub.asked.filter((a) => a.endsWith("/channels?archived"))).toHaveLength(2));
+    await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Done, Old channel$/)).toBeTruthy());
   });
 
   it("stops one at work and resumes one that kept failing, from its thread", async () => {

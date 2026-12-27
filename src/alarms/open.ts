@@ -6,7 +6,7 @@ import { needsMoved, openNeed, useNeedsYou } from "../needs/store";
 import { waits } from "../needs/waiting";
 import { focusMainWindow } from "../platform";
 import { openAgent, openInRooms } from "../rooms/AgentPanel";
-import { openDmThread } from "../rooms/DmThread";
+import { openDmThread } from "../rooms/openThread";
 import { openLink } from "../shell/links";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";

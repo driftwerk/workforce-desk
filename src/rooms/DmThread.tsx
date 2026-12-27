@@ -6,7 +6,7 @@ import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
-import { mainKey, splitKey, threadKey, type ThreadSummary } from "../chat/thread";
+import { mainKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
 import { useHubCommands } from "../chat/commands";
 import { agentKey, FEATURES, threadChannel, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
@@ -28,18 +28,17 @@ import { JumpPill } from "./JumpPill";
 import { repliesText } from "./ThreadBar";
 import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
-import { useDesk } from "../hub/store";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
 import { HiddenNotes, useWorkingNotes } from "./BossConversation";
 import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
 import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
-import { workChannelOn } from "../threads/channels";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { nameOf, type ThreadRef } from "../threads/list";
-import { parentOpenIn, selectThread, useThreads } from "../threads/store";
+import { nameOf } from "../threads/list";
+import { parentOpenIn, useThreads } from "../threads/store";
+import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
 
@@ -118,42 +117,6 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
   const beside = useUi((u) => u.dmThreads[agent] === parent);
   const viewed = useThreads((s) => parentOpenIn(agent)(s) === parent);
   return beside || viewed;
-};
-
-/** Thread `parent` of DM `key` as the Threads view has it, where that view
- *  shows it: in Desk's main window, for an agent's own DM whose threads
- *  are helpers, or for one of its boss's old work channels. */
-const inView = (key: string, parent: string): ThreadRef | null => {
-  const chat = useChat.getState();
-  const shown = !!chat.conversations[key]?.features?.has(FEATURES.threadsAreHelpers) || !!workChannelOn(chat.channels[key] ?? [], parent);
-  if (useDesk.getState().detached || !shown) return null;
-  const { boss, parent: within } = splitKey(key);
-  if (boss || within !== undefined) return null;
-  const agent = chat.roster.find((a) => agentKey(a) === key);
-  return agent ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
-};
-
-/** The words of message `id` of DM `key`, where it is loaded. */
-const wordsOf = (key: string, id: string): string | undefined => {
-  const s = useChat.getState();
-  return (s.histories[key]?.messages.find((m) => m.id === id) ?? s.conversations[key]?.messages.find((m) => m.id === id) ?? s.starting[key]?.find((m) => m.id === id))?.content;
-};
-
-/** Opens thread `parent` of agent `agent`'s DM in the Threads view, by
- *  `named` or the start of its message; where that view doesn't show it,
- *  beside the DM in Rooms: from a grid's pane or the side panel (`inPane`),
- *  which have no room for it, the DM opens there first. */
-export const openDmThread = (agent: string, parent: string, inPane = false, named?: string): void => {
-  const ref = inView(agent, parent);
-  if (ref) return selectThread(ref, null, named ?? nameOf(null, wordsOf(agent, parent)));
-  if (inPane) {
-    const chat = useChat.getState();
-    if (chat.panelAgent === agent) chat.setPanelAgent(null);
-    void useDesk.getState().openRoom(null);
-    useUi.getState().setAgentTab(agent, "chat");
-    chat.openDm(agent);
-  }
-  useUi.getState().setDmThread(agent, parent);
 };
 
 /** Under a message with replies: how many, when last, and who is working in

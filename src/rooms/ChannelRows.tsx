@@ -12,7 +12,8 @@ import { CardsOn } from "./cards";
 import { useSettled } from "./settled";
 import { holdsAnything } from "../threads/channels";
 import { useArchivedChannels } from "../threads/oldChannels";
-import { openDmThread } from "./DmThread";
+import { parentOpenIn, useThreads } from "../threads/store";
+import { openDmThread } from "./openThread";
 import { pointerOf, titleOf } from "./workList";
 
 // What a boss's main DM shows of its old work channels (DW-927 §6, §9.4):
@@ -41,9 +42,11 @@ function OpenOf({ base, anchor, label }: { base: string; anchor: string; label: 
   );
 }
 
-/** Open, where the channel is listed and holds anything to show. */
+/** Open, where the channel is listed, holds anything to show and isn't
+ *  the thread open already. */
 function OpenIt({ found, label = "Open" }: { found: { base: string; c: WorkChannel } | undefined; label?: string }) {
-  return found && holdsAnything(found.c) ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
+  const shown = useThreads((s) => !!found && parentOpenIn(found.base)(s) === found.c.anchor);
+  return found && !shown && holdsAnything(found.c) ? <OpenOf base={found.base} anchor={found.c.anchor} label={label} /> : null;
 }
 
 /** The card `itemId` among `messages`, where one carries it. */

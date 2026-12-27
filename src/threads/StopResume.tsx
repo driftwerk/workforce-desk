@@ -5,7 +5,6 @@ import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
 import { liftsPause } from "../rooms/bossState";
 import { plainError } from "../ui/plainError";
 import { titleOf } from "../rooms/workList";
-import { workChannelOn } from "./channels";
 import { clip, NAME_MAX } from "./list";
 import type { HelperChip } from "./helpers";
 import { threadsMoved } from "./store";
@@ -67,10 +66,6 @@ function StopResume({ agent, hub, child, stops, resumes, pausing }: { agent: Age
 export const HelperStop = ({ agent, hub, helper, chip }: { agent: Agent; hub: HubAccount; helper: WorkChannel; chip: HelperChip }) => (
   <StopResume agent={agent} hub={hub} child={helper} stops={chip.working} resumes={helper.state === "open" && liftsPause(helper.paused, helper.resumable)} pausing={HELPER} />
 );
-
-/** The old work channel the thread on row `anchor` of DM `key` is, on a
- *  hub that still lists it. */
-export const useChannelOn = (key: string, anchor: string): WorkChannel | undefined => useChat((s) => workChannelOn(s.channels[key] ?? [], anchor));
 
 /** Stop for old work channel `c` at work, Resume for one paused that your
  *  Resume lifts on a hub that resumes channels. */

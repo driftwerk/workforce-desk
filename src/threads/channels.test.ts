@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelMark, isWorkChannel, withChannel, withChannels, workChannelOn } from "./channels";
+import { channelMark, holdsAnything, isWorkChannel, leftOf, withChannel, withChannels, workChannelOn } from "./channels";
 import { dmRow, type ListedThread } from "./list";
 import { helperChild } from "./testing";
 
@@ -44,6 +44,29 @@ describe("which children are old work channels", () => {
     expect(workChannelOn([done, channel], "row-9")?.conversation).toBe("c-9");
     expect(workChannelOn([done], "row-9")?.conversation).toBe("c-old");
     expect(workChannelOn([helperChild({ anchor: "row-9" })], "row-9")).toBeUndefined();
+  });
+});
+
+describe("whether a channel holds anything", () => {
+  const empty = { ...channel, replies: 0, lastAt: null };
+  it.each([
+    ["nothing", empty, false],
+    ["replies", channel, true],
+    ["notes alone", { ...empty, lastAt: "2026-12-19T09:30:00Z" }, true],
+    ["a question", { ...empty, needs: 1 }, true],
+    ["a turn queued", { ...empty, queued: true }, true],
+    ["a pause", { ...empty, paused: "stop" }, true],
+    ["a session", { ...empty, sessions: [{ id: "s-1", name: "fix", state: "working" }] }, true],
+    ["unread for you", { ...empty, unread: { count: 1, for_you: 1, first: null, last: null, capped: false } }, true],
+  ])("with %s: %s", (_, c, holds) => expect(holdsAnything(c as typeof channel)).toBe(holds));
+});
+
+describe("a channel leaving a boss's children", () => {
+  it("is a work channel there before and gone after, a helper's going not counted", () => {
+    const helper = helperChild();
+    expect(leftOf([channel, helper], [channel])).toBe(false);
+    expect(leftOf([channel], [])).toBe(true);
+    expect(leftOf([], [channel])).toBe(false);
   });
 });
 

@@ -62,9 +62,17 @@ const threadOf = (c: WorkChannel): ListedThread =>
     c,
   );
 
-/** Whether channel `c` holds anything to find: words, a question, unread
- *  replies, a pause, or a turn at work. An empty one is no thread. */
-export const holdsAnything = (c: WorkChannel): boolean => c.replies > 0 || c.needs > 0 || c.running || c.queued || !!c.paused || (c.unread?.for_you ?? 0) > 0;
+/** Whether channel `c` holds anything to find: anything written, a
+ *  question, unread replies, a pause, a session, or a turn at work. An
+ *  empty one is no thread. */
+export const holdsAnything = (c: WorkChannel): boolean =>
+  c.replies > 0 || c.lastAt !== null || c.needs > 0 || c.running || c.queued || !!c.paused || c.sessions.length > 0 || (c.unread?.for_you ?? 0) > 0;
+
+/** Whether a work channel in `before` is gone from `after`. */
+export const leftOf = (before: readonly WorkChannel[], after: readonly WorkChannel[]): boolean => {
+  const kept = new Set(after.map((c) => c.conversation));
+  return before.some((c) => isWorkChannel(c) && !kept.has(c.conversation));
+};
 
 /** A DM's `listed` threads with its boss's work channels among `children`:
  *  each listed one that is a channel's as the channel's, then every channel

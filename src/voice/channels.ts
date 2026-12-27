@@ -3,9 +3,10 @@ import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
-import { openDmThread } from "../rooms/DmThread";
+import { openDmThread } from "../rooms/openThread";
 import { groupsOf, jumpsOf, titleOf, type Jump } from "../rooms/workList";
 import { workChannelOn } from "../threads/channels";
+import { knownChannels } from "../threads/oldChannels";
 import { parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { newsOf } from "./updates";
 
@@ -17,7 +18,7 @@ import { newsOf } from "./updates";
  *  old work channel open in the Threads view, else main. */
 export const spokenIn = (base: string): string => {
   const anchor = parentOpenIn(base)(useThreads.getState());
-  return anchor && workChannelOn(useChat.getState().channels[base] ?? [], anchor) ? threadKey(base, anchor) : base;
+  return anchor && workChannelOn(knownChannels(base), anchor) ? threadKey(base, anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;
