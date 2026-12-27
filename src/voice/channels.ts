@@ -4,7 +4,7 @@ import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
-import { isLiveChannel, isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
+import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
 import { loadedSummary } from "../threads/list";
 import { knownChannels } from "../threads/oldChannels";
 import { chatAgent, parentOpenIn, selectThread, useThreads } from "../threads/store";
@@ -15,11 +15,11 @@ import { newsOf } from "./updates";
 // another tells you is announced by its name.
 
 /** The conversation of boss `base` what's said to it aloud goes to: its
- *  old work channel open beside its chat, still a channel, else main. */
+ *  old work channel open beside its chat, else main. */
 export const spokenIn = (base: string): string => {
   const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
   const channel = anchor ? workChannelOn(knownChannels(base), anchor) : undefined;
-  return channel && isLiveChannel(channel) ? threadKey(base, channel.anchor) : base;
+  return channel ? threadKey(base, channel.anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;

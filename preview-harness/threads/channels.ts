@@ -128,24 +128,6 @@ export const oldChannels = (archived: boolean) =>
     unread: { count: o.unread ?? 0, for_you: o.unread ?? 0, first: null, last: null, capped: false },
   }));
 
-/** The boss's channels as a hub that retired them lists them when asked
- *  (`retired=1`): each its work main's again, archived, saying when, with
- *  what's unread in it. */
-export const retiredChannels = () =>
-  oldChannels(true).map((c) => ({
-    ...c,
-    item: null,
-    handle: null,
-    channel_state: "archived",
-    paused: null,
-    paused_said: null,
-    resumable: null,
-    running: false,
-    sessions: [],
-    needs: 0,
-    retired_at: ago(60),
-  }));
-
 /** `text` as the hub names a channel after it: whole, or cut at the last
  *  word that fits in 60 characters. */
 const cut = (text: string): string => (text.length <= 60 ? text : text.slice(0, text.lastIndexOf(" ", 60)));

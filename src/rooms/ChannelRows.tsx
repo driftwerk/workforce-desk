@@ -10,8 +10,8 @@ import type { MentionedItem } from "../hub/types";
 import { Answers } from "./Answers";
 import { CardsOn } from "./cards";
 import { useSettled } from "./settled";
-import { holdsAnything, isLiveChannel, titleOf } from "../threads/channels";
-import { useEndedChannels } from "../threads/oldChannels";
+import { holdsAnything, isWorkChannel, titleOf } from "../threads/channels";
+import { useArchivedChannels } from "../threads/oldChannels";
 import { parentOpenIn, useThreads } from "../threads/store";
 import { openDmThread } from "./openThread";
 import { pointerOf } from "./oldRows";
@@ -29,8 +29,8 @@ const channelIn = (children: Readonly<Record<string, readonly WorkChannel[]>>, c
  *  read it: with its boss's children, or archived. */
 const useChannelOf = (conversation: string): { base: string; c: WorkChannel } | undefined => {
   const listed = useChat(useShallow((s) => channelIn(s.channels, conversation)));
-  const ended = useEndedChannels(useShallow((s) => channelIn(s, conversation)));
-  return listed ?? ended;
+  const archived = useArchivedChannels(useShallow((s) => channelIn(s, conversation)));
+  return listed ?? archived;
 };
 
 /** Open: boss `base`'s old channel on `anchor`, its thread in Threads. */
@@ -125,15 +125,17 @@ const answerable = (item: MentionedItem): boolean => !!item.options?.length || !
 
 /** Main's line pointing to what a channel said or asks: one that asks on
  *  a card carries its buttons, answered on the boss's hub, until Desk
- *  hears it settled (the hub marks no card settled). */
+ *  hears it settled (the hub marks no card settled); one Desk knows
+ *  nothing of asks nothing it can answer. */
 export const PointerRow = memo(function PointerRow({ message }: { message: ChatMessage }) {
   const found = useChannelOf(message.pointer!.conversation);
   const itemId = message.pointer!.itemId;
   const settled = useSettled((s) => !!itemId && !!s.by[itemId]);
   const card = useCardOf(found, settled ? undefined : itemId);
   const asks = card && answerable(card.item) ? card : null;
-  const { name, what, needs } = pointerOf(message.content, found?.c.title);
-  const open = <OpenIt found={found} label={needs && found && isLiveChannel(found.c) ? "Open channel" : "Open"} />;
+  const { name, what, needs: asked } = pointerOf(message.content, found?.c.title);
+  const needs = asked && found !== undefined;
+  const open = <OpenIt found={found} label={needs && isWorkChannel(found.c) ? "Open channel" : "Open"} />;
   return (
     <div className={`ptr${needs ? " ptr-needs" : ""}${asks ? " ptr-asks" : ""}`} data-message-id={message.id}>
       <span className="ptr-hash" aria-hidden="true">

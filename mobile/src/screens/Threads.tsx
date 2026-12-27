@@ -30,7 +30,6 @@ const WHERE: readonly { where: Where; label: string }[] = [
   { where: "main", label: "Main" },
   { where: "dm", label: "Other agents" },
   { where: "slack", label: "Slack" },
-  { where: "retired", label: "Old channels" },
 ];
 
 const FROM: readonly { from: FindFilters["from"]; label: string }[] = [

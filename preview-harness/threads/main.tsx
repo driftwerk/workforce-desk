@@ -16,7 +16,7 @@ import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, historyOf, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
-import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads, retiredChannels } from "./channels";
+import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } from "./channels";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -28,8 +28,7 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads, re
 // main conversation is a boss's whose threads are helpers: hub=old drops
 // boss.threads_are_helpers, hub=h2 adds the paged listing), channels=1
 // (Desk's main conversation is a boss's that still runs work channels, its
-// question in Needs you: hub=h0 is one that retired them, and retired=1
-// with it lists the ones it retired, read-only), agent=<id> (the
+// question in Needs you: hub=h0 is one that retired them), agent=<id> (the
 // agent whose chat main shows: wren has no threads), threads=older|none (its
 // hub keeps no threads: an older one, or one without Postgres),
 // remote=1|machine (the hub is a team's, or another computer's engine
@@ -51,12 +50,11 @@ const CHIPS = q.get("chips") === "1";
 const H2 = q.get("hub") === "h2";
 const OLDCH = q.get("channels") === "1";
 const H0 = q.get("hub") === "h0";
-const LISTS_RETIRED = H0 && q.get("retired") === "1";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
 const BOSS = CHIPS
   ? ["boss.work_channels", "boss.channel_resume", "boss.helpers", ...(OLD ? [] : ["boss.threads_are_helpers"])]
   : OLDCH
-    ? ["boss.work_channels", "boss.channel_resume", "desk.needs_you", ...(H0 ? ["boss.helpers", "boss.threads_are_helpers"] : []), ...(LISTS_RETIRED ? ["boss.retired_channels"] : [])]
+    ? ["boss.work_channels", "boss.channel_resume", "desk.needs_you", ...(H0 ? ["boss.helpers", "boss.threads_are_helpers"] : [])]
     : [];
 const PAGED = CHIPS ? H2 : OLDCH ? false : !OLD;
 // The boss whose threads are helpers goes by an id of its own: the preview
@@ -71,7 +69,7 @@ const OFFERED = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_se
 const FEATURES = THREADLESS ? [...OFFERED.filter((f) => !THREAD_FEATURES.includes(f)), ...(THREADLESS === "older" ? ["desk.deliveries"] : [])] : OFFERED;
 // What a group's boss conversation isn't offered, as the hub has it: what
 // its DM alone keeps.
-const DM_ALONE = ["desk.search", "desk.dm_threads", "boss.work_channels", "boss.channel_resume", "boss.retired_channels", "boss.helpers", "desk.thread_starts", "desk.delete", "desk.edit"];
+const DM_ALONE = ["desk.search", "desk.dm_threads", "boss.work_channels", "boss.channel_resume", "boss.helpers", "desk.thread_starts", "desk.delete", "desk.edit"];
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -93,7 +91,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
   if ((CHIPS || OLDCH) && path === `/api/desk/boss/${MAIN}/state`) return json({ runtime: "conversation", conversations: [] });
-  if (OLDCH && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: H0 ? (LISTS_RETIRED && url.searchParams.get("retired") ? retiredChannels() : []) : oldChannels(!!url.searchParams.get("archived")) }] });
+  if (OLDCH && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: H0 ? [] : oldChannels(!!url.searchParams.get("archived")) }] });
   if (OLDCH && /^\/api\/desk\/conversations\/boss\/channels\/[^/]+\/(stop|resume)$/.test(path)) return json(path.endsWith("stop") ? {} : { resumed: "failing", said: null });
   if (CHIPS && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: CHIP_CHANNELS }] });
   if (CHIPS && /^\/api\/desk\/conversations\/boss\/helpers\/[^/]+\/(stop|resume)$/.test(path)) return json(path.endsWith("stop") ? { stopped: true } : { resumed: null, said: "Your plan's limit holds it until 18:00." });

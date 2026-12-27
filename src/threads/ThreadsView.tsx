@@ -139,7 +139,6 @@ const WHERES: readonly { where: Where; label: string }[] = [
   { where: "main", label: "Main" },
   { where: "dm", label: "Its DM" },
   { where: "slack", label: "Slack" },
-  { where: "retired", label: "Old channels" },
 ];
 
 const SORTS: readonly { sort: Sort; label: string }[] = [
@@ -152,12 +151,6 @@ const ORIGIN_ICONS: Readonly<Record<Origin, ReactNode>> = {
   main: <path d="M4 5h16v11H9l-5 4z" />,
   dm: <path d="M4 5h16v11H9l-5 4zM9 10h6" />,
   slack: <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />,
-  retired: (
-    <>
-      <rect x="3" y="4" width="18" height="5" rx="1" />
-      <path d="M5 9v10h14V9M10 13h4" />
-    </>
-  ),
   room: (
     <>
       <circle cx="9" cy="9" r="3" />

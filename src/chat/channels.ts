@@ -70,9 +70,6 @@ export interface WorkChannel {
   /** What's unread in it, on a hub that counts it; null on one that
    *  doesn't, whose rows are told unread by `lastAt` alone. */
   unread: ConversationUnread | null;
-  /** When its hub retired it: a work channel kept, read-only, as the
-   *  thread on its row, its work main's again. */
-  retiredAt: string | null;
 }
 
 const STATES: readonly ChannelState[] = ["open", "done", "archived"];
@@ -121,7 +118,6 @@ const listed = (v: unknown): WorkChannel[] => {
       slack: text(c.slack),
       read: pointOf(c.read),
       unread: conversationUnreadOf(c.unread),
-      retiredAt: text(c.retired_at),
     },
   ];
 };
@@ -171,16 +167,14 @@ export const stopHelper = async (hub: HubAccount, agentId: string, conversation:
 export const resumeHelper = (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => resume(hub, agentId, conversation, "helpers");
 
 /** The channels of your main conversation with `agentId` over `scope`
- *  (`archived` too when asked), or, on a hub with
- *  `boss.retired_channels`, the work channels it retired (`retired`);
- *  null on a hub without them, or where `agentId` is no conversing boss of
- *  yours. */
+ *  (`archived` too when asked); null on a hub without them, or
+ *  where `agentId` is no conversing boss of yours. */
 export async function fetchChannels(
   hub: HubAccount,
   agentId: string,
-  { scope = MAIN_SCOPE, archived = false, retired = false }: { scope?: string; archived?: boolean; retired?: boolean } = {},
+  { scope = MAIN_SCOPE, archived = false }: { scope?: string; archived?: boolean } = {},
 ): Promise<WorkChannel[] | null> {
-  const query = new URLSearchParams({ scope, ...(archived ? { archived: "1" } : {}), ...(retired ? { retired: "1" } : {}) });
+  const query = new URLSearchParams({ scope, ...(archived ? { archived: "1" } : {}) });
   const res = await pairedHub(hub).fetch("GET", `/api/desk/conversations/${encodeURIComponent(agentId)}/channels?${query}`);
   if (absent(res)) return null;
   if (!res.ok) throw await refusal(res);

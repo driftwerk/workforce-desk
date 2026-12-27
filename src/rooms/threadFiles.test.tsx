@@ -146,7 +146,6 @@ const channel = {
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
-  retiredAt: null,
   slack: null,
   read: null,
   unread: null,

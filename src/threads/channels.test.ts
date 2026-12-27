@@ -39,12 +39,6 @@ describe("which children are old work channels", () => {
     expect(isWorkChannel({ ...channel, helps: "ask-1" })).toBe(false);
   });
 
-  it("is a retired one too, its work main's again", () => {
-    const retired = { ...channel, item: null, state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z" };
-    expect(isWorkChannel(retired)).toBe(true);
-    expect(isWorkChannel({ ...retired, helps: "ask-1" })).toBe(false);
-  });
-
   it("goes by its work's title, else says it has none", () => {
     expect(titleOf(channel)).toBe("Billing export");
     expect(titleOf({ ...channel, title: "" })).toBe("Untitled work");
@@ -97,15 +91,14 @@ describe("a channel's mark", () => {
     [{ paused: "failing" }, "stopped"],
     [{ state: "done" as const, needs: 1 }, "done"],
     [{ state: "archived" as const }, "done"],
-    [{ state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z", needs: 1 }, null],
   ])("%o is %s", (over, mark) => expect(channelMark({ ...channel, ...over })).toBe(mark));
 });
 
 describe("a DM's threads with its old work channels", () => {
   it("on a hub that still runs channels and lists threads whole: named, marked and counted from the channel", () => {
     const [t] = withChannels([older("row-9")], [{ ...channel, needs: 1, unread: { count: 3, for_you: 2, first: "m1", last: null, capped: false } }]);
-    expect(t).toMatchObject({ parent: "row-9", name: "Billing export", mark: "needs", origin: "retired", replies: 2, unread: { for_you: 2 } });
-    expect(dmRow(t!, owner, undefined)).toMatchObject({ name: "Billing export", mark: "needs", where: "Old channel", unread: 2 });
+    expect(t).toMatchObject({ parent: "row-9", name: "Billing export", mark: "needs", origin: null, replies: 2, unread: { for_you: 2 } });
+    expect(dmRow(t!, owner, undefined)).toMatchObject({ name: "Billing export", mark: "needs", where: "Main", unread: 2 });
   });
 
   it("counts a channel its hub doesn't count unread once until it is read since its last", () => {
@@ -130,9 +123,9 @@ describe("a DM's threads with its old work channels", () => {
     ]);
   });
 
-  it("on a hub that lists threads a page at a time but still runs channels: its own words kept, the origin an old channel's", () => {
+  it("on a hub that lists threads a page at a time but still runs channels: its own words kept, where it lives too", () => {
     const [t] = withChannels([paged("row-9", { mark: "running" })], [channel]);
-    expect(t).toMatchObject({ name: "Named by its hub", mark: "running", origin: "retired", replies: 1, unread: { for_you: 0 } });
+    expect(t).toMatchObject({ name: "Named by its hub", mark: "running", origin: "main", replies: 1, unread: { for_you: 0 } });
   });
 
   it("marks a channel that waits on you so, whatever its hub's listing marks it", () => {
@@ -154,7 +147,7 @@ describe("a DM's threads with its old work channels", () => {
 
   it("leaves a thread no channel is on alone", () => {
     const t = older("row-1");
-    expect(withChannel(t, channel).origin).toBe("retired");
+    expect(withChannel(t, channel).origin).toBeNull();
     expect(withChannels([t], [channel])[0]).toBe(t);
   });
 });
@@ -174,14 +167,5 @@ describe("an old channel's thread", () => {
     expect(pausedWhy({ ...channel, paused: "failing" })).toBe("Paused · its turns kept failing.");
     expect(pausedWhy({ ...channel, paused: "stop" })).toBeNull();
     expect(pausedWhy({ ...channel, paused: "budget", state: "done" })).toBeNull();
-  });
-});
-
-describe("a retired channel among a DM's threads", () => {
-  it("is listed as an old channel by its work's name with what's unread in it, and no mark", () => {
-    const retired = { ...channel, item: null, state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z", unread: { count: 2, for_you: 1, first: null, last: null, capped: false } };
-    const [t] = withChannels([], [retired]);
-    expect(t).toMatchObject({ parent: "row-9", name: "Billing export", mark: null, origin: "retired", unread: { for_you: 1 } });
-    expect(dmRow(t!, owner, undefined)).toMatchObject({ name: "Billing export", mark: null, where: "Old channel", unread: 1 });
   });
 });
