@@ -3,6 +3,7 @@ use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::cloud::Lacks;
 use crate::rules::Listening;
 
 /// A conversation as the page is told of it.
@@ -33,6 +34,8 @@ pub struct View {
     pub asks: Vec<Waits>,
     /// Words to show, of what went wrong or can't be said aloud.
     pub notice: Option<String>,
+    /// Why the phone's built-in voice reads, and not the agent's own.
+    pub lacks: Option<Lacks>,
     /// Why it is paused, or ended.
     pub why: Option<Reason>,
     /// It goes on only once the person taps.
@@ -175,6 +178,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::cloud::Why as Lack;
 
     fn named(all: &[impl Serialize]) -> Value {
         serde_json::to_value(all).unwrap()
@@ -206,6 +210,10 @@ mod tests {
                 words: OnScreen::new("Sign in"),
             }],
             notice: None,
+            lacks: Some(Lacks {
+                why: Lack::NoCredit,
+                provider: Some("Fish Audio"),
+            }),
             why: Some(Reason::Paused(Why::PhoneCall)),
             needs_tap: true,
             messages: vec![message.clone()],
@@ -217,7 +225,8 @@ mod tests {
                 "mode": "standard", "listens": "held", "everyone": "notTested", "isHeld": true, "connection": "lost",
                 "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
                 "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
-                "notice": null, "why": "phoneCall", "needsTap": true, "messages": [message],
+                "notice": null, "lacks": { "why": "noCredit", "provider": "Fish Audio" },
+                "why": "phoneCall", "needsTap": true, "messages": [message],
             })
         );
     }
@@ -304,6 +313,33 @@ mod tests {
                 "removed",
                 "noVoice",
                 "failed",
+            ])
+        );
+        let lacks = [
+            Lack::NotConnected,
+            Lack::Slow,
+            Lack::Unavailable,
+            Lack::Busy,
+            Lack::NoKey,
+            Lack::VoiceGone,
+            Lack::NoAccess,
+            Lack::NoCredit,
+            Lack::DailyLimit,
+            Lack::NotMoved,
+        ];
+        assert_eq!(
+            named(&lacks),
+            json!([
+                "notConnected",
+                "slow",
+                "unavailable",
+                "busy",
+                "noKey",
+                "voiceGone",
+                "noAccess",
+                "noCredit",
+                "dailyLimit",
+                "notMoved",
             ])
         );
         let pauses = [

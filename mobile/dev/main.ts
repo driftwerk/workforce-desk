@@ -7,7 +7,7 @@ import { MINE } from "./mine";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
-import { SESSION, SESSIONS, standsAt } from "./sessions";
+import { DIALOG, SESSION, SESSIONS, standsAt } from "./sessions";
 import { TALKS, TIMES } from "./talks";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
@@ -24,7 +24,8 @@ import { TALKS, TIMES } from "./talks";
 // with `?talk=` that is what talking knows of it; `?everyone=tooHot` is why it
 // hears everyone, or `?everyone=none` nobody else.
 // `?session=working`, or another of SESSIONS, opens a session that stands so,
-// and with `&asks=1` what it asks.
+// and with `&asks=1` what it asks; `&dialog=one`, or another of DIALOG, has the
+// `terminal` one, or the `held` one, answered here.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
 // agent, or be in its conversation; `?attach=sheet` asks where from.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
@@ -37,6 +38,11 @@ const me = stands ? standsAt(sam(), stands) : needs === "many" ? many() : needs 
 if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
 if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
 const hub = new SharedHub({ sam: me, priya: priya() });
+const dialog = asked.get("dialog");
+if (dialog) {
+  hub.features.add("desk.questions");
+  hub.dialogs.set("q1", DIALOG[dialog]!);
+}
 if (needs === "unread") hub.fails.set("GET /api/desk/floor", { status: 500, body: { error: "It’s restarting." } });
 hub.needFaceId.add("push");
 const look = BUILTIN.find((t) => t.id === asked.get("look"));

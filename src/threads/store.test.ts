@@ -330,6 +330,7 @@ describe("goneFrom", () => {
     expect(goneFrom(ref, feed(true), known, [])).toBe(false);
     expect(goneFrom(ref, feed(false, "loading"), known, [])).toBe(false);
     expect(goneFrom(ref, feed(false), known, [{ ref } as ThreadRow])).toBe(false);
+    expect(goneFrom(ref, feed(false), known, [], true)).toBe(false);
   });
 
   it("is gone with its agent or room, unknown while those aren't read", () => {

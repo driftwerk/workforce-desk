@@ -5,7 +5,7 @@ import type { FloorNeed } from "../../src/floor/merge";
 import { floorOf } from "../../src/hub/floor";
 import { pairedHub, type HubRef } from "../../src/hub/net";
 import { apply } from "../../src/hub/sessions";
-import type { Choice, DecideRef, FloorView, Session } from "../../src/hub/types";
+import type { Choice, DecideRef, DialogAnswer, DialogQuestion, FloorView, Need, Session } from "../../src/hub/types";
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
@@ -23,9 +23,9 @@ import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
-import { forgetTells, heardLine, restoreTells, resumeTells } from "./tell";
+import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
 import { takingTurns } from "./turns";
-import { askId, isStillAsked, repliesTo } from "./waiting";
+import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
 /** What a place last said of itself: a workspace, only its agents and what
@@ -61,9 +61,17 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** Whether a message to a session goes there under its id, and once; null
+   *  until it has said. */
+  lineIds: boolean | null;
+  /** Whether what a session's terminal asks is answered there; null until it
+   *  has said. */
+  questions: boolean | null;
+  /** Whether it hasn't said what it can do in the time that takes. */
+  silent: boolean;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null, silent: false };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -85,6 +93,12 @@ interface Live {
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
 
 const NEEDS_EVERY_MS = 60_000;
+
+/** How long what waits for a computer to say what it can do waits for that. */
+const SAYS_MS = 5_000;
+
+const HAS_LINE_IDS = "desk.line.ids";
+const HAS_QUESTIONS = "desk.questions";
 
 /** The sessions' side of a computer's hub. */
 export const deskAt = (hub: HubRef): DeskHub => new DeskHub(pairedHub(hub));
@@ -257,7 +271,12 @@ const hearComputer = (computer: Computer): (() => void) => {
   const moved = () => {
     clearTimeout(returned);
     const floor = readFloor(computer.id);
-    void floor.then(() => resumeChats(computer.id));
+    void floor.then((read) => {
+      resumeChats(computer.id);
+      const { fresh, desks } = useLive.getState();
+      const news = read && fresh[computer.id]?.sessions ? dropWords(computer.id, desks[computer.id]) : null;
+      if (news) useLive.setState({ news });
+    });
     resumeTells(computer.id);
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
@@ -273,7 +292,7 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS) });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
@@ -284,6 +303,10 @@ const hearComputer = (computer: Computer): (() => void) => {
     },
     async () => null,
   );
+  const silent = setTimeout(() => {
+    freshen(computer.id, { silent: true });
+    resumeTells(computer.id);
+  }, SAYS_MS);
   const timer = setInterval(moved, NEEDS_EVERY_MS);
   const stopReturns = onReturn(() => {
     clearTimeout(returned);
@@ -291,6 +314,7 @@ const hearComputer = (computer: Computer): (() => void) => {
   });
   return () => {
     clearInterval(timer);
+    clearTimeout(silent);
     clearTimeout(returned);
     stopReturns();
     stopEvents();
@@ -481,6 +505,28 @@ export const followDesks = (): (() => void) => {
 const ONLY_THERE: ReadonlySet<string | undefined> = new Set(["phone_needs_face_id", "phone_request_not_shown"]);
 const CHANGED: ReadonlySet<string | undefined> = new Set(["item_reworded", "phone_request_changed"]);
 
+const CLOSED = "question_closed";
+
+/** What a dialog's computer says of an answer it didn't give, while the
+ *  dialog may still wait. */
+const UNGIVEN: Readonly<Record<string, string>> = {
+  question_still_open: "The question is still open in its terminal, so your answer wasn’t given. Send it again, or answer it there.",
+  question_in_terminal: "Only its terminal takes an answer to this. Answer it on your computer.",
+  session_not_running: "That session isn’t running any more, so your answer wasn’t given.",
+};
+
+/** No code: its computer never answered. */
+const LOST = "lost";
+
+/** The same, once the dialog is gone. */
+const GONE: Readonly<Record<string, string>> = {
+  [CLOSED]: "That question was closed in its terminal, so your answer wasn’t given.",
+  question_still_open: "That question is over now, and your answer wasn’t given.",
+  question_in_terminal: "That question is over now, and your answer wasn’t given.",
+  session_not_running: UNGIVEN.session_not_running!,
+  [LOST]: "The connection dropped, so it isn’t known whether your answer was given.",
+};
+
 const answered = (id: string, key: string, how: Answered | null): void => {
   if (!following.has(id)) return;
   useLive.setState(({ answers }) => {
@@ -512,9 +558,14 @@ const giving = async (id: string, key: string, give: (computer: Computer) => Pro
       answered(id, at, reread ? null : { state: "failed", why: e.message });
       return false;
     }
+    const ungiven = e instanceof HubError && UNGIVEN[e.code ?? ""];
+    if (ungiven) {
+      answered(id, at, { state: "failed", why: ungiven });
+      return false;
+    }
     if (e instanceof HubError && (e.status === 409 || e.status === 404)) {
       answered(id, at, null);
-      useLive.setState({ news: "That was already answered." });
+      useLive.setState({ news: e.code === CLOSED ? e.message : "That was already answered." });
       return true;
     }
     const why = unanswered(e) ? "Your computer didn’t say whether it got that. If this still waits, answer it again." : said(e);
@@ -533,6 +584,44 @@ export const actOn = (id: string, key: string, item: Item, act: NeedAct): Promis
  *  answer it gets is the one that counts. */
 export const answerAsk = (id: string, key: string, ask: string, text: string): Promise<boolean> =>
   giving(id, key, (c) => deskAt(hubOf(c)).answerLine(ask, text));
+
+/** The question that `need`'s session shows in its terminal, where its
+ *  computer has it answered from here: null for none, and undefined until
+ *  that is known. */
+export const useDialogOf = (computer: string, need: Need | undefined): string | null | undefined =>
+  useLive(({ desks, fresh }) => {
+    const pending = need && desks[computer]?.sessions?.[need.who.id]?.pending;
+    if (!pending || !asksInTerminal(need, pending)) return null;
+    const isHere = fresh[computer]?.questions ?? undefined;
+    return isHere === false ? null : isHere && pending.id;
+  });
+
+const dialogOf = (session: string, approval: string): string => `/api/desk/sessions/${encodeURIComponent(session)}/questions/${encodeURIComponent(approval)}`;
+
+/** All that the dialog `approval` of `session` asks. */
+export const readDialog = async (computer: Computer, session: string, approval: string): Promise<DialogQuestion[]> =>
+  (await hubCall<{ questions: DialogQuestion[] }>(hubOf(computer), "GET", dialogOf(session, approval))).questions;
+
+/** Answers all that the dialog `approval` of `session` asks, in its order:
+ *  that one alone, so that it may be given again. Words that weren't given,
+ *  or may not have been, outlast it: once it's gone they are left for its session. */
+export const answerDialog = (id: string, key: string, session: string, approval: string, answers: readonly DialogAnswer[]): Promise<boolean> =>
+  giving(id, key, async (c) => {
+    const words = answers.map((a) => a.text);
+    markWords(id, session, approval, words);
+    try {
+      await hubCall(hubOf(c), "POST", dialogOf(session, approval), { answers });
+    } catch (e) {
+      const code = unanswered(e) ? LOST : (e as HubError).code;
+      const why = code && GONE[code];
+      if (!why) throw e;
+      if (code !== CLOSED && (!(await both(readSessions(id), readNeeds(id))) || isDialogAsked(useLive.getState().desks[id], session, approval))) {
+        markWords(id, session, approval, words, why);
+        throw e;
+      }
+      throw new HubError(409, leaveWords(id, session, words, why), CLOSED);
+    }
+  });
 
 /** Leaves unanswered what a session asked on its line, or as its turn ended:
  *  what is dismissed there by the session alone is looked at first, as it may

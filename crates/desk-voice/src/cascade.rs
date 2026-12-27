@@ -16,13 +16,13 @@ use eyre::Result;
 
 use crate::conversation::{ListenMode, Timing};
 use crate::decode::Audio;
-use crate::hub::CloudSpeech;
+use crate::hub::{CloudSpeech, SpeechError};
 use crate::personal::Thresholds;
 use crate::resample::{Resampler, SPEECH_RATE};
 use crate::speech::{Heard, Listener, LocalSpeech};
-use crate::voices::{Hearing, Member, VoiceSpec};
+use crate::voices::{Hearing, Member, Provider, VoiceSpec};
 use crate::{
-    AudioIn, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState, Who,
+    AudioIn, Made, Models, SharedAudioOut, StopReason, VoiceEngine, VoiceEvents, VoiceState, Who,
 };
 
 enum Input {
@@ -60,6 +60,7 @@ enum Input {
         generation: u64,
         job: u64,
         text: String,
+        made: Option<Made>,
     },
     /// The speaker has finished one.
     Played {
@@ -74,8 +75,22 @@ enum Input {
 
 /// What to say: text in a voice, or audio already made.
 enum Speech {
-    Text(String, Option<VoiceSpec>),
+    Text(String, By),
     Audio(Audio),
+}
+
+/// Whose voice says something: this one, or Kokoro's own for none.
+#[derive(Clone)]
+struct By {
+    voice: Option<VoiceSpec>,
+    /// What makes a cloud voice, where that isn't [`Voices::cloud`].
+    cloud: Option<Arc<dyn CloudSpeech>>,
+}
+
+impl From<Option<VoiceSpec>> for By {
+    fn from(voice: Option<VoiceSpec>) -> Self {
+        Self { voice, cloud: None }
+    }
 }
 
 impl Speech {
@@ -97,6 +112,8 @@ struct Job {
 struct Given {
     id: u64,
     plays: bool,
+    /// How the first of it was made.
+    made: Option<Made>,
     /// It was told to have begun.
     is_told: bool,
     is_over: bool,
@@ -192,13 +209,22 @@ impl Cascade {
 
     /// Says `text` in `voice` (Kokoro's default when `None`).
     pub fn speak(&self, text: String, voice: Option<VoiceSpec>) {
-        self.say(Speech::Text(text, voice), false);
+        self.say(Speech::Text(text, voice.into()), false);
+    }
+
+    /// Says `text` in `voice`, which `cloud` makes if it is a cloud voice.
+    pub fn speak_by(&self, text: String, voice: VoiceSpec, cloud: Arc<dyn CloudSpeech>) {
+        let by = By {
+            voice: Some(voice),
+            cloud: Some(cloud),
+        };
+        self.say(Speech::Text(text, by), false);
     }
 
     /// Says `text` while the reply to what was asked is still to come: once
     /// it's said, the conversation goes on waiting for that reply.
     pub fn say_meanwhile(&self, text: String, voice: Option<VoiceSpec>) {
-        self.say(Speech::Text(text, voice), true);
+        self.say(Speech::Text(text, voice.into()), true);
     }
 
     /// Listens this way from now on: by name, or for the one conversation
@@ -333,6 +359,7 @@ impl Worker {
         if !self.given.is_empty() {
             tracing::info!(reason = "engine stopped", "voice: speech stopped");
         }
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.out.stop();
     }
 
@@ -386,6 +413,7 @@ impl Worker {
                 self.given.push_back(Given {
                     id,
                     plays: false,
+                    made: None,
                     is_told: false,
                     is_over: false,
                 });
@@ -410,10 +438,15 @@ impl Worker {
                 generation,
                 job,
                 text,
+                made,
             } => {
                 if generation == self.generation.load(Ordering::SeqCst) {
                     self.listener.playing(&text);
-                    self.follow(job, |given| given.plays = true);
+                    self.follow(job, |given| {
+                        if !std::mem::replace(&mut given.plays, true) {
+                            given.made = made;
+                        }
+                    });
                 }
             }
             Input::Played { generation } => {
@@ -444,7 +477,7 @@ impl Worker {
         }
         while let Some(first) = self.given.front_mut() {
             if first.plays && !std::mem::replace(&mut first.is_told, true) {
-                self.events.playing();
+                self.events.playing(first.made);
             }
             if !first.is_over {
                 return;
@@ -557,9 +590,9 @@ impl Mouth {
         {
             let parts = match speech {
                 Speech::Audio(audio) => vec![Part::Audio(audio)],
-                Speech::Text(text, voice) => sentences(&text)
+                Speech::Text(text, by) => sentences(&text)
                     .into_iter()
-                    .map(|s| Part::Text(s, voice.clone()))
+                    .map(|s| Part::Text(s, by.clone()))
                     .collect(),
             };
             self.say(parts, generation, id);
@@ -584,7 +617,7 @@ impl Mouth {
                 break;
             }
             let text = part.words().to_string();
-            let Some(audio) = self.render(part, &mut cloud_failed) else {
+            let Some((audio, made)) = self.render(part, &mut cloud_failed, &current) else {
                 continue;
             };
             if !current() {
@@ -603,6 +636,7 @@ impl Mouth {
                 generation,
                 job,
                 text,
+                made,
             });
             self.out.play(&audio.samples, audio.rate, done);
             last_rate = Some(audio.rate);
@@ -622,19 +656,37 @@ impl Mouth {
     /// A sentence as audio, in its voice and at its speed. A cloud voice that
     /// can't speak is reported once, and Kokoro says the rest at the same
     /// speed, without the cloud voice's directions, which Kokoro would read
-    /// out.
-    fn render(&self, part: Part, cloud_failed: &mut bool) -> Option<Audio> {
-        let (text, voice) = match part {
-            Part::Audio(audio) => return Some(audio),
-            Part::Text(text, voice) => (text, voice),
+    /// out. Nothing is made, or told, of one that `is_wanted` no longer.
+    fn render(
+        &self,
+        part: Part,
+        cloud_failed: &mut bool,
+        is_wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Option<(Audio, Option<Made>)> {
+        let (text, By { voice, cloud }) = match part {
+            Part::Audio(audio) => return Some((audio, None)),
+            Part::Text(text, by) => (text, by),
         };
-        if let (Some(spec), Some(cloud), false) = (&voice, &self.voices.cloud, *cloud_failed)
+        let made = |by: Provider, since: Instant, tried| {
+            Some(Made {
+                by,
+                took: since.elapsed(),
+                tried,
+            })
+        };
+        let mut tried = None;
+        let cloud = cloud.as_ref().or(self.voices.cloud.as_ref());
+        if let (Some(spec), Some(cloud), false) = (&voice, cloud, *cloud_failed)
             && spec.provider.is_cloud_speech()
         {
-            match cloud.speak(spec, &text) {
-                Ok(audio) => return Some(audio),
+            let since = Instant::now();
+            match cloud.speak_while(spec, &text, is_wanted) {
+                Ok(audio) => return Some((audio, made(spec.provider, since, None))),
+                Err(_) if !is_wanted() => return None,
+                Err(SpeechError::NotAsked) => *cloud_failed = true,
                 Err(e) => {
                     *cloud_failed = true;
+                    tried = Some((spec.provider, since.elapsed()));
                     tracing::warn!(error = %e, "voice: the cloud voice failed; Kokoro says the rest");
                     self.events
                         .cloud_voice_failed(&crate::CloudVoiceFailed::new(spec, &e));
@@ -643,24 +695,25 @@ impl Mouth {
         }
         let kokoro = voice
             .as_ref()
-            .filter(|v| v.provider == crate::voices::Provider::Kokoro)
+            .filter(|v| v.provider == Provider::Kokoro)
             .and_then(|v| v.voice.as_deref());
         let text = crate::directions::without_directions(&text);
         if text.trim().is_empty() {
             return None;
         }
         let speed = voice.as_ref().and_then(|v| v.speed);
+        let since = Instant::now();
         let audio = self.voices.kokoro.synthesize(&text, kokoro, speed);
         if audio.is_none() {
             tracing::warn!("voice: Kokoro couldn't say a sentence; going on to the next");
             self.events.error("Kokoro couldn't say part of that.");
         }
-        audio
+        audio.map(|audio| (audio, made(Provider::Kokoro, since, tried)))
     }
 }
 
 enum Part {
-    Text(String, Option<VoiceSpec>),
+    Text(String, By),
     Audio(Audio),
 }
 

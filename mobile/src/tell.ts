@@ -7,20 +7,23 @@ import { lineOf, merged } from "../../src/line/rows";
 import { computerOf, isOnline, mayRunOn } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, partsOf, without as butFor, withoutPlace } from "./keys";
-import { deskAt, readFloor, readNeeds, useLive } from "./live";
+import { deskAt, readFloor, readNeeds, useLive, type Desk } from "./live";
 import type { Computer } from "./native";
 import { changed, isTheirs, nextOf, outgoing, reopened, without, type Outbox, type Outgoing } from "./outbox";
 import { hubOf } from "./places";
 import { restore, save, saveSoon } from "./saved";
 import { readTalk } from "./talk";
 import { takingTurns } from "./turns";
-import { askId, asksInTerminal, isStillAsked } from "./waiting";
+import { askId, askOf, asksInTerminal, isStillAsked } from "./waiting";
 
 /** What the person is writing, and what of a session's it was begun in answer
  *  to. */
 interface Draft {
   text: string;
   answers?: string;
+  /** Of words for a dialog that were sent: why they weren't given, or may not
+   *  have been. */
+  ungiven?: string | undefined;
 }
 
 /** What the person writes to sessions, each session by its key. */
@@ -230,6 +233,7 @@ const mayPass = (e: unknown): boolean => unanswered(e) || (e as HubError).status
 const whyRefused = (e: unknown): string => {
   const { code, status } = e as HubError;
   if (code === "phone_not_allowed") return TOO_OLD;
+  if (code === "phone_request_changed") return NOT_ASKED;
   return status === 404 ? GONE : said(e);
 };
 
@@ -241,12 +245,17 @@ const earliest = ({ left }: Outgoing): number => Date.parse(left ?? "") - CLOCKS
 const alikeIn = (had: readonly LineMessage[], m: Outgoing): LineMessage[] =>
   m.before ? had.filter((o) => o.kind === "tell" && typed(o.text) === typed(m.text) && !m.before!.includes(o.id)) : [];
 
-/** What `m` became among what its computer `had`: one of those that wasn't
- *  written there before `m` was sent. */
-const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined => alikeIn(had, m).find((o) => !(Date.parse(o.at) < earliest(m)));
+/** What `m` became among what its computer `had`: the one of its id or, where
+ *  it left without, one of those that wasn't written there before `m` was
+ *  sent. */
+const foundIn = (had: readonly LineMessage[], m: Outgoing): LineMessage | undefined =>
+  had.find((o) => o.id === m.id) ?? (m.named ? undefined : alikeIn(had, m).find((o) => !(Date.parse(o.at) < earliest(m))));
 
 /** Of a message its computer turned away: nothing there can be it. */
-const NEVER_THERE = { before: undefined, left: undefined } as const;
+const NEVER_THERE = { before: undefined, left: undefined, named: undefined } as const;
+
+/** Why a computer that has a message's id takes nothing more under it. */
+const ID_IS_USED: ReadonlySet<string | undefined> = new Set(["line_took_back", "line_never_went_in", "line_id_taken"]);
 
 /** What of `box` its computer isn't seen to have. */
 export const unfound = (box: Outbox, had: readonly LineMessage[] = NO_ROWS): Outbox => box.filter((m) => !foundIn(had, m));
@@ -278,7 +287,8 @@ const readFloorNow = async (place: string): Promise<boolean> => {
 };
 
 /** Sends `m`; how long until it's worth trying again, or null once nothing
- *  more is to be done of it. What a computer makes of it has no mark of the
+ *  more is to be done of it. A computer that keeps its id has it once,
+ *  however often it goes. What an older one makes of it has no mark of the
  *  phone's, so it is told by its words, and by what was there before: one
  *  that may have arrived is looked for, and goes again only as the person
  *  says so. */
@@ -301,12 +311,17 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
     await arrived(key, m, there);
     return null;
   }
-  if (m.tried) {
+  const { lineIds = null, silent = false } = useLive.getState().fresh[computer.id] ?? {};
+  if (lineIds === null && !silent) return RETRY_MS;
+  // One that left with its id goes under it until its computer says otherwise.
+  const named = lineIds ?? !!m.named;
+  if (m.tried && !(m.named && named)) {
     // One alike that looks too early may be it after all, by a clock put right.
-    const isKnown = (from === null || Date.parse(from) < earliest(m)) && alikeIn(own, m).length === 0;
+    const isKnown = (from === null || Date.parse(from) < earliest(m)) && (m.named || alikeIn(own, m).length === 0);
     return arrivesIn(m) || (isKnown ? refuse(NOT_THERE) : giveBack("unsure", CANT_TELL));
   }
-  if (m.answers) {
+  // One that left with its id may be there already, and is told so first.
+  if (m.answers && !(m.named && named)) {
     if (!(await readFloorNow(computer.id))) return RETRY_MS;
     if (!isStillAsked(useLive.getState().desks[computer.id], partsOf(m.answers).id)) return refuse(NOT_ASKED);
   }
@@ -316,17 +331,19 @@ const sendOne = async (key: string, computer: Computer, m: Outgoing): Promise<nu
   const before = m.before ?? own.filter((o) => typed(o.text) === typed(m.text)).map((o) => o.id);
   const ahead = useLive.getState().desks[computer.id]?.offset ?? 0;
   const left = m.left ?? new Date(Date.now() + ahead).toISOString();
-  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, left, why: undefined });
+  await now({ state: "sending", tried: true, triedAt: new Date().toISOString(), before, left, named, why: undefined });
   try {
-    await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue"));
+    await arrived(key, m, await deskAt(hubOf(computer)).postLine(m.agent, m.text, "queue", named ? { id: m.id, ...(m.answers ? askOf(partsOf(m.answers).id) : {}) } : undefined));
     return null;
   } catch (e) {
+    const { code, status } = e as HubError;
+    const turnedAway = named && !ID_IS_USED.has(code) ? {} : NEVER_THERE;
     if (!mayPass(e)) {
-      await now(NEVER_THERE);
+      await now(turnedAway);
       return refuse(whyRefused(e));
     }
-    const isTurnedAway = !unanswered(e) && (e as HubError).status < 500;
-    await now({ state: "waiting", tried: !isTurnedAway, ...(isTurnedAway ? NEVER_THERE : {}) });
+    const isTurnedAway = !unanswered(e) && status < 500;
+    await now({ state: "waiting", tried: !isTurnedAway, ...(isTurnedAway ? turnedAway : {}) });
     return isTurnedAway ? BUSY_MS : ARRIVES_MS;
   }
 };
@@ -373,6 +390,59 @@ export const draftTell = (at: string, text: string, answers?: string): void => {
   setDraft(at, was.text ? { ...was, text } : { text, answers });
 };
 
+const WORDS = "words";
+
+/** Where the person's own words for question `n` of the dialog `approval` of
+ *  a session are kept while they're written. */
+export const wordsAt = (place: string, session: string, approval: string, n: number): string => keyOf(place, [WORDS, session, approval, n].join(":"));
+
+/** `drafts` with `words` after what is being written to `session`. */
+const withWords = (drafts: Tells["drafts"], place: string, session: string, words: readonly string[]): Tells["drafts"] => {
+  const at = keyOf(place, session);
+  const was = draftAt(drafts, at);
+  return { ...drafts, [at]: { ...(was.text.trim() ? was : NO_DRAFT), text: [was.text, ...words].filter((text) => text.trim()).join("\n\n") } };
+};
+
+const LEFT = "Your words are in the session’s message box, not sent.";
+
+/** Leaves `words`, whose question is gone, for the person to send to
+ *  `session` or not: what to tell them, `why` being why they weren't given. */
+export const leaveWords = (place: string, session: string, words: readonly string[], why: string): string => {
+  if (!words.some((text) => text.trim())) return why;
+  useTells.setState(({ drafts }) => ({ drafts: withWords(drafts, place, session, words) }));
+  keepDrafts(place);
+  return `${why} ${LEFT}`;
+};
+
+/** Has `words`, for the questions of the dialog `approval` in their order, be
+ *  ones that weren't given, as `ungiven` says, or are on their way. */
+export const markWords = (place: string, session: string, approval: string, words: readonly string[], ungiven?: string): void =>
+  words.forEach((text, n) => text.trim() && setDraft(wordsAt(place, session, approval, n), { text, ungiven }));
+
+/** Whether a computer, by what it said last (`desk`), still has the dialog
+ *  `approval` of `session`: something else may show in front of it. */
+export const isDialogAsked = (desk: Desk | undefined, session: string, approval: string): boolean =>
+  desk?.sessions?.[session]?.pending?.id === approval || !!desk?.floor?.needs.some((n) => n.id.endsWith(`:${approval}`));
+
+/** Drops the words for dialogs that a computer, by what it said last (`desk`),
+ *  no longer has. Those sent and not given are the person's to send, or not,
+ *  from the session: what to tell them of it, if there are any. */
+export const dropWords = (place: string, desk: Desk | undefined): string | null => {
+  const isOver = (key: string): boolean => {
+    const { place: at, id } = partsOf(key);
+    const [kind, session, approval] = id.split(":");
+    return at === place && kind === WORDS && !isDialogAsked(desk, session!, approval!);
+  };
+  const { drafts } = useTells.getState();
+  const over = Object.keys(drafts).filter(isOver).sort();
+  if (!over.length) return null;
+  const ungiven = over.filter((key) => drafts[key]!.ungiven);
+  const moved = ungiven.reduce((all, key) => withWords(all, place, partsOf(key).id.split(":")[1]!, [drafts[key]!.text]), drafts);
+  useTells.setState({ drafts: butFor(moved, isOver) });
+  keepDrafts(place);
+  return ungiven[0] ? `${drafts[ungiven[0]]!.ungiven} ${LEFT}` : null;
+};
+
 /** Has what was begun at `at` be in answer to `answers` after all. */
 export const keepDraft = (at: string, answers: string | undefined): void => setDraft(at, { ...draftAt(useTells.getState().drafts, at), answers });
 
@@ -396,7 +466,7 @@ export const tell = async (key: string, text: string, answers?: string): Promise
 };
 
 export const tellAgain = async (key: string, message: string): Promise<void> => {
-  await patchBox(key, (box) => box.map((m) => (m.id === message && isTheirs(m) ? { ...m, state: "waiting", tried: false, why: undefined } : m)));
+  await patchBox(key, (box) => box.map((m) => (m.id === message && isTheirs(m) ? { ...m, id: m.named ? m.id : crypto.randomUUID(), state: "waiting", tried: false, why: undefined } : m)));
   await sendWaiting(key);
 };
 

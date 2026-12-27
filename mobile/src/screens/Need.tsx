@@ -5,11 +5,12 @@ import type { FloorNeed as Asked } from "../../../src/floor/merge";
 import type { Need, PendingApproval, ShownRequest } from "../../../src/hub/types";
 import { backAt } from "../../../src/needs/words";
 import { mayRunOn } from "../computers";
-import { decide, useLive, type Answered } from "../live";
+import { decide, useDialogOf, useLive, type Answered } from "../live";
 import type { Computer } from "../native";
-import { leaveNeed, showSession } from "../nav";
+import { leaveNeed, push, showSession } from "../nav";
 import { Still } from "../Still";
 import { Bar, Button, Empty, Foot } from "../ui";
+import { Questions } from "../Questions";
 import { ReplyOptions, ReplyWords } from "../Replies";
 import { ANSWERED_THERE, Beside, ItemAnswers, ItemWords, TakesComputer, Wake, type Giving } from "../ItemAnswers";
 import { PlaceTrouble } from "../Place";
@@ -22,6 +23,17 @@ const valuesOf = (w: Waiting): string[] => (w.from === "list" ? [] : (w.need.req
 /** What each thing asked when the person first saw its card, or last opened
  *  it, while the app runs. */
 export const useSawAsking = create<Record<string, string>>(() => ({}));
+
+/** `dialog`, or while that isn't known or its answer is on its way (`isHeld`),
+ *  what it was, so that its answers stay where they are. */
+const useSteady = (dialog: string | null | undefined, isHeld: boolean): string | null => {
+  const [was, keep] = useState<string | null>(null);
+  const isKnown = dialog !== undefined && !isHeld;
+  useEffect(() => {
+    if (isKnown) keep(dialog);
+  }, [isKnown, dialog]);
+  return isKnown ? dialog : was;
+};
 
 /** One thing waiting on the person, as it was when they opened it, and its
  *  answers. One that changes meanwhile is answered only once it's shown
@@ -37,6 +49,9 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
     if (!seen && now) see(now);
   }, [seen, now]);
   const shown = seen ?? now;
+  const asking = useDialogOf(id, shown?.from === "floor" ? shown.need : undefined);
+  const dialog = useSteady(asking, how?.state === "sending");
+  const silent = useLive((s) => !!s.fresh[id]?.silent);
   const [at, asks] = [shown && `${id}/${shown.key}`, shown && askedOf(shown)];
   useEffect(() => {
     if (at && asks) useSawAsking.setState({ [at]: asks });
@@ -74,7 +89,7 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
       </div>
       <h2 className="ask">{titleOf(shown)}</h2>
       {words && <p className="own-words">{words}</p>}
-      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!replies || (!isWorkspace(place) && !mayRunOn(place) && "session" in replies)} /> : <ItemWords item={shown.item} />}
+      {shown.from === "floor" ? <FloorNeed need={shown.need} command={shown.command} listed={!dialog && (!replies || (!isWorkspace(place) && !mayRunOn(place) && "session" in replies))} /> : <ItemWords item={shown.item} />}
       {how?.state === "failed" && (
         <p className="problem" role="alert">
           {how.why}
@@ -94,12 +109,32 @@ export function NeedPage({ computer: id, need: needKey }: { computer: string; ne
           <Foot>
             <Wake computer={place} item={putOff} at={needKey} giving={giving} />
           </Foot>
-        ) : shown.from === "floor" ? (
+        ) : dialog ? null : shown.from === "floor" ? (
           <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} />
         ) : (
           <ItemAnswers key={JSON.stringify(shown.item.choices)} computer={place} item={shown.item} at={needKey} how={how} giving={giving} />
         )}
       </Still>
+      {dialog && asking === undefined && silent && (
+        <p className="muted" role="status">
+          Waiting to hear from {name}. You can answer once it’s there.
+        </p>
+      )}
+      {dialog && !changed && !putOff && !isWorkspace(place) && shown.from === "floor" && (
+        <Questions
+          key={dialog}
+          computer={place}
+          session={shown.need.who.id}
+          approval={dialog}
+          title={titleOf(shown)}
+          at={needKey}
+          giving={{ ...giving, away: giving.away || asking === undefined }}
+          note={shown.need.who.engine === "claude" && how?.state !== "failed" ? "What’s typed in its terminal stays there, unsent." : undefined}
+          otherwise={<InWords computer={place} need={shown.need} />}
+        >
+          <FloorAnswers computer={place} need={shown.need} command={shown.command} at={needKey} how={how} giving={giving} beside />
+        </Questions>
+      )}
       {replies && shown.from === "floor" && <ReplyWords computer={place} need={shown.need} at={needKey} giving={giving} />}
     </main>
   );
@@ -178,6 +213,14 @@ export const shownWhole = (need: Need, command: string | null): boolean => {
 
 const IN_WORDS = "Stop it, then answer in your own words.";
 
+/** How a question that a terminal shows is answered from the session's page. */
+const InWords = ({ computer, need }: { computer: Computer; need: Need }) => (
+  <>
+    <TakesComputer inline={false}>{mayRunOn(computer) ? IN_WORDS : `Answer it in its terminal on ${computer.name}.`}</TakesComputer>
+    <Button onPress={() => showSession(computer.id, need.who.id)}>Go to the session</Button>
+  </>
+);
+
 /** Why it takes the computer, or its terminal, when allowing or answering
  *  it does. */
 const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | null | undefined, how: Answered | undefined): string | null => {
@@ -195,7 +238,7 @@ const onlyThere = (need: Need, computer: Computer, pending: PendingApproval | nu
 };
 
 /** The answers `need`, asking to run `command`, takes from the phone, each
- *  in one tap; `inline`, on a card of the list rather than its own page,
+ *  in one tap; `beside` those of its own that are given apart; `inline`, on a card of the list rather than its own page,
  *  where what the card couldn't show whole is allowed once read to the end. */
 export function FloorAnswers({
   computer,
@@ -205,6 +248,7 @@ export function FloorAnswers({
   how,
   giving,
   inline = false,
+  beside = false,
 }: {
   computer: Computer;
   need: Asked;
@@ -213,8 +257,10 @@ export function FloorAnswers({
   how: Answered | undefined;
   giving: Giving;
   inline?: boolean;
+  beside?: boolean;
 }) {
   const pending = useLive((s) => s.desks[computer.id]?.sessions?.[need.who.id]?.pending);
+  const dialog = useDialogOf(computer.id, need);
   const why = onlyThere(need, computer, pending, how);
   const offers = offersOf(need).filter((o) => !why || o.choice !== "allow");
   const asked = need.answer.kind === "decide" ? need.answer.at : null;
@@ -232,6 +278,13 @@ export function FloorAnswers({
       {label}
     </Button>
   ));
+  if (beside) return answers.length > 0 && <Beside>{answers}</Beside>;
+  if (dialog && inline)
+    return (
+      <Button kind="main" onPress={() => push({ page: "need", computer: computer.id, key: at })}>
+        Answer it
+      </Button>
+    );
   return (
     <>
       {why && <TakesComputer inline={inline}>{why}</TakesComputer>}

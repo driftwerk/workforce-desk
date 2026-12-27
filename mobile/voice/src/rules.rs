@@ -7,11 +7,12 @@ use std::time::Duration;
 use desk_mobile_sound::{Mode, State};
 use desk_mobile_talk::{Asked, By, End as Ends, Event, Outgoing};
 use desk_voice::personal::Thresholds;
-use desk_voice::{ListenMode, StopReason};
+use desk_voice::{ListenMode, Made, StopReason};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::cloud::Lacks;
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
@@ -54,6 +55,8 @@ pub enum Input {
     /// Whether only the person can be listened to where the phone is now, and
     /// how they are told from others.
     Knows(Result<Thresholds, Everyone>),
+    /// Why the built-in voice reads, or that it needn't any more.
+    Lacks(Option<Lacks>),
     /// The voice is loaded, and whether it can tell the person from others.
     Ready {
         judges: bool,
@@ -87,6 +90,7 @@ pub enum Voice {
     Nothing,
     Speaks {
         lag: Duration,
+        made: Option<Made>,
     },
     Spoke,
     Stopped(StopReason),
@@ -147,8 +151,8 @@ pub enum Act {
     Leave(String),
     /// Has the agent stop.
     Stop,
-    /// Gives the voice something to say.
-    Speak(Say),
+    /// Gives the voice something to say, and whose words they are.
+    Speak(Say, Whose),
     /// Has the voice drop all it was given.
     Hush,
     /// Whether the voice is given what the microphone hears.
@@ -254,6 +258,7 @@ pub struct Loop {
     doing: Option<String>,
     asks: Vec<Waits>,
     notice: Option<String>,
+    lacks: Option<Lacks>,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -293,6 +298,7 @@ impl Loop {
             doing: None,
             asks: Vec::new(),
             notice: None,
+            lacks: None,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -335,6 +341,7 @@ impl Loop {
                 }
             }
             Input::Knows(knows) => self.tells_apart(now, |it| it.knows = knows),
+            Input::Lacks(lacks) => self.lacks = lacks,
             Input::Ready { judges } => {
                 self.is_ready = true;
                 if let Some(judging) = self.judging() {
@@ -462,7 +469,7 @@ impl Loop {
                 self.tells_apart(now, |it| it.is_behind = true);
             }
             Voice::Nothing => self.is_nothing(now),
-            Voice::Speaks { lag } => self.speaks(now + lag),
+            Voice::Speaks { lag, made } => self.speaks(now + lag, made),
             Voice::Spoke => {
                 if self.spoke() {
                     self.spoke_at = now;
@@ -497,12 +504,17 @@ impl Loop {
         self.turns.iter_mut().find(|turn| turn.id == id)
     }
 
-    fn speaks(&mut self, heard_at: Instant) {
+    fn speaks(&mut self, heard_at: Instant, made: Option<Made>) {
         if let Some(Timing { ended, times, .. }) =
             self.spoken_of().and_then(|turn| turn.timing.as_mut())
+            && times.first_sound.is_none()
         {
-            let after = heard_at.duration_since(*ended);
-            times.first_sound.get_or_insert(millis(after));
+            times.first_sound = Some(millis(heard_at.duration_since(*ended)));
+            times.voice = made.map(|made| made.by);
+            times.made = made.map(|made| millis(made.took));
+            let tried = made.and_then(|made| made.tried);
+            times.tried = tried.map(|(by, _)| by);
+            times.tried_for = tried.map(|(_, took)| millis(took));
         }
     }
 
@@ -1156,7 +1168,7 @@ impl Loop {
         while self.may_speak()
             && let Some(line) = self.queue.give()
         {
-            self.does(Act::Speak(line.say));
+            self.does(Act::Speak(line.say, line.whose));
         }
     }
 
@@ -1272,6 +1284,7 @@ impl Loop {
             }),
             asks: self.asks.clone(),
             notice: self.notice.clone(),
+            lacks: self.lacks.filter(|_| !is_over),
             why: match (self.course, self.sound) {
                 (Course::Over(why) | Course::Ends(why, _), _) => Some(Reason::Ended(why)),
                 (_, State::Paused { why, .. }) => Some(Reason::Paused(why)),

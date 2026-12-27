@@ -4,8 +4,8 @@ use desk_mobile_core::{Front, Hubs, Places};
 use desk_mobile_models::{Fetches, Name};
 use desk_mobile_talk::{Outgoing, Reached};
 use desk_mobile_voice::{
-    Asked, Ending, Heat, Listening, Mine, Person, Refusal, Refused, SharedSound, Start, Talks,
-    Times, View, When, load,
+    Asked, Computer, Ending, Heat, Listening, Mine, Person, Refusal, Refused, SharedSound, Start,
+    Talks, Times, View, When, load,
 };
 use tauri::async_runtime::spawn;
 use tauri::ipc::{Channel, InvokeBody, Request};
@@ -48,6 +48,10 @@ pub fn talk_start(
     let models = models.map_err(Refusal::missing)?;
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
+    let speaker = places.speaker(place).map(|speaker| {
+        let at = speaker.place.clone();
+        (Arc::new(speaker) as Arc<dyn Computer>, at)
+    });
     let audio = app.state::<Audio>();
     let start = Start {
         place,
@@ -55,6 +59,7 @@ pub fn talk_start(
         listens,
         held,
         knows: app.state::<Arc<Mine>>().inner().clone(),
+        speaker,
         when: When { page, at },
     };
     let mine = app.state::<Arc<Mine>>();

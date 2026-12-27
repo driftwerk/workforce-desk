@@ -12,7 +12,7 @@ import { queued, showQueue } from "../testing/queue";
 const kept = vi.hoisted(() => ({
   state: new Map<string, unknown>(),
   watchers: new Map<string, Set<(v: unknown) => void>>(),
-  loaded: Promise.resolve() as Promise<void>,
+  loaded: Promise.resolve({}) as Promise<Record<string, { value: unknown }>>,
 }));
 const state = kept.state;
 vi.mock("../restore/boot", () => ({
@@ -102,7 +102,7 @@ beforeEach(() => {
   );
   FakeSocket.reset();
   state.clear();
-  kept.loaded = Promise.resolve();
+  kept.loaded = Promise.resolve({});
   useDesk.setState({ view: "rooms", activeRoom: null, inbox: false, hub: null });
   for (const key of Object.keys(useChat.getState().conversations)) useChat.getState().forget(key);
   useChat.setState({
@@ -447,12 +447,11 @@ describe("typing while an agent works", () => {
   });
 
   it("keeps what Desk's file holds when it's read after the window opened", async () => {
-    let read = () => {};
-    kept.loaded = new Promise<void>((done) => (read = done));
+    let read: (held: Record<string, { value: unknown }>) => void = () => {};
+    kept.loaded = new Promise((done) => (read = done));
     const { s } = await working();
     act(() => queue("and prod"));
-    state.set(`draft.queue.${KEY}`, { items: [{ id: "q0", text: "and staging" }, ...useChat.getState().queues[KEY]!.items] });
-    await act(async () => read());
+    await act(async () => read({ [`draft.queue.${KEY}`]: { value: { items: [{ id: "q0", text: "and staging" }] } } }));
     expect(queued()).toEqual(["and staging", "and prod"]);
     expect(useChat.getState().queues[KEY]!.paused).toBe(true);
     expect(s.chats).toHaveLength(1);

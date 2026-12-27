@@ -70,6 +70,23 @@ impl Test {
     }
 }
 
+#[test]
+fn how_long_it_is_heard_ends_with_what_is_said() {
+    let test = Test::listening();
+    let second = [1.0; RATE as usize];
+    let says = || test.ear.play(&second, RATE, Box::new(|| {}));
+    assert_eq!(test.ear.still_heard(), Duration::ZERO);
+    says();
+    says();
+    let heard = test.ear.still_heard();
+    assert!(heard > Duration::from_millis(1_500) && heard <= Duration::from_secs(2));
+    test.ear.stop();
+    assert_eq!(test.ear.still_heard(), Duration::ZERO);
+    says();
+    test.phone.pauses();
+    assert_eq!(test.ear.still_heard(), Duration::ZERO);
+}
+
 fn aloud() -> State {
     State::Running {
         route: Route::Bluetooth,

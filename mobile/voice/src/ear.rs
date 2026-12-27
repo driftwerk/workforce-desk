@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use desk_mobile_sound::{Ended, State};
 use desk_voice::gate::{ECHO_TAIL, Speaking};
@@ -21,11 +21,19 @@ struct Gate {
     speaking: Speaking,
     state: watch::Receiver<State>,
     mic: Mutex<Mic>,
+    /// Until when all that was given to be said is heard.
+    heard_until: Mutex<Option<Instant>>,
 }
 
 impl Gate {
     fn mic(&self) -> MutexGuard<'_, Mic> {
         self.mic.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn heard_until(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.heard_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn hears(&self, samples: &[f32], rate: u32) {
@@ -76,6 +84,7 @@ impl Ear {
             speaking: Speaking::default(),
             state: sound.state(),
             mic: Mutex::default(),
+            heard_until: Mutex::default(),
         });
         let hears = Arc::clone(&gate);
         sound.hear(Box::new(move |samples, rate| hears.hears(samples, rate)));
@@ -96,6 +105,18 @@ impl Ear {
     pub fn listens(&self, on: bool) {
         self.gate.mic().is_open = on;
     }
+
+    /// How long what was given to be said is still heard, whoever says it.
+    pub fn still_heard(&self) -> Duration {
+        let until = *self.gate.heard_until();
+        until.map_or(Duration::ZERO, |until| {
+            until.saturating_duration_since(Instant::now())
+        })
+    }
+}
+
+pub fn lasts(samples: &[f32], rate: u32) -> Duration {
+    Duration::from_secs_f64(samples.len() as f64 / f64::from(rate.max(1)))
 }
 
 impl AudioOut for Ear {
@@ -103,10 +124,18 @@ impl AudioOut for Ear {
         let (gate, cut) = (Arc::clone(&self.gate), Arc::clone(&self.cut));
         gate.speaking.set_tail(ECHO_TAIL.max(self.sound.lag()));
         gate.speaking.started();
+        {
+            let mut until = gate.heard_until();
+            let now = Instant::now();
+            *until = Some(until.map_or(now, |until| until.max(now)) + lasts(samples, rate));
+        }
         let ended = move |ended| {
             gate.speaking.finished();
             match ended == Ended::Cut && !gate.is_running() {
-                true => cut(),
+                true => {
+                    *gate.heard_until() = None;
+                    cut();
+                }
                 false => done(),
             }
         };
@@ -114,6 +143,7 @@ impl AudioOut for Ear {
     }
 
     fn stop(&self) {
+        *self.gate.heard_until() = None;
         self.sound.stop();
     }
 

@@ -35,6 +35,9 @@ export interface Outgoing {
   /** When this first left the phone, by its session's computer's clock: a
    *  message from before then isn't it. */
   left?: string;
+  /** Whether it left with its id, for a session's computer that keeps it: it
+   *  may go again. */
+  named?: boolean;
   /** What a session asked that this answers. */
   answers?: string;
   files?: readonly Carried[];

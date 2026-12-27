@@ -29,3 +29,41 @@ W=1440 node shoot.mjs "$out" \
   older-hub-closed-1440 "hub=old" "" \
   down-night-1440 "down=1&open=1&pick=rp-0" "" \
   down-day-1440 "theme=day&down=1&open=1&pick=rp-0" ""
+# Search (DW-1231 D3): results by thread, a match opened at its reply, and
+# the search inside a thread, with messy data and an older hub.
+jump='document.querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 1500));'
+room='[...document.querySelectorAll(".found-thread")].find(t => /field-ops|releases/.test(t.textContent)).querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 2500));'
+for theme in night day; do
+  for w in 1440 1100 800; do
+    W=$w node shoot.mjs "$out" "search-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "" "jump-$theme-$w" "theme=$theme&open=1&find=rate%20limit" "$jump"
+  done
+done
+W=1440 node shoot.mjs "$out" \
+  search-none-1440 "open=1&find=zebra%20quokka" "" \
+  search-none-day-1440 "theme=day&open=1&find=zebra%20quokka" "" \
+  search-long-1440 "open=1&find=webhook" "" \
+  search-many-scrolled-1440 "open=1&find=rate" 'const s = document.querySelector(".threads-scroll"); for (let i = 0; i < 6; i++) { s.scrollTop = s.scrollHeight; await new Promise(r => setTimeout(r, 400)); }' \
+  search-older-hub-1440 "hub=old&open=1&find=rate%20limit" "" \
+  search-older-hub-day-1440 "theme=day&hub=old&open=1&find=rate%20limit" "" \
+  search-rooms-down-1440 "down=1&open=1&find=rate%20limit" "" \
+  search-in-thread-1440 "open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" "" \
+  search-in-thread-day-1440 "theme=day&open=1&pick=t-desk-0&in=CI&at=t-desk-0-d" "" \
+  search-gone-1440 "open=1&pick=t-desk-0&in=CI&at=gone" ""
+for w in 1440 1100; do
+  W=$w node shoot.mjs "$out" "search-unreadable-$w" "earlier=fail&open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 3000));'
+done
+# A match many pages back in a thread far down the list, a hub that never
+# answers, an older hub paged and asked inside a thread, and a word matched
+# by its stem.
+within='const s = document.querySelector("select[aria-label=In]"); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, "open"); s.dispatchEvent(new Event("change", { bubbles: true })); await new Promise(r => setTimeout(r, 1500));'
+more='document.querySelector(".found-more").click(); await new Promise(r => setTimeout(r, 1500));'
+W=1440 node shoot.mjs "$out" \
+  search-hang-1440 "hang=1&open=1&find=rate%20limit" 'await new Promise(r => setTimeout(r, 16000));' \
+  search-older-more-1440 "hub=old&page=3&open=1&find=rate%20limit" "$more" \
+  search-older-in-thread-1440 "hub=old&open=1&pick=t-desk-0&find=rate%20limit" "$within" \
+  search-stem-1440 "open=1&find=limits" "$jump" \
+  search-header-long-1440 "open=1&pick=t-desk-180&in=quokka" 'await new Promise(r => setTimeout(r, 4000));' \
+  jump-long-1440 "open=1&find=quokka" 'document.querySelector(".found-match").click(); await new Promise(r => setTimeout(r, 5000));' \
+  search-room-1440 "open=1&find=metadata" "" \
+  jump-room-1440 "open=1&find=metadata" "$room" \
+  search-room-in-thread-1440 "open=1&pick=rp-0&in=metadata" 'await new Promise(r => setTimeout(r, 2500));' 

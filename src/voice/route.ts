@@ -106,7 +106,7 @@ export const missingAgent = (named: string | null, roster: string[]): string =>
 /** The voice an agent's answer is read in: its own, else Desk's default, at
  *  the agent's speed in `voiceSpeeds`. */
 export const voiceFor = (
-  agent: Agent,
+  agent: Pick<Agent, "hubId" | "id">,
   agentVoices: Readonly<Record<string, VoiceSpec>>,
   defaultVoice: VoiceSpec,
   voiceSpeeds: Readonly<Record<string, number>> = {},
