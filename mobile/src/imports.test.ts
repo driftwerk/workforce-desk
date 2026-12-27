@@ -19,6 +19,7 @@ const SHARED = [
   "src/chat/conversation.ts",
   "src/chat/forms.ts",
   "src/chat/history.ts",
+  "src/chat/notes.ts",
   "src/chat/search.ts",
   "src/chat/thinking.ts",
   "src/chat/thread.ts",

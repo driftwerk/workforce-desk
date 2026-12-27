@@ -611,7 +611,7 @@ describe("the roundup's card", () => {
     useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }] });
     try {
       render(<Message message={{ ...post(card), at }} author="Desk" bossChat="local/desk" onSubmitForm={() => true} />);
-      expect(await screen.findByText("Roundups every 2 h · working notes: off")).toBeTruthy();
+      expect(await screen.findByText("Roundups every 2 h")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Change how Desk reports" }));
       expect(useUi.getState().agentTabs["local/desk"]).toBe("settings");
     } finally {

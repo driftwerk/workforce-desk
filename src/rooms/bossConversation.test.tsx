@@ -23,7 +23,7 @@ import {
   useBossWork,
   useBossWorks,
 } from "./bossState";
-import { NoticeRow, notesAway, wholeReplyOf } from "./BossConversation";
+import { NoticeRow, wholeReplyOf } from "./BossConversation";
 import { DmThreadPanel } from "./DmThread";
 import { DirectMessage, Rooms, waitsInQueue } from "./Rooms";
 import { bossKey, threadKey } from "../chat/thread";
@@ -310,69 +310,19 @@ describe("a boss's DM as its conversation", () => {
     expect(classic.container.querySelector(".msg-kind")?.textContent?.trim()).toBe("update");
   });
 
-  it("shows its working notes in full, open and muted, in markdown", async () => {
-    serve(() => json(conversation(standing())));
-    const { container } = show([msg("w1", { content: "Ticket 3 finished.\nChecking its **PR** next.", note: true })]);
-    await screen.findByRole("status", { name: "Where Allan is" });
-    const note = container.querySelector("article.msg-working-note")!;
-    expect(note.querySelector("details")).toBeNull();
-    expect(note.textContent).toContain("working note");
-    expect(note.querySelector(".msg-text.rich")?.textContent).toBe("Ticket 3 finished.\nChecking its **PR** next.");
-  });
-
-  it("folds a working note away under what its turn told you, one line until opened", async () => {
+  it("never shows its working notes, around what it told you or on their own, and closes up where they were", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show([
       msg("u1", { role: "user", content: "Morning how is everything going?", at: "2026-12-11T14:00:00Z" }),
-      msg("p1", { content: "Morning! The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
-      msg("w1", { content: "I've sent Kingsley a morning update.\nThe export is merged.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
+      msg("w1", { content: "Checking ticket 3.", note: true, at: "2026-12-11T14:00:10Z" }),
+      msg("p1", { content: "Morning! The export is merged.", delivery: "update", told: true, at: "2026-12-11T14:00:30Z" }),
+      msg("w2", { content: "| PR | Checks |\n| --- | --- |\n| #4 | 9/12 |", note: true, at: "2026-12-11T14:00:40Z" }),
+      msg("w3", { content: "```toml\nlock = false\n```", note: true, at: "2026-12-11T14:00:50Z" }),
     ]);
     await screen.findByRole("status", { name: "Where Allan is" });
-    const said = [...container.querySelectorAll("article.msg")].map((m) => m.getAttribute("data-message-id"));
-    expect(said).toEqual(["u1", "p1", "w1"]);
-    const note = container.querySelector("article.msg-working-note")!;
-    expect(note.textContent).toContain("working note");
-    const fold = note.querySelector("details.msg-note-fold") as HTMLDetailsElement;
-    expect(fold.querySelector("summary.msg-text")?.textContent).toBe("I've sent Kingsley a morning update.");
-    expect(fold.querySelector(".rich")).toBeNull();
-    fold.open = true;
-    fireEvent(fold, new Event("toggle"));
-    expect(fold.querySelector("summary")?.textContent).toBe("Show less");
-    expect(fold.querySelector(".rich")?.textContent).toBe("I've sent Kingsley a morning update.\nThe export is merged.");
-    expect(container.querySelector('article[data-message-id="p1"] details')).toBeNull();
-  });
-
-  it("folds the working note of a turn that told you twice under the last, leaving both open", async () => {
-    serve(() => json(conversation(standing())));
-    const { container } = show([
-      msg("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
-      msg("p2", { content: "Ticket 5 is green.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:35Z" }),
-      msg("w1", { content: "Told them both.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
-    ]);
-    await screen.findByRole("status", { name: "Where Allan is" });
-    const said = [...container.querySelectorAll("article.msg")].map((m) => m.getAttribute("data-message-id"));
-    expect(said).toEqual(["p1", "p2", "w1"]);
-    expect(container.querySelector('article[data-message-id="w1"] details.msg-note-fold')).not.toBeNull();
-    expect(["p1", "p2"].map((id) => container.querySelector(`article[data-message-id="${id}"] .msg-text.rich`)?.textContent)).toEqual([
-      "The export is merged.",
-      "Ticket 5 is green.",
-    ]);
-    expect(container.querySelector('article[data-message-id="p1"] details, article[data-message-id="p2"] details')).toBeNull();
-  });
-
-  it("leaves open the working notes of turns that told you nothing", async () => {
-    serve(() => json(conversation(standing())));
-    const { container } = show([
-      msg("w1", { content: "Checking ticket 3.", note: true, turn: "c:3", at: "2026-12-11T14:00:00Z" }),
-      msg("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4", at: "2026-12-11T14:00:30Z" }),
-      msg("w2", { content: "Told them the export is merged.", note: true, turn: "c:4", at: "2026-12-11T14:00:40Z" }),
-      msg("p2", { content: "Ticket 5 is green.", delivery: "update", told: true, at: "2026-12-11T14:01:00Z" }),
-      msg("w3", { content: "Watching ticket 5.", note: true, at: "2026-12-11T14:01:10Z" }),
-    ]);
-    await screen.findByRole("status", { name: "Where Allan is" });
-    const folded = (id: string) => !!container.querySelector(`article[data-message-id="${id}"] details.msg-note-fold`);
-    expect(["w1", "w2", "w3"].map(folded)).toEqual([false, true, false]);
-    expect(container.querySelector('article[data-message-id="w1"] .msg-text.rich')?.textContent).toBe("Checking ticket 3.");
+    expect([...container.querySelectorAll("[data-message-id]")].map((m) => m.getAttribute("data-message-id"))).toEqual(["u1", "p1"]);
+    expect(container.querySelectorAll(".room-msg")).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/working note|Checking ticket 3|lock = false|#4/);
   });
 
   it("shows its reaction on your message, never as a message of its own", async () => {
@@ -389,16 +339,14 @@ describe("a boss's DM as its conversation", () => {
     expect(on.closest(".room-msg")?.querySelector("[data-message-id]")?.getAttribute("data-message-id")).toBe("u1");
   });
 
-  it("shows a working note once, muted, when the hub keeps what streamed live", async () => {
+  it("shows no working note, live or kept, when the hub keeps what streamed live", async () => {
     serve(() => json(conversation(standing())));
     const { container } = show(
       [msg("w1", { content: "Looking at the export.", note: true, at: "2026-12-11T14:01:00Z" })],
       [msg("m-live", { content: "Looking at the export.", at: "2026-12-11T14:01:00Z" })],
     );
     await screen.findByRole("status", { name: "Where Allan is" });
-    const said = [...container.querySelectorAll("article.msg")];
-    expect(said).toHaveLength(1);
-    expect(said[0]!.className).toContain("msg-working-note");
+    expect(container.querySelectorAll("article.msg")).toHaveLength(0);
   });
 
   it("leaves its working notes and notices out of what's new", async () => {
@@ -442,14 +390,13 @@ describe("a boss's DM as its conversation", () => {
   });
 });
 
-describe("the working notes your setting hides", () => {
-  const OPTIONS = ["needs_you_off", "stopped", "working_notes", "very_quiet"];
-  const serveNotes = (notes: string, options = OPTIONS) =>
+describe("a boss's working notes and routine notices", () => {
+  const serveNotes = (settings: Record<string, unknown> = {}) =>
     servePictures((url) =>
       url.pathname.endsWith("/state")
         ? json(conversation(standing()))
         : url.pathname.endsWith("/updates")
-          ? json({ settings: { working_notes: notes }, preset: null, options, nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" })
+          ? json({ settings, preset: null, options: ["needs_you_off", "stopped", "working_notes", "very_quiet"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" })
           : url.pathname.endsWith("/work")
             ? json({ runtime: "conversation", conversations: [] })
             : json({}),
@@ -461,192 +408,108 @@ describe("the working notes your setting hides", () => {
     msg("w2", { content: "Started ticket 4.", note: true, weight: "important" }),
     msg("n2", { content: "The push failed.", delivery: "notice", notice: "failed", weight: "important" }),
     msg("w3", { content: "A note from before notes were weighed.", note: true }),
+    msg("n3", { content: "Back: I'm running again.", delivery: "notice" }),
     msg("p1", { content: "The export is merged.", delivery: "update", told: true, weight: "routine" }),
   ];
+  const SHOWN = ["u1", "n2", "n3", "p1"];
   const shownIds = (c: HTMLElement) => [...c.querySelectorAll("[data-message-id]")].map((m) => m.getAttribute("data-message-id"));
-  const runs = (c: HTMLElement) => [...c.querySelectorAll(".dm-notes-hidden")].map((r) => r.textContent);
-  const updatesRead = () => waitFor(() => expect(useBossUpdatesOf.getState()["dw/allan"]).toBeTruthy());
+  const settled = () => screen.findByRole("status", { name: "Where Allan is" });
 
   beforeEach(() => useBossUpdatesOf.setState({}, true));
 
-  it("hides the routine ones under Important only, in one quiet row for the run", async () => {
-    serveNotes("important");
+  it("never shows a working note nor a routine notice row, and always your words, its words to you and the rest of its notices", async () => {
+    serveNotes();
     const { container } = show(ROWS);
-    await updatesRead();
-    await waitFor(() => expect(shownIds(container)).toEqual(["u1", "w2", "n2", "w3", "p1"]));
-    expect(runs(container)).toEqual(["2 working notes · Show them"]);
+    await settled();
+    await waitFor(() => expect(shownIds(container)).toEqual(SHOWN));
+    expect(container.querySelectorAll(".room-msg")).toHaveLength(SHOWN.length);
+    expect(container.textContent).not.toMatch(/working notes? ·|Show them|Show it/);
   });
 
-  it("hides every weighed note and notice when they're off, never your words, its words to you, or what no hub weighed", async () => {
-    serveNotes("off");
-    const { container } = show(ROWS);
-    await updatesRead();
-    await waitFor(() => expect(shownIds(container)).toEqual(["u1", "w3", "p1"]));
-    expect(runs(container)).toEqual(["4 working notes · Show them"]);
+  it("reads a working notes setting its hub still keeps without showing a note, whatever it says", async () => {
+    for (const working_notes of ["all", "off", "some"]) {
+      useBossUpdatesOf.setState({}, true);
+      serveNotes({ working_notes });
+      const { container } = show(ROWS);
+      await waitFor(() => expect(useBossUpdatesOf.getState()["dw/allan"]).toBeTruthy());
+      await settled();
+      expect(shownIds(container)).toEqual(SHOWN);
+      cleanup();
+    }
   });
 
-  it("shows all of them with All, and on a hub that doesn't offer the choice", async () => {
-    serveNotes("all");
-    const all = show(ROWS);
-    await updatesRead();
-    await waitFor(() => expect(shownIds(all.container)).toEqual(ROWS.map((m) => m.id)));
-    expect(runs(all.container)).toEqual([]);
-    cleanup();
-    useBossUpdatesOf.setState({}, true);
-    serveNotes("off", []);
-    const older = show(ROWS);
-    await updatesRead();
-    await screen.findByRole("status", { name: "Where Allan is" });
-    expect(shownIds(older.container)).toEqual(ROWS.map((m) => m.id));
+  it("never shows a note still being said, nor its words", async () => {
+    serveNotes();
+    const { container } = show([msg("u1", { role: "user", content: "How's the export?" })], [msg("m-live", { content: "Looking at the export.", note: true, at: "2026-12-11T14:20:00Z" })]);
+    await settled();
+    expect(shownIds(container)).toEqual(["u1"]);
+    expect(container.textContent).not.toContain("Looking at the export.");
   });
 
-  it("shows a hidden run where it was, in this view alone, never changing the setting", async () => {
-    const fetch = serveNotes("off");
-    const { container } = show(ROWS);
-    await updatesRead();
-    fireEvent.click(await screen.findByRole("button", { name: "Show them", description: "4 working notes" }));
-    expect(shownIds(container)).toEqual(ROWS.map((m) => m.id));
-    expect(runs(container)).toEqual([]);
-    expect(fetch.mock.calls.some((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "PUT")).toBe(false);
-  });
-
-  it("counts each run apart, and says one note as one", async () => {
-    serveNotes("important");
-    const { container } = show([
-      msg("w1", { content: "Checked the queue.", note: true, weight: "routine" }),
-      msg("p1", { content: "The export is merged.", delivery: "update", told: true }),
-      msg("w2", { content: "Checked again.", note: true, weight: "routine" }),
-      msg("w3", { content: "And again.", note: true, weight: "routine" }),
-    ]);
-    await updatesRead();
-    await waitFor(() => expect(runs(container)).toEqual(["1 working note · Show it", "2 working notes · Show them"]));
-    expect(shownIds(container)).toEqual(["p1"]);
-  });
-
-  it("keeps an opened run open as its rows are kept under the hub's ids, more join it, and earlier rows load before it", () => {
-    const hidden = (m: ChatMessage) => !!m.note;
-    const yours = msg("c-1", { role: "user", content: "Go on.", clientId: "c-1" });
-    const said = msg("m-2", { content: "On it.", told: true });
-    const live = [msg("n0", { content: "Read the log.", note: true }), yours, msg("m-1", { content: "Checked the queue.", note: true }), said, msg("m-3", { content: "Started ticket 4.", note: true })];
-    const before = notesAway(live, hidden, new Set());
-    expect([...before.runs.values()].map((r) => r.count)).toEqual([1, 1, 1]);
-    const opened = new Set([...before.runs.values()].flatMap((r) => r.opens));
-    const kept = [
-      msg("p0", { content: "Earlier." }),
-      msg("h0", { content: "Read the log.", note: true }),
-      { ...yours, id: "h1" },
-      msg("h2", { content: "Checked the queue.", note: true }),
-      msg("h3", { content: "Checked it again.", note: true }),
-      { ...said, id: "h4" },
-      msg("h5", { content: "Started ticket 4.", note: true }),
-    ];
-    expect([...notesAway(kept, hidden, opened).away]).toEqual([]);
-    expect([...notesAway(kept, hidden, new Set(before.runs.get("m-1")!.opens)).away]).toEqual(["h0", "h5"]);
-  });
-
-  it("never hides a note your thread is on", async () => {
-    serveNotes("off");
-    const { container } = show([msg("w1", { content: "Checked the queue.", note: true, weight: "routine", startsThread: true }), msg("w2", { content: "Looked again.", note: true, weight: "routine" })]);
-    await updatesRead();
-    await waitFor(() => expect(runs(container)).toEqual(["1 working note · Show it"]));
-    expect(shownIds(container)).toEqual(["w1"]);
-  });
-
-  it("still folds a note under what its turn told you, whatever the setting", async () => {
-    serveNotes("off");
-    const { container } = show([
-      msg("p1", { content: "The export is merged.", delivery: "update", told: true, turn: "c:4" }),
-      msg("w1", { content: "Told them the export is merged.", note: true, turn: "c:4", weight: "routine" }),
-    ]);
-    await updatesRead();
-    await screen.findByRole("status", { name: "Where Allan is" });
-    expect(container.querySelector('article[data-message-id="w1"] details.msg-note-fold')).not.toBeNull();
-    expect(runs(container)).toEqual([]);
-  });
-
-  it("hides a note still being said when they're off, and shows it muted under Important only, until its weight is known", async () => {
-    const live = msg("m-live", { content: "Looking at the export.", note: true, at: "2026-12-11T14:20:00Z" });
-    serveNotes("off");
-    const off = show([msg("u1", { role: "user", content: "How's the export?" })], [live]);
-    await updatesRead();
-    await waitFor(() => expect(runs(off.container)).toEqual(["1 working note · Show it"]));
-    expect(shownIds(off.container)).toEqual(["u1"]);
-    cleanup();
-    useBossUpdatesOf.setState({}, true);
-    serveNotes("important");
-    const important = show([msg("u1", { role: "user", content: "How's the export?" })], [live]);
-    await updatesRead();
-    await screen.findByRole("status", { name: "Where Allan is" });
-    expect(important.container.querySelector('article[data-message-id="m-live"]')?.className).toContain("msg-working-note");
-    expect(runs(important.container)).toEqual([]);
-  });
-
-  it("never hides a note that carries a card, kept or still being said, and its card stays", async () => {
+  it("shows a note that carries a card, kept or still being said: its card always, its words only where the card is in them", async () => {
     const { spec, changes, nudged } = propose(parsePropose({ name: "Moss", dark: true, background: "#1E2A22", signal: "#5FA36B" }), NIGHT, []);
     useProposals.setState({ list: [{ spec, changes, nudged, hub: "dw", agent: "allan", at: "2026-12-11T14:01:00Z" }], loaded: true });
     const asked = msg("u1", { role: "user", content: "Make me a Desk theme in moss greens." });
     const proposed = { content: "", note: true, at: "2026-12-11T14:02:00Z" };
     const card = () => screen.findByRole("region", { name: "Theme proposal: Moss" });
 
-    serveNotes("off");
-    const kept = show([asked, msg("w9", { ...proposed, content: "Here is Moss.", weight: "important", steps: [{ tool: "theme.propose", ok: true, ms: 3 }] })]);
-    await updatesRead();
+    serveNotes();
+    const kept = show([asked, msg("w9", { ...proposed, content: "Proposing Moss now.", weight: "routine", steps: [{ tool: "theme.propose", ok: true, ms: 3 }] })]);
     await card();
     expect(shownIds(kept.container)).toEqual(["u1", "w9"]);
-    expect(runs(kept.container)).toEqual([]);
+    expect(kept.container.textContent).not.toContain("Proposing Moss now.");
     cleanup();
 
-    useBossUpdatesOf.setState({}, true);
-    serveNotes("off");
+    serveNotes();
     const live = show([asked], [msg("m-live", { ...proposed, tools: [{ name: "theme.propose: Moss", done: true }] })]);
-    await updatesRead();
     await card();
     expect(shownIds(live.container)).toEqual(["u1", "m-live"]);
     cleanup();
 
-    useBossUpdatesOf.setState({}, true);
-    serveNotes("important");
+    serveNotes();
     const form = show([asked, msg("f1", { ...proposed, content: "Which greens?\n\n```wf-form\n{}\n```", weight: "routine" })]);
-    await updatesRead();
-    await screen.findByRole("status", { name: "Where Allan is" });
+    await settled();
     expect(shownIds(form.container)).toEqual(["u1", "f1"]);
+    expect(form.container.textContent).toContain("Which greens?");
   });
 
   it("applies in the narrow sidebar as in the DM", async () => {
-    serveNotes("important");
+    serveNotes();
     seed(ROWS);
     useChat.setState({ activeAgent: null });
     const { container } = render(<DirectMessage agent="dw/allan" />);
-    await updatesRead();
-    await waitFor(() => expect(runs(container)).toEqual(["2 working notes · Show them"]));
+    await settled();
+    await waitFor(() => expect(shownIds(container)).toEqual(SHOWN));
   });
 
-  it("applies in a thread of its DM", async () => {
-    serveNotes("important");
+  it("applies in a thread of its DM, to the message it is on too", async () => {
+    serveNotes();
     useBossStates.setState({ "dw/allan": conversation(standing()) });
-    useChat.setState({
-      hubs: [HUB],
-      roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
-      histories: {
-        "dw/allan": { state: "ready", messages: [msg("k4", { role: "user", content: "Fix the flaky test." })], more: false, earlier: "idle", loadedAt: null },
-        [threadKey("dw/allan", "k4")]: {
-          state: "ready",
-          messages: [
-            msg("t1", { content: "Read the test log.", note: true, weight: "routine" }),
-            msg("t2", { content: "Started a session on it.", note: true, weight: "important" }),
-          ],
-          more: false,
-          earlier: "idle",
-          loadedAt: null,
+    const thread = (parent: ChatMessage, replies: ChatMessage[]) =>
+      useChat.setState({
+        hubs: [HUB],
+        roster: [{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }],
+        histories: {
+          "dw/allan": { state: "ready", messages: [parent], more: false, earlier: "idle", loadedAt: null },
+          [threadKey("dw/allan", parent.id)]: { state: "ready", messages: replies, more: false, earlier: "idle", loadedAt: null },
         },
-      },
-      watchDm: () => undefined,
-      release: () => undefined,
-    });
-    const { container } = render(<DmThreadPanel agent={{ hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }} hub={HUB} parent="k4" />);
-    await updatesRead();
-    await waitFor(() => expect(runs(container)).toEqual(["1 working note · Show it"]));
-    expect(shownIds(container)).toEqual(["k4", "t2"]);
+        watchDm: () => undefined,
+        release: () => undefined,
+      });
+    const allan = { hubId: "dw", id: "allan", name: "Allan", model: null, provider: null, isDefault: false };
+    thread(msg("k4", { role: "user", content: "Fix the flaky test." }), [
+      msg("t1", { content: "Read the test log.", note: true, weight: "routine" }),
+      msg("t2", { content: "Started a session on it.", note: true, weight: "important" }),
+      msg("t3", { content: "Ticket 3 finished.", delivery: "notice", notice: "turn_end", weight: "routine" }),
+      msg("t4", { content: "It was a race in the fixture; fixed.", told: true }),
+    ]);
+    const yours = render(<DmThreadPanel agent={allan} hub={HUB} parent="k4" />);
+    await waitFor(() => expect(shownIds(yours.container)).toEqual(["k4", "t4"]));
+    cleanup();
+    thread(msg("w5", { content: "Watching the deploy.", note: true }), [msg("u6", { role: "user", content: "how long?" })]);
+    const onNote = render(<DmThreadPanel agent={allan} hub={HUB} parent="w5" />);
+    await waitFor(() => expect(shownIds(onNote.container)).toEqual(["u6"]));
+    expect(onNote.container.textContent).not.toContain("Watching the deploy.");
   });
 });
 
@@ -1053,7 +916,7 @@ describe("a boss's turn answering you in a thread", () => {
     cleanup();
     render(<DmThreadPanel agent={ALLAN} hub={HUB} parent="k4" />);
     const line = await screen.findByRole("group", { name: "Allan’s activity" });
-    expect(screen.getByText("Reading the test log.")).toBeTruthy();
+    expect(screen.queryByText("Reading the test log.")).toBeNull();
     fireEvent.click(within(line).getByRole("button", { name: "Stop Allan" }));
     expect(cancel).toHaveBeenCalledWith("dw/allan");
   });
@@ -1112,7 +975,7 @@ describe("a boss's turn answering you in a thread", () => {
     render(<Rooms />);
     const line = await screen.findByRole("group", { name: "Allan’s activity" });
     expect(within(line).getByRole("button", { name: "Stop Allan" })).toBeTruthy();
-    expect(screen.getByText("Reading the test log.")).toBeTruthy();
+    expect(screen.queryByText("Reading the test log.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Allan is working in a thread" })).toBeNull();
   });
 

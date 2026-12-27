@@ -70,6 +70,13 @@ describe("voice routing", () => {
     expect(failureIn(asked, streaming)).toBeNull();
   });
 
+  it("never says a boss's working note as it finishes, and always its words to you", () => {
+    const asked = conv(msg("u", "user", "how is the export?"));
+    const note = { ...msg("n", "assistant", "Watching CI."), note: true };
+    const told = { ...msg("t", "assistant", "It's merged."), told: true };
+    expect(newAnswers(asked, conv(msg("u", "user", "how is the export?"), note, told), 0).map((m) => m.id)).toEqual(["t"]);
+  });
+
   it("doesn't take history coming in for an answer finishing", () => {
     const now = Date.parse("2026-11-01T12:00:00Z");
     const old = { ...msg("h", "assistant", "From last week."), at: "2026-10-25T12:00:00Z" };

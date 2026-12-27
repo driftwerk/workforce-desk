@@ -55,7 +55,7 @@ export const thoughtLabel = (done: TurnDone | undefined, steps: number): string 
 
 /** The latest answer in `shown`, and its chip where it has one. */
 export const lastTurn = (shown: readonly ChatMessage[], done: Readonly<Record<string, TurnDone>> | undefined): { id: string; label: string } | null => {
-  const m = shown.findLast((x) => x.role === "assistant" && !x.note);
+  const m = shown.findLast((x) => x.role === "assistant");
   const label = m ? thoughtLabel(done?.[m.id], stepCount(m)) : null;
   return m && label ? { id: m.id, label } : null;
 };

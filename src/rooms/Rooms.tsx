@@ -1,6 +1,6 @@
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { ShowUpdates, UpdatesBeside, type UpdatesFocus } from "../crew/updatesShown";
-import { BossBanner, BossConversationWork, HiddenNotes, NoticeRow, noticeRow, useWorkingNotes } from "./BossConversation";
+import { BossBanner, BossConversationWork, NoticeRow, noticeRow, shownInConversation } from "./BossConversation";
 import { conversing, shownStanding, useBossState, useBossUpdates } from "./bossState";
 import { ownNotes, toShow, type ConversationState } from "../chat/conversation";
 import { SetupInDm } from "../setup/slot";
@@ -93,9 +93,9 @@ const saidKey = (m: ChatMessage): string => `${m.role}\u0000${m.content.trim()}`
 /** A message's time in ms; 0 when it has none. */
 const ms = (iso: string): number => Date.parse(iso) || 0;
 
-/** Whether `m` is the agent's, said for you: not a boss's working note, nor
- *  a notice row of its conversation (`conversation`). */
-const forYou = (m: ChatMessage, conversation: boolean): boolean => m.role === "assistant" && !m.note && !noticeRow(m, conversation);
+/** Whether `m`, a shown row, is the agent's, said for you: not a notice row
+ *  of its conversation (`conversation`). */
+const forYou = (m: ChatMessage, conversation: boolean): boolean => m.role === "assistant" && !noticeRow(m, conversation);
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -119,7 +119,8 @@ const liveShownOf = (c: ConversationState | undefined): ChatMessage[] => {
  *  A hub with client ids (`byClientIds`) says which kept row each live
  *  message became; an older hub's are matched by words and times. A new
  *  message `starting` its thread shows at once, until the hub's copy has
- *  it; what an edit set `aside` doesn't. */
+ *  it; what an edit set `aside` doesn't. All of it is `said`; a boss's
+ *  working notes and routine notice rows are never `shown`. */
 const timelineOf = ({
   kept,
   loadedAt,
@@ -147,10 +148,11 @@ const timelineOf = ({
     return at < 0 ? [...list, top] : [...list.slice(0, at), top, ...list.slice(at)];
   }, all);
   const asideSet = new Set(aside);
-  const { messages: shown, on: reactionsOn } = withReactions(
+  const { messages: said, on: reactionsOn } = withReactions(
     asideSet.size ? withStarting.filter((m) => !asideSet.has(m.id) && !(m.clientId && asideSet.has(m.clientId))) : withStarting,
   );
-  return { shown, reactionsOn, cards: cardsAt(shown), keptIds };
+  const shown = said.filter(shownInConversation);
+  return { said, shown, reactionsOn, cards: cardsAt(shown), keptIds };
 };
 
 const NO_CHILDREN: WorkChannel[] = [];
@@ -345,8 +347,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const standing = shownStanding(bossState);
   const overseeing = local && agent && manager?.agentId === agent.id && manager.level ? manager.level : null;
   // A boss that runs as one conversation has its updates only where its
-  // hub answers for them; which of its working notes show follows them,
-  // wherever its conversation shows.
+  // hub answers for them.
   const bossUpdates = useBossUpdates(conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
   const updatesHere = !conversation || !!bossUpdates;
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
@@ -360,15 +361,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     };
   }, [timeline.shown, helperOf]);
   const helpersSaid = helpersLine(children);
-  // What your setting hides, in runs; never what search or a link shows,
-  // nor a note your thread is on.
-  const notes = useWorkingNotes(timeline.shown, {
-    chat: activeAgent ?? "",
-    conversation,
-    updates: bossUpdates,
-    live: (m) => !around && !timeline.keptIds.has(m.id),
-    keeps: (m) => m.id === chosen || m.id === toShowAt.current || !!m.startsThread || threadsOf.has(m.id) || m.id === openedThread || helperOf.has(m.id),
-  });
   const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
     if (inPane && known) watchDm(inPane);
@@ -476,7 +468,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // A boss's own turn answering you in a thread works there, its live notes
   // with it: here only a pointer to it, and nothing you send waits on it.
   const answersIn = answeringIn(convo);
-  const { shown, reactionsOn, cards, keptIds } = timeline;
+  const { said, shown, reactionsOn, cards, keptIds } = timeline;
   // An exercise you've written since is done: it stays locked, so a reload
   // never sends its results again.
   const lastYours = shown.findLastIndex((m) => m.role === "user");
@@ -549,7 +541,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     if (!mine || !editable) return;
     if (whyNot) return setEditNote(whyNot);
     setDeleting(null);
-    const after = shown.slice(mineAt);
+    const after = said.slice(said.indexOf(mine));
     setEditing({
       id: mine.id,
       text: mine.content,
@@ -574,7 +566,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     seenThen.current = new Set(shown.flatMap((m) => [m.id, saidKey(m)]));
   }
   // Only what the agent said counts: not what you sent, nor your queue
-  // going as a message, nor a boss's working notes and notices.
+  // going as a message, nor a boss's notice rows.
   const arrived = stay.away ? shown.filter((m) => forYou(m, conversation) && !seenThen.current.has(m.id) && !seenThen.current.has(saidKey(m)) && ms(m.at) >= leftAt.current).length : 0;
 
   const chat = tab !== "settings" && tab !== "notices" && !((tab === "files" || tab === "access" || tab === "connectors") && local);
@@ -712,15 +704,12 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                     <span className="faint small">Loading your conversation…</span>
                   </div>
                 )}
-                {settled && shown.length === 0 && !convo.working && (
+                {settled && shown.length === 0 && !history?.more && !convo.working && (
                   <div className="history-note">
                     <span className="faint small">This is the start of your conversation with {agent.name}.</span>
                   </div>
                 )}
-                {shown.map((m, i) =>
-                  notes.away.has(m.id) ? (
-                    <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={notes.open} />
-                  ) : (
+                {shown.map((m, i) => (
                     <Fragment key={m.id}>
                       {m.id === newLine.current && (
                         <div className="new-divider" role="separator" aria-label="New messages">
@@ -756,7 +745,8 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           onRemove={discard}
                           orphan={!!m.answeredDeleted || orphanSet.has(m.id)}
                           answered={exerciseAnswered(m, i, lastYours) || !!formsDone.get(m.id)?.every(Boolean)}
-                          {...notes.shownWith(m)}
+                          conversation={conversation}
+                          bossChat={conversation ? activeAgent : undefined}
                           {...cards.get(m.id)}
                         />
                         <Reactions emoji={reactionsOn.get(m.id)} />
@@ -806,14 +796,13 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                             agentId={agent.id}
                             name={agent.name}
                             message={m}
-                            replies={repliesTo(shown, m)}
+                            replies={repliesTo(said, m)}
                             onClose={() => setDeleting(null)}
                           />
                         )}
                       </div>
                     </Fragment>
-                  ),
-                )}
+                ))}
                 {/* Desk's own agent says the setup in its DM while it's open. */}
                 <SetupInDm agent={agent} />
                 {convo.prompts.map((p) => (
