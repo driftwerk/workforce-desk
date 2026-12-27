@@ -105,6 +105,8 @@ export class StubNative {
   readonly attached = new Map<string, Attached>();
   /** The names of the files shown in the iPhone's own viewer. */
   readonly viewed: string[] = [];
+  /** The agents whose files were asked for. */
+  readonly filesOf = new Set<string>();
   /** What the iPhone's own parts were last told to be. */
   style = "system";
   /** The spoken conversation, or the last; its agent's part of the outbox is
@@ -438,11 +440,15 @@ export class StubNative {
         return [...this.attached.keys()].filter((k) => k.startsWith(`${args.place as string}/`) && !(args.files as string[]).some((f) => k.endsWith(`/${f}`))).forEach((k) => this.attached.delete(k));
       case "file_upload":
         return this.uploads(args.place as string, args.agent as string, args.file as string);
-      case "file_show":
       case "file_open":
+        this.filesOf.add(args.agent as string);
+        this.viewed.push(args.name as string);
+        return;
+      case "file_show":
         this.viewed.push(args.name as string);
         return;
       case "file_read":
+        this.filesOf.add(args.agent as string);
         return this.gives(args.place as string, args.artifact as string);
       case "computer_reconnect":
       case "pair_cancel":

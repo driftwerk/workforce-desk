@@ -1,4 +1,4 @@
-import { partsOf } from "./keys";
+import { conversationOf } from "./keys";
 import { readFile } from "./native";
 import type { Carried } from "./outbox";
 
@@ -52,7 +52,7 @@ const asAddress = (bytes: Blob): Promise<string> =>
   });
 
 const fetched = async (key: string, file: Carried): Promise<string> => {
-  const { place, id: agent } = partsOf(key);
+  const { place, agent } = conversationOf(key);
   const res = await readFile(place, agent, file.artifact_id, Math.max(file.size, UNASKED_BYTES));
   if (!res.ok) throw new Error(`the picture wasn’t given: ${res.status}`);
   const picture = await asAddress(new Blob([await res.arrayBuffer()], { type: file.media_type }));
