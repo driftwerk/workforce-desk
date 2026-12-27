@@ -31,12 +31,13 @@ type Hooks = {
 
 /** Loads the module with `env` as the session's environment and `fetch`
  *  as the host's, and starts the session. */
-const load = async (fetch: (url: string, init?: { method: string; body?: string }) => Promise<HttpResponse>, env: Partial<Record<Variable, string>> = { DESK_USAGE_URL: HOOK }) => {
+const load = async (fetch: (url: string, init?: { method: string; body?: string }) => Promise<HttpResponse>, env: Partial<Record<Variable, string>> = { DESK_USAGE_URL: HOOK }, files: Record<string, string> = {}) => {
   const ticks: (() => unknown)[] = [];
   const submitted: string[] = [];
   let answer: Submitted | Error = { text: "" };
   const $: Engine = {
     env: { get: vi.fn((name: Variable) => Promise.resolve(env[name])) },
+    fs: { read: vi.fn((path: string) => (path in files ? Promise.resolve(files[path]!) : Promise.reject(new Error("missing")))) },
     http: { fetch: vi.fn(fetch) },
     tool: { register: vi.fn(() => Promise.resolve({})) },
     prompt: {
@@ -65,6 +66,12 @@ describe("Desk's line in a Claude Code session", () => {
   it("is the session's hook address under /line/, a terminal's too", () => {
     expect(lineOf(HOOK)).toBe(LINE);
     expect(lineOf("http://127.0.0.1:9/hook/terminal/t1/k")).toBe("http://127.0.0.1:9/line/terminal/t1/k");
+  });
+
+  it("finds the hub by the file it names", async () => {
+    const fetch = async (url: string) => (url === `${LINE}/tools` ? ok({ tools: TOOLS }) : ok(undefined, 204));
+    const { $ } = await load(fetch, { DESK_HOOK_FILE: "/run/s.claude-hook" }, { "/run/s.claude-hook": `url = "${HOOK}"\nnoproxy = "*"\n` });
+    expect($.tool.register).toHaveBeenCalledTimes(2);
   });
 
   it("registers the hub's tools, never deferred, and polls", async () => {

@@ -28,7 +28,9 @@ fi
 [ -n "$url" ] || exit 0
 reach="${2:-0}"
 if [ "$reach" -le 0 ]; then
-  curl -s --max-time "${1:-10}" -X POST -H 'Content-Type: application/json' --data-binary @- "$url" || exit 0
+  curl -s --max-time "${1:-10}" -X POST -H 'Content-Type: application/json' --data-binary @- -K /dev/fd/3 3<<EOF || exit 0
+url = "$url"
+EOF
   exit 0
 fi
 body=$(cat)

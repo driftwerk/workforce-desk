@@ -143,6 +143,8 @@ case "\$1" in
       [ "\$prev" = --settings ] && settings=\$a
       prev=\$a
     done
+    # A file's name; a hub from before that gives the settings themselves.
+    [ -f "\$settings" ] && settings=\$(cat "\$settings")
     # Where its hooks post (SessionStart's command posts there too), tried
     # until the hub has the session.
     url=\$(printf '%s' "\$settings" | jq -r '.hooks.Stop[0].hooks[0].url')
