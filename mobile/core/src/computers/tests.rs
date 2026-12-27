@@ -6,6 +6,7 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::*;
+use crate::speaker::Speaker;
 use crate::vault::testing::Keychain;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -103,6 +104,7 @@ impl App {
             (Name::Outbox, outbox),
             (Name::Line, outbox),
             (Name::Drafts, "{}"),
+            (Name::VoiceChoices, "{}"),
         ] {
             self.computers.save(id, name, value).unwrap();
         }
@@ -203,7 +205,9 @@ async fn pairing_it_again_keeps_its_name_and_what_is_to_be_sent() {
         assert!(outbox.iter().all(|m| m.get("why").is_none()));
         assert!(!app.has(before, name));
     }
-    assert!(app.has(again, Name::Drafts) && !app.has(before, Name::Drafts));
+    for name in [Name::Drafts, Name::VoiceChoices] {
+        assert!(app.has(again, name) && !app.has(before, name));
+    }
     assert!(app.has(again, Name::Parcels));
     let moved = app.computers.read_file(again, photo).unwrap();
     assert_eq!(moved, Some(vec![1, 2]));
@@ -270,6 +274,7 @@ async fn what_was_never_sent_is_counted_as_it_is_erased() {
         Name::Line,
         Name::Drafts,
         Name::Parcels,
+        Name::VoiceChoices,
     ] {
         assert!(!app.has(id, name), "{name:?}");
     }
@@ -325,7 +330,7 @@ async fn a_locked_phone_is_never_taken_for_an_empty_one() {
     assert_eq!(failed.err(), Some(NotPaired::Failed));
     assert_eq!(phone.desk.dialed(), dialed);
     phone.keychain.locked.store(false, Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     assert_eq!(app.until_link(LinkState::Online).await.id, id);
     assert!(app.has(id, Name::Chat));
 }
@@ -427,7 +432,7 @@ async fn one_covered_for_a_moment_is_still_online_and_one_come_back_to_isnt() {
     app.computers.returns();
     let now = app.shown.borrow().clone().unwrap();
     assert_eq!(now[0].link, LinkState::Connecting);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     app.until_link(LinkState::Online).await;
 }
 
@@ -462,16 +467,16 @@ async fn what_came_from_one_not_heard_from_goes_in_fourteen_counted_days() {
     app.until_link(LinkState::Asleep).await;
 
     pass(3_650 * DAY);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     NOW.fetch_sub((3_650 * DAY).as_secs(), Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     for _ in 0..12 {
         pass(DAY);
-        app.computers.came_forward();
+        app.computers.came_forward(None);
     }
     assert!(app.has(id, Name::Chat));
     pass(DAY);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     assert!(!app.has(id, Name::Chat));
     assert!(!app.has(id, Name::Desk));
     assert!(Name::WRITTEN.into_iter().all(|name| app.has(id, name)));
@@ -492,7 +497,7 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
     app.until_link(LinkState::Online).await;
     app.computers.put_away();
     NOW.fetch_add((20 * DAY).as_secs(), Ordering::SeqCst);
-    app.computers.came_forward();
+    app.computers.came_forward(None);
     let computer = app.until_link(LinkState::Asleep).await;
     assert_eq!(
         computer.seen_at.as_deref(),
@@ -501,7 +506,68 @@ async fn one_online_as_the_app_was_put_away_was_last_seen_then() {
     for days in 0..13 {
         assert!(app.has(id, Name::Chat), "{days}");
         NOW.fetch_add(DAY.as_secs(), Ordering::SeqCst);
-        app.computers.came_forward();
+        app.computers.came_forward(None);
     }
     assert!(!app.has(id, Name::Chat));
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_dialed_in_vain_is_dialed_again_as_the_app_comes_forward() {
+    let phone = Phone::new([paired()].into_iter().chain(away()));
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Asleep).await;
+    // By now it waits for half a minute and more between two tries.
+    sleep(Duration::from_secs(600)).await;
+    let before = phone.desk.dialed();
+    while phone.desk.dialed() == before {
+        sleep(Duration::from_secs(1)).await;
+    }
+    let dialed = phone.desk.dialed();
+    app.computers.came_forward(Some(id));
+    sleep(Duration::from_millis(500)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
+    let phone = Phone::new([]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.until_link(LinkState::Online).await;
+    let speaker = Speaker {
+        computers: Arc::clone(&app.computers),
+        id,
+        place: "computer".into(),
+    };
+    let dialed = phone.desk.dialed();
+    speaker.reconnects(false);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed);
+    let left = speaker.left();
+    speaker.reconnects(true);
+    left.await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+    app.until_link(LinkState::Online).await;
+    app.computers.came_forward(Some(id));
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 1);
+    app.computers.came_forward(None);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(phone.desk.dialed(), dialed + 2);
+    app.until_link(LinkState::Online).await;
+
+    speaker.keep_voices("{}").unwrap();
+    assert_eq!(speaker.voices().unwrap().as_deref(), Some("{}"));
+    let chosen = speaker.chosen();
+    app.computers.save(id, Name::Drafts, "{}").unwrap();
+    assert!(!chosen.has_changed().unwrap());
+    app.computers.save(id, Name::VoiceChoices, "[]").unwrap();
+    assert!(chosen.has_changed().unwrap());
+    assert_eq!(speaker.choices().unwrap().as_deref(), Some("[]"));
+    app.computers.remove(id).unwrap();
+    speaker.left().await;
+    assert!(speaker.keep_voices("{}").is_err());
+    assert!(speaker.ask("GET", "/", None).await.is_err());
 }

@@ -1,4 +1,4 @@
-import { isRunning, useChat } from "../chat/store";
+import { isRunning, useChat, waitsHere } from "../chat/store";
 import type { HubAccount } from "../chat/types";
 import { uploadAll } from "./upload";
 
@@ -37,8 +37,7 @@ export const sendWithFiles = async ({
 }): Promise<boolean> => {
   const attachments = await uploadAll(hub, agent, channel, picked);
   const s = useChat.getState();
-  const q = s.queues[to];
-  if (waits({ busy: isRunning(s.conversations[to]), waiting: !!q?.items.length && !q.paused })) {
+  if (waits({ busy: isRunning(s.conversations[to]), waiting: waitsHere(s, to) })) {
     s.enqueue(to, text, attachments);
     return false;
   }

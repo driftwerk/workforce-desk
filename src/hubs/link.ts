@@ -30,8 +30,10 @@ export type Unlinked = "legacy" | "unlinked";
  *  another Desk), your notifications, a boss's work channels (one began a
  *  turn you didn't start there), your calendars, your Library (an item,
  *  or the data of a feed you watch), its pipelines (one moved), your talks
- *  between agents, your Slack drafts, or how Desk looks on its computer. */
-export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "calendars" | "library" | "pipelines" | "talks" | "drafts" | "appearance";
+ *  between agents, your Slack drafts, how Desk looks on its computer, the
+ *  voices of its agents, or a DM thread's replies, mark or unread
+ *  (`threads`). */
+export type Changed = "floor" | "usage" | "reads" | "notices" | "channels" | "threads" | "calendars" | "library" | "pipelines" | "talks" | "drafts" | "appearance" | "voices";
 
 const CHANGED: Readonly<Record<string, Changed>> = {
   floor_changed: "floor",
@@ -39,12 +41,14 @@ const CHANGED: Readonly<Record<string, Changed>> = {
   read_changed: "reads",
   notices_changed: "notices",
   channels_changed: "channels",
+  threads_changed: "threads",
   calendars_changed: "calendars",
   library_changed: "library",
   pipelines_changed: "pipelines",
   talks_changed: "talks",
   drafts_changed: "drafts",
   appearance_changed: "appearance",
+  voices_changed: "voices",
 };
 
 /** What the link frame `frame` says changed, if it says a change. */

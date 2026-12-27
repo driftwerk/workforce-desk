@@ -2,6 +2,9 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useState, useSyncExter
 import { exerciseAnswered, formAnswer, formsAnswered } from "../../../src/chat/forms";
 import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
+import { answersByAnchor, answersTo, byName, isAnswerRow, repliesOf } from "../../../src/threads/answers";
+import type { ThreadRow } from "../../../src/threads/list";
+import { firstLine, plural } from "../../../src/ui/glance";
 import { clock } from "../../../src/floor/time";
 import { agentOn, agentsOn, type Agent } from "../agents";
 import { AttachButton, AttachedList } from "../Attach";
@@ -10,6 +13,7 @@ import { answerForm, askAgain, begun, draft, follow, forgetAgent, markRead, NO_C
 import { Card, useMissing } from "../Card";
 import { answeredElsewhere, cardsIn, type CardOf } from "../cards";
 import { Composer } from "../Composer";
+import { Icon } from "../icons";
 import { Files } from "../Files";
 import { keyOf, partsOf } from "../keys";
 import { atWorkIn, confirms, isIdle, lastUnanswered, SILENT, type Asked, type Line } from "../line";
@@ -25,11 +29,13 @@ import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../pla
 import { useShown } from "../shown";
 import { runningIn, useSpoken } from "../spoken";
 import { talkWith } from "../talking";
+import { keepsThreads, readNewest, useDmRows } from "../threads";
 import { Bar, Button, Empty, IconButton, Mark, Sheet } from "../ui";
 import { lostWords } from "../words";
 import { Reply } from "../Reply";
 import { asRead, Unsent } from "../Unsent";
 import { NoAgents } from "./Agents";
+import { MarkTag } from "./Threads";
 
 const LISTEN_MS = 3_000;
 /** Who works is also heard as it changes, so it is read less often. */
@@ -125,7 +131,7 @@ const hearFront = (heard: () => void): (() => void) => {
   return () => document.removeEventListener("visibilitychange", heard);
 };
 
-const useInFront = (): boolean => useSyncExternalStore(hearFront, () => document.visibilityState === "visible");
+export const useInFront = (): boolean => useSyncExternalStore(hearFront, () => document.visibilityState === "visible");
 
 /** Whether the person's last words may still be answered: for a while
  *  after the phone saw them last in the conversation. */
@@ -190,7 +196,7 @@ const useWorkspaceWork = (place: Place, at: string, { reach }: Agent): Work => {
 
 /** What an agent of a workspace writes, as it does, but for what is `shown` as
  *  kept already. */
-const Written = memo(function Written({ at, shown }: { at: string; shown: ReadonlySet<string> }) {
+export const Written = memo(function Written({ at, shown }: { at: string; shown: ReadonlySet<string> }) {
   const turns = useLines((s) => (s[at] ?? SILENT).turns);
   return Object.values(turns)
     .filter((t) => t.text.trim() !== "" && !(t.replyId && shown.has(t.replyId)))
@@ -253,6 +259,25 @@ function Conversation({ at, place }: { at: string; place: Place }) {
     if (inView && online) void markRead(at);
   }, [at, last?.id, online, inView]);
   const days = useMemo(() => daysOver(messages), [messages]);
+  const listsThreads = useLive((s) => keepsThreads(s.fresh[id]?.features));
+  useEffect(() => {
+    if (online && listsThreads) void readNewest(at);
+  }, [at, online, listsThreads]);
+  const { rows: threadRows, repliesOnly } = useDmRows(at);
+  const threads = useMemo(() => {
+    const byParent = new Map(threadRows.flatMap((r) => (r.ref.kind === "dm" ? [[r.ref.parent, r]] : [])));
+    const answers = answersByAnchor(read.messages);
+    return new Map(
+      messages.flatMap((m) => {
+        const row = byParent.get(m.id) ?? (m.clientId ? byParent.get(m.clientId) : undefined);
+        return row ? [[m.id, { row, replies: repliesOf(row.replies, answersTo(answers, m).length, repliesOnly) }]] : [];
+      }),
+    );
+  }, [threadRows, repliesOnly, messages, read.messages]);
+  const quotes = useMemo(() => {
+    const named = byName(read.messages);
+    return new Map(messages.filter(isAnswerRow).map((m) => [m.id, firstLine(named.get(m.replyTo!)?.content ?? "")]));
+  }, [messages, read.messages]);
   const lastTheirs = messages.findLastIndex((m) => m.role === "user");
   const unsent = box.length > 0;
   const formsDone = useMemo(() => {
@@ -270,6 +295,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         title={name}
         note={working ? `Working · ${placeName}` : placeName}
         mark={<Mark name={name} small />}
+        about={reach === "gone" || reach === "readOnly" ? undefined : { label: `How ${name} sounds`, onPress: () => push({ page: "sounds", at }) }}
         onBack={null}
         action={
           <>
@@ -288,7 +314,7 @@ function Conversation({ at, place }: { at: string; place: Place }) {
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message at={at} place={place} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} />
+            <Message at={at} place={place} card={cards.get(m.id)} missing={isIn(missing, cards.get(m.id))} message={m} answered={formsDone.get(m.id)} practised={exerciseAnswered(m, i, lastTheirs) || (unsent && exerciseAnswered(m, i, messages.length) && "unsent")} submit={canWrite ? submit : undefined} quote={quotes.get(m.id)} thread={threads.get(m.id)} />
             <Asides at={at} asides={chat.asides.filter((a) => a.after === m.id)} />
             <Unsent quiet={isTalking} place={place} box={placed.filter((o) => o.after === m.id)} />
           </Fragment>
@@ -385,7 +411,7 @@ const unsure = (name: string): string => `This phone can’t tell whether ${name
 
 /** Where the reply will come, while the agent works on it. That it began is
  *  read out apart from this, so that not each thing it does is. */
-const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
+export const Thinking = ({ name, step }: { name: string; step?: string | null }) => (
   <p className="thinking muted" aria-live="off">
     <span className="dots" aria-hidden="true">
       <i />
@@ -443,7 +469,7 @@ function Unreached({ at, name, place, reach, box, parcels }: { at: string; name:
   );
 }
 
-const isIn = (missing: ReadonlySet<string>, card: CardOf | undefined): boolean => typeof card === "object" && missing.has(card.item);
+export const isIn = (missing: ReadonlySet<string>, card: CardOf | undefined): boolean => typeof card === "object" && missing.has(card.item);
 
 interface Shown {
   at: string;
@@ -457,13 +483,20 @@ interface Shown {
   /** Whether its exercises were. */
   practised: boolean | "unsent";
   submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
+  /** The start of the message it answers, where it is a helper's answer. */
+  quote?: string;
+  /** The thread on it, as listed, and how many replies it has. */
+  thread?: { row: ThreadRow; replies: number };
+  /** Whether it is the match a search is at. */
+  hit?: boolean;
 }
 
-const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit }: Shown) {
+export const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit, quote, thread, hit }: Shown) {
   const mine = m.role === "user";
   const takesFiles = useTakesFiles(place);
   return (
-    <article data-message-id={m.id} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+    <article data-message-id={m.id} data-hit={hit || undefined} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+      {quote !== undefined && <p className="quote muted">↳ answering “{quote || "a message further up"}”</p>}
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
       {!!m.attachments?.length &&
@@ -476,9 +509,26 @@ const Message = memo(function Message({ at, place, card, missing, message: m, an
             </p>
           ))
         ))}
+      {thread && <ThreadChip {...thread} />}
     </article>
   );
 });
+
+/** The thread on a message, under it: a tap opens it. */
+function ThreadChip({ row, replies }: { row: ThreadRow; replies: number }) {
+  if (row.ref.kind !== "dm") return null;
+  const { hub, agent, parent } = row.ref;
+  return (
+    <button type="button" className="thread-chip" data-unread={row.unread > 0 || undefined} onClick={() => push({ page: "thread", computer: hub, agent, parent })}>
+      <Icon name="threads" size={16} />
+      <b>{row.name}</b>
+      <MarkTag mark={row.mark} />
+      <span className="muted">
+        {plural(replies, "reply", "replies")} · {row.snippet}
+      </span>
+    </button>
+  );
+}
 
 /** Whether it stays where it was written in the conversation, which goes on
  *  past it: not one that others wait for, which is shown with them. */

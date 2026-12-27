@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Need as Item, NeedAct } from "../../src/needs/api";
+import { turnsDown } from "../../src/needs/waiting";
 import { actOn, type Answered } from "./live";
 import type { Computer } from "./native";
 import { Button, Foot } from "./ui";
@@ -49,12 +50,6 @@ const decidedOnly = (item: Item): boolean => !!(item.approval || item.plan || it
 /** Whether a yes to `item` is only the computer's to give: a plan, a
  *  request to talk or a draft, which a phone may only turn down. */
 const yesThere = (item: Item): boolean => !!(item.plan || item.talk || item.draft);
-
-/** The words, as its hub gives them, that turn down a plan, a request to
- *  talk or a draft. */
-const TURNS_DOWN: ReadonlySet<string> = new Set(["no", "deny", "keep the plan as it is", "don't send"]);
-
-const turnsDown = (label: string): boolean => TURNS_DOWN.has(label.trim().replace(/\.$/, "").replaceAll("’", "'").toLowerCase());
 
 /** The choices of `item` a phone may give: all of them, but only those
  *  that turn it down where a yes is the computer's. */

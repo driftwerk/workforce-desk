@@ -19,7 +19,7 @@ pub(crate) use door::Door;
 use door::{ANSWER_WITHIN, Look, Reach, Renewal, Revoked, Token};
 pub use joining::{End, Joining, Step};
 use joining::{Given, address, given};
-use record::{Access, Record, shown_address};
+use record::{Access, Record, shown_address, voices_at};
 pub use record::{Hub, HubState};
 
 use crate::records::Records;
@@ -842,6 +842,13 @@ impl Hubs {
                 tracing::error!(error = %why, "what was kept of a hub's last person couldn't be deleted");
             })
             .is_ok()
+    }
+
+    /// What the voices of the agents at the hub `id` are kept under.
+    pub fn voices_at(&self, id: Uuid) -> Option<String> {
+        let mut kept = self.kept();
+        kept.entry(id)
+            .and_then(|entry| voices_at(&entry.record.address))
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {

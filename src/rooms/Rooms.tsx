@@ -15,12 +15,12 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, offersOf, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
 import { Unread as UnreadPage } from "../unread/Unread";
-import { agentKey, describeAgent, DESK_DM, FEATURES, yourRoute } from "../chat/types";
+import { agentKey, describeAgent, DESK_DM, FEATURES, threadChannel, yourRoute } from "../chat/types";
 import { useAgentBrain } from "../crew/agentBrain";
 import { AgentConnectors } from "../crew/AgentConnectors";
 import { AgentFiles, discardDrafts, saveDraft } from "../crew/AgentFiles";
@@ -46,14 +46,19 @@ import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
-import { SearchBar, SearchResults, useDmSearch, useSearchMarks } from "./DmSearch";
-import { WorkSplit } from "./WorkChannels";
+import { SearchBar, SearchResults, useDmSearch } from "./DmSearch";
+import { useSearchMarks } from "../ui/searchMarks";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
 import { SlackDraftCard } from "./SlackDraft";
-import { offersMove } from "./workList";
-import { openDmThread, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads } from "./DmThread";
-import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads } from "../chat/threadReplies";
-import { splitKey, threadChannel } from "../chat/thread";
+import { offersMove } from "./oldRows";
+import { AnswerQuote, HelperChip, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads, useThreadsAreHelpers } from "./DmThread";
+import { openDmThread } from "./openThread";
+import { answersByAnchor, answersTo, isAnswerRow } from "../threads/answers";
+import { helpersByAnchor, helpersLine } from "../threads/helpers";
+import { parentOpenIn, useThreads } from "../threads/store";
+import type { WorkChannel } from "../chat/channels";
+import { canStartThreads, isCommand, setRepliesInThreads, useRepliesInThreads, whyNoThreads } from "../chat/threadReplies";
+import { splitKey } from "../chat/thread";
 import { useOverview } from "../overview/store";
 import { useUi, type AgentTab } from "../shell/ui";
 import { draftKey, useDraft } from "../restore/drafts";
@@ -148,6 +153,9 @@ const timelineOf = ({
   return { shown, reactionsOn, cards: cardsAt(shown), keptIds };
 };
 
+const NO_CHILDREN: WorkChannel[] = [];
+const NO_ANSWERS: ChatMessage[] = [];
+
 export function Rooms() {
   const activeRoom = useDesk((s) => s.activeRoom);
   const room = useDesk((s) => (s.activeRoom ? s.rooms[s.activeRoom] : undefined));
@@ -159,7 +167,7 @@ export function Rooms() {
   if (room) return <RoomView key={room.id} room={room} />;
   // A room put back on launch shows once the hub says what rooms it has.
   if (activeRoom && !loaded) return <Waiting />;
-  return <WorkSplit key={activeAgent ?? ""} base={activeAgent ?? ""} main={<DirectMessage />} />;
+  return <DirectMessage key={activeAgent ?? ""} />;
 }
 
 /** In place of a room or DM that's open but not loaded yet: not the empty
@@ -195,7 +203,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const person = useChat((s) => (agent ? (s.me[agent.hubId]?.name ?? null) : null));
   const convo = useChat((s) => (activeAgent ? s.conversations[activeAgent] : undefined));
   const history = useChat((s) => (activeAgent ? s.histories[activeAgent] : undefined));
-  const openedThread = useUi((u) => (activeAgent ? u.dmThreads[activeAgent] : undefined));
+  const besideThread = useUi((u) => (activeAgent ? u.dmThreads[activeAgent] : undefined));
+  const viewedThread = useThreads(parentOpenIn(activeAgent ?? ""));
+  const openedThread = besideThread ?? viewedThread;
+  const helpers = useThreadsAreHelpers(activeAgent ?? "");
+  const children = useChat((s) => (helpers && activeAgent ? (s.channels[activeAgent] ?? NO_CHILDREN) : NO_CHILDREN));
   const { send, loadHistory, loadEarlier, watchDm, answerPrompt } = useChat(
     useShallow((s) => ({
       send: s.send,
@@ -209,6 +221,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const local = hub?.local ?? false;
   // Its notifications and reminders have a tab where its hub keeps them.
   const notifies = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE));
+  const offered = useChat((s) => (agent ? offersOf(s, agent) : undefined));
   const desk = useDesk((s) => s.hub);
   const drafts = useDrafts((s) => s.drafts);
   const { brain, provider } = useAgentBrain(agent, local);
@@ -338,6 +351,16 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const bossUpdates = useBossUpdates(conversation ? activeAgent : null, hub, agent?.id, tab === "chat" && !outOfSight);
   const updatesHere = !conversation || !!bossUpdates;
   const threadsOf = new Map(threads.map((t) => [t.parent, t]));
+  const helperOf = useMemo(() => helpersByAnchor(children), [children]);
+  // A helper's answers, by the row it is on, and the rows they answer.
+  const answered = useMemo(() => {
+    const by = answersByAnchor(timeline.shown);
+    return {
+      on: new Map(timeline.shown.filter((m) => helperOf.has(m.id)).map((m) => [m.id, answersTo(by, m)])),
+      asked: new Map(timeline.shown.flatMap((m) => (m.clientId ? [[m.id, m] as const, [m.clientId, m] as const] : [[m.id, m] as const]))),
+    };
+  }, [timeline.shown, helperOf]);
+  const helpersSaid = helpersLine(children);
   // What your setting hides, in runs; never what search or a link shows,
   // nor a note your thread is on.
   const notes = useWorkingNotes(timeline.shown, {
@@ -345,7 +368,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     conversation,
     updates: bossUpdates,
     live: (m) => !around && !timeline.keptIds.has(m.id),
-    keeps: (m) => m.id === chosen || m.id === toShowAt.current || !!m.startsThread || threadsOf.has(m.id) || m.id === openedThread,
+    keeps: (m) => m.id === chosen || m.id === toShowAt.current || !!m.startsThread || threadsOf.has(m.id) || m.id === openedThread || helperOf.has(m.id),
   });
   const known = !!inPane && roster.some((a) => agentKey(a) === splitKey(inPane).agent);
   useEffect(() => {
@@ -481,9 +504,10 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
   // A group's boss conversation has no threads: its hub keeps them on the DM.
-  const threadable = !around && !overGroup && !!convo.features?.has(FEATURES.dmThreads);
+  const threadable = !around && !overGroup && !!offered?.has(FEATURES.dmThreads);
   // A boss with work channels gives each piece of work its own already.
-  const canThread = !overGroup && canStartThreads(convo.features) && !channelsOn(bossUpdates, convo.features);
+  const canThread = !overGroup && canStartThreads(offered) && !channelsOn(bossUpdates, offered);
+  const noThreads = hub ? whyNoThreads(hub, agent.name, offered, overGroup ? (groupName ?? "the group") : undefined) : null;
   // Beside the DM in Rooms; from a pane or the side panel a thread opens
   // there. A grid in a window of its own has no Rooms to open it in.
   const threading = always && canThread && !around && !detached;
@@ -597,7 +621,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             </span>
             <span className="faint small">
               {subtitle}
-              {threadsWorking(threads) ? ` · ${threadsWorking(threads)}` : ""}
+              {helpers ? (helpersSaid ? ` · ${helpersSaid}` : "") : threadsWorking(threads) ? ` · ${threadsWorking(threads)}` : ""}
               {convo.connected ? "" : " · reconnecting…"}
             </span>
           </span>
@@ -645,6 +669,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         <>
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
+          {noThreads && (
+            <div className="history-note no-threads" role="note">
+              <span className="faint small">{noThreads}</span>
+            </div>
+          )}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
@@ -720,6 +749,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                             : undefined
                         }
                       >
+                        {helpers && isAnswerRow(m) && <AnswerQuote agent={activeAgent} message={m} asked={answered.asked.get(m.replyTo!)} inPane={!!inPane} />}
                         <DmMessage
                           message={m}
                           author={agent.name}
@@ -748,12 +778,15 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                             onSteps={drawer.openMessage}
                           />
                         )}
-                        {!editing && deleting !== m.id && m.startsThread && !overGroup && (
-                          <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
-                        )}
-                        {!editing && deleting !== m.id && !m.startsThread && threadsOf.has(m.id) && (
-                          <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
-                        )}
+                        {!editing &&
+                          deleting !== m.id &&
+                          (helperOf.has(m.id) ? (
+                            <HelperChip agent={activeAgent} message={m} helper={helperOf.get(m.id)!} thread={threadsOf.get(m.id)} answers={answered.on.get(m.id) ?? NO_ANSWERS} inPane={!!inPane} />
+                          ) : m.startsThread ? (
+                            !overGroup && <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
+                          ) : (
+                            threadsOf.has(m.id) && <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
+                          ))}
                         {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || threadsFrom(m)) && (
                           <span className="msg-actions" role="toolbar" aria-label="Message actions">
                             {threadsFrom(m) && (

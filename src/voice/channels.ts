@@ -3,19 +3,30 @@ import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
-import { groupsOf, jumpsOf, listedIn, titleOf, type Jump } from "../rooms/workList";
-import { useUi } from "../shell/ui";
+import { openDmThread } from "../rooms/openThread";
+import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
+import { loadedSummary } from "../threads/list";
+import { knownChannels } from "../threads/oldChannels";
+import { chatAgent, parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { newsOf } from "./updates";
 
-// A boss's work channels, by voice: what's said to it goes to the channel
-// open on screen, a switch command opens another, and what another tells
-// you is announced by its name.
+// A boss's old work channels, by voice: what's said to it goes to the one
+// open in the Threads view, a switch command opens another there, and what
+// another tells you is announced by its name.
 
-/** The conversation of boss `base` what's said to it aloud goes to: the
- *  work channel open in its DM in Rooms, else main. */
+/** The conversation of boss `base` what's said to it aloud goes to: its
+ *  old work channel open beside its chat, else main. */
 export const spokenIn = (base: string): string => {
-  const anchor = useUi.getState().channels[base];
-  return anchor && listedIn(useChat.getState().channels[base] ?? [], anchor) ? threadKey(base, anchor) : base;
+  const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
+  const channel = anchor ? workChannelOn(knownChannels(base), anchor) : undefined;
+  return channel ? threadKey(base, channel.anchor) : base;
+};
+
+/** Shows boss `base`'s old work channel on `anchor` in the Threads view;
+ *  null goes back to main, closing the one open. */
+export const showSpoken = (base: string, anchor: string | null): void => {
+  if (anchor !== null) return openDmThread(base, anchor);
+  if (parentOpenIn(base)(useThreads.getState())) selectThread(null);
 };
 
 /** `text` in plain lower-case words, as it's matched. */
@@ -29,9 +40,26 @@ const wordsOf = (text: string): string =>
 const SWITCH = /^(?:(?:ok|okay|please|now)\s+)*(?:(?:switch|go|move|jump|change|take me)(?:\s+back)?|back)\s+to\s+(?:the\s+)?(.+?)(?:\s+(?:channel|please))*$/;
 const MAIN = new Set(["main", "main chat", "main conversation"]);
 
+/** A place a switch command can go: main (null) or a work channel. */
+export interface Place {
+  anchor: string | null;
+  title: string;
+}
+
+/** Main, then boss's work channels among `channels`, as its Work list
+ *  ordered them: what needs you, what's at work, then what's done. */
+const placesOf = (channels: readonly WorkChannel[]): Place[] => {
+  const listed = channels.filter((c) => isWorkChannel(c) && c.state !== "archived");
+  const open = listed.filter((c) => c.state === "open");
+  return [
+    { anchor: null, title: "Main" },
+    ...[...open.filter((c) => c.needs > 0), ...open.filter((c) => c.needs === 0), ...listed.filter((c) => c.state === "done")].map((c) => ({ anchor: c.anchor, title: titleOf(c) })),
+  ];
+};
+
 /** What a switch command asks for: the one place it names, or the places
  *  it could be. */
-export type SwitchAsked = { to: Jump } | { among: Jump[] };
+export type SwitchAsked = { to: Place } | { among: Place[] };
 
 /** The place among `channels`, boss's Work list, that `text` asks to
  *  switch to ("switch to billing export", "back to main"): by its whole
@@ -41,7 +69,7 @@ export type SwitchAsked = { to: Jump } | { among: Jump[] };
 export const switchAsked = (text: string, channels: readonly WorkChannel[]): SwitchAsked | null => {
   const asked = SWITCH.exec(wordsOf(text))?.[1];
   if (!asked) return null;
-  const [main, ...places] = jumpsOf(groupsOf(channels), "");
+  const [main, ...places] = placesOf(channels);
   if (MAIN.has(asked)) return { to: main! };
   const titled = places.map((place) => ({ place, words: wordsOf(place.title) }));
   const wanted = asked.split(" ");
@@ -84,8 +112,10 @@ export const movedTo = (base: string, text: string, kept: ReadonlySet<string>): 
  *  own to you that notifies, by name alone. None for the rest. */
 export const announcement = (base: string, key: string, kind: DeliveryKind, said: HubMessage, text: string): string | null => {
   const anchor = splitKey(key).parent ?? null;
-  const channel = anchor === null ? undefined : useChat.getState().channels[base]?.find((c) => c.anchor === anchor);
-  const name = anchor === null ? "Main" : channel ? titleOf(channel) : "A thread";
+  const { channels, histories } = useChat.getState();
+  const channel = anchor === null ? undefined : channels[base]?.find((c) => c.anchor === anchor);
+  const first = anchor === null ? undefined : histories[base]?.messages.find((m) => m.id === anchor);
+  const name = anchor === null ? "Main" : channel ? titleOf(channel) : (loadedSummary(null, first, histories[key]?.messages)?.short ?? "One of your threads");
   if (newsOf(kind, said)?.includes("needs_you")) return `${name} needs you. ${text}`;
   return said.mark?.told && said.mark.notify ? `${name} has an update.` : null;
 };

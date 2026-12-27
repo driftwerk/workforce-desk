@@ -43,6 +43,7 @@ import { CalendarsSection } from "../calendars/CalendarsSection";
 import { AppsSection } from "../library/AppsSection";
 import { LibraryRow } from "../library/LibraryRow";
 import { DashboardsSection } from "../dashboards/DashboardsSection";
+import { stageWanted } from "../threads/store";
 
 /** The Unread page's row: everything new for you, each item once, less
  *  what Needs you counts above it; with nothing to show it goes, but while
@@ -220,7 +221,14 @@ export function Sidebar({
     [saved, edges],
   );
   return (
-    <nav ref={selecting} className="sidebar" aria-label="Desk" data-selects-rows="" style={{ "--side-w": `${sideWidth}px` } as React.CSSProperties}>
+    <nav
+      ref={selecting}
+      className="sidebar"
+      aria-label="Desk"
+      data-selects-rows=""
+      style={{ "--side-w": `${sideWidth}px` } as React.CSSProperties}
+      onClickCapture={(e) => (e.target as Element).closest("[aria-current]") && stageWanted()}
+    >
       <SideResize />
       <div className="side-top">
         <div className="wordmark" data-keeps-selection="" onMouseDown={dragWindow}>

@@ -11,6 +11,7 @@ import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { SidePanel } from "../panels/Stage";
 import { AgentMark } from "../ui/Mark";
+import { stageWanted } from "../threads/store";
 import { DirectMessage } from "./Rooms";
 
 /** Shows your DM with agent `key` in Rooms, or the conversation `key` is. */
@@ -30,6 +31,7 @@ export const openAgentSettings = (key: string): void => {
 /** Opens your DM with agent `key` beside the dashboard, on the dashboard
  *  view, even when a grid shows it; in Rooms anywhere else. */
 export const openAgentBeside = (key: string): void => {
+  stageWanted();
   if (useDesk.getState().view === "dashboard") useChat.getState().setPanelAgent(key);
   else openInRooms(key);
 };

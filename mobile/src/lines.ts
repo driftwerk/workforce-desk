@@ -4,15 +4,14 @@ import type { ServerMessage } from "../../src/chat/types";
 import { pairedHub } from "../../src/hub/net";
 import { backoff, detach, keepAlive, OPEN } from "../../src/hub/socket";
 import type { DeskSocket } from "../../src/hub/transport";
-import { partsOf, withoutPlace } from "./keys";
-import { begunOn, confirms, heardOn, isEnd, isForeignEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Word } from "./line";
-import type { Outgoing } from "./outbox";
+import { conversationOf, partsOf, withoutPlace } from "./keys";
+import { begunOn, confirms, heardOn, isEnd, isForeignEnd, isPiece, isToRead, linePath, liveIn, lostLine, sentAs, settledLine, SILENT, withNothingAsked, withoutTurns, wordOf, type Line, type Sending, type Word } from "./line";
 import { hubOf, placeOf } from "./places";
 
 // The connections to workspaces, one to a conversation, each open for as
 // long as something holds it: a screen, a message on its way, or a voice.
 
-/** By `<workspace>/<agent>`. */
+/** By `<workspace>/<agent>`, and a thread of it by `<workspace>/<agent>#<message>`. */
 export const useLines = create<Record<string, Line>>(() => ({}));
 
 export const lineOf = (key: string): Line => useLines.getState()[key] ?? SILENT;
@@ -165,10 +164,10 @@ const hear = (key: string, wire: Wire, said: ServerMessage): void => {
 };
 
 const open = (key: string, wire: Wire): void => {
-  const { place: id, id: agent } = partsOf(key);
+  const { place: id, agent, thread } = conversationOf(key);
   const place = placeOf(id);
   if (wire.ws || !place || !awake.has(id)) return;
-  const ws = pairedHub(hubOf(place)).socket(linePath(agent));
+  const ws = pairedHub(hubOf(place)).socket(linePath(agent, thread));
   wire.ws = ws;
   ws.onopen = () => {
     wire.alive = keepAlive(ws);
@@ -246,7 +245,7 @@ export interface OnItsWay {
 const NOT_SENT: OnItsWay = { next: () => Promise.resolve({ type: "unsent" }) };
 
 /** Sends `message`, once, on a line that is connected. */
-export const sendOn = (key: string, message: Pick<Outgoing, "id" | "text" | "files">): OnItsWay => {
+export const sendOn = (key: string, message: Omit<Sending, "thread">): OnItsWay => {
   const wire = wires.get(key);
   const line = lineOf(key);
   if (!wire?.ws || wire.ws.readyState !== OPEN || !confirms(line)) return NOT_SENT;
@@ -255,7 +254,8 @@ export const sendOn = (key: string, message: Pick<Outgoing, "id" | "text" | "fil
   wire.sent.set(ref, sent);
   put(key, (was) => begunOn(was, ref, Date.now()));
   try {
-    wire.ws.send(JSON.stringify(sentAs(line, partsOf(key).id, { ...message, ref })));
+    const { agent, thread } = conversationOf(key);
+    wire.ws.send(JSON.stringify(sentAs(line, agent, { ...message, thread, ref })));
   } catch (e) {
     console.warn("a message didn’t leave this phone:", e);
     letGoOf(key, wire, [ref]);
@@ -292,7 +292,7 @@ export const stopOn = async (key: string): Promise<boolean> => {
   const { features, session, turns } = lineOf(key);
   if (!wire?.ws || wire.ws.readyState !== OPEN || !features || !session) return false;
   try {
-    wire.ws.send(JSON.stringify({ type: "cancel", session_id: session, agent_id: partsOf(key).id }));
+    wire.ws.send(JSON.stringify({ type: "cancel", session_id: session, agent_id: conversationOf(key).agent }));
   } catch (e) {
     console.warn("an agent couldn’t be asked to stop:", e);
     return false;

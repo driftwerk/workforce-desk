@@ -6,8 +6,11 @@ import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { FEATURES, type Agent, type ChatMessage } from "../chat/types";
+import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
+import { parentOpenIn, useThreads } from "../threads/store";
 import { useUi } from "../shell/ui";
+import { useVoiceChoices } from "./choices";
 import { announcement, spokenIn, switchAsked, switchSaid } from "./channels";
 import { QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
@@ -22,6 +25,8 @@ const BASE = "dw/allan";
 const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: `c-${anchor}`,
   item: `i-${anchor}`,
+  helps: null,
+  name: null,
   handle: anchor,
   anchor,
   title,
@@ -53,12 +58,16 @@ const RELEASE = channel("row-3", "Friday's release", { state: "done" });
 const PLAIN = channel("row-5", "A plain thread", { item: null });
 const CHANNELS = [BILLING, RETRIES, RELEASE, PLAIN];
 const IN_BILLING = threadKey(BASE, "row-1");
+/** Shows the thread on `anchor` of Allan's DM in the Threads view; null shows none. */
+const viewing = (anchor: string | null) =>
+  useThreads.setState({ open: true, selected: anchor === null ? null : { kind: "dm", hub: "dw", agent: "allan", parent: anchor } });
+const shown = () => parentOpenIn(BASE)(useThreads.getState());
 
 const live = (messages: ChatMessage[] = []): ConversationState => ({
   ...emptyConversation(),
   connected: true,
   endsOwn: true,
-  features: new Set([FEATURES.workChannels]),
+  features: new Set([FEATURES.dmThreads, FEATURES.workChannels]),
   messages,
 });
 const answer = (content: string): ChatMessage => ({ id: "a1", role: "assistant", content, status: "complete", at: "", tools: [], replyTo: "u1" });
@@ -84,12 +93,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();
   useMic.setState(QUIET);
-  useSettings.setState({ voice: true, agentVoices: {}, voiceSpeeds: {}, writtenReplies: [], voiceEngine: "cascade" });
+  useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
+  useSettings.setState({ voice: true, writtenReplies: [], voiceEngine: "cascade" });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false, talkingWith: null, status: { state: "listening", conversation: null } });
-  useUi.setState({ channels: { [BASE]: "row-1" }, dmThreads: {} });
+  useUi.setState({ dmThreads: {}, agentTabs: {}, settings: null });
+  useDesk.setState({ view: "rooms", activeRoom: null });
+  viewing("row-1");
   useChat.setState({
     roster: [allan],
-    activeAgent: null,
+    activeAgent: BASE,
     channels: { [BASE]: CHANNELS },
     conversations: { [BASE]: live(), [IN_BILLING]: live() },
     openDm: vi.fn(),
@@ -104,11 +116,21 @@ afterEach(() => {
 });
 
 describe("where what's said to a boss aloud goes", () => {
-  it("is the work channel open in its DM, else main", () => {
+  it("is the old work channel open in the Threads view, else main", () => {
     expect(spokenIn(BASE)).toBe(IN_BILLING);
-    useUi.setState({ channels: { [BASE]: "row-9" } });
+    viewing("row-9");
     expect(spokenIn(BASE)).toBe(BASE);
-    useUi.setState({ channels: {} });
+    viewing("row-5");
+    expect(spokenIn(BASE)).toBe(BASE);
+    viewing(null);
+    expect(spokenIn(BASE)).toBe(BASE);
+    viewing("row-1");
+    useThreads.setState({ open: false });
+    expect(spokenIn(BASE)).toBe(IN_BILLING);
+    useDesk.setState({ view: "dashboard" });
+    expect(spokenIn(BASE)).toBe(BASE);
+    useDesk.setState({ view: "rooms" });
+    useChat.setState({ activeAgent: "dw/kestrel" });
     expect(spokenIn(BASE)).toBe(BASE);
   });
 
@@ -134,15 +156,15 @@ describe("where what's said to a boss aloud goes", () => {
 
 describe("the switch command", () => {
   it("finds a place by its whole title, the titles it starts, or all its words, and main", () => {
-    expect(switchAsked("Switch to billing export.", CHANNELS)).toEqual({ to: { anchor: "row-1", title: "Billing export", group: "Working" } });
-    expect(switchAsked("go to fridays release", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release", group: "Done" } });
-    expect(switchAsked("okay take me to the release channel", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release", group: "Done" } });
-    expect(switchAsked("back to main", CHANNELS)).toEqual({ to: { anchor: null, title: "Main", group: "Main" } });
-    expect(switchAsked("Go back to the main chat, please", CHANNELS)).toEqual({ to: { anchor: null, title: "Main", group: "Main" } });
+    expect(switchAsked("Switch to billing export.", CHANNELS)).toEqual({ to: { anchor: "row-1", title: "Billing export" } });
+    expect(switchAsked("go to fridays release", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release" } });
+    expect(switchAsked("okay take me to the release channel", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release" } });
+    expect(switchAsked("back to main", CHANNELS)).toEqual({ to: { anchor: null, title: "Main" } });
+    expect(switchAsked("Go back to the main chat, please", CHANNELS)).toEqual({ to: { anchor: null, title: "Main" } });
     expect(switchAsked("switch to billing", CHANNELS)).toEqual({
       among: [
-        { anchor: "row-2", title: "Billing retries", group: "Needs you" },
-        { anchor: "row-1", title: "Billing export", group: "Working" },
+        { anchor: "row-2", title: "Billing retries" },
+        { anchor: "row-1", title: "Billing export" },
       ],
     });
   });
@@ -155,22 +177,22 @@ describe("the switch command", () => {
   });
 
   it("says where it went, or which it could be", () => {
-    expect(switchSaid({ to: { anchor: "row-1", title: "Billing export", group: "Working" } })).toBe("Now in Billing export.");
-    expect(switchSaid({ to: { anchor: null, title: "Main", group: "Main" } })).toBe("Back in main.");
-    const among = (...titles: string[]) => ({ among: titles.map((title, i) => ({ anchor: `r${i}`, title, group: "Working" })) });
+    expect(switchSaid({ to: { anchor: "row-1", title: "Billing export" } })).toBe("Now in Billing export.");
+    expect(switchSaid({ to: { anchor: null, title: "Main" } })).toBe("Back in main.");
+    const among = (...titles: string[]) => ({ among: titles.map((title, i) => ({ anchor: `r${i}`, title })) });
     expect(switchSaid(among("A", "B"))).toBe("Which one: A or B?");
     expect(switchSaid(among("A", "B", "C"))).toBe("Which one: A, B or C?");
   });
 
-  it("opens the place in the boss's DM and says so, sending nothing to it", () => {
-    useUi.setState({ channels: {} });
+  it("opens the place in the Threads view and says so, sending nothing to it", () => {
+    viewing(null);
     const turns = fresh();
     turns.heard({ agent: "Allan", text: "switch to billing retries" });
-    expect(useUi.getState().channels[BASE]).toBe("row-2");
+    expect(shown()).toBe("row-2");
     turns.heard({ agent: "Allan", text: "back to main" });
-    expect(useUi.getState().channels[BASE]).toBeUndefined();
+    expect(shown()).toBeUndefined();
     turns.heard({ agent: "Allan", text: "switch to billing" });
-    expect(useUi.getState().channels[BASE]).toBeUndefined();
+    expect(shown()).toBeUndefined();
     expect(said()).toEqual(["Now in Billing retries.", "Back in main.", "Which one: Billing retries or Billing export?"]);
     expect(useChat.getState().send).not.toHaveBeenCalled();
   });
@@ -181,7 +203,7 @@ describe("the switch command", () => {
   });
 
   it("is no command for an agent without work channels", () => {
-    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set<string>() } } }));
+    useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set([FEATURES.dmThreads]) } } }));
     fresh().heard({ agent: "Allan", text: "back to main" });
     expect(useChat.getState().send).toHaveBeenCalledWith(IN_BILLING, "back to main", expect.anything());
   });
@@ -214,7 +236,7 @@ describe("what another of the boss's conversations says while you talk with it",
       "Billing retries needs you. Shall I retry the failed charges?",
     );
     expect(announcement(BASE, BASE, "update", told(), "Merged.")).toBe("Main has an update.");
-    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("A thread has an update.");
+    expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("One of your threads has an update.");
     expect(announcement(BASE, retries, "update", told({ notify: false }), "Merged.")).toBeNull();
     expect(announcement(BASE, retries, "update", { id: "n", from: "agent", text: "Looked.", mark: { note: true } }, "Looked.")).toBeNull();
   });
@@ -260,7 +282,7 @@ describe("your spoken words moved from main to a work channel", () => {
     }));
 
   beforeEach(() => {
-    useUi.setState({ channels: {} });
+    viewing(null);
     useChat.setState((s) => ({ conversations: { ...s.conversations, [threadKey(BASE, "row-2")]: live() } }));
     history([movedRow("old", "how are the retries?", "c-row-2")]);
   });

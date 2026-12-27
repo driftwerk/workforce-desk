@@ -76,6 +76,16 @@ describe("a line to a workspace", () => {
     expect([...query.keys()].sort()).toEqual(["accept", "agent_id", "channel", "desk", "resync", "rich"]);
   });
 
+  it("connects to a thread on its own channel, and sends to it as the thread's", () => {
+    expect(new URL(linePath("scout", "m1"), "https://hub.example.com").searchParams.get("channel")).toBe("desk:thread:m1");
+    const context = [{ from: "You", text: "Look into it" }];
+    expect(sentAs(CONNECTED, "scout", { id: ID, text: "Ship it", thread: "m1", context, ref: "r" })).toMatchObject({
+      channel: "desk:thread:m1",
+      desk: { place: { kind: "dm", thread: "m1" }, context },
+    });
+    expect(sentAs(CONNECTED, "scout", { id: ID, text: "Hi", ref: "r" })).toMatchObject({ channel: "desk", desk: { place: { kind: "dm" }, context: [] } });
+  });
+
   it("has what a turn wrote for as long as it can be told", () => {
     const at = hears(CONNECTED, { type: "stream_start", turn_ref: "a" }, { type: "stream_delta", content: "Half", turn_ref: "a" });
     expect(liveIn(at).map((t) => t.text)).toEqual(["Half"]);

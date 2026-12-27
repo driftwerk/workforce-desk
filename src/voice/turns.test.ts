@@ -9,7 +9,9 @@ import { FakeSocket } from "../testing/sockets";
 import { claimMode, owner, QUIET, useMic } from "./mic";
 import { useVoiceStore } from "./store";
 import { acknowledgement } from "./ack";
-import { bossTold, BOSS_QUIET_MS, endConversation, quickTold, REPLY_SILENCE_MS, sayInTalk, setSpeed, switchConversation, talkOrEnd, Turns } from "./useVoice";
+import { deskState } from "../restore/boot";
+import { followVoiceChoices, setSpeed, useVoiceChoices } from "./choices";
+import { bossTold, BOSS_QUIET_MS, endConversation, quickTold, REPLY_SILENCE_MS, sayInTalk, switchConversation, talkOrEnd, Turns } from "./useVoice";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-global-shortcut", () => ({ register: vi.fn(), unregister: vi.fn() }));
@@ -42,7 +44,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.mocked(invoke).mockClear();
   useMic.setState(QUIET);
-  useSettings.setState({ agentVoices: {}, voiceSpeeds: {}, writtenReplies: [], voiceEngine: "cascade" });
+  useSettings.setState({ loaded: true, writtenReplies: [], voiceEngine: "cascade" });
+  useVoiceChoices.setState({ agentVoices: {}, voiceSpeeds: {} });
   useVoiceStore.setState({ waiting: {}, speakingFor: null, thinking: false });
   useChat.setState({
     roster: [atlas],
@@ -184,21 +187,24 @@ describe("spoken turns", () => {
   });
 
   it("reads an agent's answer in its own voice", () => {
-    useSettings.setState({ agentVoices: { [key]: heart } });
+    useVoiceChoices.setState({ agentVoices: { [key]: heart } });
     fresh().heard({ agent: "Atlas", text: "status?" });
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("All green.") } }));
     expect(calls("voice_speak").at(-1)).toEqual(["voice_speak", { text: "All green.", voice: heart }]);
   });
 
-  it("reads an answer at the speed the agent set while answering", () => {
+  it("reads an answer at the speed the agent set while answering", async () => {
     fresh().heard({ agent: "Atlas", text: "fala mais devagar" });
+    await deskState.load().catch(() => undefined);
+    const stop = followVoiceChoices();
     setSpeed(key, 0.75);
+    stop();
     useChat.setState((s) => ({ conversations: { ...s.conversations, [key]: answer("Claro, vou falar mais devagar.") } }));
     expect(calls("voice_speak").at(-1)).toEqual(["voice_speak", { text: "Claro, vou falar mais devagar.", voice: { ...fish, speed: 0.75 } }]);
   });
 
   it("tells the hub the voice an answer is read in, model and all", () => {
-    useSettings.setState({ agentVoices: { [key]: { provider: "fish_audio", model: "s1", voice: "v" } } });
+    useVoiceChoices.setState({ agentVoices: { [key]: { provider: "fish_audio", model: "s1", voice: "v" } } });
     fresh().heard({ agent: "Atlas", text: "status?" });
     expect(useChat.getState().send).toHaveBeenCalledWith(key, "status?", {
       voice: { reply: "spoken", speech: { provider: "fish_audio", model: "s1" } },
@@ -881,7 +887,7 @@ describe("spoken turns by name, through the chat store", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
     FakeSocket.reset();
     setDevToken("local", "tok");
-    useSettings.setState({ agentVoices: { "local/robin": { provider: "fish_audio", model: "s2.1-pro", voice: "v" } } });
+    useVoiceChoices.setState({ agentVoices: { "local/robin": { provider: "fish_audio", model: "s2.1-pro", voice: "v" } } });
     useChat.setState({ hubs: [local], roster: [desk, robin], conversations: {}, openDm: realChat.openDm, watchDm: realChat.watchDm, send: realChat.send });
     turns = fresh();
   });

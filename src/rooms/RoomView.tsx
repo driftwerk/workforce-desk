@@ -23,6 +23,8 @@ import { SidePanel } from "../panels/Stage";
 import { useFocusRequest } from "../shell/focus";
 import { inRoom } from "../unread/badges";
 import { useInPane } from "./inPane";
+import { WORDLESS } from "../threads/list";
+import { firstSummary } from "../threads/summary";
 
 /** Files dropped anywhere on a room or thread go with its next message. */
 type Files = ReturnType<typeof usePendingFiles>;
@@ -207,8 +209,6 @@ const NO_MESSAGES: RoomMessage[] = [];
 /** A room's thread: its first message, the replies, and a reply box. */
 export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
   const setRoomThread = useUi((u) => u.setRoomThread);
-  const files = usePendingFiles();
-  const drop = useFileDrop(files.add, files.setProblem);
   const parent = useDesk((s) => s.timelines[room.id]?.find((m) => m.id === thread));
   const all = useDesk((s) => s.timelines[room.id]) ?? NO_MESSAGES;
   const drafts = useDesk((s) => s.roomDrafts[room.id]) ?? NO_DRAFTS;
@@ -217,6 +217,7 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
   const needs = useMemo(() => inRoom(floorNeeds, room.id), [floorNeeds, room.id]);
   if (!parent) return null;
   const replies = all.filter((m) => m.threadId === parent.id);
+  const summary = firstSummary([parent.content, replies[0]?.content]);
   const writers = [...new Set([parent.author, ...replies.map((m) => m.author)])];
   return (
     <SidePanel
@@ -227,7 +228,9 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
       title={
         <span className="thread-head">
           <span className="thread-head-row">
-            <b className="display rpanel-name">Thread</b>
+            <b className="display rpanel-name" title={summary?.full}>
+              {summary?.short ?? WORDLESS}
+            </b>
             <span className="member-stack">
               {writers.map((w) => (
                 <MemberMark key={w} member={w} name={author(w).name} size="sm" />
@@ -245,12 +248,22 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
         </span>
       }
     >
-      <div className="thread-body drop-target" {...drop.handlers} onKeyDown={(e) => shiftEscape(e, room.id, parent.id)}>
-        <Timeline room={room} thread={parent.id} />
-        <Composer room={room} threadId={parent.id} placeholder="Reply in thread — @ someone to ask them" files={files} />
-        {drop.dragging && <DropOverlay to="the thread" />}
-      </div>
+      <RoomThreadBody room={room} thread={parent.id} />
     </SidePanel>
+  );
+}
+
+/** What a room's thread holds, wherever it shows: its first message, the
+ *  replies, and a reply box, taking dropped files. */
+export function RoomThreadBody({ room, thread }: { room: Room; thread: string }) {
+  const files = usePendingFiles();
+  const drop = useFileDrop(files.add, files.setProblem);
+  return (
+    <div className="thread-body drop-target" {...drop.handlers} onKeyDown={(e) => shiftEscape(e, room.id, thread)}>
+      <Timeline room={room} thread={thread} />
+      <Composer room={room} threadId={thread} placeholder="Reply in thread — @ someone to ask them" files={files} />
+      {drop.dragging && <DropOverlay to="the thread" />}
+    </div>
   );
 }
 

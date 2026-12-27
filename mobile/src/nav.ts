@@ -1,16 +1,24 @@
 import { create } from "zustand";
+import { partsOf } from "./keys";
 import type { LicencesOf } from "./licences";
 
-export type Tab = "needs" | "sessions" | "chat";
+export type Tab = "needs" | "sessions" | "chat" | "threads";
 
 /** A screen over the tabs. */
 export type Page =
   | { page: "session"; computer: string; id: string }
   | { page: "need"; computer: string; key: string }
+  /** A thread of the person's DM with `agent`, on message `parent`; opened
+   *  at match `at` of a search for `q`. */
+  | { page: "thread"; computer: string; agent: string; parent: string; find?: { q: string; at: string } }
   | { page: "talk"; at: string }
   | { page: "agents" }
   | { page: "settings" }
   | { page: "voice" }
+  | { page: "sounds"; at: string }
+  | { page: "defaultVoice"; computer: string }
+  /** `for` an agent, the default, or nobody yet. */
+  | { page: "addVoice"; computer: string; for: string | null }
   | { page: "licences" }
   | { page: "licence"; of: LicencesOf }
   | { page: "pair" }
@@ -50,4 +58,4 @@ export const leaveNeed = (computer: string, key: string): void => {
 };
 
 export const leaveComputer = (computer: string): void =>
-  useNav.setState(({ over }) => ({ over: over.filter((p) => !("computer" in p && p.computer === computer)) }));
+  useNav.setState(({ over }) => ({ over: over.filter((p) => !("computer" in p && p.computer === computer) && !(p.page === "sounds" && partsOf(p.at).place === computer)) }));

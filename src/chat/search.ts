@@ -48,9 +48,9 @@ export interface Around {
   moreAfter: boolean;
 }
 
-/** Your DM with `agentId` around message `id`. */
-export async function readAround(hub: HubAccount, agentId: string, id: string): Promise<Around> {
-  const params = new URLSearchParams({ around: id, limit: "100" });
+/** Your DM with `agentId` around message `id`, at most `limit` of it. */
+export async function readAround(hub: HubAccount, agentId: string, id: string, limit = 100): Promise<Around> {
+  const params = new URLSearchParams({ around: id, limit: String(limit) });
   const res = await pairedHub(hub).fetch("GET", `${base(agentId)}?${params}`);
   if (!res.ok) throw await refusal(res);
   const body = (await res.json()) as { messages?: HubMessage[]; more?: boolean; more_after?: boolean };

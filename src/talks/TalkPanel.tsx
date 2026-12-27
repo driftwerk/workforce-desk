@@ -69,7 +69,7 @@ function StepIn({ talkRef, names, open }: { talkRef: TalkRef; names: Names; open
 /** The talk `talkRef` in full: both sides, every message, what was shared,
  *  what it is doing, Stop or Let them carry on, and the box to step in. */
 function TalkView({ talkRef }: { talkRef: TalkRef }) {
-  const { talk, messages, last, names } = useTalk(talkRef);
+  const { talk, messages, last, names, held } = useTalk(talkRef);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { pane, list, keep } = useFollowLatest();
@@ -111,7 +111,7 @@ function TalkView({ talkRef }: { talkRef: TalkRef }) {
               Stop
             </button>
           )}
-          {resumable(talk) && (
+          {held && resumable(talk) && (
             <button type="button" className="btn btn-sm" aria-disabled={busy} onClick={() => void act(resumeTalk)}>
               Let them carry on
             </button>

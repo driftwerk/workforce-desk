@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { readConversation } from "../chat/history";
 import { useChat } from "../chat/store";
-import { splitKey as splitChatKey, threadChannel, threadKey } from "../chat/thread";
-import { DESK_DM, type HubAccount } from "../chat/types";
+import { splitKey as splitChatKey, threadKey } from "../chat/thread";
+import { DESK_DM, threadChannel, type HubAccount } from "../chat/types";
 import { HubError } from "../hub/client";
 import { hubOf as engineOf, useDesk } from "../hub/store";
 import { keyOf, LOCAL, splitKey, type MachineId } from "../hub/machines";

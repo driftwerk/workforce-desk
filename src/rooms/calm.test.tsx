@@ -16,7 +16,7 @@ vi.mock("../restore/boot", () => {
       setSoon: (k: string, v: unknown) => void kept.set(k, v),
       remove: (k: string) => void kept.delete(k),
       watch: () => () => {},
-      loaded: Promise.resolve(),
+      loaded: Promise.resolve({}),
     },
   };
 });

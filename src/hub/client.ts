@@ -321,6 +321,8 @@ export class HubError extends Error {
     readonly holder?: string,
     /** How many seconds to wait before asking again, when the hub says. */
     readonly retryIn?: number,
+    /** Which of the refusal's reasons it is, when the hub names one. */
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -354,20 +356,22 @@ export const refusal = async (res: Response): Promise<HubError> => {
   let hubs: string[] | undefined;
   let holder: string | undefined;
   let retryIn: number | undefined;
+  let reason: string | undefined;
   try {
     const body: unknown = JSON.parse(text);
     if (body && typeof body === "object") {
-      const { error, said, code: c, hubs: h, holder: held, retryInSeconds: wait } = body as Record<string, unknown>;
+      const { error, said, code: c, hubs: h, holder: held, retryInSeconds: wait, reason: which } = body as Record<string, unknown>;
       message = typeof said === "string" && said.trim() ? said : typeof error === "string" && error.trim() ? error : "";
       if (typeof c === "string" && c) code = c;
       if (Array.isArray(h) && h.length && h.every((x) => typeof x === "string")) hubs = h as string[];
       if (typeof held === "string" && held) holder = held;
       if (typeof wait === "number" && wait > 0) retryIn = wait;
+      if (typeof which === "string" && which) reason = which;
     }
   } catch {
     /* a plain-text body */
   }
-  return new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn);
+  return new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn, reason);
 };
 
 /** Chooses `image` as the picture at `path` on a hub (null: chooses none,
@@ -927,9 +931,12 @@ export class DeskHub {
   /** A session's line, oldest first: the page before `before`. */
   lineThread = (id: string, before?: string): Promise<LineMessage[]> =>
     this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/line${before ? `?before=${encodeURIComponent(before)}` : ""}`);
-  /** Your message to a session: at its turn's end, or `now` into it. */
-  postLine = (id: string, text: string, when: "queue" | "now"): Promise<LineMessage> =>
-    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when });
+  /** Your message to a session: at its turn's end, or `now` into it. Where
+   *  the hub says that it keeps those (`desk.line.ids`), sent again under its
+   *  own `id` it's the one that it has, and in answer to `need`, as the floor
+   *  lists it, it's refused once that has passed. */
+  postLine = (id: string, text: string, when: "queue" | "now", as?: { id: string; need?: string; since?: string }): Promise<LineMessage> =>
+    this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/line`, { text, when, ...as });
   /** You're typing a draft to a session in Desk's composer: it counts as
    *  your input there, so its boss doesn't answer underneath you. Quiet on a
    *  hub without the route (an older one). */

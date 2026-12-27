@@ -261,6 +261,16 @@ export interface ChatMessage {
 /** The channel of your DM with an agent; each room is `desk:<id>`. */
 export const DESK_DM = "desk";
 
+/** What the channel of a thread of the DM starts with. */
+const THREAD_CHANNEL = "desk:thread:";
+
+/** The Desk channel of the thread on `parent`. */
+export const threadChannel = (parent: string): string => `${THREAD_CHANNEL}${parent}`;
+
+/** The message the thread kept on `channel` is on, when it is a thread's. */
+export const threadParent = (channel: string): string | undefined =>
+  (channel.startsWith(THREAD_CHANNEL) && channel.slice(THREAD_CHANNEL.length)) || undefined;
+
 /** What a hub offers Desk, as its `connected` or hub link's `hello` says. */
 export const FEATURES = {
   /** Structured turns: a place, a speaker and thread lines. */
@@ -293,12 +303,24 @@ export const FEATURES = {
   /** A DM has threads: a conversation of its own on a message, listed by the
    *  hub, a reply in one optionally also sent to the DM (./thread.ts). */
   dmThreads: "desk.dm_threads",
+  /** A DM's threads list a page at a time, each with its name, newest
+   *  reply, mark, where it lives and what's unread in it (../threads/list.ts),
+   *  and the link says when one changes (`threads_changed`). */
+  threads: "desk.threads",
+  /** Every thread of yours with every agent on the hub, and the messages
+   *  they hang on, are searched at once, grouped by thread
+   *  (../threads/search.ts). */
+  threadsSearch: "desk.threads_search",
   /** Each thread of a conversing boss's DM is a conversation of its own,
    *  with its own turns, and the boss keeps work channels, listed by the
    *  hub (./channels.ts). */
   workChannels: "boss.work_channels",
   /** A stopped work channel can be let run again on its own. */
   channelResume: "boss.channel_resume",
+  /** A reply in a thread of a boss's DM goes to the helper on its row, a
+   *  helper's answers are rows of the DM replying to the message it is on,
+   *  and a helper stops and resumes on its own routes (./channels.ts). */
+  threadsAreHelpers: "boss.threads_are_helpers",
   /** The hub link says when a boss's work channel or thread begins a turn
    *  you didn't start there (`channels_changed`). */
   channelsPushed: "desk.channels",

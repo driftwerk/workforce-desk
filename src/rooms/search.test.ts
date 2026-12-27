@@ -3,7 +3,7 @@ import { vi } from "vitest";
 import type { Agent, HubAccount } from "../chat/types";
 import type { Room } from "../hub/types";
 import { filtersText, isEmpty, parseSearch } from "./search";
-import { snippetParts } from "./SearchPanel";
+import { snippetParts } from "../ui/marks";
 
 beforeAll(() => void vi.stubEnv("TZ", "Europe/London"));
 afterAll(() => void vi.unstubAllEnvs());

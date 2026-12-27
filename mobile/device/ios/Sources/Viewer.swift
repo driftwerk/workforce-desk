@@ -4,8 +4,8 @@ import QuickLook
 /// the main thread only.
 final class Viewer: NSObject, QLPreviewControllerDataSource, QLPreviewControllerDelegate {
   private let file: URL
-  /// Told whether it was shown at all.
-  private let closed: (Bool) -> Void
+  /// Told once, whether it was shown at all.
+  private var closed: ((Bool) -> Void)?
 
   init(_ file: URL, closed: @escaping (Bool) -> Void) {
     self.file = file
@@ -16,8 +16,9 @@ final class Viewer: NSObject, QLPreviewControllerDataSource, QLPreviewController
     let viewer = QLPreviewController()
     viewer.dataSource = self
     viewer.delegate = self
-    screen?.present(viewer, animated: true)
-    if viewer.presentingViewController == nil { closed(false) }
+    viewer.show(over: screen, quiet: 0.5, gone: { self.end(true) }) { isShown in
+      if !isShown { self.end(false) }
+    }
   }
 
   func numberOfPreviewItems(in _: QLPreviewController) -> Int { 1 }
@@ -26,5 +27,10 @@ final class Viewer: NSObject, QLPreviewControllerDataSource, QLPreviewController
     file as NSURL
   }
 
-  func previewControllerDidDismiss(_: QLPreviewController) { closed(true) }
+  func previewControllerDidDismiss(_: QLPreviewController) { end(true) }
+
+  private func end(_ wasShown: Bool) {
+    closed?(wasShown)
+    closed = nil
+  }
 }

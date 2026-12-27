@@ -9,6 +9,7 @@ import { openUrl } from "../platform";
 import { openAgent, openAgentBeside } from "../rooms/AgentPanel";
 import { requestFocus, useFocus, useFocusRequest } from "./focus";
 import { openTarget, targetOfItem } from "./navigate";
+import { useThreads } from "../threads/store";
 import { useUi } from "./ui";
 
 vi.mock("../grids/windows", () => ({ reveal: vi.fn(() => false) }));
@@ -148,5 +149,40 @@ describe("asking for focus", () => {
     act(() => (getByLabelText("agent:b/other") as HTMLElement).focus());
     act(() => requestFocus("agent:b/scout"));
     expect(document.activeElement).toBe(getByLabelText("agent:b/scout"));
+  });
+});
+
+describe("asking for the stage", () => {
+  it("steps a covering Threads view back for anything but an agent's thread, a room's opening in its room", () => {
+    const before = useThreads.getState().stageAsks;
+    openTarget({ kind: "room", roomId: "r", threadId: null });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+    openTarget({ kind: "thread", ref: { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } });
+    expect(useThreads.getState().stageAsks).toBe(before + 1);
+    openTarget({ kind: "thread", ref: { kind: "room", room: "r1", thread: "m-1" } });
+    expect(useThreads.getState().stageAsks).toBe(before + 2);
+  });
+});
+
+describe("a thread target", () => {
+  it("opens that thread on the stage's far right over its agent's chat, without the list", () => {
+    useThreads.setState({ open: false, selected: null });
+    const openDm = vi.fn();
+    useChat.setState({ openDm });
+    const ref = { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } as const;
+    openTarget({ kind: "thread", ref });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: ref });
+    expect(useDesk.getState()).toMatchObject({ openId: null, activeRoom: null });
+    expect(openDm).toHaveBeenCalledWith("dw/kestrel");
+  });
+
+  it("brings its agent's chat tab back where another of its tabs shows", () => {
+    const openDm = vi.fn();
+    useChat.setState({ openDm, activeAgent: "dw/kestrel" });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    useUi.getState().setAgentTab("dw/kestrel", "settings");
+    openTarget({ kind: "thread", ref: { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } });
+    expect(useUi.getState().agentTabs["dw/kestrel"]).toBe("chat");
+    expect(useThreads.getState().selected).toMatchObject({ parent: "p1" });
   });
 });

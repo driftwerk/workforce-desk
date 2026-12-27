@@ -40,12 +40,9 @@ import { rememberFormerNames } from "../rooms/formerNames";
 import { resumePairing } from "../hubs/PairHub";
 import { NewRoom } from "../rooms/NewRoom";
 import { Rooms } from "../rooms/Rooms";
-import { ThreadPanel, useOpenThread } from "../rooms/RoomView";
-import { DmThreadPanel, useOpenDmThread } from "../rooms/DmThread";
 import { linkWith, useTalks } from "../talks/store";
 import { mintSyncToken } from "../hub/boardSync";
 import { TalkPanel } from "../talks/TalkPanel";
-import { agentKey } from "../chat/types";
 import { SearchPanel } from "../rooms/SearchPanel";
 import { OpenRoomDetails } from "../rooms/RoomDetails";
 import { MoveDialog } from "../groups/MoveDialog";
@@ -65,6 +62,7 @@ import { BrowserPill } from "../browser/BrowserPill";
 import { useBrowserWatch, useLocalBrowser } from "../browser/store";
 import { OpenTicket } from "../board/TicketDetail";
 import { BOARD_CHROME } from "../board/chrome";
+import { NewTokenDialog } from "../board/LinkBoard";
 import { MAIN_WINDOW_PARTS } from "../crew/mainWindow";
 import { MainWindowParts } from "../crew/AgentSettings";
 import { useBoard } from "../board/store";
@@ -78,6 +76,8 @@ import { useProposals } from "../theme/proposals";
 import { useThemeJobs } from "../theme/themeJobs";
 import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
+import { ThreadsDock, useThreadPanel, useThreadsLayout } from "../threads/ThreadsView";
+import { coversMain } from "../threads/layout";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
@@ -169,7 +169,7 @@ export function App() {
   useEffect(() => {
     prune(rooms, hubs);
   }, [rooms, hubs]);
-  useEffect(() => linkWith(mintSyncToken), []);
+  useEffect(() => linkWith(mintSyncToken, NewTokenDialog), []);
   const { readiness, retry: retryReady } = useDeskReady();
   const hubDown = readiness.kind !== "ready";
   // A grid's window asks for Settings here, the only window that has them.
@@ -383,8 +383,7 @@ export function App() {
   }, true, { fromFields: false });
 
   const sessionName = useSessionName(open?.id, open?.name ?? "");
-  const thread = useOpenThread();
-  const dmThread = useOpenDmThread();
+  const thread = useThreadPanel();
   const beside = useAgentPanel();
   const mainName = useMainName();
   const mainKey = useMainKey();
@@ -393,28 +392,6 @@ export function App() {
   const ledger = useUi((u) => u.ledger);
   const ticketOpen = useBoard((s) => s.open !== null);
   const talkOpen = useTalks((s) => s.open !== null);
-  if (thread) {
-    panels.push({
-      kind: "thread",
-      label: "Thread",
-      element: (
-        <ErrorBoundary name="thread">
-          <ThreadPanel key={`${thread.room.id}/${thread.thread}`} room={thread.room} thread={thread.thread} />
-        </ErrorBoundary>
-      ),
-    });
-  }
-  if (dmThread && !thread) {
-    panels.push({
-      kind: "thread",
-      label: "Thread",
-      element: (
-        <ErrorBoundary name="thread">
-          <DmThreadPanel key={`${agentKey(dmThread.agent)}#${dmThread.parent}`} agent={dmThread.agent} hub={dmThread.hub} parent={dmThread.parent} />
-        </ErrorBoundary>
-      ),
-    });
-  }
   if (beside) {
     panels.push({
       kind: "agent",
@@ -481,6 +458,8 @@ export function App() {
       ),
     });
   }
+  if (thread) panels.push(thread);
+  const threadsLayout = useThreadsLayout(panels.length);
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>
@@ -514,7 +493,11 @@ export function App() {
                 onSettings={() => openSettings()}
               />
             </ErrorBoundary>
+            <ErrorBoundary name="threads">
+              <ThreadsDock layout={threadsLayout} />
+            </ErrorBoundary>
             <Stage
+              away={coversMain(threadsLayout)}
               mainKey={mainKey}
               mainName={mainName}
               panels={panels}

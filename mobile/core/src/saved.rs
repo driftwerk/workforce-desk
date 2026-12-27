@@ -22,11 +22,15 @@ pub enum Name {
     Drafts,
     /// The messages whose files are still going up.
     Parcels,
+    /// The voices a computer's agents speak in, and those it can speak with.
+    Voices,
+    /// What the person chose about them that the computer is still to be told.
+    VoiceChoices,
 }
 
 impl Name {
     /// What came from the place, rather than from the person.
-    const RECEIVED: [Self; 2] = [Self::Desk, Self::Chat];
+    const RECEIVED: [Self; 3] = [Self::Desk, Self::Chat, Self::Voices];
     /// The messages the person wrote and that are still to be sent.
     pub(crate) const WRITTEN: [Self; 2] = [Self::Outbox, Self::Line];
 
@@ -38,6 +42,8 @@ impl Name {
             Self::Line => "line",
             Self::Drafts => "drafts",
             Self::Parcels => "parcels",
+            Self::Voices => "voices",
+            Self::VoiceChoices => "voiceChoices",
         }
     }
 }

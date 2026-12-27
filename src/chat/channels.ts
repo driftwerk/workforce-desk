@@ -2,7 +2,7 @@ import { absent } from "./history";
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
 import type { ReadPoint } from "../hub/types";
-import { pointFrom, type ConversationRead, type ConversationUnread } from "../hubs/surface";
+import { conversationReadOf, conversationUnreadOf, pointFrom, type ConversationUnread } from "../hubs/surface";
 import type { HubAccount } from "./types";
 
 // A boss's work channels, on a hub with `boss.work_channels`: a conversation
@@ -28,6 +28,11 @@ export interface WorkChannel {
   conversation: string;
   /** Its piece of work at the top of main's list; none for a thread. */
   item: string | null;
+  /** The person's request a helper answers: a helper is a thread under
+   *  their message, never a piece of work; none for anything else. */
+  helps: string | null;
+  /** The short name a helper's thread goes by, where the hub names it. */
+  name: string | null;
   handle: string | null;
   /** The DM row it is the thread on. */
   anchor: string;
@@ -71,26 +76,8 @@ const STATES: readonly ChannelState[] = ["open", "done", "archived"];
 
 const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-const conversationRead = (v: unknown): ConversationRead | null => {
-  const r = v as Record<string, unknown> | null;
-  return r && typeof r.at === "string" ? { at: r.at, message_id: text(r.message_id) } : null;
-};
-
-const unreadOf = (v: unknown): ConversationUnread | null => {
-  const u = v as Record<string, unknown> | null;
-  return u && typeof u.count === "number"
-    ? {
-        count: u.count,
-        for_you: typeof u.for_you === "number" ? u.for_you : 0,
-        first: text(u.first),
-        last: conversationRead(u.last),
-        capped: u.capped === true,
-      }
-    : null;
-};
-
 const pointOf = (v: unknown): ReadPoint | null => {
-  const r = conversationRead(v);
+  const r = conversationReadOf(v);
   return r && pointFrom(r);
 };
 
@@ -107,6 +94,8 @@ const listed = (v: unknown): WorkChannel[] => {
     {
       conversation: c.conversation,
       item: text(c.item),
+      helps: text(c.helps),
+      name: text(c.name) || null,
       handle: text(c.handle),
       anchor: c.anchor,
       title: text(c.title) ?? "",
@@ -128,32 +117,25 @@ const listed = (v: unknown): WorkChannel[] => {
       archivesAt: text(c.archives_at),
       slack: text(c.slack),
       read: pointOf(c.read),
-      unread: unreadOf(c.unread),
+      unread: conversationUnreadOf(c.unread),
     },
   ];
 };
 
-const path = (agentId: string, rest = ""): string => `/api/desk/conversations/${encodeURIComponent(agentId)}/channels${rest}?scope=${MAIN_SCOPE}`;
+/** What a boss's children are asked of by: its channels, or, on a hub with
+ *  `boss.threads_are_helpers`, its helpers. */
+type Children = "channels" | "helpers";
 
-/** Asks `agentId`'s hub to do `what` to a channel, or to the list, with
- *  `body`; what the hub refused with, thrown. */
-const post = async (hub: HubAccount, agentId: string, rest: string, body?: unknown): Promise<Record<string, unknown>> => {
-  const res = await pairedHub(hub).fetch("POST", path(agentId, rest), jsonBody(body ?? {}));
+const path = (agentId: string, rest = "", of: Children = "channels"): string =>
+  `/api/desk/conversations/${encodeURIComponent(agentId)}/${of}${rest}?scope=${MAIN_SCOPE}`;
+
+/** Asks `agentId`'s hub to do `what` to a channel or helper, or to the
+ *  list, with `body`; what the hub refused with, thrown. */
+const post = async (hub: HubAccount, agentId: string, rest: string, body?: unknown, of: Children = "channels"): Promise<Record<string, unknown>> => {
+  const res = await pairedHub(hub).fetch("POST", path(agentId, rest, of), jsonBody(body ?? {}));
   if (!res.ok) throw await refusal(res);
   return (await res.json()) as Record<string, unknown>;
 };
-
-/** Opens a channel for new work called `title` beside your main
- *  conversation with `agentId`: its conversation. */
-export const startChannel = async (hub: HubAccount, agentId: string, title: string): Promise<string> => {
-  const { conversation } = await post(hub, agentId, "", { title });
-  if (typeof conversation !== "string") throw new Error("The hub didn't say which channel it opened.");
-  return conversation;
-};
-
-/** Marks channel `conversation` done, archives it, or opens it again. */
-export const setChannelState = async (hub: HubAccount, agentId: string, conversation: string, state: ChannelState): Promise<void> =>
-  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/state`, { state }));
 
 /** Stops channel `conversation`'s turn, and pauses it until you resume it. */
 export const stopChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
@@ -166,12 +148,23 @@ export interface Resumed {
   said: string | null;
 }
 
-/** Lets paused channel `conversation` run again, on a hub with
- *  `boss.channel_resume`: what it lifted, or why it stays paused. */
-export const resumeChannel = async (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => {
-  const { resumed, said } = await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`);
+const resume = async (hub: HubAccount, agentId: string, conversation: string, of: Children): Promise<Resumed> => {
+  const { resumed, said } = await post(hub, agentId, `/${encodeURIComponent(conversation)}/resume`, undefined, of);
   return { lifted: text(resumed), said: text(said) };
 };
+
+/** Lets paused channel `conversation` run again, on a hub with
+ *  `boss.channel_resume`: what it lifted, or why it stays paused. */
+export const resumeChannel = (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => resume(hub, agentId, conversation, "channels");
+
+/** Stops helper `conversation`'s turn, and pauses it until you resume it,
+ *  on a hub with `boss.threads_are_helpers`. */
+export const stopHelper = async (hub: HubAccount, agentId: string, conversation: string): Promise<void> =>
+  void (await post(hub, agentId, `/${encodeURIComponent(conversation)}/stop`, undefined, "helpers"));
+
+/** Lets paused helper `conversation` run again, on a hub with
+ *  `boss.threads_are_helpers`: what it lifted, or why it stays paused. */
+export const resumeHelper = (hub: HubAccount, agentId: string, conversation: string): Promise<Resumed> => resume(hub, agentId, conversation, "helpers");
 
 /** The channels of your main conversation with `agentId` over `scope`
  *  (`archived` too when asked); null on a hub without them, or

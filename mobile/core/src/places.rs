@@ -3,21 +3,28 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use desk_mobile_link::{Answer, Link, State};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::asks::{asks_for_desk, asks_for_hub};
+use crate::asks::{asks_a_provider, asks_for_desk, asks_for_hub};
 use crate::computers::Computers;
 use crate::hubs::{Door, Hubs};
+use crate::pace::Pace;
 use crate::page::MAX_MESSAGE;
 use crate::saved::Name;
 use crate::sockets::{Gives, Sockets};
+use crate::speaker::Speaker;
 use crate::wire::{Unanswered, Why, Wire};
+
+/// What the voices of a computer's own agents are kept under.
+const OWN_AGENTS: &str = "computer";
 
 /// Everywhere the page may ask for something, by one id: the person's
 /// computers and their hubs, each held to what may be asked of its kind.
 pub struct Places {
     pub(crate) computers: Arc<Computers>,
     pub(crate) hubs: Arc<Hubs>,
+    pub(crate) pace: Pace,
 }
 
 enum Place {
@@ -27,7 +34,11 @@ enum Place {
 
 impl Places {
     pub fn new(computers: Arc<Computers>, hubs: Arc<Hubs>) -> Self {
-        Self { computers, hubs }
+        Self {
+            computers,
+            hubs,
+            pace: Pace::default(),
+        }
     }
 
     fn find(&self, id: Uuid, method: &str, target: &str) -> Result<Place, Unanswered> {
@@ -47,12 +58,30 @@ impl Places {
                 .computers
                 .link_to(id)
                 .map(Place::Computer)
-                .map_err(|why| Unanswered::new(Why::Refused, why)),
+                .map_err(Unanswered::from),
             false => Err(Unanswered::new(
                 Why::Unsendable,
                 "The page may not ask a computer for that.",
             )),
         }
+    }
+
+    /// The computer that speaks for the agents at the place `id`: a computer
+    /// for its own, and `chosen` for those of a hub, else the first there is.
+    pub fn speaker(&self, id: Uuid, chosen: Option<Uuid>) -> Option<Speaker> {
+        let chosen = chosen.filter(|id| self.computers.link_to(*id).is_ok());
+        let (id, place) = match self.hubs.has(id) {
+            true => (
+                chosen.or_else(|| self.computers.first())?,
+                self.hubs.voices_at(id)?,
+            ),
+            false => (id, OWN_AGENTS.to_owned()),
+        };
+        Some(Speaker {
+            computers: Arc::clone(&self.computers),
+            id,
+            place,
+        })
     }
 
     /// What was saved of the place `id` as `name`.
@@ -80,6 +109,11 @@ impl Places {
         body: Option<(&str, Bytes)>,
     ) -> Result<Answer, Unanswered> {
         Ok(match self.find(id, method, target)? {
+            Place::Computer(_)
+                if asks_a_provider(method, target).is_some_and(|asks| !self.pace.lets(asks)) =>
+            {
+                too_fast()
+            }
             Place::Computer(link) => link.request(method, target, body).await?,
             Place::Hub(door) => door.request(method, target, body).await?,
         })
@@ -137,5 +171,18 @@ impl Places {
                 gives,
             ),
         })
+    }
+}
+
+/// What the page is told of one look-up too many, as the computer would.
+fn too_fast() -> Answer {
+    let refusal = json!({
+        "error": "That was a lot of voices at once. Try again in a few minutes.",
+        "code": "too_fast",
+    });
+    Answer {
+        status: 429,
+        content_type: Some("application/json".into()),
+        body: refusal.to_string().into(),
     }
 }

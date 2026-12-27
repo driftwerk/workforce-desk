@@ -1,13 +1,16 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined } }));
+vi.mock("../restore/boot", () => ({ deskState: { get: () => undefined, set: () => undefined, remove: () => undefined, watch: () => () => undefined } }));
 
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
+const { openDmThread } = await import("../rooms/openThread");
+const { useThreads } = await import("../threads/store");
 const { useDashboards } = await import("../dashboards/store");
 const { useLibrary } = await import("../library/store");
 const { NEEDS_FEATURE } = await import("../needs/api");
+const { FEATURES } = await import("../chat/types");
 const { useMainKey, useMainName } = await import("./mainName");
 type Dashboard = import("../dashboards/api").Dashboard;
 
@@ -40,5 +43,18 @@ describe("useMainKey", () => {
     expect(renderHook(() => useMainName()).result.current).toBe("Needs you");
     act(() => useChat.setState({ hubFeatures: {} }));
     expect(renderHook(() => useMainName()).result.current).toBe("Dashboards");
+  });
+});
+
+describe("useMainName", () => {
+  it("names the Agent whose thread opens, for the way back from it", () => {
+    const agent = (id: string, name: string) => ({ hubId: "w", id, name, model: null, provider: null, isDefault: id === "desk" });
+    useChat.setState({ roster: [agent("desk", "Desk"), agent("kestrel", "Kestrel")], activeAgent: "w/desk", hubFeatures: { w: new Set([FEATURES.dmThreads]) } });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    const { result } = renderHook(() => useMainName());
+    expect(result.current).toBe("Desk");
+    act(() => openDmThread("w/kestrel", "m1"));
+    expect(useThreads.getState().selected).toMatchObject({ agent: "kestrel", parent: "m1" });
+    expect(result.current).toBe("Kestrel");
   });
 });

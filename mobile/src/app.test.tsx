@@ -453,7 +453,7 @@ describe("a session’s conversation", () => {
   });
 
   it("shows no day for a message whose engine kept no time", async () => {
-    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Timeless", { at: null }), says("b", "engine", "Timed")] } }));
+    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Timeless", { at: null }), says("b", "engine", "Timed", { at: new Date().toISOString() })] } }));
     const timeless = await log().findByText("Timeless");
     expect(timeless.closest("article")!.getAttribute("aria-label")).toBe("Reply");
     expect([...document.querySelectorAll(".day")].map((d) => d.textContent)).toEqual(["Today"]);
@@ -2521,10 +2521,11 @@ describe("Desk’s voice", () => {
   });
 
   it("shows how long the last answers took, and that no words are kept", async () => {
-    native.times = [2_100, 2_300, 9_000].map((firstSound) => ({ on: "2026-01-05", words: 700, decided: 600, judged: null, sent: 710, kept: 900, firstWords: 1_500, firstSentence: 1_800, firstSound, isInterrupted: false }));
+    native.times = [2_100, 2_300, 9_000].map((firstSound) => ({ on: "2026-01-05", words: 700, decided: 600, judged: null, sent: 710, kept: 900, firstWords: 1_500, firstSentence: 1_800, firstSound, voice: "fish_audio", made: firstSound / 2, tried: null, triedFor: null, isInterrupted: false }));
     await openVoice(speech(3, { type: "ready" }));
     expect(await over().findByRole("heading", { name: /Usually 2.3/ })).toBeDefined();
     expect(over().getByText("The last 3")).toBeDefined();
+    expect(over().getByText("Fish Audio").parentElement?.textContent).toMatch(/usually 1.1|usually 1.2/);
     expect(over().getByText("Only times are kept, never what was said.")).toBeDefined();
   });
 
