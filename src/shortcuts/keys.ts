@@ -111,22 +111,6 @@ export const SHORTCUTS = [
   { id: "toggleThreads", name: "Threads", about: "Opens or closes Threads: the open Agent's threads, beside its chat.", keys: "Primary+Backslash", scope: "app", terminal: false },
   { id: "board", name: "Board", about: "Opens the board: the tickets sessions and agents work on.", keys: "Primary+B", scope: "app", terminal: false },
   {
-    id: "previousChannel",
-    name: "Previous work channel",
-    about: "Opens the work channel above the one you’re in, in a boss’s Work list; from its composer too.",
-    keys: "Alt+Up",
-    scope: "app",
-    terminal: false,
-  },
-  {
-    id: "nextChannel",
-    name: "Next work channel",
-    about: "Opens the work channel below the one you’re in, in a boss’s Work list; from its composer too.",
-    keys: "Alt+Down",
-    scope: "app",
-    terminal: false,
-  },
-  {
     id: "goTo",
     name: "Go to a sidebar item",
     about: "With 1 to 9 as the last key: 1 opens the Overview, 2 to 9 the grids, rooms and boards, in the order the sidebar shows them.",

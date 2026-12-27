@@ -1,6 +1,6 @@
 // node shoot.mjs <outdir> <name> <query> [js-before-shot] ...  (repeats in triples)
-// W and H set the window; CHROME a Chrome or headless shell to drive; PORT
-// the harness's port.
+// W and H set the window; CHROME a Chrome or headless shell to drive;
+// HARNESS_PORT where the harness is served, 5207 unless said.
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,7 +50,7 @@ const send = (method, params = {}) =>
 await send("Runtime.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: 2, mobile: false });
 for (const s of shots) {
-  await send("Page.navigate", { url: `http://127.0.0.1:${process.env.PORT ?? 5207}/preview-harness/threads/index.html?${s.query}` });
+  await send("Page.navigate", { url: `http://127.0.0.1:${process.env.HARNESS_PORT ?? 5207}/preview-harness/threads/index.html?${s.query}` });
   await wait(3000);
   if (s.js) {
     const r = await send("Runtime.evaluate", { expression: `(async () => { ${s.js} })()`, awaitPromise: true });

@@ -16,6 +16,7 @@ import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
 import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
+import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } from "./channels";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
 // n=<threads>, open=1, pick=<thread id>, unreadOnly=1, panel=1 (a
@@ -25,10 +26,13 @@ import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThre
 // never answers), page=<n> (an older hub's DM search answers n at a time),
 // earlier=fail (a thread's earlier pages can't be read), chips=1 (Desk's
 // main conversation is a boss's whose threads are helpers: hub=old drops
-// boss.threads_are_helpers, hub=h2 adds the paged listing), agent=<id>
-// (the agent whose chat main shows: wren has no threads), view=<view>
-// (another screen than Rooms), settings=1 (Settings open, as Desk's
-// window shows it in place of the sidebar, Threads and the stage).
+// boss.threads_are_helpers, hub=h2 adds the paged listing), channels=1
+// (Desk's main conversation is a boss's that still runs work channels, its
+// question in Needs you: hub=h0 is one that retired them), agent=<id> (the
+// agent whose chat main shows: wren has no threads), view=<view> (another
+// screen than Rooms; needs: Needs you in main's place), settings=1
+// (Settings open, as Desk's window shows it in place of the sidebar,
+// Threads and the stage).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -40,12 +44,18 @@ const DM_PAGE = Number(q.get("page") ?? 50);
 const EARLIER_FAILS = q.get("earlier") === "fail";
 const CHIPS = q.get("chips") === "1";
 const H2 = q.get("hub") === "h2";
+const OLDCH = q.get("channels") === "1";
+const H0 = q.get("hub") === "h0";
 const BASE = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.dm_threads", "desk.thread_starts", "desk.reads", "desk.search"];
-const BOSS = CHIPS ? ["boss.work_channels", "boss.channel_resume", "boss.helpers", ...(OLD ? [] : ["boss.threads_are_helpers"])] : [];
-const PAGED = CHIPS ? H2 : !OLD;
+const BOSS = CHIPS
+  ? ["boss.work_channels", "boss.channel_resume", "boss.helpers", ...(OLD ? [] : ["boss.threads_are_helpers"])]
+  : OLDCH
+    ? ["boss.work_channels", "boss.channel_resume", "desk.needs_you", ...(H0 ? ["boss.helpers", "boss.threads_are_helpers"] : [])]
+    : [];
+const PAGED = CHIPS ? H2 : OLDCH ? false : !OLD;
 // The boss whose threads are helpers goes by an id of its own: the preview
 // adds its design's conversation to the agent called desk.
-const MAIN = CHIPS ? "boss" : "desk";
+const MAIN = CHIPS || OLDCH ? "boss" : "desk";
 const FEATURES = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
 const HUB = "dw";
 
@@ -53,8 +63,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const real = globalThis.fetch.bind(globalThis);
 const lists = Object.fromEntries(AGENTS.map((a) => [a.id, threadsOf(a.id, N)]));
 const chipListed = chipThreads(PAGED).map((t) => ({ ...t, name: null, snippet: null, mark: t.working ? "running" : null, helper: null, origin: "main", unread: null, anchor: null }));
+const later = (t: { last_at: string }) => ({ ...t, last_at: ago(400 + (Date.now() - Date.parse(t.last_at)) / 60_000) });
 if (CHIPS) {
-  lists[MAIN] = [...(chipListed as never[]), ...lists.desk!.map((t) => ({ ...t, last_at: ago(400 + (Date.now() - Date.parse(t.last_at)) / 60_000) }))];
+  lists[MAIN] = [...(chipListed as never[]), ...lists.desk!.map(later)];
+  delete lists.desk;
+}
+if (OLDCH) {
+  lists[MAIN] = [...(oldThreads() as never[]), ...lists.desk!.slice(0, 40).map(later)];
   delete lists.desk;
 }
 
@@ -62,7 +77,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, location.href);
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
-  if (CHIPS && path === `/api/desk/boss/${MAIN}/state`) return json({ runtime: "conversation", conversations: [] });
+  if ((CHIPS || OLDCH) && path === `/api/desk/boss/${MAIN}/state`) return json({ runtime: "conversation", conversations: [] });
+  if (OLDCH && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: H0 ? [] : oldChannels(!!url.searchParams.get("archived")) }] });
+  if (OLDCH && /^\/api\/desk\/conversations\/boss\/channels\/[^/]+\/(stop|resume)$/.test(path)) return json(path.endsWith("stop") ? {} : { resumed: "failing", said: null });
   if (CHIPS && path === `/api/desk/conversations/${MAIN}/channels`) return json({ conversations: [{ scope: "main", conversation: "c-main", channels: CHIP_CHANNELS }] });
   if (CHIPS && /^\/api\/desk\/conversations\/boss\/helpers\/[^/]+\/(stop|resume)$/.test(path)) return json(path.endsWith("stop") ? { stopped: true } : { resumed: null, said: "Your plan's limit holds it until 18:00." });
   if (path === "/api/desk/threads/search") return HANG ? new Promise<Response>(() => undefined) : json(searchThreads(lists, url.searchParams));
@@ -80,6 +97,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const channel = url.searchParams.get("channel");
     const around = url.searchParams.get("around");
     if (channel?.startsWith("desk:thread:") && CHIPS && CHIP_IDS.has(channel.slice("desk:thread:".length))) return json({ messages: chipThread(channel.slice("desk:thread:".length)), more: false });
+    if (channel?.startsWith("desk:thread:") && OLDCH && OLD_IDS.has(channel.slice("desk:thread:".length))) return json({ messages: oldThread(channel.slice("desk:thread:".length)), more: false });
     if (channel?.startsWith("desk:thread:")) {
       const all = lists[m[1]!] ?? [];
       const i = all.findIndex((x) => x.parent === channel.slice("desk:thread:".length));
@@ -98,10 +116,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const start = t && !t.lost ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at, ...(t.anchor.note ? { mark: { note: true } } : {}) }] : [];
       return json({ messages: start, more: false, more_after: false });
     }
-    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : HISTORY) : [], more: false });
+    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : OLDCH ? OLD_HISTORY : HISTORY) : [], more: false });
   }
   if (path.endsWith("/read")) return json({});
-  if (path === "/api/desk/needs-you") return json({ items: [] });
+  if (path === "/api/desk/needs-you") return json({ items: OLDCH ? OLD_NEEDS : [] });
   if (path === "/api/desk/notices") return json({ notices: [], unseen: 0 });
   return json({ error: "Not Found" }, 404);
 }) as typeof fetch;
@@ -143,6 +161,8 @@ const { useSettings } = await import("../../src/settings/store");
 const { Sidebar } = await import("../../src/shell/Sidebar");
 const { Settings } = await import("../../src/settings/Settings");
 const { Rooms } = await import("../../src/rooms/Rooms");
+const { NeedsView } = await import("../../src/needs/NeedsView");
+const { readAllNeeds } = await import("../../src/needs/store");
 const { SidePanel, Stage } = await import("../../src/panels/Stage");
 const { useMainKey } = await import("../../src/shell/mainName");
 const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../../src/threads/ThreadsView");
@@ -181,14 +201,14 @@ useDesk.setState({
   loaded: true,
   rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
 } as never);
-useUi.setState({ dmThreads: {}, channels: {} } as never);
+useUi.setState({ dmThreads: {} });
 if (q.get("settings") === "1") useUi.getState().openSettings();
 const AGENT = q.get("agent") ?? MAIN;
 useChat.getState().openDm(`${HUB}/${AGENT}`);
 const pick = q.get("pick");
 useThreads.setState({
   open: q.get("open") === "1",
-  selected: pick ? { kind: "dm", hub: HUB, agent: CHIP_IDS.has(pick) ? MAIN : pick.split("-")[1]!, parent: pick } : null,
+  selected: pick ? { kind: "dm", hub: HUB, agent: CHIP_IDS.has(pick) || OLD_IDS.has(pick) ? MAIN : pick.split("-")[1]!, parent: pick } : null,
   filters: { tab: (q.get("tab") as never) ?? "all", where: "all", unreadOnly: q.get("unreadOnly") === "1" },
   find: q.get("in") !== null ? { q: q.get("in")!, at: q.get("at") } : null,
 });
@@ -226,10 +246,17 @@ function Shell() {
         <>
           <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={() => useUi.getState().openSettings()} />
           <ThreadsDock layout={layout} />
-          <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={shown} main={view === "rooms" ? <Rooms /> : <h1 style={{ padding: 32, textTransform: "capitalize" }}>{view}</h1>} />
+          <Stage
+            away={coversMain(layout)}
+            mainKey={mainKey}
+            mainName="Desk"
+            panels={shown}
+            main={view === "rooms" ? <Rooms /> : view === "needs" ? <NeedsView /> : <h1 style={{ padding: 32, textTransform: "capitalize" }}>{view}</h1>}
+          />
         </>
       )}
     </div>
   );
 }
 createRoot(document.getElementById("root")!).render(<Shell />);
+if (OLDCH) void readAllNeeds();

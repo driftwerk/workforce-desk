@@ -12,6 +12,7 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
+import { withChannels } from "./channels";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
@@ -40,6 +41,7 @@ import {
   type ThreadRef,
   type ThreadRow,
 } from "./list";
+import { useArchivedChannels } from "./oldChannels";
 import { summaryOf } from "./summary";
 import { oneAtATime } from "./turns";
 
@@ -417,10 +419,21 @@ export const useChatAgent = (): string | null => {
   const settings = useUi((u) => u.settings !== null);
   const shows = useDesk((s) => s.view === "rooms" && !s.activeRoom) && !settings;
   const tabs = useUi((u) => u.agentTabs);
-  return useChat((s) => {
-    const a = shows ? s.roster.find((r) => agentKey(r) === s.activeAgent) : undefined;
-    return a && (tabs[agentKey(a)] ?? "chat") === "chat" && hasThreads(s, a) ? agentKey(a) : null;
-  });
+  return useChat((s) => chatAgentOf(s, shows, tabs));
+};
+
+/** The agent whose chat main shows now, as `useChatAgent` has it. */
+export const chatAgent = (): string | null => {
+  const { view, activeRoom } = useDesk.getState();
+  const { settings, agentTabs } = useUi.getState();
+  return chatAgentOf(useChat.getState(), view === "rooms" && !activeRoom && settings === null, agentTabs);
+};
+
+/** Of chat state `s`, the agent whose chat main shows where main shows a
+ *  chat (`shows`), on its chat tab by `tabs`, where its DM has threads. */
+const chatAgentOf = (s: ReturnType<typeof useChat.getState>, shows: boolean, tabs: Readonly<Record<string, string>>): string | null => {
+  const a = shows ? s.roster.find((r) => agentKey(r) === s.activeAgent) : undefined;
+  return a && (tabs[agentKey(a)] ?? "chat") === "chat" && hasThreads(s, a) ? agentKey(a) : null;
 };
 
 /** What the view lists: every thread read so far, those down to the
@@ -449,6 +462,7 @@ export const useListing = (only?: string): Listing => {
   const rosterErrors = useChat((s) => s.rosterErrors);
   const histories = useChat((s) => s.histories);
   const channels = useChat((s) => s.channels);
+  const archived = useArchivedChannels();
   const helping = useChat(useShallow((s) => Object.keys(s.conversations).filter((k) => s.conversations[k]?.features?.has(FEATURES.threadsAreHelpers))));
   const reads = useReads((s) => s.dms);
   return useMemo(() => {
@@ -461,7 +475,7 @@ export const useListing = (only?: string): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      return f.threads.flatMap((t) => {
+      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).flatMap((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
@@ -484,10 +498,10 @@ export const useListing = (only?: string): Listing => {
       complete: !sources.some((x) => x.more),
       cursor: at,
       unreachable: [...new Set(failed)],
-      marked: feeds.some((f) => f.paged),
+      marked: feeds.some((f) => f.paged) || rows.some((r) => r.origin === "retired"),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, helping, reads]);
+  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, archived, helping, reads]);
 };
 
 /** Whether thread `ref` is gone for good: its agent is no more, or every

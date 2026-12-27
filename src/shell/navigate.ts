@@ -5,7 +5,7 @@ import { sessionOf, type ItemKey } from "../groups/model";
 import { useDesk } from "../hub/store";
 import { openUrl } from "../platform";
 import { openAgent, openAgentBeside } from "../rooms/AgentPanel";
-import { showChat } from "../rooms/DmThread";
+import { showChat } from "../rooms/openThread";
 import { requestFocus } from "./focus";
 import { useUi } from "./ui";
 import { sessionContent } from "../grids/engine";
