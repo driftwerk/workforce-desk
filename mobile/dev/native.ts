@@ -107,6 +107,8 @@ export class StubNative {
   readonly attached = new Map<string, Attached>();
   /** The names of the files shown in the iPhone's own viewer. */
   readonly viewed: string[] = [];
+  /** The agents whose files were asked for. */
+  readonly filesOf = new Set<string>();
   /** What a file of a conversation waits for on its way. */
   opensFile: Promise<void> = Promise.resolve();
   private opening: string | null = null;
@@ -448,6 +450,7 @@ export class StubNative {
       case "files_take_back":
         return this.online(args.place as string).takeBack?.(args.files as string[]);
       case "file_open":
+        this.filesOf.add(args.agent as string);
         this.opening = args.opening as string;
         await Promise.race([this.opensFile, new Promise<void>((stops) => (this.stopsOpening = stops))]);
         if (this.opening !== args.opening) return;
@@ -460,6 +463,7 @@ export class StubNative {
         this.viewed.push(args.name as string);
         return;
       case "file_read":
+        this.filesOf.add(args.agent as string);
         return this.gives(args.place as string, args.artifact as string);
       case "computer_reconnect":
       case "pair_cancel":

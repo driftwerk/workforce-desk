@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { describe, kindOf } from "../../src/attachments/kinds";
-import { partsOf } from "./keys";
+import { conversationOf } from "./keys";
 import { openFile, stopOpening } from "./native";
 import type { Carried } from "./outbox";
 import { atHand, isLight, isPicture, picture } from "./pictures";
@@ -27,7 +27,7 @@ const useOpening = (at: string, file: Carried): { isOpening: boolean; failed: bo
   const [failed, setFailed] = useState(false);
   const open = (): void => {
     if (opening !== null) return void stopOpening(opening).catch((e: unknown) => console.warn("a file is still being opened:", e));
-    const { place, id: agent } = partsOf(at);
+    const { place, agent } = conversationOf(at);
     const id = crypto.randomUUID();
     setOpening(id);
     setFailed(false);
