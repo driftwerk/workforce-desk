@@ -111,10 +111,8 @@ export class StubNative {
   readonly attached = new Map<string, Attached>();
   /** The names of the files shown in the iPhone's own viewer. */
   readonly viewed: string[] = [];
-  /** The agents whose files were asked for. */
-  readonly filesOf = new Set<string>();
-  /** The files the page read to show, by their ids. */
-  readonly filesRead: string[] = [];
+  /** The files that were asked for, to show or to open, and whose they are. */
+  readonly filesAsked: { agent: string; artifact: string }[] = [];
   /** What a file of a conversation waits for on its way. */
   opensFile: Promise<void> = Promise.resolve();
   private opening: string | null = null;
@@ -378,7 +376,6 @@ export class StubNative {
 
   private async gives(place: string, agent: string, artifact: string): Promise<ArrayBuffer> {
     const hub = this.online(place);
-    this.filesRead.push(artifact);
     const file = hub.hasAgent(agent) && hub.file?.(artifact);
     if (!file) return frame({ status: 404, body: { error: "not found" } });
     const bytes = file.data.startsWith("data:") ? Uint8Array.from(atob(file.data.split(",")[1]!), (c) => c.charCodeAt(0)) : new TextEncoder().encode(file.data);
@@ -459,7 +456,7 @@ export class StubNative {
       case "files_take_back":
         return this.online(args.place as string).takeBack?.(args.files as string[]);
       case "file_open":
-        this.filesOf.add(args.agent as string);
+        this.filesAsked.push({ agent: args.agent as string, artifact: args.artifact as string });
         if (!this.online(args.place as string).hasAgent(args.agent as string)) throw "It isn’t there.";
         this.opening = args.opening as string;
         await Promise.race([this.opensFile, new Promise<void>((stops) => (this.stopsOpening = stops))]);
@@ -473,7 +470,7 @@ export class StubNative {
         this.viewed.push(args.name as string);
         return;
       case "file_read":
-        this.filesOf.add(args.agent as string);
+        this.filesAsked.push({ agent: args.agent as string, artifact: args.artifact as string });
         return this.gives(args.place as string, args.agent as string, args.artifact as string);
       case "computer_reconnect":
       case "pair_cancel":

@@ -7,9 +7,10 @@ import { pairedHub } from "../../src/hub/net";
 import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
 import { attachedTo, forgetAttached, forgetAttachedAt, sayOfAttached, takeAttached } from "./attaching";
+import { isCommand } from "./commands";
 import { said } from "./errors";
 import { keyOf, partsOf, withoutPlace } from "./keys";
-import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, readsAsCommand, unansweredIn, type Unanswered } from "./line";
+import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
 import { doubt, readAgents, readFloor, useLive, type Desk } from "./live";
 import { endTalk, followTalk, interruptTalk, listenAs, startTalk, tookBackTalk, typeInTalk, type Computer, type MissingModel, type TalkListening, type TalkRefusal, type TalkView, type Workspace } from "./native";
@@ -1031,7 +1032,7 @@ export const say = async (key: string): Promise<void> => {
     draft(key, "");
     return send(key, crypto.randomUUID(), text);
   }
-  if (readsAsCommand(text)) return sayOfAttached(key, COMMANDS_CARRY_NONE);
+  if (isCommand(text)) return sayOfAttached(key, COMMANDS_CARRY_NONE);
   const { place, id: agent } = partsOf(key);
   if (!canPack(place)) return sayOfAttached(key, NOT_READY);
   draft(key, "");

@@ -350,11 +350,9 @@ describe("a thread’s page", () => {
     expect((await within(log).findByText("don’t match")).tagName).toBe("STRONG");
     const picture = await within(log).findByRole("button", { name: "Picture, Chart.png" });
     await waitFor(() => expect(picture.querySelector("img")).not.toBeNull());
-    expect([...native.filesOf]).toEqual(["scout"]);
-    native.filesOf.clear();
     fireEvent.click(await within(log).findByText(/Reconciliation\.pdf/));
     await waitFor(() => expect(native.viewed).toEqual(["Reconciliation.pdf"]));
-    expect([...native.filesOf]).toEqual(["scout"]);
+    expect(native.filesAsked).toEqual([{ agent: "scout", artifact: "f8" }, { agent: "scout", artifact: "f9" }]);
     const asks = (await within(log).findByText("Shall I write to the supplier?")).closest("article")!;
     expect(asks.textContent!.length).toBeGreaterThan("Shall I write to the supplier?".length);
   });
@@ -371,7 +369,7 @@ describe("a thread’s page", () => {
     await shown(await screen.findByRole("log"));
     fireEvent.click(await screen.findByRole("button", { name: /The chart/ }));
     await shown(await screen.findByRole("log", { name: "Thread: The chart" }));
-    expect(native.filesRead).toEqual(["f1"]);
+    expect(native.filesAsked).toEqual([{ agent: "scout", artifact: "f1" }]);
   });
 
   it("marks the thread read up to the newest thing in it", async () => {

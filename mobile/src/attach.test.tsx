@@ -184,6 +184,17 @@ describe("what goes with a message", () => {
   });
 });
 
+describe("words that begin with a path", () => {
+  it("go with a file, as they are no command", async () => {
+    await open();
+    await attach("Photos", [photo("a")]);
+    await write("/tmp is full");
+    await press("Send");
+    await settled();
+    expect(sent()).toMatchObject([{ content: "/tmp is full", attachments: [{ filename: "Dog.jpeg" }] }]);
+  });
+});
+
 describe("what goes with a message to the paired computer", () => {
   let mac: SharedHub;
   const begins = async (): Promise<void> => {
