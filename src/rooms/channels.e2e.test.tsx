@@ -43,7 +43,7 @@ const { useUi } = await import("../shell/ui");
 const { useBossStates, useBossUpdatesOf, useBossWorks } = await import("./bossState");
 const { Rooms } = await import("./Rooms");
 const { followHubs } = await import("../hubs/follow");
-const { ThreadsDock, useThreadsLayout } = await import("../threads/ThreadsView");
+const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../threads/ThreadsView");
 const { useThreads } = await import("../threads/store");
 const { forgetArchived } = await import("../threads/oldChannels");
 
@@ -137,10 +137,12 @@ const connect = async (s: InstanceType<typeof FakeSocket>, features: string[]) =
   });
 
 function Stage() {
+  const thread = useThreadPanel();
   return (
     <>
-      <ThreadsDock layout={useThreadsLayout(0)} />
+      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0)} />
       <Rooms />
+      {thread?.element}
     </>
   );
 }
@@ -212,7 +214,7 @@ describe("a boss's old work channels, end to end", () => {
     await vi.waitFor(() => expect(document.querySelector('[data-message-id="p1"] .ptr-open')).not.toBeNull());
     fireEvent.click(document.querySelector('[data-message-id="p1"] .ptr-open')!);
     expect(useThreads.getState().selected).toEqual({ kind: "dm", hub: "dw", agent: "wren", parent: "row-2" });
-    const pane = await screen.findByRole("region", { name: "Thread Friday's release" });
+    const pane = await screen.findByRole("complementary", { name: "Thread Friday's release" });
     await vi.waitFor(() => expect(linkOf("desk:thread:row-2")).toBeDefined());
     const release = linkOf("desk:thread:row-2")!;
     await connect(release, TODAY);
@@ -231,7 +233,7 @@ describe("a boss's old work channels, end to end", () => {
     await opened();
     await vi.waitFor(() => expect(rowNamed(/^Old invoices, Done, Old channel$/)).toBeTruthy());
     fireEvent.click(rowNamed(/^Old invoices/));
-    const pane = await screen.findByRole("region", { name: "Thread Old invoices" });
+    const pane = await screen.findByRole("complementary", { name: "Thread Old invoices" });
     const box = within(pane).getByRole("textbox", { name: "Message #Old invoices" });
     expect(box.getAttribute("placeholder")).toBe("Writing here reopens the channel");
     expect(within(pane).queryByRole("checkbox", { name: /also/i })).toBeNull();
@@ -253,13 +255,13 @@ describe("a boss's old work channels, end to end", () => {
     await opened();
     await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Running/)).toBeTruthy());
     fireEvent.click(rowNamed(/^Billing export/));
-    const billing = await screen.findByRole("region", { name: "Thread Billing export" });
+    const billing = await screen.findByRole("complementary", { name: "Thread Billing export" });
     await act(async () => fireEvent.click(within(billing).getByRole("button", { name: "Stop" })));
     await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/wren/channels/c-1/stop"));
     await vi.waitFor(() => expect(rowNamed(/^Billing export, 1 unread, Stopped/)).toBeTruthy());
 
     fireEvent.click(rowNamed(/^Flaky deploys/));
-    const flaky = await screen.findByRole("region", { name: "Thread Flaky deploys" });
+    const flaky = await screen.findByRole("complementary", { name: "Thread Flaky deploys" });
     expect(within(flaky).getByText("Paused · its turns kept failing.")).toBeTruthy();
     await act(async () => fireEvent.click(within(flaky).getByRole("button", { name: "Resume" })));
     await vi.waitFor(() => expect(hub.asked).toContain("POST /api/desk/conversations/wren/channels/c-3/resume"));
@@ -289,7 +291,7 @@ describe("a boss's old work channels, end to end", () => {
     await vi.waitFor(() => expect(within(list()).getAllByRole("button", { name: /Wren’s DM$/ }).length).toBeGreaterThan(0));
     expect(within(list()).queryByRole("button", { name: /Old channel/ })).toBeNull();
     fireEvent.click(within(list()).getAllByRole("button", { name: /Wren’s DM$/ })[0]!);
-    const pane = await screen.findByRole("region", { name: /^Thread / });
+    const pane = await screen.findByRole("complementary", { name: /^Thread / });
     expect(within(pane).queryByRole("button", { name: "Stop" })).toBeNull();
     expect(within(pane).getByRole("textbox", { name: /Reply in thread/ })).toBeTruthy();
   });

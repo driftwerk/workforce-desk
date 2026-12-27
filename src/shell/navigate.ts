@@ -5,6 +5,7 @@ import { sessionOf, type ItemKey } from "../groups/model";
 import { useDesk } from "../hub/store";
 import { openUrl } from "../platform";
 import { openAgent, openAgentBeside } from "../rooms/AgentPanel";
+import { showChat } from "../rooms/openThread";
 import { requestFocus } from "./focus";
 import { useUi } from "./ui";
 import { sessionContent } from "../grids/engine";
@@ -97,6 +98,8 @@ export const openTarget = (t: Target, opts: { reply?: boolean; beside?: boolean 
     case "slack":
       return openUrl(t.url);
     case "thread":
+      if (t.ref.kind === "room") return openTarget({ kind: "room", roomId: t.ref.room, threadId: t.ref.thread });
+      showChat(`${t.ref.hub}/${t.ref.agent}`);
       return selectThread(t.ref);
   }
 };

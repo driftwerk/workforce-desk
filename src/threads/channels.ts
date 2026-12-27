@@ -2,7 +2,8 @@ import type { WorkChannel } from "../chat/channels";
 import type { ConversationUnread } from "../hubs/surface";
 import { pausedLine, titleOf } from "../rooms/workList";
 import { readBy } from "../unread/badges";
-import { clip, NAME_MAX, type ListedThread, type Mark } from "./list";
+import type { ListedThread, Mark } from "./list";
+import { namedSummary } from "./summary";
 
 // A boss's old work channels as threads, on a hub that still lists them:
 // each is the thread on its anchor row, so the Threads view lists it there
@@ -39,7 +40,7 @@ const unreadOf = (c: WorkChannel): ConversationUnread | null =>
  *  older one, which says no latest reply). */
 export const withChannel = (t: ListedThread, c: WorkChannel): ListedThread => ({
   ...t,
-  name: t.name ?? (c.title ? clip(c.title, NAME_MAX) : null),
+  name: t.name ?? (c.title || null),
   mark: channelMark(c) === "needs" ? "needs" : (t.mark ?? channelMark(c)),
   origin: "retired",
   replies: t.snippet ? t.replies : c.replies,
@@ -100,7 +101,7 @@ export const withChannels = (listed: readonly ListedThread[], children: readonly
 };
 
 /** Old work channel `c`'s name in its thread's reply box. */
-export const channelName = (c: WorkChannel): string => clip(titleOf(c), NAME_MAX);
+export const channelName = (c: WorkChannel): string => namedSummary(titleOf(c)).short;
 
 /** What writing in old work channel `c` does besides: reopens it once done,
  *  and lifts your Stop. */

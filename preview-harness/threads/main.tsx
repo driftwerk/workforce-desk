@@ -28,8 +28,11 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } f
 // main conversation is a boss's whose threads are helpers: hub=old drops
 // boss.threads_are_helpers, hub=h2 adds the paged listing), channels=1
 // (Desk's main conversation is a boss's that still runs work channels, its
-// question in Needs you: hub=h0 is one that retired them), view=needs
-// (Needs you in main's place).
+// question in Needs you: hub=h0 is one that retired them), agent=<id> (the
+// agent whose chat main shows: wren has no threads), view=<view> (another
+// screen than Rooms; needs: Needs you in main's place), settings=1
+// (Settings open, as Desk's window shows it in place of the sidebar,
+// Threads and the stage).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -110,7 +113,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const read = CHIPS ? chipAround(around) : null;
       if (read) return json({ messages: read, more: false, more_after: false });
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
-      return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
+      const start = t && !t.lost ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at, ...(t.anchor.note ? { mark: { note: true } } : {}) }] : [];
+      return json({ messages: start, more: false, more_after: false });
     }
     return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : OLDCH ? OLD_HISTORY : HISTORY) : [], more: false });
   }
@@ -155,12 +159,13 @@ const { useUi } = await import("../../src/shell/ui");
 const { useReads } = await import("../../src/unread/reads");
 const { useSettings } = await import("../../src/settings/store");
 const { Sidebar } = await import("../../src/shell/Sidebar");
+const { Settings } = await import("../../src/settings/Settings");
 const { Rooms } = await import("../../src/rooms/Rooms");
 const { NeedsView } = await import("../../src/needs/NeedsView");
 const { readAllNeeds } = await import("../../src/needs/store");
 const { SidePanel, Stage } = await import("../../src/panels/Stage");
 const { useMainKey } = await import("../../src/shell/mainName");
-const { ThreadsDock, useThreadsLayout } = await import("../../src/threads/ThreadsView");
+const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../../src/threads/ThreadsView");
 const { coversMain } = await import("../../src/threads/layout");
 const { useThreads } = await import("../../src/threads/store");
 
@@ -188,7 +193,7 @@ useChat.setState({
 useSettings.setState({ threadReplies: [] } as never);
 useReads.setState({ local: {}, dms: {}, loaded: true } as never);
 useDesk.setState({
-  view: q.get("view") === "needs" ? "needs" : "rooms",
+  view: (q.get("view") as never) ?? "rooms",
   activeRoom: null,
   inbox: false,
   hub: localHub as never,
@@ -197,11 +202,13 @@ useDesk.setState({
   rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
 } as never);
 useUi.setState({ dmThreads: {} });
-useChat.getState().openDm(`${HUB}/${MAIN}`);
+if (q.get("settings") === "1") useUi.getState().openSettings();
+const AGENT = q.get("agent") ?? MAIN;
+useChat.getState().openDm(`${HUB}/${AGENT}`);
 const pick = q.get("pick");
 useThreads.setState({
   open: q.get("open") === "1",
-  selected: pick ? (pick.startsWith("rp-") ? { kind: "room", room: rooms.find((r) => r.parent.id === pick)!.parent.roomId, thread: pick } : { kind: "dm", hub: HUB, agent: CHIP_IDS.has(pick) || OLD_IDS.has(pick) ? MAIN : pick.split("-")[1]!, parent: pick }) : null,
+  selected: pick ? { kind: "dm", hub: HUB, agent: CHIP_IDS.has(pick) || OLD_IDS.has(pick) ? MAIN : pick.split("-")[1]!, parent: pick } : null,
   filters: { tab: (q.get("tab") as never) ?? "all", where: "all", unreadOnly: q.get("unreadOnly") === "1" },
   find: q.get("in") !== null ? { q: q.get("in")!, at: q.get("at") } : null,
 });
@@ -224,14 +231,30 @@ const panels =
       ]
     : [];
 function Shell() {
-  const layout = useThreadsLayout(panels.length);
+  const thread = useThreadPanel();
+  const shown = thread ? [...panels, thread] : panels;
+  const layout = useThreadsLayout(shown.length);
   const mainKey = useMainKey();
+  const view = useDesk((s) => s.view);
+  const settings = useUi((u) => u.settings !== null);
   return (
     <div className="app">
       <div className="titlebar" />
-      <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={noop} />
-      <ThreadsDock layout={layout} />
-      <Stage away={coversMain(layout)} mainKey={mainKey} mainName="Desk" panels={panels} main={q.get("view") === "needs" ? <NeedsView /> : <Rooms />} />
+      {settings ? (
+        <Settings onClose={() => useUi.getState().closeSettings()} />
+      ) : (
+        <>
+          <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={() => useUi.getState().openSettings()} />
+          <ThreadsDock layout={layout} />
+          <Stage
+            away={coversMain(layout)}
+            mainKey={mainKey}
+            mainName="Desk"
+            panels={shown}
+            main={view === "rooms" ? <Rooms /> : view === "needs" ? <NeedsView /> : <h1 style={{ padding: 32, textTransform: "capitalize" }}>{view}</h1>}
+          />
+        </>
+      )}
     </div>
   );
 }

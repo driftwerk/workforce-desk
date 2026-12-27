@@ -3,7 +3,7 @@ import { exerciseAnswered, formsAnswered } from "../../../src/chat/forms";
 import type { ChatMessage } from "../../../src/chat/types";
 import { findTerms } from "../../../src/threads/found";
 import { answersByAnchor, answersTo, isNamed, repliesOf, withAnswers } from "../../../src/threads/answers";
-import { nameOf, type Said } from "../../../src/threads/list";
+import { loadedSummary, WORDLESS, type Said } from "../../../src/threads/list";
 import { plural } from "../../../src/ui/glance";
 import { phraseParts } from "../../../src/ui/marks";
 import { FIND_MARKS, useSearchMarks } from "../../../src/ui/searchMarks";
@@ -107,7 +107,7 @@ function Thread({ place, agent: agentId, parent, find }: { place: Place; agent: 
     if (last && online && inFront && atEnd && !covered) void markThreadRead(at, last);
   }, [at, last, online, inFront, atEnd, covered]);
   const days = useMemo(() => daysOver(messages), [messages]);
-  const title = row?.name ?? nameOf(null, anchor?.content);
+  const title = row?.name ?? loadedSummary(null, anchor ?? undefined, own)?.short ?? WORDLESS;
   const n = hit ? hits.indexOf(hit) : -1;
   const shown = (m: ChatMessage, i: number) => (
     <Message
