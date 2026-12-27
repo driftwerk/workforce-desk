@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
 import { useBossStates } from "../rooms/bossState";
 import type { BossState } from "../hub/types";
-import { useChat } from "./store";
+import { useChat, waitsHere } from "./store";
 import { threadKey } from "./thread";
 import { FEATURES, type Agent, type HubAccount } from "./types";
 
@@ -43,13 +43,16 @@ const opened = async (key: string, agentId: string) => {
   return socket;
 };
 
+/** Waits for thread `key`'s read of its DM to bring it back. */
+const leadRead = (key: string) => vi.waitFor(() => expect(Array.isArray(useChat.getState().leads[key])).toBe(true));
+
 const sentTurn = (socket: FakeSocket) => (socket.sent.at(-1) as { desk?: { place?: unknown; context?: unknown } }).desk;
 
 beforeEach(() => {
   FakeSocket.reset();
   vi.stubGlobal("WebSocket", FakeSocket);
   useBossStates.setState({ "acme/lead": conversingState }, true);
-  useChat.setState({ hubs: [hub], roster: [scout, lead], conversations: {}, histories: {}, around: {}, leads: {}, starting: {} });
+  useChat.setState({ hubs: [hub], roster: [scout, lead], conversations: {}, histories: {}, around: {}, leads: {}, starting: {}, setAside: {} });
 });
 afterEach(() => {
   for (const key of Object.keys(useChat.getState().conversations)) useChat.getState().forget(key);
@@ -65,7 +68,7 @@ describe.each([
   it("carries the DM up to its message, read from the hub where the DM hasn't it loaded", async () => {
     const reads = hubWith({ [agent.id]: [row("a", "user", "the deploy failed"), row("p", "agent", "the cache is stale"), row("z", "user", "later")] });
     const socket = await opened(key, agent.id);
-    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeDefined());
+    await leadRead(key);
     expect(reads).toEqual([`${agent.id}:p`]);
     expect(useChat.getState().send(key, "clear it?")).toBe(true);
     expect(sentTurn(socket)).toMatchObject({
@@ -92,7 +95,7 @@ describe.each([
   it("carries none for a thread its message started, as read from the hub", async () => {
     hubWith({ [agent.id]: [row("p", "user", "ship it?", { mark: { starts_thread: true } })] });
     const socket = await opened(key, agent.id);
-    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeDefined());
+    await leadRead(key);
     useChat.getState().send(key, "now?");
     expect(sentTurn(socket)?.context).toEqual([]);
   });
@@ -100,18 +103,33 @@ describe.each([
   it("is forgotten with the thread", async () => {
     hubWith({ [agent.id]: [row("p", "user", "ship it?")] });
     await opened(key, agent.id);
-    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeDefined());
+    await leadRead(key);
     useChat.getState().forget(key);
     expect(useChat.getState().leads[key]).toBeUndefined();
   });
 });
 
 describe("A thread's read of its DM", () => {
+  it("isn't made for a thread its own message started, whose first send isn't held", async () => {
+    const reads = hubWith({});
+    const started = useChat.getState().startThread("acme/scout", "ship it?");
+    const socket = FakeSocket.opened.find((s) => s.query.get("agent_id") === "scout" && s.query.get("channel")?.startsWith("desk:thread:"))!;
+    await Promise.resolve();
+    socket.receive({ type: "connected", session_id: "s-started", features: FEATURE_SET });
+    const id = await started;
+    expect(id).not.toBeNull();
+    expect(reads).toEqual([]);
+    expect(useChat.getState().leads[threadKey("acme/scout", id!)]).toBeUndefined();
+    expect(socket.chats).toHaveLength(1);
+  });
+
+
   it("is its own agent's: another agent's thread on a message of the same id reads its own DM", async () => {
     const reads = hubWith({ scout: [row("p", "user", "scout's message")], lead: [row("p", "user", "lead's message")] });
     const scoutThread = await opened(threadKey("acme/scout", "p"), "scout");
     const leadThread = await opened(threadKey("acme/lead", "p"), "lead");
-    await vi.waitFor(() => expect(Object.keys(useChat.getState().leads).sort()).toEqual(["acme/lead#p", "acme/scout#p"]));
+    await leadRead("acme/scout#p");
+    await leadRead("acme/lead#p");
     expect(reads.sort()).toEqual(["lead:p", "scout:p"]);
     useChat.getState().send("acme/scout#p", "yes?");
     useChat.getState().send("acme/lead#p", "yes?");
@@ -143,6 +161,30 @@ describe("A thread's read of its DM", () => {
     expect(sentTurn(socket)?.context).toEqual([{ from: "Scout", text: "the cache is stale" }]);
   });
 
+  it("makes what's sent to the thread wait in its queue while it is read", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))));
+    const key = threadKey("acme/scout", "p");
+    await opened(key, "scout");
+    expect(waitsHere(useChat.getState(), key)).toBe(true);
+    answer(Response.json({ messages: [row("p", "agent", "the cache is stale")] }));
+    await leadRead(key);
+    expect(waitsHere(useChat.getState(), key)).toBe(false);
+  });
+
+  it("leaves out what an edit or a delete set aside since", async () => {
+    hubWith({ scout: [row("a", "user", "deleted since"), row("b", "user", "the deploy failed"), row("p", "agent", "the cache is stale")] });
+    const key = threadKey("acme/scout", "p");
+    const socket = await opened(key, "scout");
+    await leadRead(key);
+    useChat.setState({ setAside: { "acme/scout": ["a"] } });
+    useChat.getState().send(key, "clear it?");
+    expect(sentTurn(socket)?.context).toEqual([
+      { from: "You", text: "the deploy failed" },
+      { from: "Scout", text: "the cache is stale" },
+    ]);
+  });
+
   it("sends what the thread queued once its read failed, without context", async () => {
     let refuse!: (r: Response) => void;
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (refuse = resolve))));
@@ -168,14 +210,14 @@ describe("A thread's read of its DM", () => {
     );
     const key = threadKey("acme/scout", "p");
     const first = await opened(key, "scout");
-    await vi.waitFor(() => expect(calls).toBe(1));
-    expect(useChat.getState().leads[key]).toBeUndefined();
+    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeUndefined());
+    expect(calls).toBe(1);
     first.drop();
     await vi.waitFor(() => expect(FakeSocket.find("/ws", "scout", "desk:thread:p")).toBeDefined(), { timeout: 3000 });
     const again = FakeSocket.find("/ws", "scout", "desk:thread:p")!;
     await Promise.resolve();
     again.receive({ type: "connected", session_id: "s-again", features: FEATURE_SET });
-    await vi.waitFor(() => expect(useChat.getState().leads[key]).toBeDefined());
+    await leadRead(key);
     expect(calls).toBe(2);
   });
 

@@ -167,7 +167,7 @@ describe.each([
   it("says Desk needs updating where it is this computer's hub that can't keep them", async () => {
     useChat.setState({ hubs: [{ ...HUB, label: "This computer", local: true }] });
     await open(agent, OLDER);
-    expect(screen.getByRole("note").textContent).toBe("This computer’s hub can’t keep threads yet. Update Desk to have them here.");
+    expect(screen.getByRole("note").textContent).toBe("Agents on this computer can’t keep threads yet. Update Desk to have them here.");
   });
 
   it("starts threads while it connects, where its hub is known to keep them", async () => {

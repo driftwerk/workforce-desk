@@ -15,7 +15,7 @@ import { AgentAccess } from "../computer/AgentAccess";
 import { withHistory } from "../chat/legacy";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { useCommandMenu, useHubCommands } from "../chat/commands";
-import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, offersOf, useChat, workingRowOf } from "../chat/store";
 import { useDesk, localSessions } from "../hub/store";
 import { DM_TYPING_EVERY_MS, typingPinger } from "../line/typing";
 import { RoomView } from "./RoomView";
@@ -221,7 +221,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const local = hub?.local ?? false;
   // Its notifications and reminders have a tab where its hub keeps them.
   const notifies = useChat((s) => !!agent && !!s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE));
-  const hubOffers = useChat((s) => (agent ? s.hubFeatures[agent.hubId] : undefined));
+  const offered = useChat((s) => (agent ? offersOf(s, agent) : undefined));
   const desk = useDesk((s) => s.hub);
   const drafts = useDrafts((s) => s.drafts);
   const { brain, provider } = useAgentBrain(agent, local);
@@ -503,9 +503,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
             ? "A message with files can’t be edited. Send a new one instead."
             : null;
   const deletable = !around && !!convo.features?.has(FEATURES.delete);
-  // What its hub offers, as the chat's own connection said, else as the hub
-  // said elsewhere while this chat connects.
-  const offered = convo.features ?? hubOffers;
   // A group's boss conversation has no threads: its hub keeps them on the DM.
   const threadable = !around && !overGroup && !!offered?.has(FEATURES.dmThreads);
   // A boss with work channels gives each piece of work its own already.
