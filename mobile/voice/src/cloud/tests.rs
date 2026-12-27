@@ -507,6 +507,55 @@ async fn the_voices_last_known_are_there_while_the_computer_isnt() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_voice_of_the_phone_is_spoken_in_from_when_it_was_chosen() {
+    let desk = Desk::new();
+    desk.keeps(&voices());
+    desk.is_online(false);
+    let emma = |speed| {
+        json!({ "agents": { "computer/scout": {
+            "place": "computer",
+            "agent": "scout",
+            "voice": { "provider": "kokoro", "voice": "bf_emma" },
+            "speed": speed,
+        } } })
+    };
+    desk.is_to_take(&emma(1.25));
+    let test = Test::with(desk).await;
+    let speaks = || {
+        let voice = test.speaking.voice().unwrap();
+        (voice.provider.name(), voice.speed)
+    };
+    assert_eq!(speaks(), ("Kokoro", Some(1.25)));
+    test.desk.is_to_take(&emma(1.5));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+    test.desk.is_online(true);
+    sleep(AGAIN_AFTER + SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+
+    // It takes the choice, and says so a little later.
+    let mut taken = voices();
+    taken["agents"][0]["voice"] = json!({ "provider": "kokoro", "voice": "bf_emma" });
+    taken["agents"][0]["speed"] = json!(0.75);
+    test.desk.has(taken);
+    test.desk.answers_after(Some(SECOND * 2));
+    test.desk.is_to_take(&json!({ "agents": {} }));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.5)));
+    sleep(SECOND * 2).await;
+    assert_eq!(speaks(), ("Kokoro", Some(0.75)));
+
+    // And one that it refuses is let go of too.
+    test.desk.has(voices());
+    test.desk.is_to_take(&emma(1.25));
+    sleep(SECOND).await;
+    assert_eq!(speaks(), ("Kokoro", Some(1.25)));
+    test.desk.is_to_take(&json!({ "agents": {} }));
+    sleep(SECOND * 3).await;
+    assert_eq!(speaks(), ("Fish Audio", None));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_long_sentence_is_one_sound_in_one_voice_or_none() {
     let test = Test::new().await;
     let [first, second] = replies();

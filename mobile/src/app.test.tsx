@@ -453,7 +453,7 @@ describe("a session’s conversation", () => {
   });
 
   it("shows no day for a message whose engine kept no time", async () => {
-    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Timeless", { at: null }), says("b", "engine", "Timed")] } }));
+    await read(hubOf({ sessions: [session("one")], talks: { one: [says("a", "engine", "Timeless", { at: null }), says("b", "engine", "Timed", { at: new Date().toISOString() })] } }));
     const timeless = await log().findByText("Timeless");
     expect(timeless.closest("article")!.getAttribute("aria-label")).toBe("Reply");
     expect([...document.querySelectorAll(".day")].map((d) => d.textContent)).toEqual(["Today"]);

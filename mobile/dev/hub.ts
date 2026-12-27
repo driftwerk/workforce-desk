@@ -4,6 +4,7 @@ import type { HubMessage } from "../../src/chat/history";
 import type { Said } from "../src/talk";
 import { tells } from "./data";
 import type { Reply, Say, StubHub } from "./native";
+import { HubVoices } from "./voices";
 
 /** What a computer's hub holds for one person. */
 export interface Person {
@@ -45,7 +46,9 @@ export class SharedHub {
   /** What a route's answer, as it was when asked, waits for on its way. */
   readonly holds = new Map<string, Promise<void>>();
   /** What it says it can do. */
-  readonly features = new Set(["desk.conversation", "desk.appearance"]);
+  readonly features = new Set(["desk.conversation", "desk.appearance", "desk.phone_voices"]);
+  /** The voices of its agents. */
+  readonly voices = new HubVoices();
   /** Whether it has yet to say so. */
   silent = false;
   /** What each dialog asks, by its request. */
@@ -110,7 +113,18 @@ export class SharedHub {
   /** Desk hands over how it looks. */
   look(appearance: Handed): void {
     this.appearance = appearance;
-    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type: "appearance_changed" })));
+    this.tellAll("appearance_changed");
+  }
+
+  /** Tells every phone what changed. */
+  tellAll(type: string): void {
+    this.listeners.forEach((heard) => heard.forEach(({ path, say }) => path === "/ws/desk" && say({ type })));
+  }
+
+  private voiced(method: string, path: string, body: unknown): Reply {
+    const { reply, changed } = this.voices.answer(`${method} ${path}`.trim(), body);
+    if (changed) this.tellAll("voices_changed");
+    return reply;
   }
 
   private floor({ needs, bosses, working }: Person): FloorView {
@@ -301,6 +315,7 @@ export class SharedHub {
     if (route === "GET /api/desk/floor") return ok(this.floor(mine));
     if (route === "GET /api/agents") return ok({ agents: mine.agents });
     if (route === "GET /api/desk/appearance") return ok({ appearance: this.appearance });
+    if (pathname.startsWith("/api/desk/voices")) return this.voiced(method, pathname.slice("/api/desk/voices".length), body);
     if (route === "GET /api/desk/needs-you") return ok({ items: mine.items });
     if (route === "POST /api/desk/needs/decide") return this.decide(person, body as { at: DecideRef; choice: string });
     const [, of, at, what] = /^\/api\/desk\/(dm|conversations)\/([^/]+)(?:\/(\w+))?$/.exec(pathname) ?? [];

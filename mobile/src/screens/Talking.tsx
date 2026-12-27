@@ -17,6 +17,8 @@ import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, stand
 import { DIDNT_END, endWords, isForSettings, lackWords, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
+import { useMaker } from "../voices";
+import { sentWords } from "../voiceWords";
 import { Card as NeedCard } from "./Needs";
 
 const EVERYONE = "Desk hears everyone nearby for now, not only you.";
@@ -61,7 +63,7 @@ export function Talking({ at }: { at: string }) {
         note={place && placeName}
         onBack={leave}
         leaves={shows === "talk" ? "Back, and keep talking" : undefined}
-        action={<IconButton icon="settings" label="Voice settings" onPress={() => push({ page: "voice" })} />}
+        action={<IconButton icon="settings" label={`How ${name} sounds`} onPress={() => push({ page: "sounds", at })} />}
       />
       {body()}
     </main>
@@ -104,19 +106,25 @@ function Fetch({ at }: { at: string }) {
 }
 
 /** What the microphone is for, once, before the iPhone asks for it. */
-const Explain = ({ at }: { at: string }) => (
-  <Notice
-    title="Desk listens until you end it"
-    text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
-    foot={
-      <Button kind="main" onPress={() => start(at, true)}>
-        Start talking
-      </Button>
-    }
-  >
-    <p className="muted">{EVERYONE}</p>
-  </Notice>
-);
+function Explain({ at }: { at: string }) {
+  const { place, id } = partsOf(at);
+  const maker = useMaker(usePlaces().find((p) => p.id === place), id);
+  const name = useAgentName(at);
+  return (
+    <Notice
+      title="Desk listens until you end it"
+      text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
+      foot={
+        <Button kind="main" onPress={() => start(at, true)}>
+          Start talking
+        </Button>
+      }
+    >
+      {maker && <p className="muted">{sentWords(maker.name, `${name}’s`)}</p>}
+      <p className="muted">{EVERYONE}</p>
+    </Notice>
+  );
+}
 
 function Elsewhere({ at, name, other }: { at: string; name: string; other: string }) {
   const who = useAgentName(other);
