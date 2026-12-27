@@ -48,7 +48,6 @@ import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
 import { SearchBar, SearchResults, useDmSearch } from "./DmSearch";
 import { useSearchMarks } from "../ui/searchMarks";
-import { WorkSplit } from "./WorkChannels";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
 import { SlackDraftCard } from "./SlackDraft";
 import { offersMove } from "./workList";
@@ -167,7 +166,7 @@ export function Rooms() {
   if (room) return <RoomView key={room.id} room={room} />;
   // A room put back on launch shows once the hub says what rooms it has.
   if (activeRoom && !loaded) return <Waiting />;
-  return <WorkSplit key={activeAgent ?? ""} base={activeAgent ?? ""} main={<DirectMessage />} />;
+  return <DirectMessage key={activeAgent ?? ""} />;
 }
 
 /** In place of a room or DM that's open but not loaded yet: not the empty

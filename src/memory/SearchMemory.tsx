@@ -3,7 +3,6 @@ import type { DeskHub } from "../hub/client";
 import { LOCAL, sessionKey } from "../hub/machines";
 import { useDesk, useHubOf } from "../hub/store";
 import type { KeptExchange, MemoryHit } from "../hub/types";
-import { useJumps } from "../rooms/WorkChannels";
 import { openTarget } from "../shell/navigate";
 import { useModal } from "../ui/Dialog";
 import { listboxKey } from "../ui/listbox";
@@ -102,8 +101,7 @@ export function HitRow({ hit, otherGroup = false }: { hit: MemoryHit; otherGroup
 
 /** ⌘K: "Search what Desk remembers". Typing searches every session this
  *  computer's Desk kept, narrowed by group or kind; a hit opens to read, and
- *  from there its session. Over a boss's Work list, its channels come
- *  first, those whose titles have what's typed in them, to go to. */
+ *  from there its session. */
 export function SearchMemory({ onClose }: { onClose: () => void }) {
   const hub = useHubOf(LOCAL);
   const groups = useMemoryGroups(hub);
@@ -113,22 +111,14 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
   const [reading, setReading] = useState<MemoryHit | null>(null);
   const { found, busy, problem } = useMemorySearch(hub, q, filters);
   const hits = found?.hits ?? [];
-  const work = useJumps(q);
-  const jumps = work?.jumps ?? [];
   const ref = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const jumpsId = useId();
-  const count = jumps.length + hits.length;
-  const optionId = (i: number) => (i < jumps.length ? `${jumpsId}-${i}` : `${listId}-${i - jumps.length}`);
-  const choose = (i: number) => {
-    const jump = jumps[i];
-    if (!jump) return setReading(hits[i - jumps.length]!);
-    work?.go(jump);
-    onClose();
-  };
+  const count = hits.length;
+  const optionId = (i: number) => `${listId}-${i}`;
+  const choose = (i: number) => setReading(hits[i]!);
   const onKeyDown = useModal(ref, () => (reading ? back() : onClose()));
-  useEffect(() => setActive(0), [found, jumps.length]);
+  useEffect(() => setActive(0), [found]);
   const back = () => {
     setReading(null);
     requestAnimationFrame(() => field.current?.focus());
@@ -151,7 +141,7 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
               aria-label="Search what Desk remembers"
               role="combobox"
               aria-expanded={count > 0}
-              aria-controls={jumps.length ? `${jumpsId} ${listId}` : listId}
+              aria-controls={listId}
               aria-activedescendant={active < count ? optionId(active) : undefined}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -159,31 +149,6 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
                 listboxKey(e, count, active, { move: setActive, choose, close: onClose }, { typing: true });
               }}
             />
-            {jumps.length > 0 && (
-              <ul className="memory-results jump-results" role="listbox" id={jumpsId} aria-label="Work channels">
-                {jumps.map((j, i) => (
-                  <li
-                    key={j.anchor ?? ""}
-                    id={optionId(i)}
-                    role="option"
-                    aria-selected={i === active}
-                    className="memory-result jump-result"
-                    onMouseEnter={() => setActive(i)}
-                    onClick={() => choose(i)}
-                  >
-                    <span className="jump-title">
-                      {j.anchor !== null && (
-                        <span className="faint" aria-hidden="true">
-                          #{" "}
-                        </span>
-                      )}
-                      {j.title}
-                    </span>
-                    <span className="faint small">{j.group}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
             <SearchFilters groups={groups} filters={filters} onChange={setFilters} />
             {notice && (
               <p className="small faint" role="status">
@@ -207,11 +172,11 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
                 {hits.map((h, i) => (
                   <li
                     key={`${h.session}:${h.at}:${i}`}
-                    id={optionId(jumps.length + i)}
+                    id={optionId(i)}
                     role="option"
-                    aria-selected={jumps.length + i === active}
+                    aria-selected={i === active}
                     className="memory-result"
-                    onMouseEnter={() => setActive(jumps.length + i)}
+                    onMouseEnter={() => setActive(i)}
                     onClick={() => setReading(h)}
                   >
                     <HitRow hit={h} />

@@ -3,14 +3,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
-import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
+import { agentKey, FEATURES, type Agent } from "../chat/types";
 import { deskListeners, useDesk } from "../hub/store";
 import type { DeskEvent } from "../hub/types";
 import { DmThreadBody, useAnswers, useHelperChip, useHelperOn } from "../rooms/DmThread";
-import { resumeHelper, stopHelper, type WorkChannel } from "../chat/channels";
 import { STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "./helpers";
-import { liftsPause } from "../rooms/bossState";
-import { plainError } from "../ui/plainError";
+import { ChannelStop, channelName, HelperStop, useChannelOn, writingIn } from "./StopResume";
+import { useKeptChannels } from "./oldChannels";
 import { RoomThreadBody } from "../rooms/RoomView";
 import { placeKey } from "../rooms/window";
 import { useMainKey } from "../shell/mainName";
@@ -59,7 +58,6 @@ import {
   setThreadFind,
   setThreadsOpen,
   showRoomThread,
-  threadsMoved,
   toggleThreads,
   useListing,
   useThreads,
@@ -123,6 +121,7 @@ function useThreadsFeed(): void {
     return () => void deskListeners.delete(heard);
   }, []);
   useAppShortcut("toggleThreads", toggleThreads, true, { fromFields: "composers" });
+  useKeptChannels();
 }
 
 const TABS: readonly { tab: Tab; label: string; marked?: true; anchored?: true }[] = [
@@ -380,44 +379,6 @@ export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): 
   return useMemo(() => ({ state, read }), [state, read]);
 }
 
-/** Stop for the open thread's helper at work, Resume for one paused that
- *  your Resume lifts, as `chip` says it stands; why it stays paused, or
- *  what went wrong, said beneath. */
-function HelperStop({ agent, hub, helper, chip }: { agent: Agent; hub: HubAccount; helper: WorkChannel; chip: Chip }) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const stops = chip.working;
-  const resumes = helper.state === "open" && liftsPause(helper.paused, helper.resumable);
-  if (!stops && !resumes) return null;
-  const base = agentKey(agent);
-  const act = async () => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      const said = stops ? (await stopHelper(hub, agent.id, helper.conversation), null) : (await resumeHelper(hub, agent.id, helper.conversation)).said;
-      await useChat.getState().loadChannels(base);
-      const now = useChat.getState().channels[base]?.find((c) => c.conversation === helper.conversation);
-      if (said && now?.paused) setProblem(said);
-    } catch (e) {
-      setProblem(plainError(e));
-    }
-    setBusy(false);
-    threadsMoved(agent.hubId, agent.id);
-  };
-  return (
-    <>
-      <button type="button" className="btn btn-sm threads-pane-stop" disabled={busy} onClick={() => void act()}>
-        {stops ? "Stop" : "Resume"}
-      </button>
-      {problem && (
-        <p className="threads-pane-said small" role="status">
-          {problem}
-        </p>
-      )}
-    </>
-  );
-}
-
 /** The thread picked: its name and state, then the thread itself. */
 function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean; width: number | null }) {
   const agent = useChat((s) => (picked.kind === "dm" ? s.roster.find((a) => agentKey(a) === `${picked.hub}/${picked.agent}`) : undefined));
@@ -429,6 +390,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
   const base = picked.kind === "dm" ? `${picked.hub}/${picked.agent}` : "";
   const parent = picked.kind === "dm" ? picked.parent : "";
   const helper = useHelperOn(base, parent);
+  const channel = useChannelOn(base, parent);
   const counts = useChat((s) => picked.kind === "room" || !!s.conversations[base]?.features?.has(FEATURES.threads) || !s.conversations[base]?.features?.has(FEATURES.threadsAreHelpers));
   const first = useChat((s) => s.histories[base]?.messages.find((m) => m.id === parent));
   const loadedFirst = picked.kind === "dm" && !!first;
@@ -468,6 +430,7 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
           )}
         </div>
         {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
+        {!helper && channel && agent && hub && <ChannelStop key={channel.conversation} agent={agent} hub={hub} c={channel} />}
         {helper?.pausedSaid && (chip?.state === "stopped" || chip?.state === "failed") && <p className="threads-pane-said small">{helper.pausedSaid}</p>}
         <button
           type="button"
@@ -492,7 +455,16 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
       </header>
       {find && <ThreadFindBar find={find} pane={paneEl} unloaded={unloaded} />}
       {picked.kind === "dm" && agent && hub ? (
-        <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} openedAnswers={openedAnswers} />
+        <DmThreadBody
+          key={refKey(picked)}
+          agent={agent}
+          hub={hub}
+          parent={picked.parent}
+          opened={opened}
+          openedAnswers={openedAnswers}
+          channel={channel && channelName(channel)}
+          writing={channel && writingIn(channel)}
+        />
       ) : picked.kind === "room" && room && roomReady ? (
         <RoomThreadBody key={refKey(picked)} room={room} thread={picked.thread} />
       ) : unreadable ? (

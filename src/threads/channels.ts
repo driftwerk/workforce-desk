@@ -1,0 +1,88 @@
+import type { WorkChannel } from "../chat/channels";
+import type { ConversationUnread } from "../hubs/surface";
+import { clip, NAME_MAX, type ListedThread, type Mark } from "./list";
+
+// A boss's old work channels as threads, on a hub that still lists them:
+// each is the thread on its anchor row, so the Threads view lists it there
+// with its name, its mark and what's unread in it, and one its hub's thread
+// listing leaves out is listed from the channel itself.
+
+/** Whether `c` is a work channel: a child holding work that is no helper. */
+export const isWorkChannel = (c: WorkChannel): boolean => c.item !== null && c.helps === null;
+
+/** The work channel on row `anchor` among a boss's `children`: the open one
+ *  where the row has more. */
+export const workChannelOn = (children: readonly WorkChannel[], anchor: string): WorkChannel | undefined =>
+  children.filter((c) => isWorkChannel(c) && c.anchor === anchor).sort((a, b) => Number(b.state === "open") - Number(a.state === "open"))[0];
+
+/** What channel `c`'s thread row is marked: its questions first, then
+ *  finished, stopped, then at work. */
+export const channelMark = (c: WorkChannel): Mark | null => {
+  if (c.state === "open" && c.needs > 0) return "needs";
+  if (c.state !== "open") return "done";
+  if (c.paused) return "stopped";
+  return c.running || c.queued ? "running" : null;
+};
+
+/** What's unread in channel `c`: its hub's count, else one reply once it
+ *  has any, which a read since its last settles. */
+const unreadOf = (c: WorkChannel): ConversationUnread | null =>
+  c.unread ?? (c.lastAt ? { count: 1, for_you: 1, first: null, last: null, capped: false } : null);
+
+/** Thread `t` as channel `c`'s: listed as an old channel, by its work's
+ *  title, with its mark and its unread where the listing has none, and
+ *  the channel's count of replies where the listing counts notes too (an
+ *  older one, which says no latest reply). */
+export const withChannel = (t: ListedThread, c: WorkChannel): ListedThread => ({
+  ...t,
+  name: t.name ?? (c.title ? clip(c.title, NAME_MAX) : null),
+  mark: t.mark ?? channelMark(c),
+  origin: "retired",
+  replies: t.snippet ? t.replies : c.replies,
+  unread: t.unread ?? unreadOf(c),
+});
+
+/** Channel `c` as its thread, where its hub's listing hasn't it. */
+const threadOf = (c: WorkChannel): ListedThread =>
+  withChannel(
+    {
+      parent: c.anchor,
+      replies: c.replies,
+      lastAt: c.lastAt ?? c.openedAt ?? "",
+      authors: [],
+      working: c.running,
+      name: null,
+      snippet: null,
+      mark: null,
+      helper: null,
+      origin: null,
+      unread: null,
+      anchor: null,
+    },
+    c,
+  );
+
+/** Whether channel `c` holds anything to find: words, a question, unread
+ *  replies, a pause, or a turn at work. An empty one is no thread. */
+export const holdsAnything = (c: WorkChannel): boolean => c.replies > 0 || c.needs > 0 || c.running || c.queued || !!c.paused || (c.unread?.for_you ?? 0) > 0;
+
+/** A DM's `listed` threads with its boss's work channels among `children`:
+ *  each listed one that is a channel's as the channel's, then every channel
+ *  the listing hasn't that holds anything, once. */
+export const withChannels = (listed: readonly ListedThread[], children: readonly WorkChannel[]): ListedThread[] => {
+  const channels = children.filter(isWorkChannel);
+  if (!channels.length) return [...listed];
+  const has = new Set(listed.map((t) => t.parent));
+  const unlisted = [...new Set(channels.map((c) => c.anchor))]
+    .filter((a) => !has.has(a))
+    .map((a) => workChannelOn(channels, a)!)
+    .filter(holdsAnything)
+    .map(threadOf);
+  return [
+    ...listed.map((t) => {
+      const c = workChannelOn(channels, t.parent);
+      return c ? withChannel(t, c) : t;
+    }),
+    ...unlisted,
+  ];
+};

@@ -3,19 +3,28 @@ import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
-import { groupsOf, jumpsOf, listedIn, titleOf, type Jump } from "../rooms/workList";
-import { useUi } from "../shell/ui";
+import { openDmThread } from "../rooms/DmThread";
+import { groupsOf, jumpsOf, titleOf, type Jump } from "../rooms/workList";
+import { workChannelOn } from "../threads/channels";
+import { parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { newsOf } from "./updates";
 
-// A boss's work channels, by voice: what's said to it goes to the channel
-// open on screen, a switch command opens another, and what another tells
-// you is announced by its name.
+// A boss's old work channels, by voice: what's said to it goes to the one
+// open in the Threads view, a switch command opens another there, and what
+// another tells you is announced by its name.
 
-/** The conversation of boss `base` what's said to it aloud goes to: the
- *  work channel open in its DM in Rooms, else main. */
+/** The conversation of boss `base` what's said to it aloud goes to: its
+ *  old work channel open in the Threads view, else main. */
 export const spokenIn = (base: string): string => {
-  const anchor = useUi.getState().channels[base];
-  return anchor && listedIn(useChat.getState().channels[base] ?? [], anchor) ? threadKey(base, anchor) : base;
+  const anchor = parentOpenIn(base)(useThreads.getState());
+  return anchor && workChannelOn(useChat.getState().channels[base] ?? [], anchor) ? threadKey(base, anchor) : base;
+};
+
+/** Shows boss `base`'s old work channel on `anchor` in the Threads view;
+ *  null goes back to main, closing the one open. */
+export const showSpoken = (base: string, anchor: string | null): void => {
+  if (anchor !== null) return openDmThread(base, anchor);
+  if (parentOpenIn(base)(useThreads.getState())) selectThread(null);
 };
 
 /** `text` in plain lower-case words, as it's matched. */

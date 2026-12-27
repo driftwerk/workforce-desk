@@ -53,14 +53,12 @@ describe("shortcut keys on macOS", () => {
       searchMemory: "Primary+K",
       toggleThreads: "Primary+Backslash",
       board: "Primary+B",
-      previousChannel: "Alt+Up",
-      nextChannel: "Alt+Down",
       goTo: "Primary+1",
     });
     expect(refusal(MAC.pushToTalk, "global", "macos")).toBeNull();
     expect(refusal(MAC.ask, "global", "macos")).toBeNull();
     expect(warning(MAC.ask, "macos")).toBeNull();
-    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "toggleThreads", "board", "previousChannel", "nextChannel", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
+    for (const id of ["holdToTalkHere", "talkHere", "muteTalk", "newSession", "newTerminal", "fillPane", "settings", "reload", "saveFile", "stopAnswer", "jumpNew", "searchRoom", "searchRooms", "unread", "searchMemory", "toggleThreads", "board", "goTo"] as const) expect(refusal(MAC[id], "app", "macos")).toBeNull();
     expect(new Set(Object.values(MAC)).size).toBe(Object.keys(MAC).length);
   });
 
@@ -245,8 +243,6 @@ describe("shortcut keys on Windows and Linux", () => {
       searchMemory: "Primary+K",
       toggleThreads: "Primary+Backslash",
       board: "Primary+B",
-      previousChannel: "Alt+Up",
-      nextChannel: "Alt+Down",
       goTo: "Primary+1",
     });
     expect(defaultShortcuts("linux")).toEqual(WIN);

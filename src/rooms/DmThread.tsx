@@ -1,4 +1,4 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ownNotes, toShow } from "../chat/conversation";
 import { formAnswer } from "../chat/forms";
@@ -35,8 +35,7 @@ import { HiddenNotes, useWorkingNotes } from "./BossConversation";
 import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
 import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
-import { listedIn } from "./workList";
-import { openChannel, PaneChannel } from "./picked";
+import { workChannelOn } from "../threads/channels";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
 import { nameOf, type ThreadRef } from "../threads/list";
@@ -123,10 +122,11 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 
 /** Thread `parent` of DM `key` as the Threads view has it, where that view
  *  shows it: in Desk's main window, for an agent's own DM whose threads
- *  are helpers. */
+ *  are helpers, or for one of its boss's old work channels. */
 const inView = (key: string, parent: string): ThreadRef | null => {
   const chat = useChat.getState();
-  if (useDesk.getState().detached || !chat.conversations[key]?.features?.has(FEATURES.threadsAreHelpers)) return null;
+  const shown = !!chat.conversations[key]?.features?.has(FEATURES.threadsAreHelpers) || !!workChannelOn(chat.channels[key] ?? [], parent);
+  if (useDesk.getState().detached || !shown) return null;
   const { boss, parent: within } = splitKey(key);
   if (boss || within !== undefined) return null;
   const agent = chat.roster.find((a) => agentKey(a) === key);
@@ -141,13 +141,11 @@ const wordsOf = (key: string, id: string): string | undefined => {
 
 /** Opens thread `parent` of agent `agent`'s DM in the Threads view, by
  *  `named` or the start of its message; where that view doesn't show it,
- *  or it is one of its boss's work channels, beside the DM in Rooms or in
- *  its place: from a grid's pane or the side panel (`inPane`), which have
- *  no room for it, the DM opens there first. */
+ *  beside the DM in Rooms: from a grid's pane or the side panel (`inPane`),
+ *  which have no room for it, the DM opens there first. */
 export const openDmThread = (agent: string, parent: string, inPane = false, named?: string): void => {
   const ref = inView(agent, parent);
-  const channel = listedIn(useChat.getState().channels[agent] ?? [], parent);
-  if (ref && !channel) return selectThread(ref, null, named ?? nameOf(null, wordsOf(agent, parent)));
+  if (ref) return selectThread(ref, null, named ?? nameOf(null, wordsOf(agent, parent)));
   if (inPane) {
     const chat = useChat.getState();
     if (chat.panelAgent === agent) chat.setPanelAgent(null);
@@ -155,8 +153,7 @@ export const openDmThread = (agent: string, parent: string, inPane = false, name
     useUi.getState().setAgentTab(agent, "chat");
     chat.openDm(agent);
   }
-  if (channel) openChannel(agent, parent);
-  else useUi.getState().setDmThread(agent, parent);
+  useUi.getState().setDmThread(agent, parent);
 };
 
 /** Under a message with replies: how many, when last, and who is working in
@@ -274,9 +271,7 @@ function ThreadOpener({
   children: ReactNode;
 }) {
   const openNow = useThreadOpen(agent, parent);
-  const pane = useContext(PaneChannel);
-  const listed = useChat((s) => !!listedIn(s.channels[agent] ?? [], parent));
-  const open = () => (pane?.base === agent && listed ? pane.open(parent) : openDmThread(agent, parent, inPane, named));
+  const open = () => openDmThread(agent, parent, inPane, named);
   return (
     <button
       type="button"
