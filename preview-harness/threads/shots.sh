@@ -78,8 +78,9 @@ W=1440 node shoot.mjs "$out" \
   channels-stopped-day-1440 "theme=day&channels=1&open=1&pick=p-o-key" "" \
   channels-archived-1440 "channels=1&open=1&pick=p-o-audit" ""
 W=800 node shoot.mjs "$out" channels-cold-800 "theme=day&channels=1&open=1" ""
-# A hub that retired its channels (h0): none of them in Threads, its
-# threads plain ones; main's pointer lines say what each said, with no Open.
+# A hub that retired its channels (h0): nothing of them in Threads, each
+# one's conversation a plain thread as its hub lists it; main's pointer
+# lines say what each said, with no Open.
 spam="$threads [...document.querySelectorAll(\".threads-row\")].find(r => /spamming/.test(r.textContent)).click(); await new Promise(r => setTimeout(r, 2500));"
 pointer='await new Promise(r => setTimeout(r, 2500)); document.querySelector("[data-message-id=p-o-spam]").scrollIntoView({ block: "center" }); await new Promise(r => setTimeout(r, 600));'
 for theme in night day; do

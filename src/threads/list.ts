@@ -74,12 +74,10 @@ const helperOf = (v: unknown): ListedHelper | null => {
   return { conversation, state: text(h.state) ?? "", said: text(h.said), sessions, pr: text(h.pr) };
 };
 
-/** One row of a hub's `/threads`, or null when it isn't one: a retired
- *  work channel's isn't, unless a helper now answers there. */
+/** One row of a hub's `/threads`, or null when it isn't one. */
 export const parseThread = (v: unknown): ListedThread | null => {
   const t = record(v);
   if (!t || typeof t.parent !== "string" || typeof t.replies !== "number") return null;
-  if (t.origin === "retired" && !helperOf(t.helper)) return null;
   return {
     parent: t.parent,
     replies: t.replies,

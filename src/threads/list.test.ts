@@ -100,11 +100,6 @@ describe("parseThread", () => {
     expect(parseThread(null)).toBeNull();
     expect(parseThread({ parent: "p", replies: 1, mark: "lost", origin: "fax" })).toMatchObject({ mark: null, origin: null });
   });
-
-  it("drops a retired work channel's thread, unless a helper now answers there", () => {
-    expect(parseThread({ parent: "p", replies: 3, origin: "retired" })).toBeNull();
-    expect(parseThread({ parent: "p", replies: 3, origin: "retired", helper: { conversation: "c-1", state: "open" } })).toMatchObject({ origin: null, helper: { conversation: "c-1" } });
-  });
 });
 
 describe("dmRow", () => {

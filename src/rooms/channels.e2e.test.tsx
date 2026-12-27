@@ -5,9 +5,10 @@
 // its work, marked by what it waits on, counting what's unread in it, its
 // archived ones too; Open on main's pointer shows it there; writing in it
 // goes to that channel alone; Stop and Resume work on it; and its marks
-// follow the hub without a push. A hub that retired its channels shows
-// none of them: its threads are plain ones and its helpers', and Desk never
-// asks for the retired ones, though the hub would list them.
+// follow the hub without a push. On a hub that retired its channels Desk
+// shows nothing of them: each one's conversation is a plain thread as the
+// hub lists it, or its helper's, and Desk never asks for the retired ones,
+// though the hub would list them.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -317,10 +318,10 @@ describe("a boss's old work channels, end to end", () => {
     expect(hub.asked.filter((a) => a.endsWith("?retired"))).toEqual([]);
   });
 
-  it("shows none of a retired hub's channels, though it would list them, and no Open on main's pointer to one", async () => {
+  it("shows nothing of a retired hub's channels, though it would list them: their threads plain, no Open on main's pointer to one", async () => {
     hub.retired = true;
     await opened(LISTS_RETIRED);
-    await vi.waitFor(() => expect(within(list()).getAllByRole("button", { name: /Wren’s DM$/ }).length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(rowNamed(/^The export is half done, Wren’s DM$/)).toBeTruthy());
     expect(within(list()).queryByRole("button", { name: /^(Billing export|Friday's release|Flaky deploys|Old invoices)/ })).toBeNull();
     expect(within(list()).queryByRole("button", { name: /Old channel/ })).toBeNull();
     expect(screen.queryByRole("option", { name: "Old channels" })).toBeNull();
