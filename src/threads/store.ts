@@ -78,8 +78,8 @@ interface ThreadsState {
    *  for one its hub doesn't have, so it isn't looked for again. */
   anchors: Record<string, Anchor | null>;
   /** DM threads' replies, by thread key, as read for the rows of those whose
-   *  first message says nothing of them. */
-  replies: Record<string, ReadReplies>;
+   *  first message says nothing of them, at the last activity listed then. */
+  replies: Record<string, { lastAt: string; read: ReadReplies }>;
   /** The DM threads whose words are being read, by thread key. */
   reading: Record<string, true>;
   /** The DM thread open's first message, where it isn't loaded with its DM. */
@@ -128,12 +128,13 @@ export const setSort = (sort: Sort): void => useThreads.setState({ sort });
 
 /** Opens thread `ref` on the stage's far right in place of any thread
  *  open there, searched inside for `find` where a search's match opened it,
- *  by the `named` it was found by; none closes it. */
+ *  by the `named` it was found by; none closes it. Asked for again, it is
+ *  asked for on the stage, so a view covering it steps back. */
 export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = null, named: string | null = null): void => {
   if (ref) useUi.setState((u) => (Object.keys(u.roomThreads).length || Object.keys(u.dmThreads).length ? { roomThreads: {}, dmThreads: {} } : u));
   useThreads.setState((s) =>
     sameRef(ref, s.selected)
-      ? { find: find ?? s.find, named: named ?? s.named }
+      ? { find: find ?? s.find, named: named ?? s.named, stageAsks: ref ? s.stageAsks + 1 : s.stageAsks }
       : { selected: ref, kept: ref !== null, opened: null, openedAnswers: NO_ANSWERS, find, named },
   );
 };
@@ -283,14 +284,15 @@ const saysNothing = (anchor: Anchor | null | undefined): boolean => anchor === n
 /** The words of agent `key`'s `threads` whose listing names none: the
  *  messages they hang on, read from its DM's newest page, then around each
  *  still missing, a few at a time; then the replies of those whose message
- *  says nothing. What its hub doesn't have isn't looked for again; what
- *  couldn't be read is, on the next read. */
+ *  says nothing, again once more was said in them. What its hub doesn't
+ *  have isn't looked for again; what couldn't be read is, on the next read. */
 export const readWords = async (key: string, threads: readonly ListedThread[]): Promise<void> => {
   const at = target(key);
   if (!at) return;
   const keyOf = (parent: string) => `${key}#${parent}`;
   const loaded = loadedOf(key);
   const unnamed = threads.filter((t) => !t.name && !yours(t.anchor)).map((t) => t.parent);
+  const lastAt = new Map(threads.map((t) => [t.parent, t.lastAt]));
   const anchorOfThread = (parent: string): Anchor | null | undefined => {
     const m = loaded.get(parent);
     return m ? anchorOf(m) : useThreads.getState().anchors[keyOf(parent)];
@@ -316,17 +318,12 @@ export const readWords = async (key: string, threads: readonly ListedThread[]): 
     setReading(missing.map(keyOf), false);
   }
   const { replies, reading: now } = useThreads.getState();
-  const bare = unnamed.filter((p) => saysNothing(anchorOfThread(p)) && !replies[keyOf(p)] && !now[keyOf(p)] && !useChat.getState().histories[threadKey(key, p)]);
+  const bare = unnamed.filter((p) => saysNothing(anchorOfThread(p)) && replies[keyOf(p)]?.lastAt !== lastAt.get(p) && !now[keyOf(p)] && !useChat.getState().histories[threadKey(key, p)]);
   setReading(bare.map(keyOf), true);
   await inBatches(bare, WORDS_AT_ONCE, async (parent) => {
-    try {
-      const read = await readConversation(at.hub, at.agent.id, { channel: threadChannel(parent), limit: REPLIES_READ });
-      if (read) useThreads.setState((s) => ({ replies: { ...s.replies, [keyOf(parent)]: readRepliesOf(read.messages.map(fromHub), !read.more) } }));
-    } catch {
-      return;
-    } finally {
-      setReading([keyOf(parent)], false);
-    }
+    const read = await readConversation(at.hub, at.agent.id, { channel: threadChannel(parent), limit: REPLIES_READ }).catch(() => null);
+    if (read) useThreads.setState((s) => ({ replies: { ...s.replies, [keyOf(parent)]: { lastAt: lastAt.get(parent) ?? "", read: readRepliesOf(read.messages.map(fromHub), !read.more) } } }));
+    setReading([keyOf(parent)], false);
   });
 };
 
@@ -400,7 +397,6 @@ type Source = Paged & { read: () => Promise<void> };
 const sourcesOf = (dms: Record<string, DmFeed>, listed: ReadonlySet<string>): Source[] =>
   Object.entries(dms).flatMap(([key, f]) => (f.state !== "failed" && listed.has(key) ? [{ more: f.more, oldest: f.oldest, read: () => readDm(key, true) }] : []));
 
-/** Reads the next page of whichever source the list waits on. */
 /** Reads the next page of whichever source the list of agent `only`'s
  *  threads, or of every thread, waits on. */
 export const readOlder = (only?: string): Promise<void> => {
@@ -457,7 +453,7 @@ export const useListing = (only?: string): Listing => {
     const owners = new Map(roster.map((a) => [agentKey(a), a]));
     const helpersOf = (key: string) => (helping.includes(key) ? helpersByAnchor(channels[key] ?? []) : null);
     const scoped = only ? Object.fromEntries(Object.entries(dms).filter(([key]) => key === only)) : dms;
-    const dmRows = Object.entries(scoped).flatMap(([key, f]) => {
+    const feedRows = Object.entries(scoped).map(([key, f]) => {
       const a = owners.get(key);
       if (!a) return [];
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
@@ -468,13 +464,13 @@ export const useListing = (only?: string): Listing => {
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
         const thread = histories[threadKey(key, t.parent)];
-        const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k];
+        const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k]?.lastAt === t.lastAt ? readReplies[k].read : undefined;
         const helper = helpers?.get(t.parent);
         const words = { anchor, replies, title: helper?.title ?? null, reading: !!reading[k] };
         return notesOnly(words) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
       });
     });
-    const rows = mergeLists([dmRows]);
+    const rows = mergeLists(feedRows);
     const feeds = Object.values(scoped);
     const sources = sourcesOf(scoped, new Set(owners.keys()));
     const at = frontier(sources);

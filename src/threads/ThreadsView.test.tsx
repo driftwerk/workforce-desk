@@ -252,6 +252,24 @@ describe("ThreadsDock", () => {
     expect(useThreads.getState().selected).toBeNull();
   });
 
+  it("gives another agent's chat the stage when it is picked while the list covers main", async () => {
+    hub([FEATURES.threads]);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useChat.setState({
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", isDefault: true },
+        { hubId: "h", id: "wren", name: "Wren", isDefault: false },
+      ] as never,
+    });
+    listed.of = { kestrel: [thread("k1")], wren: [thread("w1")] };
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    await screen.findByText("Name of k1");
+    act(() => useChat.setState({ activeAgent: "h/wren" }));
+    expect(useThreads.getState().open).toBe(false);
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
   it("shows in an ordinary agent's chat with no threads yet, saying how to start one", async () => {
     hub([]);
     listed.threads = [];
@@ -374,13 +392,26 @@ describe("a row's full line", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("shows on no focus a click gives", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { name: LONG })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Rotate the signing key/ });
+    fireEvent.mouseDown(row);
+    act(() => row.focus());
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("shows on keyboard focus at once, and Escape hides it without closing the list", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a", { name: LONG })];
     useThreads.setState({ open: true });
     render(<Dock />);
     const row = await screen.findByRole("button", { name: /^Rotate the signing key/ });
-    fireEvent.focus(row);
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => row.focus());
     expect((await screen.findByRole("tooltip")).textContent).toBe(LONG);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).toBeNull();

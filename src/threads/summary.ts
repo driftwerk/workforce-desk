@@ -18,23 +18,29 @@ export const SHORT_MAX = 48;
 /** The longest a full line is, in characters. */
 export const FULL_MAX = 280;
 
-const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
-const DATE = `(?:(?:on\\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}(?:\\s+\\d{4})?|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{4}-\\d{2}-\\d{2}|today|yesterday))`;
-const TIME = "(?:(?:at|about|around|~)\\s*)?\\d{1,2}[:.]\\d{2}(?:\\s*[ap]\\.?m\\.?)?(?:\\s*(?:utc|gmt|bst|cet))?";
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+const DATE = `(?:(?:on\\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\\b,?\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}(?:\\s+\\d{4})?|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4})?|\\d{4}-\\d{2}-\\d{2}|(?:today|yesterday)(?![\\w'’])))`;
+const TIME = "(?:(?:at|about|around|~)\\s*)?\\d{1,2}(?::\\d{2}(?:\\s*[ap]\\.?m\\.?)?|\\.\\d{2}\\s*[ap]\\.?m\\.?)(?:\\s*(?:utc|gmt|bst|cet)\\b)?";
 const SEP = "[\\s,:;.\\-–—]*";
+/** A mark that ends an opening, then a space. */
+const ENDS = "\\s*[,!.:;—–-]+(?:\\s+|$)";
+const STAMP = `(?:${DATE}${SEP})?(?:${TIME}${SEP})?(?:about\\s+)?`;
 
 /** Openings that say nothing of what a thread is about, stripped in turn
- *  until none is left. */
+ *  until none is left. A word that may begin what it is about (an update,
+ *  a status, a note, a date or a time) is one only where a mark follows it,
+ *  or a date or time after the word. */
 const OPENINGS: readonly RegExp[] = [
-  new RegExp(`^(?:working\\s+notes?|notes?|update|status|fyi)\\b${SEP}(?:${DATE}${SEP})?(?:${TIME}${SEP})?(?:about\\s+)?`, "i"),
-  new RegExp(`^${DATE}${SEP}(?:${TIME}${SEP})?`, "i"),
-  new RegExp(`^${TIME}${SEP}`, "i"),
-  /^#[\w-]+[\s,:;.!-]*/,
-  /^(?:hi|hey|hello|yo|morning|evening|good\s+(?:morning|afternoon|evening))\b(?:\s+[\w-]+)?[\s]*[,!.:;—–-]\s*/i,
-  /^(?:hi|hey|hello|yo)\s+/i,
-  /^(?:ok(?:ay)?|right|so|um+|well|alright|thanks|thank\s+you)\b\s*[,!.:;—–-]\s*/i,
+  new RegExp(`^(?:working\\s+notes?|fyi)\\b${SEP}${STAMP}`, "i"),
+  new RegExp(`^(?:status\\s+update|update|status|notes?)(?:${ENDS}|\\s+(?=${DATE}|${TIME}|about\\b))${STAMP}`, "i"),
+  new RegExp(`^${DATE}(?:\\s+${TIME})?${ENDS}`, "i"),
+  new RegExp(`^${TIME}${ENDS}`, "i"),
+  /^#[a-z][\w-]*(?:[\s,:;.!-]+|$)/i,
+  /^(?:hi|hey|hello|yo|morning|evening|good\s+(?:morning|afternoon|evening))\b(?:\s+[\w-]+)?\s*[,!.:;—–-]+(?:\s+|$)/i,
+  /^(?:hi|hey|hello|yo)\s+(?=\S+\s+\S)/i,
+  /^(?:ok(?:ay)?|right|so|um+|well|alright|thanks|thank\s+you)\b\s*[,!.:;—–-]+(?:\s+|$)/i,
   /^(?:ok(?:ay)?|alright)\s+(?:so\s+)?/i,
-  /^(?:so|well|um+)\s+/i,
+  /^(?:so|um+)\s+(?!(?:many|much|far|long|few)\b)/i,
   /^(?:please|pls|can\s+(?:you|u)|could\s+you|would\s+you|will\s+you)\s+/i,
 ];
 

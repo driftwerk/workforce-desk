@@ -146,8 +146,7 @@ const MARKS: Readonly<Record<HelperState, Mark | null>> = {
 };
 
 /** Listed thread `t` with what its helper `c` says where its hub's listing
- *  doesn't: its name, its mark and the helper itself; `anchor` the words
- *  of the message it is on. */
+ *  doesn't: its name, its mark and the helper itself. */
 export const withHelper = (t: ListedThread, c: WorkChannel): ListedThread => ({
   ...t,
   name: t.name ?? c.name,

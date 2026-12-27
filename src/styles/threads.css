@@ -1,5 +1,5 @@
-/* The Threads view (DW-1231): between Desk's sidebar and main, a list of
-   every thread, a short line each; closed, a slim bar of its own with the
+/* The Threads view (DW-1231): between Desk's sidebar and an Agent's chat,
+   a list of its threads, a short line each; closed, a slim bar of its own with the
    Threads icon. The thread open is the stage's far right column. */
 
 .threads {

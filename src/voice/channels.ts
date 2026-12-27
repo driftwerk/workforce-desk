@@ -5,7 +5,7 @@ import { splitKey, threadKey } from "../chat/thread";
 import type { DeliveryKind } from "../chat/types";
 import { groupsOf, jumpsOf, listedIn, titleOf, type Jump } from "../rooms/workList";
 import { useUi } from "../shell/ui";
-import { summaryOf } from "../threads/summary";
+import { loadedSummary } from "../threads/list";
 import { newsOf } from "./updates";
 
 // A boss's work channels, by voice: what's said to it goes to the channel
@@ -87,8 +87,8 @@ export const announcement = (base: string, key: string, kind: DeliveryKind, said
   const anchor = splitKey(key).parent ?? null;
   const { channels, histories } = useChat.getState();
   const channel = anchor === null ? undefined : channels[base]?.find((c) => c.anchor === anchor);
-  const words = anchor === null ? undefined : histories[base]?.messages.find((m) => m.id === anchor)?.content;
-  const name = anchor === null ? "Main" : channel ? titleOf(channel) : (summaryOf(words)?.short ?? "One of your threads");
+  const first = anchor === null ? undefined : histories[base]?.messages.find((m) => m.id === anchor);
+  const name = anchor === null ? "Main" : channel ? titleOf(channel) : (loadedSummary(null, first, histories[key]?.messages)?.short ?? "One of your threads");
   if (newsOf(kind, said)?.includes("needs_you")) return `${name} needs you. ${text}`;
   return said.mark?.told && said.mark.notify ? `${name} has an update.` : null;
 };

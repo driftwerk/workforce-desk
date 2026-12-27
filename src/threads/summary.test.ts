@@ -36,6 +36,30 @@ describe("summaryOf", () => {
     expect(short("Ask the vendor about SSO and whether the SAML metadata can be rotated")!.length).toBeLessThanOrEqual(SHORT_MAX);
   });
 
+  it("keeps words that only look like an opening", () => {
+    expect(short("update the pricing page")).toBe("Update the pricing page");
+    expect(short("status page is down")).toBe("Status page is down");
+    expect(short("notes app crashes on start")).toBe("Notes app crashes on start");
+    expect(short("Today's standup moved")).toBe("Today's standup moved");
+    expect(short("today the cache is cold")).toBe("Today the cache is cold");
+    expect(short("5 marketing emails bounced")).toBe("5 marketing emails bounced");
+    expect(short("3 decks to review")).toBe("3 decks to review");
+    expect(short("4.20 release is broken")).toBe("4.20 release is broken");
+    expect(short("12:30 meeting moved")).toBe("12:30 meeting moved");
+    expect(short("#720 needs a review")).toBe("#720 needs a review");
+    expect(short("Well-known endpoint 404s")).toBe("Well-known endpoint 404s");
+    expect(short("so many tests fail")).toBe("So many tests fail");
+    expect(short("Hi Desk")).toBe("Hi Desk");
+  });
+
+  it("drops an opening's stamp where a mark ends it", () => {
+    expect(short("Update: the deploy is done")).toBe("The deploy is done");
+    expect(short("Status update 09:30 about the weekly digest")).toBe("The weekly digest");
+    expect(short("26 Dec 14:02 — checked the build box disk")).toBe("Checked the build box disk");
+    expect(short("14:02 - retried the restore")).toBe("Retried the restore");
+    expect(short("fyi the build is red")).toBe("The build is red");
+  });
+
   it("has nothing to say of words that aren't there", () => {
     expect(summaryOf("")).toBeNull();
     expect(summaryOf(null)).toBeNull();

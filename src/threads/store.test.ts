@@ -91,8 +91,9 @@ describe("open and picked", () => {
     selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
     expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "t-1" }, kept: true });
     useThreads.setState({ opened: { id: "t-1" } as never });
+    const asks = useThreads.getState().stageAsks;
     selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
-    expect(useThreads.getState()).toMatchObject({ opened: { id: "t-1" } });
+    expect(useThreads.getState(), "picked again, it asks for the stage a covering list holds").toMatchObject({ opened: { id: "t-1" }, stageAsks: asks + 1 });
     selectThread(null);
     expect(useThreads.getState()).toMatchObject({ open: false, selected: null, opened: null, kept: false });
   });
@@ -211,9 +212,25 @@ describe("readDm", () => {
     useChat.setState({ histories: {} });
     await readDm("h/kestrel");
     await vi.waitFor(() => expect(useThreads.getState().replies["h/kestrel#t-6"]).toBeDefined());
-    expect(useThreads.getState().replies["h/kestrel#t-5"]).toEqual({ first: "The loader retries twice on a timeout", count: 1, whole: true });
+    expect(useThreads.getState().replies["h/kestrel#t-5"]?.read).toEqual({ first: "The loader retries twice on a timeout", count: 1, whole: true });
     const { result } = renderHook(() => useListing());
     expect(result.current.rows.map((r) => [r.key, r.name, r.replies])).toEqual([["h/kestrel#t-5", "The loader retries twice on a timeout", 1]]);
+  });
+
+  it("lists a thread of notes alone again once something is said in it", async () => {
+    hubWith([]);
+    pages.threads = [thread(6, null)];
+    around.read = (id) => [said(id, "Working note — reading the loader", { note: true })];
+    replies.read = () => ({ messages: [{ id: "r3", from: "agent", text: "still looking", mark: { note: true } }], more: false });
+    useChat.setState({ histories: {} });
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(useThreads.getState().replies["h/kestrel#t-6"]).toBeDefined());
+    const { result } = renderHook(() => useListing());
+    expect(result.current.rows).toEqual([]);
+    pages.threads = [{ ...thread(6, null), replies: 3, lastAt: minute(0) }];
+    replies.read = () => ({ messages: [{ id: "r3", from: "agent", text: "still looking", mark: { note: true } }, { id: "r4", from: "agent", text: "The loader retries twice" }], more: false });
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(result.current.rows.map((r) => [r.name, r.replies])).toEqual([["The loader retries twice", 1]]));
   });
 
   it("on a hub that pages, reads the start of a thread whose listing says an agent began it, hiding one of notes alone", async () => {

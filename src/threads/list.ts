@@ -142,6 +142,12 @@ export const clip = (s: string, max: number): string => (s.length > max ? `${s.s
  *  `words` that says something; null when none does. */
 export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));
 
+/** What a thread is about from its words loaded: the name its work was
+ *  given, else the message it is on unless that is a working note, else its
+ *  first reply that says something. */
+export const loadedSummary = (name: string | null, first: ChatMessage | undefined, replies: readonly ChatMessage[] | undefined): Summary | null =>
+  summaryFor(name, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]);
+
 /** A row's name while its thread's words are read. */
 export const READING = "Reading…";
 /** A row's name when its thread holds no words to read. */

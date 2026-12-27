@@ -39,9 +39,8 @@ import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { READING, readRepliesOf, summaryFor, type ThreadRef } from "../threads/list";
-import { summaryOf, type Summary } from "../threads/summary";
-import { isWorkingNote } from "../chat/notes";
+import { loadedSummary, READING, type ThreadRef } from "../threads/list";
+import type { Summary } from "../threads/summary";
 import { hasThreads, parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
@@ -135,10 +134,10 @@ const inView = (key: string, parent: string): ThreadRef | null => {
   return agent && hasThreads(chat, agent) ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
 };
 
-/** The words of message `id` of DM `key`, where it is loaded. */
-const wordsOf = (key: string, id: string): string | undefined => {
+/** Message `id` of DM `key`, where it is loaded. */
+const messageOf = (key: string, id: string): ChatMessage | undefined => {
   const s = useChat.getState();
-  return (s.histories[key]?.messages.find((m) => m.id === id) ?? s.conversations[key]?.messages.find((m) => m.id === id) ?? s.starting[key]?.find((m) => m.id === id))?.content;
+  return s.histories[key]?.messages.find((m) => m.id === id) ?? s.conversations[key]?.messages.find((m) => m.id === id) ?? s.starting[key]?.find((m) => m.id === id);
 };
 
 /** Shows agent `agent`'s chat in main, where its threads open, unless it
@@ -164,7 +163,7 @@ export const openDmThread = (agent: string, parent: string, inPane = false, name
   const channel = listedIn(useChat.getState().channels[agent] ?? [], parent);
   if (ref && !channel) {
     showChat(agent);
-    return selectThread(ref, null, named ?? summaryOf(wordsOf(agent, parent))?.short ?? null);
+    return selectThread(ref, null, named ?? loadedSummary(null, messageOf(agent, parent), undefined)?.short ?? null);
   }
   if (inPane) showChat(agent);
   if (channel) openChannel(agent, parent);
@@ -344,7 +343,7 @@ export const HelperChip = memo(function HelperChip({
 /** Above a helper's answer in main: `asked`, the message it answers, in a
  *  line, opening its thread. */
 export function AnswerQuote({ agent, message, asked, inPane }: { agent: string; message: ChatMessage; asked: ChatMessage | undefined; inPane?: boolean }) {
-  const words = summaryOf(asked?.content)?.short;
+  const words = loadedSummary(null, asked, undefined)?.short;
   return (
     <button type="button" className="answer-quote small" onClick={() => openDmThread(agent, asked?.id ?? message.replyTo!, inPane)}>
       <span aria-hidden="true">↳</span> answering {words ? <q>{words}</q> : "an earlier message"}
@@ -477,7 +476,7 @@ const useThreadSummary = (key: string, parent: string): Summary | null => {
   const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
   const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
   const name = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent)?.name ?? null);
-  return useMemo(() => summaryFor(name, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]), [name, first, replies]);
+  return useMemo(() => loadedSummary(name, first, replies), [name, first, replies]);
 };
 
 /** A thread of the DM: what it is about, its first message, the replies,

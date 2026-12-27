@@ -18,7 +18,7 @@ export interface TipAnchor {
 
 /** A tip for one element: `text` in a small popup by it, over everything
  *  and kept on screen, shown a moment after the pointer rests on it and at
- *  once on focus, gone as either leaves, on Escape, or as the page
+ *  once on keyboard focus, gone as either leaves, on Escape, or as the page
  *  scrolls; while hidden, still its description to assistive tech where it
  *  says more than the element `shows`. Spread `anchor` on the element and
  *  render `tip` inside it. */
@@ -54,7 +54,9 @@ export function useTip(text: string, shows = ""): { anchor: TipAnchor; tip: Reac
     "aria-describedby": describes ? id : undefined,
     onMouseEnter: (e) => show(e.currentTarget, TIP_DELAY_MS),
     onMouseLeave: hide,
-    onFocus: (e) => show(e.currentTarget, 0),
+    onFocus: (e) => {
+      if (e.currentTarget.matches(":focus-visible")) show(e.currentTarget, 0);
+    },
     onBlur: hide,
   };
   return {

@@ -28,14 +28,13 @@ import {
   filterRows,
   groupByDay,
   inTab,
+  loadedSummary,
   MARK_TONES,
   MARK_WORDS,
   READING,
-  readRepliesOf,
   refKey,
   sameRef,
   sortRows,
-  summaryFor,
   tabCounts,
   unreadThreads,
   type Origin,
@@ -46,7 +45,6 @@ import {
   type Where,
 } from "./list";
 import { plural } from "../ui/glance";
-import { isWorkingNote } from "../chat/notes";
 import type { OpenPanel } from "../panels/Stage";
 import { columnsOpen, coversMain, crowded, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
@@ -75,8 +73,8 @@ import { cursorIn } from "../chat/history";
 import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Unloaded } from "./SearchResults";
 import "../styles/threads.css";
 
-// The Threads view (DW-1231): every thread in one list beside main, folded
-// to a slim bar of its own when closed; the thread open, from the list or
+// The Threads view (DW-1231): an Agent's threads in one list beside its
+// chat, folded to a slim bar of its own when closed; the thread open, from the list or
 // anywhere else, is one column on the stage's far right.
 
 /** Where the view sits now, from the window, the sidebar, whether it is
@@ -437,10 +435,7 @@ export function ThreadColumn({ picked, row }: { picked: DmRef; row: ThreadRow | 
     if (!loadedFirst) void readOpened(picked);
   }, [picked, loadedFirst]);
   const named = useThreads((s) => s.named);
-  const own = useMemo(
-    () => summaryFor(null, ["content" in anchor && !isWorkingNote(anchor) ? anchor.content : null, replies && readRepliesOf(replies, true).first]),
-    [anchor, replies],
-  );
+  const own = useMemo(() => loadedSummary(null, "content" in anchor ? anchor : undefined, replies), [anchor, replies]);
   const known = row && !row.reading ? row : null;
   const name = known?.name ?? named ?? own?.short ?? row?.name ?? READING;
   const line = known?.line ?? own?.full ?? name;
@@ -452,37 +447,37 @@ export function ThreadColumn({ picked, row }: { picked: DmRef; row: ThreadRow | 
       noun="the thread"
       onClose={() => selectThread(null)}
       chrome={({ focus, close }) => (
-      <header ref={setHeadEl} className="rpanel-head threads-pane-head">
-        <div className="threads-pane-title">
-          <h2 className="display" title={line}>
-            {name}
-          </h2>
-          {helper && chip ? (
-            <p className="threads-pane-state small">{helperLine(chip)}</p>
-          ) : (
-            row && <p className="threads-pane-state small">{stateLine(row, counts)}</p>
-          )}
-        </div>
-        {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
-        {helper?.pausedSaid && (chip?.state === "stopped" || chip?.state === "failed") && <p className="threads-pane-said small">{helper.pausedSaid}</p>}
-        <button
-          type="button"
-          className="threads-icon-btn"
-          aria-label="Search this thread"
-          title="Search this thread"
-          aria-pressed={!!find}
-          onClick={() => setThreadFind(find ? null : { q: "", at: null })}
-        >
-          <Icon size={13}>
-            <circle cx="11" cy="11" r="7" />
-            <path d="M20 20l-4-4" />
-          </Icon>
-        </button>
-        <span className="rpanel-actions">
-          {focus}
-          {close}
-        </span>
-      </header>
+        <header ref={setHeadEl} className="rpanel-head threads-pane-head">
+          <div className="threads-pane-title">
+            <h2 className="display" title={line}>
+              {name}
+            </h2>
+            {helper && chip ? (
+              <p className="threads-pane-state small">{helperLine(chip)}</p>
+            ) : (
+              row && <p className="threads-pane-state small">{stateLine(row, counts)}</p>
+            )}
+          </div>
+          {helper && chip && agent && hub && <HelperStop key={helper.conversation} agent={agent} hub={hub} helper={helper} chip={chip} />}
+          {helper?.pausedSaid && (chip?.state === "stopped" || chip?.state === "failed") && <p className="threads-pane-said small">{helper.pausedSaid}</p>}
+          <button
+            type="button"
+            className="threads-icon-btn"
+            aria-label="Search this thread"
+            title="Search this thread"
+            aria-pressed={!!find}
+            onClick={() => setThreadFind(find ? null : { q: "", at: null })}
+          >
+            <Icon size={13}>
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-4-4" />
+            </Icon>
+          </button>
+          <span className="rpanel-actions">
+            {focus}
+            {close}
+          </span>
+        </header>
       )}
     >
       {find && <ThreadFindBar find={find} pane={headEl?.parentElement ?? null} unloaded={unloaded} />}
@@ -544,7 +539,7 @@ const loading = (was: string, now: string): boolean => was.endsWith(":") && now.
  *  a column on its right (the thread picked among them) folds it. */
 export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
   const agent = useChatAgent();
-  return agent ? <AgentThreads key={agent} agent={agent} layout={layout} /> : null;
+  return agent ? <AgentThreads agent={agent} layout={layout} /> : null;
 }
 
 /** The view over agent `agent`'s chat, listing its threads alone. */
@@ -566,7 +561,7 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
   if (layout.kind === "closed") return <ThreadsBar listing={listing} />;
   return (
     <div className={`threads threads-${layout.kind}`}>
-      <ThreadList agent={agent} listing={listing} width={layout.kind === "alone" ? null : layout.list} />
+      <ThreadList key={agent} agent={agent} listing={listing} width={layout.kind === "alone" ? null : layout.list} />
     </div>
   );
 }
