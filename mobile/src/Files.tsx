@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { describe, kindOf } from "../../src/attachments/kinds";
-import { partsOf } from "./keys";
+import { conversationOf } from "./keys";
 import { openFile } from "./native";
 import type { Carried } from "./outbox";
 import { atHand, isLight, isPicture, picture } from "./pictures";
@@ -27,7 +27,7 @@ const useOpening = (at: string, file: Carried): { isOpening: boolean; failed: bo
   const [failed, setFailed] = useState(false);
   const open = (): void => {
     if (isOpening) return;
-    const { place, id: agent } = partsOf(at);
+    const { place, agent } = conversationOf(at);
     setOpening(true);
     setFailed(false);
     openFile(place, agent, file)
