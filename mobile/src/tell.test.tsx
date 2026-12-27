@@ -91,7 +91,8 @@ const again = async (): Promise<void> => {
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // What waits longer than a day is folded away: the needs below are of this time.
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-12-26T09:05:00Z") });
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     disconnect(): void {}
@@ -1314,7 +1315,7 @@ describe("answering what a session asks", () => {
     });
 
     it("is dismissed by a computer of another clock", async () => {
-      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [{ ...first, since: "2026-12-26T09:00:00Z" }] });
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [{ ...first, since: new Date(Date.now() - 60_000).toISOString() }] });
       hub.ahead = 98_765;
       await open();
       await toNeed();
