@@ -9,7 +9,7 @@ import type { Choice, DecideRef, DialogAnswer, DialogQuestion, FloorView, Need, 
 import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
-import type { Listed } from "./agents";
+import { agentOn, type Listed } from "./agents";
 import { threadParent } from "../../src/chat/thread";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
@@ -19,7 +19,7 @@ import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
 import { restLines, wakeLines } from "./lines";
 import { reconnect, type Computer, type Workspace } from "./native";
-import { leaveComputer } from "./nav";
+import { leaveComputer, useNav } from "./nav";
 import { goSoon } from "./parcels";
 import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Place } from "./places";
 import { forgetSaves, restore, saveSoon } from "./saved";
@@ -27,6 +27,7 @@ import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
 import { forgetThreads, threadsMoved } from "./threads";
 import { takingTurns } from "./turns";
+import { forgetVoices, hearVoices, MAKES_VOICES, OWN_AGENTS, placeAt, readVoices, restoreVoices, sendChoices, useVoices, type Refusal } from "./voices";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
 
@@ -282,6 +283,8 @@ const hearComputer = (computer: Computer): (() => void) => {
       if (news) useLive.setState({ news });
     });
     resumeTells(computer.id);
+    void sendChoices(computer.id);
+    if (useVoices.getState().unread[computer.id]) void readVoices(computer.id);
     void readNeeds(computer.id, floor);
     void readAgents(computer.id);
   };
@@ -297,11 +300,17 @@ const hearComputer = (computer: Computer): (() => void) => {
     {
       hello: (features) => {
         freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS), features });
+        hearVoices(computer.id, features.has(MAKES_VOICES));
         moved();
         threadsMoved(computer.id);
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
-      changed: (what, at) => (what === "appearance" ? void readAppearance(computer.id) : what === "threads" ? threadsMoved(computer.id, at?.agentId) : moved()),
+      changed: (what, at) => {
+        if (what === "appearance") void readAppearance(computer.id);
+        else if (what === "voices") void readVoices(computer.id);
+        else if (what === "threads") threadsMoved(computer.id, at?.agentId);
+        else moved();
+      },
       delivered: moved,
       closed: () => undefined,
       unavailable: () => undefined,
@@ -440,7 +449,7 @@ const begin = async (id: string, isWorkspace: boolean): Promise<void> => {
     desks: kept || isWorkspace ? { ...desks, [id]: { ...kept, ...desks[id], ...(isWorkspace ? { isWorkspace } : {}) } } : desks,
     restored: { ...restored, [id]: true },
   }));
-  await Promise.all([restoreChat(id, kept), restoreTells(id)]);
+  await Promise.all([restoreChat(id, kept), restoreTells(id), isWorkspace ? undefined : restoreVoices(id)]);
   resumeChats(id);
   resumeTells(id);
 };
@@ -463,6 +472,7 @@ const forget = (id: string): void => {
   forgetThreads(id);
   forgetTalks(id);
   forgetTells(id);
+  forgetVoices(id);
   leaveComputer(id);
   useLive.setState(({ desks, restored, fresh, answers }) => ({
     desks: without(desks, (k) => k === id),
@@ -495,6 +505,18 @@ const follow = (computers: Computer[] | null, workspaces: Workspace[] | null): v
   places.forEach(followOne);
 };
 
+/** Says that a voice the person chose, maybe long ago, isn't used after all,
+ *  unless they are on the screen that says it. */
+const tellRefusal = ({ computer, whose, why }: Refusal): void => {
+  const workspaces = useWorkspaces.getState().all?.hubs ?? [];
+  const at = whose?.place === OWN_AGENTS ? computer : workspaces.find((w) => placeAt(w.address) === whose?.place)?.id;
+  const top = useNav.getState().over.at(-1);
+  const isShown = whose ? top?.page === "sounds" && top.at === keyOf(at ?? "", whose.agent) : top?.page === "defaultVoice" && top.computer === computer;
+  if (isShown) return;
+  const name = whose && (agentOn(useLive.getState().desks[at ?? ""], whose.agent).name ?? "your agent");
+  useLive.setState({ news: `${name ? `How ${name} sounds` : "The default voice"} wasn’t changed. ${why}` });
+};
+
 /** Follows the computers and workspaces as they come and go, until the
  *  returned function is called. */
 export const followDesks = (): (() => void) => {
@@ -503,7 +525,8 @@ export const followDesks = (): (() => void) => {
     const { list } = useComputers.getState();
     follow(list && paired(list), useWorkspaces.getState().all?.hubs ?? null);
   };
-  const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now)];
+  const refusals = useVoices.subscribe(({ refusal }, was) => refusal && refusal !== was.refusal && tellRefusal(refusal));
+  const stops = [useComputers.subscribe(now), useWorkspaces.subscribe(now), refusals];
   now();
   const timer = setInterval(giveBackAllOld, NEEDS_EVERY_MS);
   return () => {

@@ -351,6 +351,9 @@ impl CloudSpeech for Cloud {
     }
 }
 
+/// Who made something, and who couldn't before.
+type MadeBy = (Provider, Option<Provider>);
+
 #[derive(Default)]
 struct Recorded {
     utterances: Mutex<Vec<Utterance>>,
@@ -359,6 +362,7 @@ struct Recorded {
     cloud_failed: Mutex<Vec<crate::CloudVoiceFailed>>,
     hearing: Mutex<Vec<bool>>,
     turns: Mutex<Vec<TurnTimes>>,
+    made: Mutex<Vec<Option<MadeBy>>>,
     /// What was told of turns and of what is said, in order.
     told: Mutex<Vec<String>>,
 }
@@ -399,7 +403,11 @@ impl VoiceEvents for Recorded {
         self.tells("turn");
     }
 
-    fn playing(&self) {
+    fn playing(&self, made: Option<Made>) {
+        self.made.lock().unwrap().push(made.map(|made| {
+            let tried = made.tried.map(|(by, _)| by);
+            (made.by, tried)
+        }));
         self.tells("playing");
     }
 
@@ -816,6 +824,112 @@ fn being_asked_to_stop_stops_and_says_why() {
     });
     assert!(sim.room.stops.load(Ordering::SeqCst) > 0);
     assert_eq!(*sim.events.stopped.lock().unwrap(), [StopReason::Asked]);
+}
+
+/// A cloud voice that makes nothing until it isn't wanted any more.
+#[derive(Default)]
+struct Stalled(AtomicU64);
+
+impl CloudSpeech for Stalled {
+    fn speak(&self, _voice: &VoiceSpec, _text: &str) -> Result<Audio, SpeechError> {
+        unreachable!("it is asked for what can be let go of")
+    }
+
+    fn speak_while(
+        &self,
+        _voice: &VoiceSpec,
+        _text: &str,
+        is_wanted: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Audio, SpeechError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        while is_wanted() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err(SpeechError::Provider("nobody waits for it".into()))
+    }
+}
+
+/// What was still being made is let go of: no other voice says it, nobody is
+/// told that it failed, and what comes next is said at once.
+#[test]
+fn what_is_stopped_while_it_is_made_holds_up_nothing() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 9);
+    let stalled = Arc::new(Stalled::default());
+    sim.engine
+        .speak_by(REPLY.into(), sim.fish().unwrap(), stalled.clone());
+    sim.engine.speak("Never heard at all.".into(), None);
+    sim.wait_for("it to be asked for", |_| {
+        stalled.0.load(Ordering::SeqCst) > 0
+    });
+    sim.engine.stop_speaking();
+    sim.engine.speak("Next is this one.".into(), None);
+    sim.wait_for("what comes next", |s| s.played() >= 1);
+    assert_eq!(*sim.local.said.lock().unwrap(), ["Next is this one."]);
+    assert_eq!(stalled.0.load(Ordering::SeqCst), 1);
+    assert!(sim.events.cloud_failed.lock().unwrap().is_empty());
+    assert_eq!(
+        *sim.events.made.lock().unwrap(),
+        [Some((Provider::Kokoro, None))]
+    );
+}
+
+/// A cloud voice that is let be for a while.
+struct LetBe;
+
+impl CloudSpeech for LetBe {
+    fn speak(&self, _voice: &VoiceSpec, _text: &str) -> Result<Audio, SpeechError> {
+        Err(SpeechError::NotAsked)
+    }
+}
+
+/// That one is let be was told as it failed, and nobody tried it since.
+#[test]
+fn a_voice_that_is_let_be_neither_failed_nor_was_tried() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 9);
+    let voice = sim.fish().unwrap();
+    sim.engine
+        .speak_by("Next is this one.".into(), voice, Arc::new(LetBe));
+    sim.wait_for("the built-in voice", |s| {
+        !s.events.made.lock().unwrap().is_empty()
+    });
+    assert_eq!(
+        *sim.events.made.lock().unwrap(),
+        [Some((Provider::Kokoro, None))]
+    );
+    assert!(sim.events.cloud_failed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_engine_that_ends_waits_for_no_voice() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 9);
+    let stalled = Arc::new(Stalled::default());
+    sim.engine
+        .speak_by(REPLY.into(), sim.fish().unwrap(), stalled.clone());
+    sim.wait_for("it to be asked for", |_| {
+        stalled.0.load(Ordering::SeqCst) > 0
+    });
+    let local = Arc::clone(&sim.local);
+    drop(sim);
+    assert!(local.said.lock().unwrap().is_empty());
+}
+
+/// Who made each thing is told as it begins.
+#[test]
+fn who_made_what_begins_to_play_is_told() {
+    let sim = Sim::new(EchoHeardAs::Nothing, "", 1);
+    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.spoke_to_the_end();
+    sim.engine.speak("The rest is here.".into(), sim.fish());
+    sim.engine.play(second());
+    sim.wait_for("all of it", |s| s.events.made.lock().unwrap().len() >= 3);
+    assert_eq!(
+        *sim.events.made.lock().unwrap(),
+        [
+            Some((Provider::FishAudio, None)),
+            Some((Provider::Kokoro, Some(Provider::FishAudio))),
+            None
+        ]
+    );
 }
 
 /// Just after the reply, its tail isn't the person either.

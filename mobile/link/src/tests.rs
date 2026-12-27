@@ -136,12 +136,15 @@ mod asking {
         assert_eq!((answer.status, answer.body), (200, sent));
         assert_eq!(answer.content_type.as_deref(), Some("text/plain"));
 
+        let heard = link.heard();
+        assert!(heard > 0);
         let long = link.request("GET", "/long", None).await.unwrap();
         assert_eq!(long.body.len(), LONG);
         assert_eq!(
             link.request("GET", "/other", None).await.unwrap().status,
             403
         );
+        assert!(link.heard() > heard);
     }
 
     #[tokio::test]
@@ -233,7 +236,10 @@ mod asking {
         let (failed, ()) = tokio::join!(asked, cut);
         assert_eq!(failed, Err(Failed::Lost));
         until(&link, |state| *state == State::Connecting).await;
+        link.left().await;
         online(&link).await;
+        let left = timeout(Duration::from_millis(50), link.left()).await;
+        assert!(left.is_err(), "it is still online");
         assert_eq!(*computer.asked.lock().unwrap(), ["/never"]);
     }
 

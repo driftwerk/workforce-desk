@@ -21,6 +21,7 @@ import { hubOf, isLetGo, isReached, isWorkspace, placeOf, type Place } from "./p
 import { restore, save, saveSoon } from "./saved";
 import { isTaken, letsGo, runningIn, takes, understood, useSpoken } from "./spoken";
 import { sleep, takingTurns } from "./turns";
+import { speakerFor } from "./voices";
 
 /** What is kept of the person's conversation with an agent. */
 interface Talked {
@@ -885,7 +886,7 @@ export const startTalking = async (key: string, listens?: TalkListening, isCalle
     takes(key);
     mind(key);
     const first = listensAs;
-    const start = isBegun(key, startTalk(place, id, waitingFor(key), first), last.view);
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), first, speakerFor(placeOf(place))), last.view);
     begins = start.catch(() => undefined);
     await start;
     if (listensAs && listensAs !== first) listensNow(listensAs);

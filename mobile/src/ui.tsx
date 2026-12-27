@@ -53,6 +53,7 @@ export function IconButton({
   label,
   marked = false,
   lit = false,
+  busy = false,
   disabled = false,
   onPress,
 }: {
@@ -62,11 +63,12 @@ export function IconButton({
   marked?: boolean;
   /** Whether what it leads to is going on. */
   lit?: boolean;
+  busy?: boolean;
   disabled?: boolean;
   onPress: () => void;
 }) {
   return (
-    <button type="button" className="icon-button" data-marked={marked || undefined} data-lit={lit || undefined} aria-label={label} disabled={disabled} onClick={onPress}>
+    <button type="button" className="icon-button" data-marked={marked || undefined} data-lit={lit || undefined} aria-busy={busy || undefined} aria-label={label} disabled={disabled} onClick={onPress}>
       <Icon name={icon} />
     </button>
   );
@@ -85,14 +87,18 @@ export function Title({ children, note, action }: { children: ReactNode; note?: 
 }
 
 /** The bar over a screen that covers the tabs, or a chat. */
-export function Bar({ title, note, mark, action, onBack = back, leaves }: { title: string; note?: ReactNode; mark?: ReactNode; action?: ReactNode; onBack?: (() => void) | null; /** What going back does, where that is to be said. */ leaves?: string }) {
+export function Bar({ title, note, mark, about, action, onBack = back, leaves }: { title: string; note?: ReactNode; mark?: ReactNode; /** What the title leads to. */ about?: { label: string; onPress: () => void }; action?: ReactNode; onBack?: (() => void) | null; /** What going back does, where that is to be said. */ leaves?: string }) {
   return (
     <header className="bar">
       {onBack && <IconButton icon={leaves ? "down" : "back"} label={leaves ?? "Back"} onPress={onBack} />}
       {mark}
       <div className="bar-words">
-        <h1>{title}</h1>
+        <h1>
+          <span>{title}</span>
+          {about && <Icon name="next" size={14} />}
+        </h1>
         {note && <p>{note}</p>}
+        {about && <button type="button" className="bar-about" aria-label={about.label} onClick={about.onPress} />}
       </div>
       {action}
     </header>

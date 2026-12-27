@@ -11,6 +11,7 @@ mod latest;
 mod models;
 mod pairing;
 mod talk;
+mod voices;
 mod workspaces;
 
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use desk_mobile_core::{
 };
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
-use desk_mobile_voice::{Talks, log_filter};
+use desk_mobile_voice::{Since, Talks, log_filter};
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -263,19 +264,21 @@ fn on_window(window: &Window<Wry>, event: &WindowEvent) {
             hubs.put_away();
             computers.put_away();
         }
-        // To connect anew would cut an answer short.
-        WindowEvent::Resumed if talks.went_on() => {
-            computers.uncovered();
-            hubs.returns();
-        }
-        WindowEvent::Resumed => {
-            computers.returns();
-            hubs.returns();
-            spawn(async move {
-                computers.came_forward();
-                hubs.came_forward();
-            });
-        }
+        WindowEvent::Resumed => match talks.returns() {
+            // To connect anew would cut an answer short.
+            Since::WentOn => {
+                computers.uncovered();
+                hubs.returns();
+            }
+            Since::Held { dialed } => {
+                computers.returns();
+                hubs.returns();
+                spawn(async move {
+                    computers.came_forward(dialed);
+                    hubs.came_forward();
+                });
+            }
+        },
         _ => {}
     }
 }
@@ -297,7 +300,7 @@ fn once(
             return handler(invoke);
         }
         match message.command() {
-            "file_upload" | "files_pick" | "hub_fetch" | "hub_socket_open" => {
+            "file_upload" | "files_pick" | "hub_fetch" | "hub_socket_open" | "voice_sample" => {
                 resolver.clone().reject("What came of it isn't known.");
             }
             _ => resolver.clone().resolve(()),
@@ -369,6 +372,9 @@ pub fn run() {
             talk::talk_taken_back,
             talk::talk_times,
             talk::talk_typed,
+            voices::voice_sample,
+            voices::voice_sample_here,
+            voices::voices_here,
             workspaces::workspace_approve,
             workspaces::workspace_check,
             workspaces::workspace_connect,

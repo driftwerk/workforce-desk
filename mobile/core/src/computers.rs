@@ -33,6 +33,9 @@ pub struct Computers {
     dial: Dial,
     clock: fn() -> SystemTime,
     kept: Mutex<Kept>,
+    /// Told each time the person chose a voice that is yet to be taken, or one
+    /// was.
+    chosen: watch::Sender<()>,
 }
 
 #[derive(Default)]
@@ -97,12 +100,13 @@ impl Kept {
         }
     }
 
-    fn wake_all(&self) {
+    fn wake_all(&self, but: Option<Uuid>) {
         self.entries
             .iter()
             .flatten()
-            .filter_map(|entry| entry.link.as_ref())
-            .for_each(|link| link.wake());
+            .filter_map(|entry| Some((entry.record.id, entry.link.as_ref()?)))
+            .filter(|(id, link)| Some(*id) != but || matches!(link.state(), State::Down(_)))
+            .for_each(|(_, link)| link.wake());
     }
 
     fn tell(&self) {
@@ -134,6 +138,7 @@ impl Computers {
             dial,
             clock,
             kept: Mutex::default(),
+            chosen: watch::Sender::default(),
         });
         computers.open();
         tokio::spawn(counting(Arc::downgrade(&computers)));
@@ -329,12 +334,13 @@ impl Computers {
         kept.tell();
     }
 
-    /// The app came to the front.
-    pub fn came_forward(self: &Arc<Self>) {
+    /// The app came to the front. All are connected to anew but the one `dialed`
+    /// since, unless that failed.
+    pub fn came_forward(self: &Arc<Self>, dialed: Option<Uuid>) {
         self.open();
         let mut kept = self.kept();
         self.count(&mut kept);
-        kept.wake_all();
+        kept.wake_all(dialed);
     }
 
     /// The phone is online `over` something, or over nothing. A connection
@@ -347,7 +353,7 @@ impl Computers {
         }
         let before = std::mem::replace(&mut kept.network, network);
         if before != Network::Unheard && kept.network != Network::None {
-            kept.wake_all();
+            kept.wake_all(None);
         }
         kept.tell();
     }
@@ -367,6 +373,15 @@ impl Computers {
             .filter(|entry| entry.record.unsent.is_none())
             .and_then(|entry| entry.link.clone())
             .ok_or(Unknown)
+    }
+
+    /// The first there is of those that may still be asked.
+    pub fn first(&self) -> Option<Uuid> {
+        let kept = self.kept();
+        let mut entries = kept.entries.iter().flatten();
+        entries
+            .find(|entry| entry.record.unsent.is_none() && entry.link.is_some())
+            .map(|entry| entry.record.id)
     }
 
     /// Whether `name` can be shown, and is what the computer is called now.
@@ -498,8 +513,10 @@ impl Computers {
                 Some(outbox) => self.saved.write(to.id, name, &to.key, &doubted(outbox)),
                 None => Ok(()),
             })?;
-        if let Some(drafts) = saved(Name::Drafts)? {
-            self.saved.write(to.id, Name::Drafts, &to.key, &drafts)?;
+        for name in [Name::Drafts, Name::VoiceChoices] {
+            if let Some(theirs) = saved(name)? {
+                self.saved.write(to.id, name, &to.key, &theirs)?;
+            }
         }
         let Some(parcels) = saved(Name::Parcels)? else {
             return Ok(());
@@ -525,7 +542,16 @@ impl Computers {
         let key = kept.key(id)?;
         self.saved
             .write(id, name, &key, value)
-            .map_err(|why| why.to_string())
+            .map_err(|why| why.to_string())?;
+        if name == Name::VoiceChoices {
+            self.chosen.send_replace(());
+        }
+        Ok(())
+    }
+
+    /// Hears each time what is saved of the voices chosen changes.
+    pub(crate) fn chosen(&self) -> watch::Receiver<()> {
+        self.chosen.subscribe()
     }
 
     /// Where what is saved of a computer is, and the key it is under.

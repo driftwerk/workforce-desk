@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc, watch};
@@ -70,6 +71,7 @@ impl From<State> for Now {
 pub struct Link {
     pub(crate) now: watch::Receiver<Now>,
     wake: Arc<Notify>,
+    heard: Arc<AtomicU64>,
     keeps: JoinHandle<()>,
 }
 
@@ -85,12 +87,45 @@ impl Link {
     pub fn keep(known: Known, dial: Dial, erase: Erase, removed: bool) -> Self {
         let (said, now) = watch::channel(State::Connecting.into());
         let wake = Arc::new(Notify::new());
-        let keeps = tokio::spawn(keep(known, dial, erase, removed, said, Arc::clone(&wake)));
-        Self { now, wake, keeps }
+        let heard = Arc::<AtomicU64>::default();
+        let keeps = keep(
+            known,
+            dial,
+            erase,
+            removed,
+            said,
+            Arc::clone(&wake),
+            Arc::clone(&heard),
+        );
+        Self {
+            now,
+            wake,
+            heard,
+            keeps: tokio::spawn(keeps),
+        }
     }
 
     pub fn state(&self) -> State {
         self.now.borrow().state.clone()
+    }
+
+    /// How many messages came from the computer so far: the same later on means
+    /// that nothing at all did.
+    pub fn heard(&self) -> u64 {
+        self.heard.load(Ordering::Relaxed)
+    }
+
+    /// Until the connection there is now has ended, however soon there is
+    /// another: at once where there is none.
+    pub fn left(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut now = self.now.clone();
+        let is_online = matches!(now.borrow_and_update().state, State::Online(_));
+        async move {
+            // While online, all that is told is that it no longer is.
+            if is_online {
+                let _ = now.changed().await;
+            }
+        }
     }
 
     /// Tells `heard` how it stands, now and at each change, until the link is
@@ -140,12 +175,13 @@ async fn keep(
     mut removed: bool,
     now: watch::Sender<Now>,
     wake: Arc<Notify>,
+    heard: Arc<AtomicU64>,
 ) {
     let mut tries = 0;
     let mut since = Instant::now();
     loop {
         let ended = tokio::select! {
-            ended = connection(&known, &dial, &now) => ended,
+            ended = connection(&known, &dial, &now, &heard) => ended,
             () = wake.notified() => {
                 (tries, since) = (0, Instant::now());
                 now.send_replace(State::Connecting.into());
@@ -230,7 +266,12 @@ fn pause(state: &State, tries: u32) -> Duration {
         .max(asked)
 }
 
-async fn connection(known: &Known, dial: &Dial, now: &watch::Sender<Now>) -> Ended {
+async fn connection(
+    known: &Known,
+    dial: &Dial,
+    now: &watch::Sender<Now>,
+    heard: &AtomicU64,
+) -> Ended {
     match meet(known, dial).await {
         Ok(Met::Ready(meeting, greeting, _)) => {
             let (opens, opened) = mpsc::channel(1);
@@ -240,7 +281,7 @@ async fn connection(known: &Known, dial: &Dial, now: &watch::Sender<Now>) -> End
                 opens: Some(opens),
             });
             let (link, way) = meeting.into_parts();
-            let reason = carry(link, way, opened).await;
+            let reason = carry(link, way, opened, heard).await;
             Ended::Left(reason, from.elapsed())
         }
         Ok(Met::Removed(meeting)) => Ended::Removed(meeting),

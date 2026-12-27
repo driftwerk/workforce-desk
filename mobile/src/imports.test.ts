@@ -64,6 +64,8 @@ const SHARED = [
   "src/ui/graphemes.ts",
   "src/ui/marks.ts",
   "src/ui/plain.ts",
+  "src/voice/speed.ts",
+  "src/voice/voiceId.ts",
 ];
 
 const PACKAGES = ["@tauri-apps/api/core", "@workforce/rich", "culori", "react", "react-dom/client", "zustand"];
