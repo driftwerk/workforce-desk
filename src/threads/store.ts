@@ -410,10 +410,12 @@ export const hasThreads = (s: ReturnType<typeof useChat.getState>, a: Agent): bo
   return said(FEATURES.dmThreads) || said(FEATURES.threadsAreHelpers);
 };
 
-/** The agent whose chat main shows, on its chat tab, where its DM has
- *  threads, boss or not: the one whose threads the view lists. */
+/** The agent whose chat main shows, on its chat tab and with Settings
+ *  closed, where its DM has threads, boss or not: the one whose threads the
+ *  view lists. */
 export const useChatAgent = (): string | null => {
-  const shows = useDesk((s) => s.view === "rooms" && !s.activeRoom);
+  const settings = useUi((u) => u.settings !== null);
+  const shows = useDesk((s) => s.view === "rooms" && !s.activeRoom) && !settings;
   const tabs = useUi((u) => u.agentTabs);
   return useChat((s) => {
     const a = shows ? s.roster.find((r) => agentKey(r) === s.activeAgent) : undefined;

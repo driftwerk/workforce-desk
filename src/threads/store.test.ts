@@ -419,11 +419,15 @@ describe("useChatAgent", () => {
     expect(result.current).toBe("h/kestrel");
     act(() => useDesk.setState({ activeRoom: "r1" }));
     expect(result.current).toBeNull();
-    for (const view of ["dashboard", "settings", "sessions", "board"] as const) {
-      act(() => useDesk.setState({ view: view as never, activeRoom: null }));
+    for (const view of ["dashboard", "grids", "board", "library"] as const) {
+      act(() => useDesk.setState({ view, activeRoom: null }));
       expect(result.current, view).toBeNull();
     }
     act(() => useDesk.setState({ view: "rooms" }));
+    expect(result.current).toBe("h/kestrel");
+    act(() => useUi.getState().openSettings());
+    expect(result.current, "Settings").toBeNull();
+    act(() => useUi.getState().closeSettings());
     expect(result.current).toBe("h/kestrel");
     act(() => useUi.getState().setAgentTab("h/kestrel", "settings"));
     expect(result.current, "its settings tab").toBeNull();
