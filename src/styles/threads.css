@@ -211,15 +211,10 @@
   place-items: center;
   color: var(--faint);
 }
-.threads-who,
 .threads-text {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.threads-who {
-  flex: none;
-  width: 72px;
 }
 .threads-text {
   flex: 1;
@@ -232,7 +227,6 @@
   color: var(--faint);
   font-style: italic;
 }
-.threads-row.unread .threads-who,
 .threads-row.unread .threads-name {
   color: var(--text);
   font-weight: 700;

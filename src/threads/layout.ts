@@ -27,6 +27,11 @@ const clamp = (px: number): number => Math.max(LIST_MIN, Math.min(LIST_MAX, px))
  *  `columns` open on the right, each at its least width. */
 export const stageMin = (columns: number): number => (columns ? COLUMNS_MAIN_MIN + columns * (MIN_WIDTH + HANDLE) + GUTTER : MAIN_MIN);
 
+/** Whether one column open on the stage would leave main less than its
+ *  least, in a `window` px wide window whose sidebar takes `side`: a thread
+ *  opening there fills the stage instead. */
+export const crowded = (window: number, side: number): boolean => window - side < stageMin(1);
+
 /** The view's layout in a `window` px wide window whose sidebar takes
  *  `side`, with `columns` open on the stage's right: the list at its
  *  narrowest beside them, so they keep what room there is. */

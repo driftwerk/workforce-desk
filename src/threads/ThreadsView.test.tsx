@@ -294,6 +294,24 @@ describe("the one thread open, on the far right", () => {
     expect(useThreads.getState().selected).toBeNull();
   });
 
+  it("fills the stage where a column would crowd main, as main's place, not on a wide window", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useUi.setState({ panelFocus: null });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
+    act(() => window.dispatchEvent(new Event("resize")));
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));
+    expect(useUi.getState().panelFocus).toBeNull();
+  });
+
   it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];

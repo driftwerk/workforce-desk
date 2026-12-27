@@ -48,7 +48,7 @@ import {
 import { plural } from "../ui/glance";
 import { isWorkingNote } from "../chat/notes";
 import type { OpenPanel } from "../panels/Stage";
-import { columnsOpen, coversMain, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
+import { columnsOpen, coversMain, crowded, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
   forgetThread,
   goneFrom,
@@ -201,7 +201,6 @@ const ThreadLine = memo(function ThreadLine({ row, on }: { row: ThreadRow; on: b
       <span className="threads-origin" role="img" aria-label={row.where} title={row.where}>
         <Icon>{ORIGIN_ICONS[row.origin]}</Icon>
       </span>
-      <span className="threads-who">{row.who}</span>
       <span className="threads-text threads-name">{row.name}</span>
       <MarkPill mark={row.mark} />
       <span className="threads-time">{clockOf(row.lastAt)}</span>
@@ -597,6 +596,15 @@ export function useThreadPanel(): OpenPanel | null {
   useEffect(() => {
     if (selected && (gone || (chat && !shown))) forgetThread(selected);
   }, [gone, selected, chat, shown]);
+  const opened = shown && !gone ? refKey(shown) : room ? `room:${room.room.id}/${room.thread}` : dm ? `${agentKey(dm.agent)}#${dm.parent}` : null;
+  const window = useWindowWidth();
+  const side = useSideWidth((s) => s.width);
+  const narrow = crowded(window, side);
+  useEffect(() => {
+    if (opened && narrow) useUi.getState().focusPanel("thread");
+    // Only a thread opening fills the stage, not the window narrowing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened]);
   return useMemo((): OpenPanel | null => {
     const element =
       shown && !gone ? (

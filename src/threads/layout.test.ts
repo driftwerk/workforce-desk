@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsOpen, coversMain, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
+import { columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
 
 // Where the list sits: folded, beside main and the columns on its right (the
 // thread open among them), or in their place.
@@ -42,6 +42,15 @@ describe("layoutOf", () => {
   it("knows the least room main and its columns take", () => {
     expect(stageMin(0)).toBe(MAIN_MIN);
     expect(stageMin(2)).toBeGreaterThan(stageMin(1));
+  });
+});
+
+describe("crowded", () => {
+  it("is a window where one column would leave main less than its least", () => {
+    expect(crowded(800, 260)).toBe(true);
+    expect(crowded(260 + stageMin(1) - 1, 260)).toBe(true);
+    expect(crowded(260 + stageMin(1), 260)).toBe(false);
+    expect(crowded(1100, 260)).toBe(false);
   });
 });
 

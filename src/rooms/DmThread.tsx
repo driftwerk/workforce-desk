@@ -469,13 +469,14 @@ const ThreadComposer = memo(function ThreadComposer({
   );
 });
 
-/** What thread `parent` of DM `key` is about, from the words loaded of
- *  it: the message it is on, unless that is a working note, else its first
- *  reply that says something. */
+/** What thread `parent` of DM `key` is about: the name its hub gives it,
+ *  else from the words loaded of it: the message it is on, unless that is a
+ *  working note, else its first reply that says something. */
 const useThreadSummary = (key: string, parent: string): Summary | null => {
   const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
   const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
-  return useMemo(() => summaryFor(null, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]), [first, replies]);
+  const name = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent)?.name ?? null);
+  return useMemo(() => summaryFor(name, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]), [name, first, replies]);
 };
 
 /** A thread of the DM: what it is about, its first message, the replies,
