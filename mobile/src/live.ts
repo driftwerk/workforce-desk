@@ -10,6 +10,7 @@ import { HubLink, lacksLink } from "../../src/hubs/link";
 import { NEEDS_FEATURE, needsOf, type Need as Item, type NeedAct } from "../../src/needs/api";
 import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import type { Listed } from "./agents";
+import { threadParent } from "../../src/chat/thread";
 import { DESK_DM } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
 import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
@@ -24,6 +25,7 @@ import { hubOf, isReached, isWorkspace, nameAmong, placeOf, placesNow, type Plac
 import { forgetSaves, restore, saveSoon } from "./saved";
 import { forgetTalks, HAS_CONVERSATIONS } from "./talk";
 import { dropWords, forgetTells, heardLine, isDialogAsked, leaveWords, markWords, restoreTells, resumeTells } from "./tell";
+import { threadsMoved } from "./threads";
 import { takingTurns } from "./turns";
 import { askId, asksInTerminal, isStillAsked, repliesTo } from "./waiting";
 import { askWhereItStands, useWorkspaces } from "./workspaces";
@@ -69,9 +71,11 @@ export interface Fresh {
   questions: boolean | null;
   /** Whether it hasn't said what it can do in the time that takes. */
   silent: boolean;
+  /** What it said it can do; null until it has. */
+  features: ReadonlySet<string> | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null, silent: false };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null, silent: false, features: null };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -292,11 +296,11 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS) });
+        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS), features });
         moved();
         if (features.has(HAS_APPEARANCE)) void readAppearance(computer.id);
       },
-      changed: (what) => (what === "appearance" ? void readAppearance(computer.id) : moved()),
+      changed: (what, at) => (what === "appearance" ? void readAppearance(computer.id) : what === "threads" ? threadsMoved(computer.id, at?.agentId) : moved()),
       delivered: moved,
       closed: () => undefined,
       unavailable: () => undefined,
@@ -354,16 +358,19 @@ const hearWorkspace = ({ id }: Workspace): (() => void) => {
       {
         hello: (features) => {
           following.get(id)!.keepsList = features.has(NEEDS_FEATURE);
+          freshen(id, { features });
           void readAgents(id);
           void readNeeds(id);
           resumeChats(id);
         },
-        changed: (what) => {
+        changed: (what, at) => {
           if (what === "floor" || what === "notices") void readNeeds(id);
+          if (what === "threads") threadsMoved(id, at?.agentId);
         },
         delivered: ({ agentId, channel }) => {
           const key = keyOf(id, agentId);
           if (channel === DESK_DM && useChats.getState().chats[key]?.read) void readChat(key);
+          if (threadParent(channel)) threadsMoved(id, agentId);
         },
         closed: () => undefined,
         unavailable: () => {

@@ -1,9 +1,11 @@
 import type { BossView, DecideRef, DialogQuestion, FloorView, LineMessage, Need, Session, Work } from "../../src/hub/types";
 import type { Need as Item } from "../../src/needs/api";
 import type { HubMessage } from "../../src/chat/history";
+import { threadParent } from "../../src/chat/types";
 import type { Said } from "../src/talk";
 import { tells } from "./data";
 import type { Reply, Say, StubHub } from "./native";
+import { aroundIn } from "./remote";
 
 /** What a computer's hub holds for one person. */
 export interface Person {
@@ -48,6 +50,8 @@ export class SharedHub {
   readonly features = new Set(["desk.conversation", "desk.appearance"]);
   /** Whether it has yet to say so. */
   silent = false;
+  /** The threads of each agent's DM, by its id, as it lists them. */
+  readonly threads: Record<string, object[]> = {};
   /** What each dialog asks, by its request. */
   readonly dialogs = new Map<string, readonly DialogQuestion[]>();
   /** What it answers a session's conversation with, in place of it. */
@@ -254,7 +258,10 @@ export class SharedHub {
   }
 
   private page(person: string, agent: string, query: URLSearchParams): Reply {
-    const messages = this.saidWith(person, agent);
+    const thread = threadParent(query.get("channel") ?? "");
+    const messages = thread ? (this.people[person]!.dms[`${agent}#${thread}`] ?? []) : this.saidWith(person, agent);
+    const around = query.get("around");
+    if (around) return ok(aroundIn(messages, around, Number(query.get("limit") ?? 100)));
     const before = query.get("before");
     const until = before ? messages.findIndex((m) => m.id === before) : messages.length;
     const from = Math.max(0, until - Number(query.get("limit") ?? 50));
@@ -317,6 +324,7 @@ export class SharedHub {
     if (of === "conversations") {
       if (![...mine.agents.map((a) => a.id), ...mine.bosses.map((b) => b.agent)].includes(agent)) return refused(404, `no agent named "${agent}"`);
       if (method === "GET" && !what) return this.page(person, agent, searchParams);
+      if (method === "GET" && what === "threads") return ok({ threads: this.threads[agent] ?? [] });
       if (method === "PUT" && what === "read") return { status: 204 };
     }
     return refused(403, "This phone can't do that.", "phone_not_allowed");

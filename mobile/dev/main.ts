@@ -8,6 +8,7 @@ import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
 import { DIALOG, SESSION, SESSIONS, standsAt } from "./sessions";
 import { TALKS, TIMES } from "./talks";
+import { stageThreads } from "./threads";
 
 // The app on a stubbed computer, for a browser: `?link=asleep`, `?unsent=2`,
 // `?computers=0`, `?pair=words`, `?theme=day`, `?look=harbour`,
@@ -25,6 +26,7 @@ import { TALKS, TIMES } from "./talks";
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
 // agent, or be in its conversation; `?attach=sheet` asks where from.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
+// `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
 const asked = new URLSearchParams(location.search);
 const native = new StubNative().install();
@@ -91,6 +93,8 @@ if (state) {
   native.setWorkspaces({ hubs: [workspace("works", { state })] });
   Object.assign(window, { works });
 }
+const threads = asked.get("threads");
+const staged = threads ? stageThreads(threads, native, hub, me) : null;
 if (asked.has("untold")) native.setWorkspaces({ untold: [workspace("old", { name: "Old Works" })] });
 native.locked = asked.has("locked");
 native.workspacesLocked = asked.has("unread");
@@ -191,6 +195,7 @@ const { push, show } = await import("../src/nav");
 if (talk) await talks(talk);
 const attached = asked.get("attach");
 if (attached && ATTACHES.includes(attached)) await attaches(attached);
+if (staged) await staged();
 if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
 if (stands) push(asked.has("asks") ? { page: "need", computer: "mac", key: `floor/${me.needs[0]!.id}` } : { page: "session", computer: "mac", id: SESSION });
