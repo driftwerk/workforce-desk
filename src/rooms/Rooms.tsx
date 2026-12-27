@@ -670,7 +670,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
           {noThreads && (
-            <div className="history-note" role="note">
+            <div className="history-note no-threads" role="note">
               <span className="faint small">{noThreads}</span>
             </div>
           )}
