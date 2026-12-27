@@ -724,7 +724,8 @@ fn a_sentence_over_others_stops_desk_as_it_ends_and_not_as_they_do() {
 
 #[test]
 fn what_was_shown_is_answered_once_the_button_is_let_go() {
-    let changes: [fn(&mut Listener, &mut dyn FnMut(Heard)); 2] = [
+    type Changes = fn(&mut Listener, &mut dyn FnMut(Heard));
+    let changes: [Changes; 2] = [
         |listener, out| listener.set_judging(None, Instant::now(), out),
         |listener, _| listener.set_mode(ListenMode::Held, Instant::now()),
     ];
