@@ -4,6 +4,7 @@ import { FEATURES, type HubAccount } from "../chat/types";
 import { refusal } from "../hub/client";
 import { pairedHub } from "../hub/net";
 import { instant } from "../rooms/time";
+import { markedExcerpt } from "../ui/marks";
 import { refKey, UNNAMED, type Mark, type Origin, type ThreadRef, type ThreadRow } from "./list";
 
 // Searching threads, wherever Desk runs: what a hub's search answers, merged
@@ -15,8 +16,8 @@ import { refKey, UNNAMED, type Mark, type Origin, type ThreadRef, type ThreadRow
 export type FoundKind = "anchor" | "reply" | "message";
 
 /** A message a search found: who said it, when, what it is to its thread,
- *  and the words around the match (a room's with each match between U+E000
- *  and U+E001). */
+ *  and the words around the match, with each match between U+E000 and U+E001
+ *  where its hub marked them. */
 export interface FoundMatch {
   id: string;
   who: string;
@@ -94,7 +95,7 @@ const matchOf = (v: unknown, agent: string): FoundMatch | null => {
         who: mine ? "You" : (text(who?.name) ?? agent),
         mine,
         kind: KINDS[String(m.kind)] ?? "reply",
-        excerpt: m.excerpt,
+        excerpt: markedExcerpt(m.mark, m.excerpt),
       }
     : null;
 };

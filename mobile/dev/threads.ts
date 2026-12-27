@@ -65,6 +65,9 @@ const LEDGER: Seed[] = [
 
 const HOME: Seed[] = [{ name: "Draft the newsletter", asked: "Draft this month’s newsletter", replies: ["Here is a first draft with the three stories you picked."], minutes: 30 }];
 
+/** A thread search match as its hub says it: plain, and with each word marked. */
+const hit = (mark: string) => ({ excerpt: mark.replace(/[\uE000\uE001]/g, ""), mark });
+
 const words = (reply: string | Partial<HubMessage>): string => (typeof reply === "string" ? reply : (reply.text ?? ""));
 
 /** Seeds `seeds` as `agent`'s threads, each on a message of the person's in
@@ -153,11 +156,11 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
         parent: parents[0],
         name: WORKS[0]!.name,
         matches: [
-          { id: said[1]!.id, at: said[1]!.at, who: { kind: "agent" }, kind: "reply", excerpt: "Found it: the \uE000retry\uE001 \uE000loop\uE001 never waits between tries. The fix is two lines" },
-          { id: said[0]!.id, at: said[0]!.at, who: { kind: "agent" }, kind: "reply", excerpt: "It only fails when the \uE000retry\uE001 \uE000loop\uE001 and the timeout race." },
+          { id: said[1]!.id, at: said[1]!.at, who: { kind: "agent" }, kind: "reply", ...hit("Found it: the \uE000retry\uE001 \uE000loop\uE001 never waits between tries. The fix is two lines") },
+          { id: said[0]!.id, at: said[0]!.at, who: { kind: "agent" }, kind: "reply", ...hit("It only fails when the \uE000retry\uE001 \uE000loop\uE001 and the timeout race.") },
         ],
       },
-      { agent: "ledger", parent: "nowhere", name: "Retry the supplier export overnight", matches: [{ id: "l9", at: ago(60 * 50), who: { kind: "you" }, kind: "anchor", excerpt: "Can you \uE000retry\uE001 the export overnight, the \uE000loop\uE001 stopped at row 900?" }] },
+      { agent: "ledger", parent: "nowhere", name: "Retry the supplier export overnight", matches: [{ id: "l9", at: ago(60 * 50), who: { kind: "you" }, kind: "anchor", ...hit("Can you \uE000retry\uE001 the export overnight, the \uE000loop\uE001 stopped at row 900?") }] },
     ];
   }
   if (scene === "refused") works.does.push("busy");

@@ -111,6 +111,24 @@ describe("a hub's answer", () => {
     expect(parseFound({ threads: [], more: false, next: "ignored" }, "h", owners).next).toBeNull();
     expect(parseFound(null, "h", owners)).toEqual({ threads: [], next: null });
   });
+
+  const plain = "…a brunch, then a run and runs…";
+  const marked = "…a brunch, then a \uE000run\uE001 and \uE000runs\uE001…";
+
+  it.each([
+    ["its hub's mark", marked, marked],
+    ["its excerpt, with no mark", undefined, plain],
+    ["its excerpt, for an empty mark", "", plain],
+    ["its excerpt, for a mark that isn't text", 7, plain],
+    ["its excerpt, for a match never closed", "…a brunch, then a \uE000run and runs…", plain],
+    ["its excerpt, for a match never opened", "…a brunch, then a run\uE001 and runs…", plain],
+    ["its excerpt, for a match within a match", "…a brunch, then a \uE000\uE000run\uE001\uE001 and runs…", plain],
+    ["its excerpt, for a mark around nothing", "…a brunch, then a \uE000\uE001run and runs…", plain],
+    ["its excerpt, for a mark of other words", "a \uE000run\uE001", plain],
+  ])("says a match's words as %s", (_, mark, said) => {
+    const match = { id: "a", at: "2026-12-03T11:48:00Z", excerpt: plain, mark };
+    expect(parseFound({ threads: [{ agent: "main", parent: "m1", matches: [match] }] }, "h", owners).threads[0]!.matches[0]!.excerpt).toBe(said);
+  });
 });
 
 const roomMessage = (id: string, thread: string | undefined, at: string, author = "desk"): RoomMessage => ({ id, roomId: "r1", threadId: thread, author, content: `content ${id}`, createdAt: at }) as RoomMessage;
