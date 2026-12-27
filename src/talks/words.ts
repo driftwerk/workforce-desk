@@ -158,7 +158,7 @@ export const notOffered = ({ reason, said }: NotTaken, n: Names, keeper: string)
     case KEY_NOT_MADE:
       return `Desk couldn’t get a new key from ${n.hub}. Try again, or make a key there and paste it here.`;
     case KEY_BY_HAND:
-      return `${n.hub} has no way for Desk to make its own key. Make one there and paste it here, or ask whoever runs it.`;
+      return `${n.hub} has no way for Desk to make its own key. Make one there and paste it here if it lets you, or ask whoever runs it to turn that on.`;
     case KEY_REFUSED_AGAIN:
       return `${n.hub} refused the new key Desk made too. Whoever runs it can say why, or you can make a key there and paste it here.`;
     case KEY_ELSEWHERE:

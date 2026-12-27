@@ -101,7 +101,8 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
   } catch (e) {
     if (e instanceof HubError && e.status === 403) {
       console.debug(`${hub.label} keeps no Needs you list for you:`, e);
-      kept(hub.id, []);
+      const none = fresher(hub.id, [], begun);
+      if (none) kept(hub.id, none);
       useNeedsYou.setState((s) => ({ reads: { ...s.reads, [hub.id]: null } }));
       return;
     }
@@ -134,9 +135,10 @@ const readUnfollowed = async (hub: HubAccount): Promise<boolean> => {
 };
 
 /** Reads the list of `hubId` for item `id`, when it isn't known here:
- *  whether to look again. A grid's own window follows no hub, so it doesn't
- *  know what one offers and nothing reads the list again there: it is asked
- *  for anyway, and a read that fails is for the caller to try again. */
+ *  whether to look again. Nothing else reads the lists again in a grid's
+ *  own window, so a read that fails is for the caller to try again. What a
+ *  hub offers is known there only once a chat on it has connected: before
+ *  that its list is asked for anyway. */
 export async function lookForNeed(hubId: string, id: string): Promise<boolean> {
   const known = () => !!useNeedsYou.getState().items[hubId]?.some((x) => x.id === id);
   await lookups.get(hubId);
@@ -144,10 +146,21 @@ export async function lookForNeed(hubId: string, id: string): Promise<boolean> {
   if (!hub || known()) return false;
   const read =
     lookups.get(hubId) ??
-    (useChat.getState().hubFeatures[hubId] ? needsMoved(hub).then(() => false) : readUnfollowed(hub)).finally(() => lookups.delete(hubId));
+    (useChat.getState().hubFeatures[hubId] ? needsMoved(hub).then(() => !!useNeedsYou.getState().reads[hubId]) : readUnfollowed(hub)).finally(() => lookups.delete(hubId));
   lookups.set(hubId, read);
   return read;
 }
+
+/** The wait before a hub's list is looked for again, by hub. */
+const waits = new Map<string, Promise<void>>();
+
+/** Until the list of `hubId` is to be looked for again: one wait for every
+ *  item drawn here, so they share the read after it. */
+export const untilLookedAgain = (hubId: string): Promise<void> => {
+  const wait = waits.get(hubId) ?? new Promise<void>((r) => setTimeout(r, READ_EVERY_MS)).finally(() => waits.delete(hubId));
+  waits.set(hubId, wait);
+  return wait;
+};
 
 /** The dialog each session's CLI shows before it starts that a read of
  *  the lists followed, by session. */
@@ -267,6 +280,7 @@ export const resetNeeds = (): void => {
   dialogsRead.clear();
   acted.clear();
   landed.clear();
+  waits.clear();
   usePageLeft.setState({ open: {}, top: 0 });
   useNeedsYou.setState(NONE);
 };

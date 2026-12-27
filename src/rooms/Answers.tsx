@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { openInMain } from "../grids/elsewhere";
 import type { AnswerOption } from "../hub/types";
-import { lookForNeed, READ_EVERY_MS, useNeedsYou } from "../needs/store";
+import { lookForNeed, untilLookedAgain, useNeedsYou } from "../needs/store";
 import { turnsDown } from "../needs/waiting";
 import { plainError } from "../ui/plainError";
 import { CardsOn, settledAlready, useCards } from "./cards";
@@ -109,15 +109,13 @@ const useTalkAsked = (id: string, options: readonly AnswerOption[]): { talk: boo
   const onlyNo = options.length > 0 && options.every((o) => turnsDown(labelOf(o)));
   useEffect(() => {
     if (!hubId || !onlyNo) return;
-    let again: ReturnType<typeof setTimeout> | undefined;
     let drawn = true;
     const look = async () => {
-      if ((await lookForNeed(hubId, id)) && drawn) again = setTimeout(() => void look(), READ_EVERY_MS);
+      while (drawn && (await lookForNeed(hubId, id))) await untilLookedAgain(hubId);
     };
     void look();
     return () => {
       drawn = false;
-      clearTimeout(again);
     };
   }, [hubId, onlyNo, id]);
   return {

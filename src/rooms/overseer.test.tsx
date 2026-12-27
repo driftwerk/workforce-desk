@@ -869,10 +869,14 @@ describe("a request to talk", () => {
   const listed = (items: unknown[]) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ items }) });
   const onlyNo = (itemId: string) => show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId, options: ["No"] } }, "question"));
 
-  it("is looked for again in a grid's own window when its hub couldn't be read, until its row goes", async () => {
+  it.each([
+    ["before its chat has connected", {}],
+    ["once its chat has said what the hub offers", { home: new Set(["desk.needs_you"]) }],
+  ])("is looked for again in a grid's own window when its hub couldn't be read, until its row goes, %s", async (_, hubFeatures) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       useDesk.setState({ detached: true });
+      useChat.setState({ hubFeatures });
       net.fetch.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
       net.fetch.mockResolvedValue(listed([{ id: "t6", talk: { id: "x" } }]));
       const first = onlyNo("t6");
@@ -891,6 +895,27 @@ describe("a request to talk", () => {
       expect(buttons()).toContain("Open the request to allow it");
       await vi.advanceTimersByTimeAsync(READ_EVERY_MS * 3);
       expect(net.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is looked for with one read a minute, however many rows wait on it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      useChat.setState({ hubFeatures: { home: new Set(["desk.needs_you"]) } });
+      net.fetch.mockRejectedValue(new Error("offline"));
+      for (const id of ["t8", "t9"]) onlyNo(id);
+      await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS / 2);
+      onlyNo("t10");
+      await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS / 2);
+      expect(net.fetch).toHaveBeenCalledTimes(3);
+      for (const reads of [4, 5]) {
+        await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
+        expect(net.fetch).toHaveBeenCalledTimes(reads);
+      }
     } finally {
       vi.useRealTimers();
     }

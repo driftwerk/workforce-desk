@@ -1215,7 +1215,7 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
           setPhase("made");
           kept();
         } else if (m.kind === "notAllowed" && makesNoKey(m.status)) {
-          setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here, or ask whoever runs it.`);
+          setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here if it lets you, or ask whoever runs it to turn that on.`);
           setPhase("paste");
         } else if (m.kind === "notAllowed" && m.status !== 403) {
           notMade();

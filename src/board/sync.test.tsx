@@ -255,7 +255,7 @@ describe("the link dialog", () => {
     pickSystem("Jira");
     await waitFor(() => expect(via().getByText(/Needs a token/)).toBeTruthy());
     fireEvent.click(via().getByRole("radio", { name: /^Globex/ }));
-    await screen.findByText("Globex has no way for Desk to make its own token. Make one there and paste it here, or ask whoever runs it.");
+    await screen.findByText("Globex has no way for Desk to make its own token. Make one there and paste it here if it lets you, or ask whoever runs it to turn that on.");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
