@@ -62,3 +62,16 @@ export const LIVE_FRAMES = [
   { type: "tool_end", content: "crew.work" },
   { type: "tool_start", content: "sessions.read" },
 ];
+
+const CLOSING = "The 18:00 deploy held the orders table's lock for 41 s, against 3 s last week: its migration rebuilt the index.";
+
+/** The live turn's end, its closing words told you after it ends, as a
+ *  hub whose push is slower than the turn's own frames sends them. */
+export const ENDED_FRAMES = [
+  { type: "tool_end", content: "sessions.read" },
+  { type: "stream_start" },
+  { type: "stream_delta", content: CLOSING },
+  { type: "stream_end" },
+  { type: "turn_end", id: "reply-1" },
+  { type: "message", content: CLOSING, id: "reply-1" },
+];

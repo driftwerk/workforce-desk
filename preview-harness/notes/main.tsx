@@ -14,15 +14,17 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { BOSS_HISTORY, LIVE_FRAMES } from "./data";
+import { BOSS_HISTORY, ENDED_FRAMES, LIVE_FRAMES } from "./data";
 
 // A boss's DM that runs as one conversation, against a fake hub, its
 // working notes among what it tells you. Query: theme=night|day, live=1
 // (a turn of its own runs, saying words and running tools as it goes),
+// ended=1 (that turn ends, its closing words told after its end),
 // activity=everything (its turn's card in the chat).
 
 const q = new URLSearchParams(location.search);
 const LIVE = q.get("live") === "1";
+const FRAMES = q.get("ended") === "1" ? [...LIVE_FRAMES, ...ENDED_FRAMES] : LIVE_FRAMES;
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.reads", "desk.search"];
 const HUB = "dw";
 const BOSS = "boss";
@@ -57,7 +59,7 @@ class HarnessSocket {
       this.readyState = 1;
       this.onopen?.();
       this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: "s-main", features: FEATURES }) });
-      if (LIVE) LIVE_FRAMES.forEach((frame, i) => setTimeout(() => this.onmessage?.({ data: JSON.stringify(frame) }), 1500 + i * 150));
+      if (LIVE) FRAMES.forEach((frame, i) => setTimeout(() => this.onmessage?.({ data: JSON.stringify(frame) }), 1500 + i * 150));
     }, 0);
   }
   send() {}

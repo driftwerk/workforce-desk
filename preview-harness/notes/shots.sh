@@ -10,4 +10,5 @@ top='document.querySelector(".dm-scroll")?.scrollTo(0, 0); await new Promise(r =
 for theme in night day; do
   H=2400 W=1440 node ../threads/shoot.mjs "$out" "dm-$theme-1440" "theme=$theme" "$top"
   W=1440 node ../threads/shoot.mjs "$out" "live-$theme-1440" "theme=$theme&live=1" ""
+  W=1440 node ../threads/shoot.mjs "$out" "ended-$theme-1440" "theme=$theme&live=1&ended=1" "await new Promise(r => setTimeout(r, 1500));"
 done

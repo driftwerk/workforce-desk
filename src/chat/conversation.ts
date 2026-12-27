@@ -470,6 +470,9 @@ const withNew = (before: ChatMessage[], after: ChatMessage[], f: (m: ChatMessage
   return after.map((m) => (had.has(m.id) ? m : f(m)));
 };
 
+/** `m`, told you: no working note. */
+const unnoted = ({ note: _note, ...m }: ChatMessage): ChatMessage => m;
+
 /** `after`'s messages with the answers new since `before` marked as working
  *  notes. */
 const noted = (before: ChatMessage[], after: ChatMessage[]): ChatMessage[] =>
@@ -793,7 +796,14 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       const content = msg.content ?? "";
       const desk = { ...(msg.desk ? { desk: msg.desk } : {}), ...(msg.speech ? { speech: msg.speech } : {}) };
       if (msg.id && s.messages.some((m) => m.id === msg.id)) {
-        const merged = update(s.messages, msg.id, (m) => ({ ...m, content: content || m.content, status: "complete", ...desk }));
+        // One pushed outside a turn is delivered to you: the closing words a
+        // boss's turn's end kept under its id first are told, no note.
+        const merged = update(s.messages, msg.id, (m) => ({
+          ...(outOfBand ? unnoted(m) : m),
+          content: content || m.content,
+          status: "complete",
+          ...desk,
+        }));
         return outOfBand ? { ...s, messages: merged } : { ...s, typing: false, streaming: false, working: null, messages: merged };
       }
       if (outOfBand) return { ...s, pushed: (s.pushed ?? 0) + 1, messages: [...s.messages, { ...message("assistant", content), ...(msg.id ? { id: msg.id } : {}), ...desk }] };
