@@ -36,9 +36,9 @@ private struct ShowCheck {
 
   func run() {
     let pickers = [Source.photos, .files].flatMap { from in
-      Close.allCases.map { how in { (told: @escaping Told) in self.pickTwice(from, how, told) } }
+      Close.allCases.map { how in twice("\(from)-\(how)") { self.pick(from, how, $0) } }
     }
-    each(pickers + [view]) { wrong in
+    each(pickers + [twice("viewer", view)]) { wrong in
       let said = wrong.isEmpty ? "passed" : "FAILED: \(wrong.joined(separator: "; "))"
       self.write(said, to: "show-check.txt")
     }
@@ -59,11 +59,15 @@ private struct ShowCheck {
 
   /// The first time on a new simulator can take longer than the person is made
   /// to wait, so what goes wrong once is tried again, and told of.
-  private func pickTwice(_ from: Source, _ how: Close, _ told: @escaping Told) {
-    pick(from, how) { wrong in
-      guard let wrong else { return told(nil) }
-      write("tried again: \(wrong)", to: "show-check-again-\(from)-\(how).txt")
-      pick(from, how, told)
+  private func twice(
+    _ name: String, _ check: @escaping (@escaping Told) -> Void
+  ) -> (@escaping Told) -> Void {
+    { told in
+      check { wrong in
+        guard let wrong else { return told(nil) }
+        self.write("tried again: \(wrong)", to: "show-check-again-\(name).txt")
+        check(told)
+      }
     }
   }
 
