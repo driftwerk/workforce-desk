@@ -40,8 +40,12 @@ const MOST_DOUBLED: u32 = 3;
 /// How long after an answer failed to come the connection may be known to be
 /// gone.
 const GONE_WITHIN: Duration = Duration::from_millis(200);
-/// How soon a computer that is there says what its voices are.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
+/// How long nothing at all may come from a computer that was asked something,
+/// before the connection to it is taken to be dead.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
+/// How long after a lost connection was put up with, so that the next reply had
+/// the voice again, another may be.
+const LOST_AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
 /// The most letters the computer says at once.
 const MOST_AT_ONCE: usize = 1_000;
 /// Nobody says this many words a second: a sound that would was cut short. A few
@@ -71,6 +75,8 @@ pub trait Computer: Way {
     fn id(&self) -> Uuid;
     /// Until the phone isn't connected to it: at once where it isn't now.
     fn left(&self) -> Coming<()>;
+    /// How many messages came from it so far.
+    fn heard(&self) -> u64;
     /// Tries at once to connect to it where that has failed, or `anew` whatever
     /// there is.
     fn reconnects(&self, anew: bool);
@@ -86,6 +92,10 @@ impl Computer for Speaker {
 
     fn left(&self) -> Coming<()> {
         Self::left(self)
+    }
+
+    fn heard(&self) -> u64 {
+        Self::heard(self)
     }
 
     fn reconnects(&self, anew: bool) {
@@ -168,6 +178,16 @@ impl Rests {
     }
 }
 
+/// How the connection stands over which a voice didn't come in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    There,
+    /// It ended, and is made again by itself.
+    Gone,
+    /// Nothing comes over it, though it hasn't ended.
+    Dead,
+}
+
 #[derive(Default)]
 struct Inside {
     /// None while they aren't known, or Desk there makes none for phones.
@@ -179,6 +199,8 @@ struct Inside {
     rests: Option<Rests>,
     /// How often in a row the voice wasn't to be had for a while.
     fails: u32,
+    /// When a lost connection was last put up with.
+    lost_at: Option<Instant>,
     /// The reply the built-in voice reads to its end.
     built_in: Option<Uuid>,
     /// Until when what was made is heard.
@@ -201,6 +223,20 @@ impl Inside {
             }
             Why::PhoneRemoved | Why::PhoneNotAllowed | Why::DailyLimit => Some(Rests::Over),
         };
+    }
+
+    /// The voice wasn't to blame but the connection, which was lost. It isn't
+    /// let be for that, unless it was lost not long ago too.
+    fn puts_up_with_loss(&mut self) -> bool {
+        let is_rare = self
+            .lost_at
+            .is_none_or(|at| at.elapsed() >= LOST_AGAIN_AFTER);
+        if is_rare {
+            self.lost_at = Some(Instant::now());
+            self.fails = self.fails.saturating_sub(1);
+            self.rests = None;
+        }
+        is_rare
     }
 
     fn sound_of(&self, voice: &VoiceSpec, text: &str) -> Option<Audio> {
@@ -467,30 +503,45 @@ impl Cloud {
     }
 
     /// Tells why a voice that `lacks` didn't come in time, unless it `rests`
-    /// otherwise by then: a computer that says nothing at all may have been
-    /// lost without the phone knowing. Then it is connected to anew, and the
-    /// next reply may have the voice, the first time.
+    /// otherwise by then. The connection may have been lost, even without the
+    /// phone knowing: then it is made anew.
     async fn checks(self: Arc<Self>, lacks: Lacks, rests: Option<Rests>) {
-        let answers = self.computer.ask("GET", VOICES.to_owned(), None);
-        let is_there = matches!(timeout(ANSWERS_WITHIN, answers).await, Ok(Ok(_)));
+        let stands = self.stands().await;
         let why = {
             let mut inside = self.inside();
             if inside.rests != rests {
                 return;
             }
-            match (is_there, inside.fails) {
-                (true, _) => lacks.why,
-                (false, 1) => {
-                    inside.rests = None;
-                    Why::NotConnected
-                }
-                (false, _) => Why::ComputerSilent,
+            match stands {
+                Stands::There => lacks.why,
+                Stands::Gone | Stands::Dead if inside.puts_up_with_loss() => Why::NotConnected,
+                Stands::Gone | Stands::Dead => Why::ComputerSilent,
             }
         };
-        if !is_there {
+        if stands == Stands::Dead {
             self.computer.reconnects(true);
         }
         self.says(Some(Lacks { why, ..lacks }));
+    }
+
+    async fn stands(&self) -> Stands {
+        let mut left = self.computer.left();
+        let heard = self.computer.heard();
+        let answers = self.computer.ask("GET", VOICES.to_owned(), None);
+        let answer = tokio::select! {
+            biased;
+            () = &mut left => return Stands::Gone,
+            answer = timeout(ANSWERS_WITHIN, answers) => answer,
+        };
+        match answer {
+            Ok(Ok(_)) => Stands::There,
+            Ok(Err(_)) => match timeout(GONE_WITHIN, left).await {
+                Ok(()) => Stands::Gone,
+                Err(_) => Stands::There,
+            },
+            Err(_) if self.computer.heard() != heard => Stands::There,
+            Err(_) => Stands::Dead,
+        }
     }
 
     /// All of `text` in one voice, or none of it.
