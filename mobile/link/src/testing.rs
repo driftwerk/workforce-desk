@@ -13,6 +13,7 @@ use hyper::body::Incoming;
 use hyper::header::{
     CONNECTION, CONTENT_TYPE, RANGE, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE,
 };
+use hyper::http::request::Parts;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -68,6 +69,9 @@ pub struct Computer {
     pub cancelled: AtomicUsize,
     pub asked: Arc<Mutex<Vec<String>>>,
     pub files: Files,
+    /// How much of a file it has when the connection next ends, before it says
+    /// so.
+    pub drops_at: Mutex<Option<usize>>,
     /// Ends the connection there is.
     pub hang_up: Notify,
     /// Said as each connection ends.
@@ -109,6 +113,7 @@ impl Computer {
             cancelled: AtomicUsize::new(0),
             asked: Arc::default(),
             files: Arc::default(),
+            drops_at: Mutex::new(None),
             hang_up: Notify::new(),
             left: Notify::new(),
         })
@@ -175,7 +180,7 @@ impl Computer {
     }
 
     async fn answer(
-        &self,
+        self: &Arc<Self>,
         opening: &Opening,
         next: Next,
         to_phone: &mpsc::Sender<Result<Bytes, Reason>>,
@@ -235,8 +240,7 @@ impl Computer {
                 Some(Event::Opened { stream, .. }) => {
                     let (ours, theirs) = tokio::io::duplex(16 * 1024);
                     streams.add(stream, ours);
-                    let (asked, files) = (Arc::clone(&self.asked), Arc::clone(&self.files));
-                    tokio::spawn(serve(theirs, asked, files));
+                    tokio::spawn(serve(theirs, Arc::clone(self)));
                 }
                 Some(Event::Erased) if hears => {
                     self.erased.store(true, Ordering::SeqCst);
@@ -260,8 +264,8 @@ impl Computer {
     }
 }
 
-async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>, files: Files) {
-    let hub = service_fn(move |request| hub(request, Arc::clone(&asked), Arc::clone(&files)));
+async fn serve(io: DuplexStream, computer: Arc<Computer>) {
+    let hub = service_fn(move |request| hub(request, Arc::clone(&computer)));
     let _ = http1::Builder::new()
         .serve_connection(TokioIo::new(io), hub)
         .with_upgrades()
@@ -270,8 +274,7 @@ async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>, files: Files) {
 
 async fn hub(
     request: Request<Incoming>,
-    asked: Arc<Mutex<Vec<String>>>,
-    files: Files,
+    computer: Arc<Computer>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = request.uri().path().to_owned();
     let is_filed = path.contains("/files/");
@@ -279,7 +282,7 @@ async fn hub(
         true => request.uri().to_string(),
         false => path.clone(),
     };
-    asked.lock().unwrap().push(what);
+    computer.asked.lock().unwrap().push(what);
     if let Some(key) = request.headers().get(SEC_WEBSOCKET_KEY).cloned() {
         return Ok(match path.as_str() {
             "/ws/echo" | "/ws/deaf" => {
@@ -300,7 +303,24 @@ async fn hub(
         .unwrap());
     }
     if is_filed {
-        return Ok(filed(request, &files).await);
+        let (asked, piece) = request.into_parts();
+        let piece = piece.collect().await.unwrap().to_bytes();
+        let (answer, has) = {
+            let mut files = computer.files.lock().unwrap();
+            let answer = filed(&asked, &piece, &mut files);
+            (answer, files.get(&path).map_or(0, Vec::len))
+        };
+        let drops = computer
+            .drops_at
+            .lock()
+            .unwrap()
+            .take_if(|at| has >= *at)
+            .is_some();
+        if drops {
+            computer.hang_up.notify_one();
+            std::future::pending::<()>().await;
+        }
+        return Ok(answer);
     }
     let sent = request.collect().await.unwrap().to_bytes();
     let (status, body) = match path.as_str() {
@@ -318,22 +338,23 @@ async fn hub(
 }
 
 /// Takes and gives a file as a computer's hub does.
-async fn filed(request: Request<Incoming>, files: &Files) -> Response<Full<Bytes>> {
-    let (asked, body) = request.into_parts();
-    let piece = body.collect().await.unwrap().to_bytes();
+fn filed(
+    asked: &Parts,
+    piece: &[u8],
+    files: &mut HashMap<String, Vec<u8>>,
+) -> Response<Full<Bytes>> {
     let path = asked.uri.path();
     let number = |name: &str| -> usize {
         let query = asked.uri.query().unwrap_or_default();
         let named = query.split('&').find_map(|pair| pair.strip_prefix(name));
         named.unwrap().parse().unwrap()
     };
-    let mut files = files.lock().unwrap();
     let has = files.get(path).cloned();
     let (status, body) = match (asked.method.as_str(), has) {
         ("PUT", _) => {
             let file = files.entry(path.to_owned()).or_default();
             if number("at=") == file.len() {
-                file.extend_from_slice(&piece);
+                file.extend_from_slice(piece);
             }
             let said = match file.len() == number("size=") {
                 true => r#"{"file":{"artifact_id":"f1"}}"#.to_owned(),

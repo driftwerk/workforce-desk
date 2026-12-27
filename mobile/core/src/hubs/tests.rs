@@ -1453,16 +1453,21 @@ async fn a_file_kept_elsewhere_is_asked_for_there_once_and_without_the_token() {
     assert!(get(5).await.is_err());
 }
 
-#[tokio::test]
-async fn a_computer_is_given_a_file_in_pieces_from_where_it_has_it_to_and_gives_it_back() {
-    let phone = Phone::new();
-    let app = phone.start();
+/// The places of `phone`, and a computer it was just paired with.
+async fn with_a_computer(phone: &Phone, app: &App) -> (Places, Arc<Desk>, Uuid) {
     let saved = Saved::at(phone.folder.path().join("saved"));
     let desk = Desk::new([]);
     let computers = Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial());
     let paired = computers.pair(&desk.code(), "Phone", |_| {}).await;
-    let id = paired.unwrap();
     let places = Places::new(computers, Arc::clone(&app.hubs));
+    (places, desk, paired.unwrap())
+}
+
+#[tokio::test]
+async fn a_computer_is_given_a_file_in_pieces_from_where_it_has_it_to_and_gives_it_back() {
+    let phone = Phone::new();
+    let app = phone.start();
+    let (places, desk, id) = with_a_computer(&phone, &app).await;
     let file = Uuid::from_u128(1);
     let bytes: Vec<u8> = (0..700_000).map(|at: u32| at.to_le_bytes()[0]).collect();
     places.keep_file(id, file, bytes.clone()).unwrap();
@@ -1495,6 +1500,40 @@ async fn a_computer_is_given_a_file_in_pieces_from_where_it_has_it_to_and_gives_
     places.take_back(id, "a/b", &[file]).await.unwrap();
     assert!(desk.files.lock().unwrap().is_empty());
     assert_eq!(read(9).await.unwrap().status, 404);
+}
+
+#[tokio::test]
+async fn a_computer_is_given_the_rest_of_a_file_after_the_connection_was_lost() {
+    const PIECE: usize = 192 * 1024;
+    let phone = Phone::new();
+    let app = phone.start();
+    let (places, desk, id) = with_a_computer(&phone, &app).await;
+    let file = Uuid::from_u128(1);
+    let bytes: Vec<u8> = (0..700_000).map(|at: u32| at.to_le_bytes()[0]).collect();
+    places.keep_file(id, file, bytes.clone()).unwrap();
+    let path = format!("/api/desk/dm/a%2Fb/files/{}", segment_of(file));
+    let goes = || places.upload(id, "a/b", file, ("My dog.png", "image/png"));
+
+    *desk.drops_at.lock().unwrap() = Some(2 * PIECE);
+    let lost = Upload::Later {
+        answered: false,
+        moved: true,
+        words: None,
+    };
+    assert_eq!(goes().await.unwrap(), lost);
+    assert!(desk.files.lock().unwrap()[&path] == bytes[..2 * PIECE]);
+
+    let done = Upload::Done {
+        file: json!({ "artifact_id": "f1" }),
+    };
+    assert_eq!(goes().await.unwrap(), done);
+    assert!(desk.files.lock().unwrap()[&path] == bytes);
+    let asked = desk.asked.lock().unwrap();
+    let from: Vec<usize> = asked
+        .iter()
+        .map(|what| what.rsplit_once("&at=").unwrap().1.parse().unwrap())
+        .collect();
+    assert_eq!(from, [0, 0, PIECE, 0, 2 * PIECE, 3 * PIECE]);
 }
 
 fn segment_of(file: Uuid) -> String {
