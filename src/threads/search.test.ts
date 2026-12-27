@@ -155,9 +155,9 @@ describe("merging every source", () => {
   });
 
   it("is told by the list each thread's mark, where it lives and its name", () => {
-    const row = { key: "a1", mark: "done", origin: "retired", where: "Old channel", name: "Invoice sync" } as ThreadRow;
+    const row = { key: "a1", mark: "done", origin: "slack", where: "Slack", name: "Invoice sync" } as ThreadRow;
     const [t] = withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: null })], new Map([["a1", row]]));
-    expect(t).toMatchObject({ mark: "done", listed: true, origin: "retired", where: "Old channel", name: "Invoice sync" });
+    expect(t).toMatchObject({ mark: "done", listed: true, origin: "slack", where: "Slack", name: "Invoice sync" });
   });
 
   it("leaves finished threads out when asked", () => {

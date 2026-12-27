@@ -25,7 +25,6 @@ export const helperChild = (over: Partial<WorkChannel> = {}): WorkChannel => ({
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
-  retiredAt: null,
   slack: null,
   read: null,
   unread: null,

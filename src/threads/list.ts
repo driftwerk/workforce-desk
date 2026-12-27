@@ -15,7 +15,7 @@ import { firstSummary, namedSummary, type Summary } from "./summary";
 export type Mark = "needs" | "running" | "stopped" | "done";
 
 /** Where a thread lives. */
-export type Origin = "main" | "dm" | "slack" | "retired" | "room";
+export type Origin = "main" | "dm" | "slack" | "room";
 
 /** A thread, wherever it lives: on a DM's message, or a room's. */
 export type ThreadRef = { kind: "dm"; hub: string; agent: string; parent: string } | { kind: "room"; room: string; thread: string };
@@ -55,7 +55,7 @@ export interface ListedThread {
 }
 
 const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
-const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack", "retired"];
+const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack"];
 
 const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -74,10 +74,12 @@ const helperOf = (v: unknown): ListedHelper | null => {
   return { conversation, state: text(h.state) ?? "", said: text(h.said), sessions, pr: text(h.pr) };
 };
 
-/** One row of a hub's `/threads`, or null when it isn't one. */
+/** One row of a hub's `/threads`, or null when it isn't one: a retired
+ *  work channel's isn't, unless a helper now answers there. */
 export const parseThread = (v: unknown): ListedThread | null => {
   const t = record(v);
   if (!t || typeof t.parent !== "string" || typeof t.replies !== "number") return null;
+  if (t.origin === "retired" && !helperOf(t.helper)) return null;
   return {
     parent: t.parent,
     replies: t.replies,
@@ -277,7 +279,6 @@ const WHERE: Readonly<Record<Origin, (owner: string) => string>> = {
   main: () => "Main",
   dm: (owner) => `${owner}’s DM`,
   slack: () => "Slack",
-  retired: () => "Old channel",
   room: (room) => `Room ${room}`,
 };
 

@@ -100,6 +100,11 @@ describe("parseThread", () => {
     expect(parseThread(null)).toBeNull();
     expect(parseThread({ parent: "p", replies: 1, mark: "lost", origin: "fax" })).toMatchObject({ mark: null, origin: null });
   });
+
+  it("drops a retired work channel's thread, unless a helper now answers there", () => {
+    expect(parseThread({ parent: "p", replies: 3, origin: "retired" })).toBeNull();
+    expect(parseThread({ parent: "p", replies: 3, origin: "retired", helper: { conversation: "c-1", state: "open" } })).toMatchObject({ origin: null, helper: { conversation: "c-1" } });
+  });
 });
 
 describe("dmRow", () => {
@@ -150,8 +155,8 @@ describe("dmRow", () => {
   });
 
   it("says who spoke last and where it lives", () => {
-    const r = dmRow(listed("p", { snippet: { who: "user", text: "squash it", at: "2026-12-26T14:20:00Z" }, origin: "retired" }), { ...owner, main: false, name: "Kestrel" }, undefined);
-    expect(r).toMatchObject({ who: "You", snippet: "squash it", where: "Old channel", origin: "retired", lastAt: "2026-12-26T14:20:00Z" });
+    const r = dmRow(listed("p", { snippet: { who: "user", text: "squash it", at: "2026-12-26T14:20:00Z" }, origin: "slack" }), { ...owner, main: false, name: "Kestrel" }, undefined);
+    expect(r).toMatchObject({ who: "You", snippet: "squash it", where: "Slack", origin: "slack", lastAt: "2026-12-26T14:20:00Z" });
     expect(dmRow(listed("p"), { ...owner, main: false, name: "Kestrel" }, undefined)).toMatchObject({ origin: "dm", where: "Kestrel’s DM", snippet: "2 replies" });
   });
 
@@ -227,12 +232,12 @@ describe("filters, sorts and counts", () => {
   const rows = [
     row("a", { mark: "needs", unread: 1, mine: true }),
     row("b", { mark: "running", origin: "slack" }),
-    row("c", { mark: "done", origin: "retired", replies: 9, lastAt: "2026-12-20T12:00:00Z" }),
+    row("c", { mark: "done", origin: "dm", replies: 9, lastAt: "2026-12-20T12:00:00Z" }),
     row("d", { origin: "room", unread: 2 }),
   ];
   it("filters by tab, where and unread", () => {
     expect(filterRows(rows, { tab: "needs", where: "all", unreadOnly: false }).map((r) => r.key)).toEqual(["a"]);
-    expect(filterRows(rows, { tab: "all", where: "retired", unreadOnly: false }).map((r) => r.key)).toEqual(["c"]);
+    expect(filterRows(rows, { tab: "all", where: "dm", unreadOnly: false }).map((r) => r.key)).toEqual(["c"]);
     expect(filterRows(rows, { tab: "all", where: "all", unreadOnly: true }).map((r) => r.key)).toEqual(["a", "d"]);
     expect(filterRows(rows, { tab: "mine", where: "all", unreadOnly: false }).map((r) => r.key)).toEqual(["a"]);
     expect(filterRows(rows, { tab: "finished", where: "all", unreadOnly: false }).map((r) => r.key)).toEqual(["c"]);

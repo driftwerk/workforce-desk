@@ -46,7 +46,6 @@ const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {})
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
-  retiredAt: null,
   slack: null,
   read: null,
   unread: null,
@@ -132,11 +131,6 @@ describe("where what's said to a boss aloud goes", () => {
     expect(spokenIn(BASE)).toBe(BASE);
     useDesk.setState({ view: "rooms" });
     useChat.setState({ activeAgent: "dw/kestrel" });
-    expect(spokenIn(BASE)).toBe(BASE);
-  });
-
-  it("is main where the thread open is a retired channel's, whose answers come to main", () => {
-    useChat.setState({ channels: { [BASE]: [{ ...BILLING, item: null, state: "archived", retiredAt: "2026-12-20T08:00:00Z" }] } });
     expect(spokenIn(BASE)).toBe(BASE);
   });
 

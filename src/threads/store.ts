@@ -12,8 +12,8 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
-import { holdsAnything, isLiveChannel, withChannels } from "./channels";
-import { helped, helpersByAnchor, withHelper } from "./helpers";
+import { holdsAnything, isWorkChannel, withChannels } from "./channels";
+import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
   anchorOf,
@@ -41,7 +41,7 @@ import {
   type ThreadRef,
   type ThreadRow,
 } from "./list";
-import { useEndedChannels } from "./oldChannels";
+import { useArchivedChannels } from "./oldChannels";
 import { summaryOf } from "./summary";
 import { oneAtATime } from "./turns";
 
@@ -462,7 +462,7 @@ export const useListing = (only?: string): Listing => {
   const rosterErrors = useChat((s) => s.rosterErrors);
   const histories = useChat((s) => s.histories);
   const channels = useChat((s) => s.channels);
-  const ended = useEndedChannels();
+  const archived = useArchivedChannels();
   const helping = useChat(useShallow((s) => Object.keys(s.conversations).filter((k) => s.conversations[k]?.features?.has(FEATURES.threadsAreHelpers))));
   const reads = useReads((s) => s.dms);
   return useMemo(() => {
@@ -475,7 +475,7 @@ export const useListing = (only?: string): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      return withChannels(f.threads, [...(channels[key] ?? []), ...(ended[key] ?? [])]).flatMap((t) => {
+      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).flatMap((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
@@ -483,7 +483,7 @@ export const useListing = (only?: string): Listing => {
         const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k]?.lastAt === t.lastAt ? readReplies[k].read : undefined;
         const helper = helpers?.get(t.parent);
         const words = { anchor, replies, title: helper?.title ?? null, reading: !!reading[k] };
-        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(helped(t, helper), helper) : t, owner, reads[k], anchor, words)];
+        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
       });
     });
     const rows = mergeLists(feedRows);
@@ -498,10 +498,10 @@ export const useListing = (only?: string): Listing => {
       complete: !sources.some((x) => x.more),
       cursor: at,
       unreachable: [...new Set(failed)],
-      marked: feeds.some((f) => f.paged) || Object.keys(scoped).some((key) => [...(channels[key] ?? []), ...(ended[key] ?? [])].some((c) => isLiveChannel(c) && holdsAnything(c))),
+      marked: feeds.some((f) => f.paged) || Object.keys(scoped).some((key) => [...(channels[key] ?? []), ...(archived[key] ?? [])].some((c) => isWorkChannel(c) && holdsAnything(c))),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
-  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, ended, helping, reads]);
+  }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, archived, helping, reads]);
 };
 
 /** Whether thread `ref` is gone for good: its agent is no more, or every

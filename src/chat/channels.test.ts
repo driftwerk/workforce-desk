@@ -62,7 +62,6 @@ const shown: WorkChannel = {
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
-  retiredAt: null,
   slack: null,
   read: null,
   unread: null,
@@ -195,16 +194,6 @@ describe("Changing a channel on its hub", () => {
   it("throws what the hub refused with", async () => {
     net.fetch.mockResolvedValue(json({ error: "channels_retired", said: "work channels are retired" }, 410));
     await expect(stopChannel(hub, "allan", "c-1")).rejects.toThrow();
-  });
-
-  it("asks for the retired ones alone when told to, and reads when each was retired", async () => {
-    const retired = { ...billing, item: null, handle: null, channel_state: "archived", retired_at: "2026-12-20T08:00:00Z" };
-    net.fetch.mockResolvedValue(json({ conversations: [{ channels: [retired] }] }));
-    const [read] = (await fetchChannels(hub, "allan", { retired: true }))!;
-    expect(net.fetch).toHaveBeenLastCalledWith("GET", "/api/desk/conversations/allan/channels?scope=main&retired=1");
-    expect([read!.item, read!.state, read!.retiredAt, read!.title]).toEqual([null, "archived", "2026-12-20T08:00:00Z", billing.title]);
-    await fetchChannels(hub, "allan");
-    expect(net.fetch).toHaveBeenLastCalledWith("GET", "/api/desk/conversations/allan/channels?scope=main");
   });
 });
 
