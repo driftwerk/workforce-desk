@@ -1,7 +1,9 @@
+import type { ChatMessage } from "../chat/types";
 import type { ReadPoint, RoomMessage } from "../hub/types";
 import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
-import { firstLine, plural } from "../unread/rows";
+import { firstLine, plural } from "../ui/glance";
+import { byName } from "./answers";
 
 // The Threads view's list: every thread a person can see, each a row, as
 // pure functions over what the hubs list. A DM's threads come from its
@@ -143,6 +145,41 @@ export const nameOf = (name: string | null, anchor: string | null | undefined): 
 /** Whether something newer than `lastAt` was read here. */
 const readSince = (read: ReadPoint | undefined, lastAt: string): boolean => !!read && !!lastAt && instant(read.at) >= instant(lastAt);
 
+/** Every thread active since `depth`, read again page by page from the
+ *  newest, `limit` at a time, by `page`; whether more remain past them. */
+export const readDown = async (page: (before: string | null) => Promise<ListedThread[]>, depth: string, limit: number): Promise<{ threads: ListedThread[]; more: boolean }> => {
+  const threads: ListedThread[] = [];
+  let read: ListedThread[] = [];
+  let before: string | null = null;
+  do {
+    read = await page(before);
+    threads.push(...read);
+    before = oldestOf(read.map((t) => t.lastAt));
+  } while (read.length >= limit && before && instant(before) > instant(depth));
+  return { threads, more: read.length >= limit };
+};
+
+/** The message a DM thread hangs on, as far as its row needs it. */
+export interface Anchor {
+  text: string;
+  mine: boolean;
+}
+
+/** Message `m` as the anchor of the thread on it. */
+export const anchorOf = (m: Pick<ChatMessage, "content" | "role">): Anchor => ({ text: m.content, mine: m.role === "user" });
+
+/** What `messages` of DM `key` hold of the messages threads `wanted` hang
+ *  on, by thread key; null for one they don't hold. */
+export const anchorsIn = (key: string, wanted: readonly string[], messages: readonly Pick<ChatMessage, "id" | "clientId" | "content" | "role">[]): Record<string, Anchor | null> => {
+  const byId = byName(messages);
+  return Object.fromEntries(
+    wanted.map((id) => {
+      const m = byId.get(id);
+      return [`${key}#${id}`, m ? anchorOf(m) : null];
+    }),
+  );
+};
+
 /** What the agent of a DM's threads is to its rows. */
 export interface DmOwner {
   hub: string;
@@ -157,7 +194,7 @@ const whoIn = (who: string, agent: string): string => (who === "user" || who ===
 
 /** DM thread `t` of `owner` as its row, read here up to `read`, with
  *  `anchor` the message it hangs on where it is loaded. */
-export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: { text: string; mine: boolean }): ThreadRow => {
+export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefined, anchor?: Anchor): ThreadRow => {
   const origin = t.origin ?? (owner.main ? "main" : "dm");
   const mark = t.mark ?? (t.working ? "running" : null);
   const ref: ThreadRef = { kind: "dm", hub: owner.hub, agent: owner.agent, parent: t.parent };
@@ -259,6 +296,37 @@ export const nextSource = <S extends Paged>(sources: readonly S[]): S | undefine
 export const wholeRows = (rows: readonly ThreadRow[], at: string | null): ThreadRow[] =>
   at === null ? [...rows] : rows.filter((r) => instant(r.lastAt) >= instant(at));
 
+/** The oldest of `times`, empty ones left out; null when there is none. */
+export const oldestOf = (times: readonly string[]): string | null =>
+  times.reduce<string | null>((at, t) => (t && (at === null || instant(t) < instant(at)) ? t : at), null);
+
+/** How a source's items are told apart, and told unchanged. */
+export interface Paging<T> {
+  key: (t: T) => string;
+  unchanged: (now: T, was: T) => boolean;
+}
+
+/** Page `page` (`full` when its source had a page's worth) read into the
+ *  items read before it. An older page adds to them. The newest joins up
+ *  with them while it holds one of them unchanged, so everything that
+ *  changed since is in it; else it starts again from that page (more
+ *  changed than a page holds, or fewer than a page are left). Whether
+ *  there's more after, or null where that's as it was. */
+export const readInto = <T>(before: readonly T[], page: readonly T[], { older, full }: { older: boolean; full: boolean }, p: Paging<T>): { items: T[]; more: boolean | null } => {
+  const was = new Map(before.map((t) => [p.key(t), t]));
+  const joined =
+    older ||
+    (full &&
+      page.some((t) => {
+        const w = was.get(p.key(t));
+        return !!w && p.unchanged(t, w);
+      }));
+  const fresh = new Set(page.map(p.key));
+  return { items: [...page, ...(joined ? before.filter((t) => !fresh.has(p.key(t))) : [])], more: joined && !older ? null : full };
+};
+
+export const DM_PAGING: Paging<ListedThread> = { key: (t) => t.parent, unchanged: (now, was) => now.lastAt === was.lastAt };
+
 export type Tab = "all" | "needs" | "running" | "mine" | "finished";
 export type Where = "all" | Origin;
 export type Sort = "newest" | "oldest" | "replies";
@@ -268,6 +336,9 @@ export interface Filters {
   where: Where;
   unreadOnly: boolean;
 }
+
+/** Every thread, filtered by nothing. */
+export const ALL_THREADS: Filters = { tab: "all", where: "all", unreadOnly: false };
 
 const IN_TAB: Readonly<Record<Tab, (r: ThreadRow) => boolean>> = {
   all: () => true,

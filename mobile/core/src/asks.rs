@@ -21,25 +21,33 @@ pub fn asks_for_desk(method: &str, target: &str) -> bool {
 }
 
 /// Whether the page may ask a hub to do `method` to `target`: less than it may
-/// ask a computer, and never what pairs, nor with a token of its own.
+/// ask a computer, and never what pairs, nor with a token of its own. Of a
+/// conversation it reads the messages, its threads and its search, and marks
+/// it read; every thread of the person's it only searches.
 pub fn asks_for_hub(method: &str, target: &str) -> bool {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let names_a_token = query.split('&').any(|pair| {
         let key = pair.split('=').next().unwrap_or_default();
         percent_decode_str(key).decode_utf8_lossy() == "token"
     });
-    let is_agent = |agent: &str| !agent.is_empty() && !climbs(agent);
-    let conversation = path.strip_prefix("/api/desk/conversations/");
+    let of_conversation = |end: &str| {
+        path.strip_prefix("/api/desk/conversations/")
+            .and_then(|rest| rest.strip_suffix(end))
+            .is_some_and(|agent| !agent.is_empty() && !climbs(agent))
+    };
     let is_asked = match method {
         "GET" => {
             matches!(
                 path,
-                "/api/agents" | "/ws/desk" | "/ws" | "/api/desk/floor" | "/api/desk/needs-you"
-            ) || conversation.is_some_and(is_agent)
+                "/api/agents"
+                    | "/ws/desk"
+                    | "/ws"
+                    | "/api/desk/floor"
+                    | "/api/desk/needs-you"
+                    | "/api/desk/threads/search"
+            ) || ["", "/threads", "/search"].into_iter().any(of_conversation)
         }
-        "PUT" => conversation
-            .and_then(|rest| rest.strip_suffix("/read"))
-            .is_some_and(is_agent),
+        "PUT" => of_conversation("/read"),
         _ => false,
     };
     is_asked && !names_a_token
@@ -233,6 +241,51 @@ mod tests {
             ("GET", "/ws?token=abc"),
             ("GET", "/api/agents?a=1&%74oken=abc"),
             ("get", "/api/agents"),
+        ] {
+            assert!(!asks_for_hub(method, target), "{method} {target}");
+        }
+    }
+
+    #[test]
+    fn a_hub_is_asked_for_threads_and_searches_and_no_more() {
+        for target in [
+            "/api/desk/conversations/a%20b/threads",
+            "/api/desk/conversations/a/threads?limit=50&before=2026-12-26T10%3A00%3A00Z",
+            "/api/desk/conversations/a?channel=desk%3Athread%3Am1&limit=50",
+            "/api/desk/conversations/a?channel=desk:thread:m1&before=m9",
+            "/api/desk/conversations/a/search?q=rate+limit&limit=50",
+            "/api/desk/threads/search?q=rate%20limit&limit=50&finished=false",
+            "/api/desk/threads/search?q=x&cursor=abc&from=you",
+        ] {
+            assert!(asks_for_hub("GET", target), "{target}");
+            assert!(asks_for_desk("GET", target), "{target}");
+        }
+        for (method, target) in [
+            ("POST", "/api/desk/conversations/a/threads"),
+            ("PUT", "/api/desk/conversations/a/threads"),
+            ("DELETE", "/api/desk/conversations/a/threads"),
+            ("POST", "/api/desk/conversations/a/search"),
+            ("POST", "/api/desk/threads/search"),
+            ("PUT", "/api/desk/threads/search"),
+            ("GET", "/api/desk/conversations//threads"),
+            ("GET", "/api/desk/conversations/threads/"),
+            ("GET", "/api/desk/conversations/../threads"),
+            ("GET", "/api/desk/conversations/%2e%2E/search"),
+            ("GET", "/api/desk/conversations/a/threads/m1"),
+            ("GET", "/api/desk/conversations/a/b/threads"),
+            ("GET", "/api/desk/conversations/a%2F..%2Fpair/threads"),
+            ("GET", "/api/desk/conversations/a\\b/search"),
+            ("GET", "/api/desk/conversations/a/threads?token=stolen"),
+            ("GET", "/api/desk/conversations/a/search?q=x&%74oken=stolen"),
+            ("GET", "/api/desk/threads"),
+            ("GET", "/api/desk/threads/"),
+            ("GET", "/api/desk/threads/search/"),
+            ("GET", "/api/desk/threads/search/x"),
+            ("GET", "/api/desk/%74hreads/search"),
+            ("GET", "/api/desk/threads/search?token=stolen"),
+            ("GET", "/api/desk/rooms/search?q=x"),
+            ("GET", "/api/desk/conversations/a/channels"),
+            ("get", "/api/desk/threads/search"),
         ] {
             assert!(!asks_for_hub(method, target), "{method} {target}");
         }

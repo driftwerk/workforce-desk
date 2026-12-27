@@ -17,6 +17,8 @@ import { SessionPage } from "./screens/Session";
 import { Sessions } from "./screens/Sessions";
 import { DefaultVoice, Sounds } from "./screens/Sounds";
 import { Talking } from "./screens/Talking";
+import { ThreadPage } from "./screens/Thread";
+import { Threads } from "./screens/Threads";
 import { Settings } from "./screens/Settings";
 import { Voice } from "./screens/Voice";
 import { ConnectWorkspace } from "./screens/Workspaces";
@@ -30,6 +32,7 @@ const TABS: Record<Tab, { label: string; icon: IconName; screen: () => ReactNode
   needs: { label: "Needs you", icon: "needs", screen: () => <Needs /> },
   sessions: { label: "Sessions", icon: "sessions", screen: () => <Sessions /> },
   chat: { label: "Chat", icon: "chat", screen: () => <ChatTab /> },
+  threads: { label: "Threads", icon: "threads", screen: () => <Threads /> },
 };
 
 const NEWS_MS = 4_000;
@@ -40,6 +43,8 @@ const Over = ({ page }: { page: Page }) => {
       return <SessionPage computer={page.computer} id={page.id} />;
     case "need":
       return <NeedPage computer={page.computer} need={page.key} />;
+    case "thread":
+      return <ThreadPage key={`${page.computer}/${page.agent}#${page.parent}`} computer={page.computer} agent={page.agent} parent={page.parent} find={page.find} />;
     case "talk":
       return <Talking key={page.at} at={page.at} />;
     case "agents":

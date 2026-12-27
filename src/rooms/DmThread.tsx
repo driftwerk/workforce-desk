@@ -6,10 +6,10 @@ import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
-import { mainKey, splitKey, threadChannel, threadKey, type ThreadSummary } from "../chat/thread";
+import { mainKey, splitKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
 import { useHubCommands } from "../chat/commands";
-import { agentKey, FEATURES, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
+import { agentKey, FEATURES, threadChannel, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { SidePanel, useOutOfSight } from "../panels/Stage";
@@ -38,10 +38,11 @@ import { useOnScreen } from "../unread/seen";
 import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
 import type { WorkChannel } from "../chat/channels";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 import { nameOf, type ThreadRef } from "../threads/list";
 import { parentOpenIn, selectThread, useThreads } from "../threads/store";
-import { answersByAnchor, answersTo, helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, withAnswers, type HelperChip as Chip } from "../threads/helpers";
+import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
+import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
 
 // A thread in a DM: a column beside the chat holding the message it is on,
 // the replies, and a box to reply in. It is a conversation of its own (own

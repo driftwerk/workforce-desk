@@ -2,12 +2,15 @@ import { create } from "zustand";
 import { partsOf } from "./keys";
 import type { LicencesOf } from "./licences";
 
-export type Tab = "needs" | "sessions" | "chat";
+export type Tab = "needs" | "sessions" | "chat" | "threads";
 
 /** A screen over the tabs. */
 export type Page =
   | { page: "session"; computer: string; id: string }
   | { page: "need"; computer: string; key: string }
+  /** A thread of the person's DM with `agent`, on message `parent`; opened
+   *  at match `at` of a search for `q`. */
+  | { page: "thread"; computer: string; agent: string; parent: string; find?: { q: string; at: string } }
   | { page: "talk"; at: string }
   | { page: "agents" }
   | { page: "settings" }

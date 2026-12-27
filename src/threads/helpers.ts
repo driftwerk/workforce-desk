@@ -2,7 +2,8 @@ import type { WorkChannel } from "../chat/channels";
 import type { ThreadSummary } from "../chat/thread";
 import type { ChatMessage } from "../chat/types";
 import { prLabel } from "../rooms/workList";
-import { firstLine, plural } from "../unread/rows";
+import { firstLine, plural } from "../ui/glance";
+import { repliesOf } from "./answers";
 import { clip, NAME_MAX, nameOf, type ListedThread, type Mark } from "./list";
 
 // A boss's helper as its thread shows it, on a hub whose threads are
@@ -38,39 +39,9 @@ export const STATE_TONES: Readonly<Record<HelperState, string>> = {
 /** The longest line a helper's chip says. */
 export const SAID_MAX = 120;
 
-/** Whether `m` is a helper's answer in main: its words to you, replying to
- *  the message its thread is on. */
-export const isAnswerRow = (m: ChatMessage): boolean => m.role === "assistant" && !!m.told && !!m.replyTo;
-
-/** The answer rows among `messages`, oldest first, by the message each
- *  replies to. */
-export const answersByAnchor = (messages: readonly ChatMessage[]): ReadonlyMap<string, readonly ChatMessage[]> =>
-  messages.filter(isAnswerRow).reduce((by, m) => by.set(m.replyTo!, [...(by.get(m.replyTo!) ?? []), m]), new Map<string, ChatMessage[]>());
-
-/** The answers to `anchor`, kept under its id or Desk's own. */
-export const answersTo = (by: ReadonlyMap<string, readonly ChatMessage[]>, anchor: Pick<ChatMessage, "id" | "clientId">): readonly ChatMessage[] => [
-  ...(by.get(anchor.id) ?? []),
-  ...((anchor.clientId && anchor.clientId !== anchor.id && by.get(anchor.clientId)) || []),
-];
-
 /** Whether `m` counts as a reply: a note, a notice or a reaction never
  *  does. */
 export const isReply = (m: ChatMessage): boolean => !m.note && !m.notice && !m.reactsTo;
-
-/** `replies` with main's `answers` among them, each once, in time order. */
-export const withAnswers = (replies: readonly ChatMessage[], answers: readonly ChatMessage[]): ChatMessage[] => {
-  const had = new Set(replies.map((m) => m.id));
-  const extra = [...new Map(answers.filter((m) => !had.has(m.id)).map((m) => [m.id, m])).values()];
-  if (!extra.length) return [...replies];
-  const at = (m: ChatMessage) => Date.parse(m.at) || 0;
-  return extra.reduce(
-    (all, m) => {
-      const i = all.findIndex((r) => at(r) > at(m));
-      return i < 0 ? [...all, m] : [...all.slice(0, i), m, ...all.slice(i)];
-    },
-    [...replies],
-  );
-};
 
 /** A boss's helpers among its `children`, by the row each is on: the open
  *  one where a row has more. */
@@ -119,7 +90,7 @@ export interface HelperChip {
  *  replies alone and main's answers with them (`repliesOnly`), else the
  *  helper's own words and yours, with its answers in main. */
 export const helperReplies = (c: WorkChannel, thread: Listed | undefined, answers: number, repliesOnly: boolean): number =>
-  repliesOnly && thread ? thread.replies : c.replies + answers;
+  thread && repliesOnly ? repliesOf(thread.replies, answers, true) : repliesOf(c.replies, answers, false);
 
 /** Helper `c`'s chip on the thread `thread` lists, on a message saying
  *  `anchor`, answered by `answers` in main; `live` while its turn runs

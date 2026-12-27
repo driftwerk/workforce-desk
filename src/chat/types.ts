@@ -261,6 +261,16 @@ export interface ChatMessage {
 /** The channel of your DM with an agent; each room is `desk:<id>`. */
 export const DESK_DM = "desk";
 
+/** What the channel of a thread of the DM starts with. */
+const THREAD_CHANNEL = "desk:thread:";
+
+/** The Desk channel of the thread on `parent`. */
+export const threadChannel = (parent: string): string => `${THREAD_CHANNEL}${parent}`;
+
+/** The message the thread kept on `channel` is on, when it is a thread's. */
+export const threadParent = (channel: string): string | undefined =>
+  (channel.startsWith(THREAD_CHANNEL) && channel.slice(THREAD_CHANNEL.length)) || undefined;
+
 /** What a hub offers Desk, as its `connected` or hub link's `hello` says. */
 export const FEATURES = {
   /** Structured turns: a place, a speaker and thread lines. */

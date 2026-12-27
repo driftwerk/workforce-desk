@@ -15,24 +15,34 @@ import { instant } from "../rooms/time";
 import { SETTINGS_SECTIONS } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { useUnread } from "../unread/summary";
-import { answersByAnchor, answersTo, helpersByAnchor, withHelper } from "./helpers";
+import { answersByAnchor, answersTo } from "./answers";
+import { helpersByAnchor, withHelper } from "./helpers";
 import {
+  ALL_THREADS,
+  anchorsIn,
+  DM_PAGING,
   dmRow,
   frontier,
   mergeLists,
   nextSource,
+  oldestOf,
+  readDown,
+  readInto,
   refOf,
   roomRow,
   sameRef,
   wholeRows,
+  type Anchor,
   type Filters,
   type ListedThread,
   type Paged,
+  type Paging,
   type RoomThread,
   type Sort,
   type ThreadRef,
   type ThreadRow,
 } from "./list";
+import { oneAtATime } from "./turns";
 
 // The Threads view's state: whether it is open, the thread open in it, its
 // filters, and every thread it lists, read a page at a time from each
@@ -59,12 +69,6 @@ export interface DmFeed extends Paged {
 export interface RoomFeed extends Paged {
   replies: RoomMessage[];
   state: ReadState | "idle";
-}
-
-/** The message a DM thread hangs on, as far as its row needs it. */
-export interface Anchor {
-  text: string;
-  mine: boolean;
 }
 
 interface ThreadsState {
@@ -107,7 +111,7 @@ const NO_ROOMS: RoomFeed = { replies: [], more: true, oldest: null, state: "idle
 export const useThreads = create<ThreadsState>(() => ({
   open: false,
   selected: null,
-  filters: { tab: "all", where: "all", unreadOnly: false },
+  filters: ALL_THREADS,
   sort: "newest",
   dms: {},
   rooms: NO_ROOMS,
@@ -174,68 +178,20 @@ const target = (key: string): { agent: Agent; hub: HubAccount } | null => {
   return agent && hub ? { agent, hub } : null;
 };
 
-const oldestOf = (times: readonly string[]): string | null =>
-  times.reduce<string | null>((at, t) => (t && (at === null || instant(t) < instant(at)) ? t : at), null);
-
 const putDm = (key: string, f: (was: DmFeed | undefined) => DmFeed | undefined): void =>
   useThreads.setState((s) => {
     const now = f(s.dms[key]);
     return now ? { dms: { ...s.dms, [key]: now } } : s;
   });
 
-const reading = new Map<string, Promise<void>>();
-const waiting = new Map<string, Promise<void>>();
+const inTurn = oneAtATime();
 
-/** One read at a time per source: asked again meanwhile, it waits for the
- *  read under way and reads once more, however often it was asked for the
- *  same `ask`. */
-const oneAtATime = (source: string, ask: string, read: () => Promise<void>): Promise<void> => {
-  const id = `${source} ${ask}`;
-  const queued = waiting.get(id);
-  if (queued) return queued;
-  const start = () => {
-    waiting.delete(id);
-    return read();
-  };
-  const next = (reading.get(source) ?? Promise.resolve()).then(start, start);
-  waiting.set(id, next);
-  reading.set(source, next);
-  void next.finally(() => reading.get(source) === next && reading.delete(source));
-  return next;
-};
-
-/** How a source's items are told apart, and told unchanged. */
-interface Paging<T> {
-  key: (t: T) => string;
-  unchanged: (now: T, was: T) => boolean;
-}
-
-/** Page `page` (`full` when its source had a page's worth) read into the
- *  items read before it. An older page adds to them. The newest joins up
- *  with them while it holds one of them unchanged, so everything that
- *  changed since is in it; else it starts again from that page (more
- *  changed than a page holds, or fewer than a page are left). Whether
- *  there's more after, or null where that's as it was. */
-const readInto = <T>(before: readonly T[], page: readonly T[], { older, full }: { older: boolean; full: boolean }, p: Paging<T>): { items: T[]; more: boolean | null } => {
-  const was = new Map(before.map((t) => [p.key(t), t]));
-  const joined =
-    older ||
-    (full &&
-      page.some((t) => {
-        const w = was.get(p.key(t));
-        return !!w && p.unchanged(t, w);
-      }));
-  const fresh = new Set(page.map(p.key));
-  return { items: [...page, ...(joined ? before.filter((t) => !fresh.has(p.key(t))) : [])], more: joined && !older ? null : full };
-};
-
-const DM_PAGING: Paging<ListedThread> = { key: (t) => t.parent, unchanged: (now, was) => now.lastAt === was.lastAt };
 const ROOM_PAGING: Paging<RoomMessage> = { key: (m) => m.id, unchanged: () => true };
 
 /** Reads agent `key`'s DM threads: its newest page again, or with `older`
  *  the page after those read. */
 export const readDm = (key: string, older = false): Promise<void> =>
-  oneAtATime(`dm:${key}`, older ? "older" : "newest", async () => {
+  inTurn(`dm:${key}`, older ? "older" : "newest", async () => {
     const at = target(key);
     if (!at) return;
     const paged = !!useChat.getState().hubFeatures[at.agent.hubId]?.has(FEATURES.threads);
@@ -261,20 +217,13 @@ export const readDm = (key: string, older = false): Promise<void> =>
 export const rereadDm = (key: string): Promise<void> => {
   const was = useThreads.getState().dms[key];
   if (!was?.paged || !was.oldest) return readDm(key);
-  return oneAtATime(`dm:${key}`, "again", async () => {
+  return inTurn(`dm:${key}`, "again", async () => {
     const at = target(key);
     const depth = useThreads.getState().dms[key]?.oldest;
     if (!at || !depth) return;
     try {
-      const read: ListedThread[] = [];
-      let page: ListedThread[] = [];
-      let before: string | null = null;
-      do {
-        page = await fetchThreadPage(at.hub, at.agent.id, { limit: PAGE, ...(before ? { before } : {}) });
-        read.push(...page);
-        before = oldestOf(page.map((t) => t.lastAt));
-      } while (page.length >= PAGE && before && instant(before) > instant(depth));
-      putDm(key, (f) => f && { ...f, threads: read, more: page.length >= PAGE, oldest: oldestOf(read.map((t) => t.lastAt)), state: "ready" });
+      const { threads, more } = await readDown((before) => fetchThreadPage(at.hub, at.agent.id, { limit: PAGE, ...(before ? { before } : {}) }), depth, PAGE);
+      putDm(key, (f) => f && { ...f, threads, more, oldest: oldestOf(threads.map((t) => t.lastAt)), state: "ready" });
     } catch {
       putDm(key, (f) => f && { ...f, state: "failed" });
     }
@@ -290,13 +239,7 @@ const readAnchors = async (key: string, threads: readonly ListedThread[]): Promi
   const at = target(key);
   const page = at && (await fetchHistory(at.hub, at.agent.id).catch(() => null));
   if (!page) return;
-  const byId = new Map(page.messages.map((m) => [m.id, m]));
-  const found = Object.fromEntries(
-    wanted.map((id) => {
-      const m = byId.get(id);
-      return [`${key}#${id}`, m ? { text: m.content, mine: m.role === "user" } : null];
-    }),
-  );
+  const found = anchorsIn(key, wanted, page.messages);
   useThreads.setState((s) => ({ anchors: { ...s.anchors, ...found } }));
 };
 
@@ -319,7 +262,7 @@ const placeOf = (m: RoomMessage): string => `room:${m.roomId}/${m.threadId}`;
 /** Reads this computer's room threads by their newest replies: the newest
  *  again, or with `older` those before what's read. */
 export const readRooms = (older = false): Promise<void> =>
-  oneAtATime("rooms", older ? "older" : "newest", async () => {
+  inTurn("rooms", older ? "older" : "newest", async () => {
     const hub = useDesk.getState().hub;
     const was = useThreads.getState().rooms;
     if (!hub || (older && (!was.more || !was.oldest))) return;

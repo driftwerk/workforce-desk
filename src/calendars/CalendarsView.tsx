@@ -8,7 +8,7 @@ import { Popover } from "../ui/Popover";
 import { plainError } from "../ui/plainError";
 import { SegRadios } from "../ui/Segmented";
 import { useWidth } from "../ui/useWidth";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 import { changeable, updating, writableOf } from "./acting";
 import type { Calendar, Occurrence, Scope, When } from "./api";
 import { AddCalendar } from "./AddCalendar";

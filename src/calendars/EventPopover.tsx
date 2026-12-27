@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { openUrl } from "../platform";
 import { writeToDesk } from "../ui/askDesk";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 import { changeable } from "./acting";
 import type { Calendar, Occurrence } from "./api";
 import { calColour } from "./colour";

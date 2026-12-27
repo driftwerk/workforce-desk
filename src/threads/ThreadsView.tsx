@@ -41,7 +41,7 @@ import {
   type ThreadRow,
   type Where,
 } from "./list";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 import { columnsOpen, coversMain, layoutOf, PANE_PX, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
   forgetThread,

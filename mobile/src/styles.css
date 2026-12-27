@@ -206,6 +206,50 @@ nav button[aria-current] { color: var(--signal-text); font-weight: 600; }
 .tag { flex: none; padding: 3px 10px; border-radius: 12px; background: var(--signal-soft); color: var(--signal-soft-text); font-size: .8rem; font-weight: 600; }
 .tag[data-tone="blocked"] { background: var(--blocked-soft); color: var(--blocked); }
 .tag[data-tone="done"] { background: var(--raised); color: var(--done); }
+.tag[data-tone="working"] { background: var(--sunken); color: var(--working); }
+.tag[data-tone="idle"] { background: var(--sunken); color: var(--muted); }
+.card .tag[data-tone="done"], .thread-chip .tag[data-tone="done"] { background: var(--sunken); }
+
+.find { flex: none; display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 14px; border: 1px solid var(--border); border-radius: 23px; background: var(--raised); color: var(--muted); }
+.find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: max(16px, 1rem); }
+.find:focus-within { border-color: var(--signal); }
+.pick { position: relative; flex: none; display: flex; align-items: center; }
+.pick select { min-height: 44px; padding: 0 34px 0 15px; border: 1px solid var(--border); border-radius: 22px; background: none; color: var(--muted); font: inherit; font-size: .88rem; appearance: none; }
+.pick svg { position: absolute; right: 12px; pointer-events: none; color: var(--muted); }
+.thread-row { align-items: flex-start; text-align: left; }
+.thread-row .row-top time { flex: none; color: var(--faint); font-size: .8rem; }
+.thread-row .row-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-row[data-unread] .row-top b { font-weight: 800; }
+.thread-row .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--signal); }
+.thread-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; }
+.thread-said .who { color: var(--text); font-weight: 500; }
+.thread-where { color: var(--faint); }
+.found .thread-where { font-size: .8rem; }
+.found { display: flex; flex-direction: column; gap: 6px; padding: 14px; }
+.found-head { display: flex; align-items: center; gap: 8px; }
+.found-head b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.found-matches { display: flex; flex-direction: column; padding: 0; }
+.found-matches li + li { border-top: 1px solid var(--border); }
+.found-match { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 44px; padding: 8px 0; text-align: left; font-size: .9rem; }
+.found-match .muted { font-size: .8rem; }
+.found-text { overflow-wrap: anywhere; }
+mark { border-radius: 4px; background: var(--signal-soft); color: var(--signal-soft-text); font-weight: 600; }
+.find-summary { padding: 0 4px; font-size: .85rem; }
+.hits { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 14px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
+.hits span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.thread .reply[data-hit] { padding: 10px 14px; border: 1px solid var(--signal); border-radius: 16px; background: var(--raised); }
+.thread .bubble[data-hit] { box-shadow: 0 0 0 2px var(--signal); }
+::highlight(thread-find) { background-color: var(--signal-soft); color: var(--signal-soft-text); }
+::highlight(thread-find-current) { background-color: var(--signal); color: var(--on-signal); }
+.thread > .problem { padding: 0 16px; }
+.replies-rule { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: .8rem; font-weight: 600; }
+.replies-rule::before, .replies-rule::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.quote { margin-bottom: 6px; padding-left: 10px; border-left: 2px solid var(--border); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-chip { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; width: 100%; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--raised); color: var(--text); text-align: left; font-size: .86rem; }
+.thread-chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.thread-chip .muted { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-chip[data-unread] { border-color: var(--signal); }
+.bubble .thread-chip { color: var(--text); white-space: normal; }
 .footed { padding-bottom: 0; }
 .foot { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 10px; margin: auto -16px 0; padding: 12px 16px calc(env(safe-area-inset-bottom) + 12px); border-top: 1px solid var(--border); background: var(--surface); }
 .foot > * { flex: 1 1 40%; }

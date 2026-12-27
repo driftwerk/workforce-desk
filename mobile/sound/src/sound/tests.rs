@@ -18,7 +18,16 @@ struct Fake {
 impl Phone for Fake {
     fn ask(&self) {
         let sound = self.sound.get().and_then(Weak::upgrade).unwrap();
-        assert!(sound.inner.try_lock().is_ok(), "iOS is asked under a lock");
+        // Another thread may hold the lock a moment; under this one, it
+        // never comes free.
+        let free = (0..1000).any(|_| {
+            let free = sound.inner.try_lock().is_ok();
+            if !free {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            free
+        });
+        assert!(free, "iOS is asked under a lock");
         locked(&self.asked).push("ask".into());
     }
 

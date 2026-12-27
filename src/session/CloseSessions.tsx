@@ -8,7 +8,7 @@ import { MachineTag } from "../machines/OnMachine";
 import { Confirm } from "../ui/Confirm";
 import { homeShort } from "../ui/paths";
 import { plainError } from "../ui/plainError";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 import { endable, runs, runsElsewhere } from "./actions";
 import { endSessionNow, removeSession } from "./lifecycle";
 

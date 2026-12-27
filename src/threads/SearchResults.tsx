@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useChat } from "../chat/store";
 import { dayClock, dayName, useMinute } from "../floor/time";
 import { useDesk } from "../hub/store";
-import { usePaneChanges, useSearchMarks } from "../rooms/DmSearch";
-import { snippetParts } from "../rooms/SearchPanel";
+import { FIND_MARKS, usePaneChanges, useSearchMarks } from "../ui/searchMarks";
+import { excerptParts } from "../ui/marks";
+import { Marked } from "../ui/Marked";
 import { MARK_TONES, MARK_WORDS, refKey, type ThreadRow } from "./list";
 import { agentKey } from "../chat/types";
-import { agentOf, anyOf, clearFind, FOUND_DEADLINE_MS, findMore, findTerms, foundOf, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, withDeadline, type FindFilters, type FoundMatch, type FoundThread } from "./search";
+import { agentOf, anyOf, clearFind, FOUND_DEADLINE_MS, findMore, findTerms, foundOf, MATCH_WORDS, runFind, setFindFilters, setFindText, summaryOf, useThreadFind, withDeadline, type FindFilters, type FoundMatch, type FoundThread } from "./search";
 import { selectThread, setThreadFind, stageWanted, useThreads, type ThreadFind } from "./store";
 
 // The Threads view's search (DW-1231): the field atop the list, the results
@@ -65,28 +66,10 @@ export function useFindFeed(): string {
   return q;
 }
 
-/** `text` with each run of `terms` marked as one, so a phrase reads whole. */
-const phrases = (text: string, terms: string[]): ReactNode[] => {
-  if (!terms.length) return [text];
-  const one = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  return text.split(new RegExp(`((?:${one})(?:\\s+(?:${one}))*)`, "gi")).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
-};
-
-/** A match's words, its own marks where its hub marked them, else the
- *  words searched for. */
-const excerptOf = (m: FoundMatch, terms: string[]): ReactNode[] =>
-  m.excerpt.includes("\uE000") ? snippetParts(m.excerpt).map((p, i) => (p.match ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>)) : phrases(m.excerpt, terms);
-
 /** "today", "yesterday", else "Tue 3 Dec". */
 const dayOf = (iso: string, now: number): string => {
   const day = dayName(iso, now);
   return day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
-};
-
-const KIND_WORDS: Readonly<Record<FoundMatch["kind"], string>> = {
-  anchor: "message",
-  reply: "reply",
-  message: "message",
 };
 
 /** Counts each match opened, so only the latest one clicked opens. */
@@ -173,9 +156,11 @@ const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[];
         onClick={() => void openMatch(t, m, q)}
       >
         <span className="found-meta faint small">
-          {m.who} · {dayClock(m.at, now)} · {KIND_WORDS[m.kind]}
+          {m.who} · {dayClock(m.at, now)} · {MATCH_WORDS[m.kind]}
         </span>
-        <span className="found-text">{excerptOf(m, terms)}</span>
+        <span className="found-text">
+          <Marked parts={excerptParts(m.excerpt, terms)} />
+        </span>
       </button>
     ))}
   </div>
@@ -244,8 +229,6 @@ export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }
     </>
   );
 }
-
-const FIND_MARKS = { all: "thread-find", current: "thread-find-current" };
 
 /** The messages of `pane` that hold every word of `terms` (any, with
  *  `any`), and message `keep` (a match its hub found as words aren't

@@ -3,8 +3,6 @@ import type { WorkChannel } from "../chat/channels";
 import { helperChild as helper } from "./testing";
 import type { ChatMessage } from "../chat/types";
 import {
-  answersByAnchor,
-  answersTo,
   helperChip,
   helpersByAnchor,
   helperName,
@@ -12,10 +10,8 @@ import {
   helperReplies,
   helpersLine,
   helperState,
-  isAnswerRow,
   isReply,
   SAID_MAX,
-  withAnswers,
   withHelper,
 } from "./helpers";
 import { parseThread } from "./list";
@@ -54,28 +50,6 @@ describe("a helper's name", () => {
 });
 
 describe("a helper's answers in main", () => {
-  it("are its words to you replying to a message, never an ordinary answer or yours", () => {
-    expect(isAnswerRow(answer("a", "row-1"))).toBe(true);
-    expect(isAnswerRow(msg("b", { replyTo: "row-1" }))).toBe(false);
-    expect(isAnswerRow(msg("c", { told: true }))).toBe(false);
-    expect(isAnswerRow(msg("d", { role: "user", told: true, replyTo: "row-1" }))).toBe(false);
-  });
-
-  it("are found under the message's id or Desk's own, oldest first", () => {
-    const by = answersByAnchor([answer("a", "row-1"), msg("x"), answer("b", "client-1"), answer("c", "row-1"), answer("d", "row-2")]);
-    expect(answersTo(by, { id: "row-1", clientId: "client-1" }).map((m) => m.id)).toEqual(["a", "c", "b"]);
-    expect(answersTo(by, { id: "row-2" }).map((m) => m.id)).toEqual(["d"]);
-    expect(answersTo(by, { id: "row-1", clientId: "row-1" }).map((m) => m.id)).toEqual(["a", "c"]);
-  });
-
-  it("go among a thread's replies by time, each once", () => {
-    const replies = [msg("r1", { at: "2026-12-26T10:00:00Z" }), msg("r2", { at: "2026-12-26T10:10:00Z" })];
-    const answers = [answer("a1", "row-1", "2026-12-26T10:05:00Z"), answer("a2", "row-1", "2026-12-26T10:20:00Z"), msg("r2", { at: "2026-12-26T10:10:00Z" })];
-    expect(withAnswers(replies, answers).map((m) => m.id)).toEqual(["r1", "a1", "r2", "a2"]);
-    expect(withAnswers(replies, [])).toEqual(replies);
-    expect(withAnswers(replies, [...answers, answers[0]!]).map((m) => m.id)).toEqual(["r1", "a1", "r2", "a2"]);
-  });
-
   it("count as replies, and notes, notices and reactions never do", () => {
     expect([answer("a", "row-1"), msg("n", { note: true }), msg("x", { notice: "turn_end" }), msg("r", { reactsTo: "row-1" }), msg("u", { role: "user" })].filter(isReply).map((m) => m.id)).toEqual([
       "a",

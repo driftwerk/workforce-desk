@@ -1,7 +1,7 @@
 import { refusal } from "../hub/client";
 import { jsonBody, pairedHub } from "../hub/net";
-import type { ChatMessage, DeskLine, HubAccount } from "./types";
 import { parseThread, type ListedThread } from "../threads/list";
+import { threadChannel, type ChatMessage, type DeskLine, type HubAccount } from "./types";
 
 // A thread in a DM, on a hub with `desk.dm_threads`: a conversation of its
 // own on a message, kept under the agent's key and the parent's id, so it has
@@ -56,16 +56,6 @@ export const splitKey = (key: string): { agent: string; parent?: string; boss?: 
 /** The key of the conversation `key` is a thread of: `key` itself when it
  *  is no thread. */
 export const mainKey = (key: string): string => (splitKey(key).parent === undefined ? key : key.slice(0, key.lastIndexOf("#")));
-
-/** What the channel of a thread of the DM starts with. */
-const THREAD_CHANNEL = "desk:thread:";
-
-/** The Desk channel of the thread on `parent`. */
-export const threadChannel = (parent: string): string => `${THREAD_CHANNEL}${parent}`;
-
-/** The message the thread kept on `channel` is on, when it is a thread's. */
-export const threadParent = (channel: string): string | undefined =>
-  (channel.startsWith(THREAD_CHANNEL) && channel.slice(THREAD_CHANNEL.length)) || undefined;
 
 /** What the channel of a group's boss conversation starts with. */
 export const BOSS_CHANNEL = "desk:boss:";
