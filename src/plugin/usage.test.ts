@@ -10,7 +10,7 @@ type Env = Partial<Record<Variable, string>>;
 
 /** Runs the module's `session.measure` hook once on `e`, with `env` as the
  *  environment (a string: its DESK_USAGE_URL) and `fetch` as the host's. */
-const measure = async (e: Measure, env: Env | string | undefined, fetch: Engine["http"]["fetch"] = vi.fn(() => Promise.resolve({ ok: true }))) => {
+const measure = async (e: Measure, env: Env | string | undefined, fetch: Engine["http"]["fetch"] = vi.fn(() => Promise.resolve({ ok: true })), files: Record<string, string> = {}) => {
   const vars: Env = typeof env === "string" ? { DESK_USAGE_URL: env } : (env ?? {});
   let hook: Parameters<On>[1] | undefined;
   register((event, h) => {
@@ -18,7 +18,7 @@ const measure = async (e: Measure, env: Env | string | undefined, fetch: Engine[
     hook = h;
   });
   const next = vi.fn(() => Promise.resolve({ changed: e.changed }));
-  const $: Engine = { env: { get: vi.fn((name: Variable) => Promise.resolve(vars[name])) }, http: { fetch } };
+  const $: Engine = { env: { get: vi.fn((name: Variable) => Promise.resolve(vars[name])) }, fs: { read: (path) => (path in files ? Promise.resolve(files[path]!) : Promise.reject(new Error("missing"))) }, http: { fetch } };
   const result = await hook!($, e, next);
   return { fetch, next, result };
 };
@@ -48,6 +48,18 @@ describe("the Desk plugin's usage hook", () => {
       "http://127.0.0.1:9/hook/s/u",
     ]);
     expect(await posted({ DESK_HOOK_BASE: "http://127.0.0.1:9", DESK_TERMINAL_ID: "t" })).toEqual([]);
+  });
+
+  it("reads the address from the file the hub names, and goes on without one", async () => {
+    const posted = async (env: Env, files: Record<string, string>) => {
+      const { fetch } = await measure({ rateLimits: LIMITS, changed: ["rateLimits"] }, env, undefined, files);
+      return (fetch as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
+    };
+    const named = { DESK_HOOK_FILE: "/run/a" };
+    const config = 'url = "http://127.0.0.1:9/hook/s/f"\nnoproxy = "*"\nproto = "=http"\n';
+    expect(await posted(named, { "/run/a": config })).toEqual(["http://127.0.0.1:9/hook/s/f"]);
+    expect(await posted(named, {})).toEqual([]);
+    expect(await posted({ ...named, DESK_USAGE_URL: "http://127.0.0.1:9/hook/s/u" }, { "/run/a": "" })).toEqual(["http://127.0.0.1:9/hook/s/u"]);
   });
 
   it("does nothing outside a session the hub hosts, without limits, or when they didn't move", async () => {

@@ -8,7 +8,9 @@
 // sends it again. Outside a session or terminal the hub hosts, it does
 // nothing.
 
-export type Variable = "DESK_USAGE_URL" | "DESK_HOOK_URL" | "DESK_HOOK_BASE" | "DESK_TERMINAL_ID" | "DESK_HOOK_TOKEN";
+import { hookUrl, type Reads, type Variable } from "./address";
+
+export type { Variable };
 
 export interface HttpResponse {
   status: number;
@@ -25,8 +27,7 @@ export interface ToolSpec {
 
 export type Submitted = { text: string } | { drop: string };
 
-export interface Engine {
-  env: { get: (name: Variable) => Promise<string | undefined> };
+export interface Engine extends Reads {
   http: { fetch: (url: string, init?: { method: string; headers?: Record<string, string>; body?: string }) => Promise<HttpResponse> };
   tool: { register: (tool: ToolSpec) => Promise<unknown> };
   prompt: { submit: (input: { text: string }) => Promise<Submitted> };
@@ -61,17 +62,6 @@ export const RETRY_MS = 10_000;
 
 /** The keys a tool call carries beside the tool's own arguments. */
 const RESERVED = new Set(["tool", "tool_use_id", "agentId", "requestMeta", "consent"]);
-
-/** Where the hub hosting this session takes its hooks, if one does (as
- *  usage.ts finds it). */
-const hookUrl = async ($: Engine): Promise<string | undefined> => {
-  const usage = await $.env.get("DESK_USAGE_URL");
-  if (usage) return usage;
-  const hook = await $.env.get("DESK_HOOK_URL");
-  if (hook) return hook;
-  const [base, terminal, token] = await Promise.all([$.env.get("DESK_HOOK_BASE"), $.env.get("DESK_TERMINAL_ID"), $.env.get("DESK_HOOK_TOKEN")]);
-  return base && terminal && token ? `${base}/hook/terminal/${terminal}/${token}` : undefined;
-};
 
 /** The session's line on the hub: its hook address, under `/line/`. */
 export const lineOf = (hook: string): string => hook.replace("/hook/", "/line/");
