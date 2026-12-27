@@ -102,6 +102,22 @@ describe("searching threads", () => {
     expect(await screen.findByRole("searchbox", { name: "Search this thread" })).toBeTruthy();
   });
 
+  it.each([
+    ["marks only what its hub marked", "a brunch, then a \uE000run\uE001", ["run"]],
+    ["marks the words searched for where its hub marked none", undefined, ["run", "run"]],
+  ])("%s", async (_, mark, marked) => {
+    hub([FEATURES.threads, FEATURES.threadsSearch]);
+    answers.threads = {
+      threads: [{ agent: "kestrel", parent: "p1", name: "Kestrel duplicate alerts", rank: 0.5, matches: [{ id: "r1", who: { kind: "agent", id: "kestrel", name: "Kestrel" }, at: new Date().toISOString(), kind: "reply", excerpt: "a brunch, then a run", mark }] }],
+      more: false,
+    };
+    render(<Dock />);
+    type("run");
+    const group = await screen.findByRole("group", { name: "Kestrel duplicate alerts" });
+    expect([...group.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(marked);
+    expect(group.textContent).toContain("a brunch, then a run");
+  });
+
   it("says so in one line when no thread matches, and points to what Desk remembers", async () => {
     hub([FEATURES.threads, FEATURES.threadsSearch]);
     answers.threads = { threads: [], more: false };

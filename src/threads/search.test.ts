@@ -111,6 +111,13 @@ describe("a hub's answer", () => {
     expect(parseFound({ threads: [], more: false, next: "ignored" }, "h", owners).next).toBeNull();
     expect(parseFound(null, "h", owners)).toEqual({ threads: [], next: null });
   });
+
+  it("is each match's words as its hub marked them, else its plain excerpt", () => {
+    const at = "2026-12-03T11:48:00Z";
+    const match = (id: string, mark?: unknown) => ({ id, at, excerpt: "a brunch, then a run", mark });
+    const page = parseFound({ threads: [{ agent: "main", parent: "m1", matches: [match("marked", "a brunch, then a \uE000run\uE001"), match("older"), match("empty", ""), match("odd", 7)] }] }, "h", owners);
+    expect(page.threads[0]!.matches.map((m) => m.excerpt)).toEqual(["a brunch, then a \uE000run\uE001", "a brunch, then a run", "a brunch, then a run", "a brunch, then a run"]);
+  });
 });
 
 const roomMessage = (id: string, thread: string | undefined, at: string, author = "desk"): RoomMessage => ({ id, roomId: "r1", threadId: thread, author, content: `content ${id}`, createdAt: at }) as RoomMessage;
