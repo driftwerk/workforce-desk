@@ -13,7 +13,7 @@ mod swift;
 
 pub use keeper::{Act, Event, Facts};
 pub use sound::{Answer, Conversation, NotOpened, Phone, SPEAKER_RATE, Sound};
-pub use state::{Route, State, Why};
+pub use state::{Mode, Route, State, Why};
 
 /// Given what the microphone hears, 20 ms at a time, and its rate.
 pub type Hears = Box<dyn Fn(&[f32], u32) + Send + Sync>;

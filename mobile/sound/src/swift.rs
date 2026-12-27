@@ -1,7 +1,7 @@
 //! What the phone's own part, in Swift, has to keep to: nothing else would say
 //! where the two differ.
 
-use crate::{Event, Route};
+use crate::{Event, Mode, Route};
 
 const MICROPHONE: &str = include_str!("../../audio/ios/Sources/Microphone.swift");
 
@@ -25,7 +25,7 @@ fn name(value: impl std::fmt::Debug) -> String {
 }
 
 #[test]
-fn both_number_events_and_routes_alike() {
+fn both_number_events_routes_and_modes_alike() {
     let events = cases("Event");
     for (code, case) in (0..).zip(&events) {
         assert_eq!(name(Event::read(code, false).unwrap()), *case);
@@ -37,6 +37,12 @@ fn both_number_events_and_routes_alike() {
     }
     assert_eq!(routes.last(), Some(&"plugged"));
     assert_eq!(Route::read(routes.len() as u32), Route::Other);
+    let modes = cases("Mode");
+    for (code, case) in (0..).zip(&modes) {
+        assert_eq!(name(Mode::read(code)), *case);
+    }
+    assert_eq!(modes.last(), Some(&"voiceIsolation"));
+    assert_eq!(Mode::read(modes.len() as u32), Mode::Without);
 }
 
 /// Asking for a headset's microphone puts a car or a headset in phone-call
@@ -45,7 +51,7 @@ fn both_number_events_and_routes_alike() {
 fn a_headsets_own_microphone_is_never_asked_for() {
     assert!(MICROPHONE.contains(".defaultToSpeaker, .allowBluetoothA2DP, .mixWithOthers"));
     assert_eq!(MICROPHONE.matches("allowBluetooth").count(), 1);
-    let modes = MICROPHONE.matches("mode: ").count();
+    let modes = MICROPHONE.matches("mode: .").count();
     assert_eq!(modes, MICROPHONE.matches("mode: .default").count());
     assert_eq!(MICROPHONE.matches("setCategory(").count(), modes);
 }

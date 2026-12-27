@@ -55,6 +55,7 @@ const SHARED = [
   "src/theme/tokens.ts",
   "src/theme/xterm.ts",
   "src/ui/graphemes.ts",
+  "src/voice/reading.ts",
   "src/voice/speed.ts",
   "src/voice/voiceId.ts",
 ];

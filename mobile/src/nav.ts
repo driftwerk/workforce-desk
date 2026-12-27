@@ -12,6 +12,7 @@ export type Page =
   | { page: "agents" }
   | { page: "settings" }
   | { page: "voice" }
+  | { page: "myVoice" }
   | { page: "sounds"; at: string }
   | { page: "defaultVoice"; computer: string }
   /** `for` an agent, the default, or nobody yet. */

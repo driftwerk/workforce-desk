@@ -9,23 +9,39 @@ struct Test {
     desk: Arc<Desk>,
     speaking: Speaking,
     said: AtomicUsize,
+    /// Until when what was said is heard.
+    heard_until: Arc<Mutex<Instant>>,
 }
 
 impl Test {
     /// One that heard from `desk` what there is to hear.
     async fn with(desk: Arc<Desk>) -> Self {
+        let heard_until = Arc::new(Mutex::new(Instant::now()));
+        let heard = Arc::clone(&heard_until);
         let speaking = Speaking::begins(
             Arc::new(At(Arc::clone(&desk))),
             "computer".into(),
             "scout".into(),
             Handle::current(),
+            Box::new(move || heard.lock().unwrap().duration_since(Instant::now())),
         );
         sleep(SECOND).await;
         Self {
             desk,
             speaking,
             said: AtomicUsize::new(0),
+            heard_until,
         }
+    }
+
+    /// Something is said for a `time`, after all that was given before.
+    fn hears_for(&self, time: Duration) {
+        let mut until = self.heard_until.lock().unwrap();
+        *until = (*until).max(Instant::now()) + time;
+    }
+
+    fn falls_silent(&self) {
+        *self.heard_until.lock().unwrap() = Instant::now();
     }
 
     async fn new() -> Self {
@@ -35,7 +51,11 @@ impl Test {
     async fn makes(&self, reply: Uuid, text: &str) -> Result<Audio, Unmade> {
         let voice = self.speaking.voice().unwrap();
         let cloud = &self.speaking.cloud;
-        cloud.makes(Some(reply), &voice, text, &|| true).await
+        let made = cloud.makes(Some(reply), &voice, text, &|| true).await;
+        if let Ok(sound) = &made {
+            self.hears_for(lasts(&sound.samples, sound.rate));
+        }
+        made
     }
 
     /// Makes `text`, which nobody waits for after a `time`.
@@ -240,7 +260,7 @@ async fn in_silence_every_sentence_is_waited_for_as_the_first() {
         let [reply] = replies();
         test.makes(reply, &long()).await.unwrap();
         match is_cut {
-            true => test.speaking.falls_silent(),
+            true => test.falls_silent(),
             false => sleep(SECOND * 40).await,
         }
         test.desk.next(Comes::After(SECOND * 6));
@@ -261,6 +281,21 @@ async fn one_waited_for_until_the_person_broke_in_is_slow() {
     test.makes_for(SECOND * 3, "One more of it.").await;
     assert_eq!(test.lacks(), Some(Why::Slow));
     assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+}
+
+/// "Say that again?" is heard as the next sentence is made: who answers it at
+/// once waited in no silence.
+#[tokio::test(start_paused = true)]
+async fn what_the_phone_says_itself_is_no_silence() {
+    let test = Test::new().await;
+    test.hears_for(SECOND);
+    test.desk.next(Comes::Never);
+    let answered = test.makes_for(SECOND * 3, "One of it.").await;
+    assert_eq!((answered, test.lacks()), (Some(Unmade::Unwanted), None));
+    test.hears_for(SECOND);
+    test.desk.next(Comes::Never);
+    let slow = lacks(Why::Slow, SECOND + SILENT_FOR);
+    assert_eq!(test.says(Uuid::new_v4()).await, slow);
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,8 +1,9 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
-import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
-import { computer, nobody, priya, sam, speech, workspace } from "./data";
+import type { ConnectingEnd, ConnectingStep, Everyone, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
+import { computer, nobody, priya, sam, speech, withMine, workspace } from "./data";
 import { SharedHub } from "./hub";
+import { MINE as MY_VOICES } from "./mine";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
 import { RemoteHub } from "./remote";
@@ -20,6 +21,9 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // of Desk's voice, `?licences=1` and `?licence=speech`, or another of LICENCES.
 // `?talk=speaking`, or another of TALKS, talks with the
 // computer's boss; `?talk=explain`, `elsewhere` or `refused` doesn't yet.
+// `?mine=results`, or another of MY_VOICES, opens the page of the person's voice, and
+// with `?talk=` that is what talking knows of it; `?everyone=tooHot` is why it
+// hears everyone, or `?everyone=none` nobody else.
 // `?session=working`, or another of SESSIONS, opens a session that stands so,
 // and with `&asks=1` what it asks; `&dialog=one`, or another of DIALOG, has the
 // `terminal` one, or the `held` one, answered here.
@@ -154,6 +158,15 @@ const voice = asked.get("voice");
 const talk = asked.get("talk");
 native.times = asked.has("times") ? TIMES : [];
 native.speech = SPEECH[voice ?? asked.get("models") ?? (talk || sounds ? "ready" : "missing")] ?? SPEECH.missing!;
+const mine = MY_VOICES[asked.get("mine") ?? ""];
+if (mine) {
+  native.speech = withMine(asked.has("models") ? native.speech : SPEECH.ready!, mine.step ?? { type: "ready" }, mine.here);
+  native.mine = mine.mine;
+  if (mine.fails) native.records = Promise.reject(mine.fails);
+  native.records.catch(() => undefined);
+} else native.speech = withMine(native.speech, { type: "missing" });
+const everyone = asked.get("everyone");
+if (everyone) native.everyone = everyone === "none" ? null : (everyone as Everyone);
 
 Object.assign(window, { native, hub });
 
@@ -223,6 +236,14 @@ if (asked.get("away") === "chat") show("chat");
 if (asked.get("away") === "needs") show("needs");
 if (stands) push(asked.has("asks") ? { page: "need", computer: "mac", key: `floor/${me.needs[0]!.id}` } : { page: "session", computer: "mac", id: SESSION });
 if (voice) push({ page: "voice" });
+if (mine && !talk && !voice) {
+  const { startTeaching, startTesting, teach } = await import("../src/myVoice");
+  push({ page: "voice" });
+  push({ page: "myVoice" });
+  if (mine.opens === "teach") startTeaching();
+  if (mine.opens === "test") startTesting();
+  if (mine.fails) void teach("quiet-far");
+}
 if (sounds) {
   await new Promise((resolve) => setTimeout(resolve, 500));
   const at = asked.get("at");

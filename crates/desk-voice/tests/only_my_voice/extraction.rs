@@ -4,14 +4,14 @@
 //! VoxLock is given the sample Only my voice keeps of each.
 
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use desk_voice::extract::{Denoiser, Extractor, Voxlock};
 use desk_voice::mix::{mixed, rms};
 use desk_voice::models::{ASR, VOXLOCK};
 use desk_voice::speech::Transcriber;
 use desk_voice::trials::word_errors;
-use desk_voice::voiceprint::sample::clearest;
+use desk_voice::voiceprint::sample::{clearest, wav};
 
 use super::*;
 
@@ -28,28 +28,6 @@ const CHUNK: usize = SPEECH_RATE as usize / 10;
 const REACH: i64 = SPEECH_RATE as i64 / 2;
 /// Lags are searched on every this many samples.
 const DECIMATE: usize = 4;
-
-fn wav(samples: &[f32]) -> Vec<u8> {
-    let data: Vec<u8> = samples
-        .iter()
-        .flat_map(|s| ((s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16).to_le_bytes())
-        .collect();
-    let mut out = Vec::new();
-    out.extend(b"RIFF");
-    out.extend((36 + data.len() as u32).to_le_bytes());
-    out.extend(b"WAVEfmt ");
-    out.extend(16u32.to_le_bytes());
-    out.extend(1u16.to_le_bytes());
-    out.extend(1u16.to_le_bytes());
-    out.extend(SPEECH_RATE.to_le_bytes());
-    out.extend((SPEECH_RATE * 2).to_le_bytes());
-    out.extend(2u16.to_le_bytes());
-    out.extend(16u16.to_le_bytes());
-    out.extend(b"data");
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend(data);
-    out
-}
 
 fn dot(a: &[f32], b: &[f32]) -> f64 {
     a.iter()
@@ -265,7 +243,10 @@ fn small_pieces_are_measured() {
     extractor.begin(0, Vec::new());
     speech.chunks(PIECE).for_each(|c| extractor.feed(c));
     let made = (speech.len() - SPEECH_RATE as usize) as u64;
-    while extractor.extracted(0, made).is_none() {
+    while extractor
+        .extracted(0, made, Duration::from_millis(400))
+        .is_none()
+    {
         assert!(!extractor.behind(), "it gave up");
     }
     let gathered = started.elapsed().as_secs_f64() / seconds;

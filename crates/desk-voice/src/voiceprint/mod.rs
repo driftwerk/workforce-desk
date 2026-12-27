@@ -203,6 +203,17 @@ impl Voiceprint {
             .filter(|r| r.verdict.passed && r.centroid.cosine(&now) > SAME_CENTROID)
     }
 
+    /// Keeps `room` in place of the one before it for the same microphone;
+    /// `false` when it wasn't made with this voiceprint.
+    pub fn calibrated(&mut self, room: Calibration) -> bool {
+        if room.centroid.cosine(&self.centroid()) <= SAME_CENTROID {
+            return false;
+        }
+        self.rooms.retain(|r| r.device != room.device);
+        self.rooms.push(room);
+        true
+    }
+
     /// The direction of the steps' centroids: the person's voice as one.
     pub fn centroid(&self) -> Embedding {
         Embedding::centroid(self.enrolled.iter().map(|s| &s.centroid))

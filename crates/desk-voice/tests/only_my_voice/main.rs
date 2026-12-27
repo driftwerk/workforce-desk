@@ -16,9 +16,11 @@
 
 mod corpus;
 mod extraction;
+mod listening;
 mod personal;
 mod room;
 mod rooms;
+mod sounds;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -40,6 +42,16 @@ use corpus::{DEV_CLEAN, DEV_OTHER, Speaker, TEST_CLEAN, TEST_OTHER};
 use rooms::{Condition, Surroundings, heard};
 
 const THREADS: usize = 6;
+/// How many are enrolled where not everyone is needed: ten in each half, and a
+/// few who can't be.
+const ENROLLED: usize = 24;
+/// Set, the readers after those are, among others, songs and cars that nothing
+/// was chosen on either: what is found then is what counts.
+const UNTOUCHED: &str = "DESK_VOICE_UNTOUCHED";
+
+fn is_untouched() -> bool {
+    std::env::var_os(UNTOUCHED).is_some()
+}
 /// Seconds of a speaker's recordings each enrolment step is read from.
 const STEP_SECONDS: f32 = 16.0;
 /// How many times a refused step is read again.
@@ -256,7 +268,7 @@ fn halves<'a>(enrolled: &'a [Enrolled], outsiders: &'a [Voice]) -> [Half<'a>; 2]
 type Each<'a> = dyn FnMut(&[f32], f32, Condition, bool) + 'a;
 
 /// Hands `each` the audio of every trial of the `index`th of `half`'s group
-/// at `lengths`, heard in every condition: up to `own` of their own
+/// at `lengths`, heard in each of `conditions`: up to `own` of their own
 /// utterances, and one recording of each other speaker in the half and of
 /// each of its outsiders (the first `impostors` of them). Each is given with
 /// its length, condition and whether it is the person.
@@ -265,6 +277,7 @@ fn heard_trials(
     half: &Half,
     rooms: &[(&'static str, Vec<f32>)],
     lengths: &[f32],
+    conditions: &[Condition],
     (own, impostors): (usize, usize),
     each: &mut Each,
 ) {
@@ -300,7 +313,7 @@ fn heard_trials(
             let Some(speech) = utterance.get(..len) else {
                 continue;
             };
-            for condition in Condition::REPORTED {
+            for &condition in conditions {
                 let audio = heard(speech, condition, &around, base + n as u64);
                 each(&audio, length, condition, is_target);
             }
@@ -322,6 +335,7 @@ fn trials(
         half,
         rooms,
         lengths,
+        &Condition::REPORTED,
         (OWN_TRIALS, usize::MAX),
         &mut |audio, length, condition, target| {
             if let Some(embedding) = speakers.embed(audio) {
@@ -474,7 +488,12 @@ fn load_corpus() -> Corpus {
         .ensure(&[&VAD, &SPEAKER], &AtomicBool::new(false), &mut |_| {})
         .unwrap();
     let speakers = corpus::speakers(&home, &TEST_CLEAN, usize::MAX);
-    let outsiders: Vec<Voice> = corpus::speakers(&home, &TEST_OTHER, OUTSIDER_RECORDINGS)
+    let others = if is_untouched() {
+        &DEV_OTHER
+    } else {
+        &TEST_OTHER
+    };
+    let outsiders: Vec<Voice> = corpus::speakers(&home, others, OUTSIDER_RECORDINGS)
         .iter()
         .map(|s| voice(&models, s, 0))
         .collect();
@@ -492,6 +511,22 @@ fn load_corpus() -> Corpus {
 impl Corpus {
     /// Every speaker enrolled with `model`, and how their readings went.
     fn enrolled(&self, model: &'static Model) -> (Vec<Enrolled>, Readings) {
+        self.enrolled_of(&self.speakers, model)
+    }
+
+    /// The first [`ENROLLED`], or the rest if those are [`UNTOUCHED`].
+    fn some_enrolled(&self) -> Vec<Enrolled> {
+        let (first, rest) = self.speakers.split_at(ENROLLED);
+        let speakers = if is_untouched() { rest } else { first };
+        self.enrolled_of(speakers, &SPEAKER).0
+    }
+
+    /// `speakers` alone, just as among everyone.
+    fn enrolled_of(
+        &self,
+        speakers: &[Speaker],
+        model: &'static Model,
+    ) -> (Vec<Enrolled>, Readings) {
         let everyone: Vec<&[f32]> = self
             .speakers
             .iter()
@@ -501,16 +536,11 @@ impl Corpus {
             rooms: &self.rooms,
             others: &everyone,
         };
-        let enrolments = parallel(
-            &self.embeddings,
-            model,
-            &self.speakers,
-            |embedder, _, speaker| {
-                let mut readings = Readings::default();
-                let enrolled = enrol(&self.models, embedder, speaker, &around, &mut readings);
-                (enrolled, readings)
-            },
-        );
+        let enrolments = parallel(&self.embeddings, model, speakers, |embedder, _, speaker| {
+            let mut readings = Readings::default();
+            let enrolled = enrol(&self.models, embedder, speaker, &around, &mut readings);
+            (enrolled, readings)
+        });
         enrolments.into_iter().fold(
             (Vec::new(), Readings::default()),
             |(mut enrolled, mut acc), (e, r)| {

@@ -140,6 +140,7 @@ fn running(route: Route, hears_desk: bool) -> State {
         hears_desk,
         muted: false,
         music_stays_low: false,
+        mode: Mode::Without,
     }
 }
 

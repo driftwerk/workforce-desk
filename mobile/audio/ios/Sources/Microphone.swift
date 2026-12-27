@@ -15,6 +15,11 @@ private enum Route: UInt32 {
   case nowhere, phone, wired, bluetooth, car, other, handsFree, plugged
 }
 
+/// In the order of Rust's own (`Mode::read`).
+private enum Mode: UInt32 {
+  case without, standard, wideSpectrum, voiceIsolation
+}
+
 typealias Heard = @convention(c) (UInt32, UnsafePointer<Float>, Int) -> Void
 typealias Said = @convention(c) (UInt32, Bool, UInt32, UInt32, Double) -> UInt32
 typealias Wants = @convention(c) (UInt64) -> Bool
@@ -205,8 +210,9 @@ final class Microphone {
       (musicStaysLow, 8), (cancelsEcho, 16),
     ]
     let flags = facts.reduce(0) { $1.0 ? $0 | $1.1 : $0 }
+    let modes = mode.rawValue << 5
     let latency = session.inputLatency + session.ioBufferDuration
-    let answer = Self.rust.said(event.rawValue, detail, flags, route.rawValue, latency)
+    let answer = Self.rust.said(event.rawValue, detail, flags | modes, route.rawValue, latency)
     look(answer & 16 != 0)
     switch answer & 7 {
     case 1: attempt(build)
@@ -255,6 +261,16 @@ final class Microphone {
     #endif
     guard !session.currentRoute.inputs.isEmpty else { return .nowhere }
     return Self.route(session.currentRoute.outputs.map(\.portType))
+  }
+
+  /// iOS has microphone modes only for what cancels echo.
+  private var mode: Mode {
+    guard cancelsEcho, engine?.isRunning == true else { return .without }
+    switch AVCaptureDevice.activeMicrophoneMode {
+    case .voiceIsolation: return .voiceIsolation
+    case .wideSpectrum: return .wideSpectrum
+    default: return .standard
+    }
   }
 
   fileprivate static func route(_ out: [AVAudioSession.Port]) -> Route {
@@ -492,6 +508,12 @@ func play(_ id: UInt64, _ samples: UnsafePointer<Float>, _ count: Int) {
 
 @_cdecl("desk_audio_hush")
 func hush() { Microphone.shared.hush() }
+
+/// Has iOS show its microphone modes, for the person to choose one.
+@_cdecl("desk_audio_modes")
+func modes() {
+  DispatchQueue.main.async { AVCaptureDevice.showSystemUserInterface(.microphoneModes) }
+}
 
 #if targetEnvironment(simulator)
   /// In the order of the sound check's own (`check.rs`).

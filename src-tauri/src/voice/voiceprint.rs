@@ -32,7 +32,7 @@ pub struct Enrolling {
     cancel: Mutex<Arc<AtomicBool>>,
     pub(super) embedder: Mutex<Option<Arc<Embedder>>>,
     /// What Test my room has heard so far.
-    pub(super) room: Mutex<super::room::Session>,
+    pub(super) room: Mutex<desk_voice::room::Session>,
 }
 
 impl Enrolling {

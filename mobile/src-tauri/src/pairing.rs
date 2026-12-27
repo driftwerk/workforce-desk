@@ -91,10 +91,10 @@ pub fn pair_cancel(device: Phone<'_>, pairing: State<'_, Pairing>) -> Command {
 
 /// Keeps the screen on until it is dropped: the person looks from it to the
 /// computer meanwhile, and a phone that locks loses its connection.
-struct Awake<'a>(&'a Screen);
+pub struct Awake<'a>(&'a Screen);
 
 impl<'a> Awake<'a> {
-    fn keep(screen: &'a Screen) -> Self {
+    pub fn keep(screen: &'a Screen) -> Self {
         screen.stays_on(true);
         Self(screen)
     }

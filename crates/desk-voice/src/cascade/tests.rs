@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::*;
 use crate::hub::{CloudSpeech, SpeechError};
+use crate::personal::{Judge, Judged};
 use crate::speech::{Ears, Sound};
 use crate::voices::Provider;
 use crate::{Pace, TurnTimes, Utterance};
@@ -200,6 +201,34 @@ impl Room {
             in_flight: Mutex::new(in_flight),
             ..self
         }
+    }
+}
+
+/// Takes all it hears for the person's, or for somebody else's.
+struct Whose {
+    is_theirs: bool,
+    heard: u64,
+}
+
+impl Judge for Whose {
+    fn hear(&mut self, samples: &[f32]) {
+        self.heard += samples.len() as u64;
+    }
+
+    fn speaking(&mut self, _on: bool) {}
+
+    fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, _commit: bool) -> Judged {
+        match self.is_theirs {
+            true => Judged::You {
+                audio: vec![PERSON_LEVEL; to.saturating_sub(from) as usize],
+                from,
+            },
+            false => Judged::Someone,
+        }
+    }
+
+    fn heard_you(&self, _since: u64) -> Option<u64> {
+        self.is_theirs.then_some(self.heard)
     }
 }
 
@@ -487,6 +516,19 @@ impl Sim {
         person_says: &str,
         cloud_works: usize,
     ) -> Self {
+        Self::judged(None, pace, room, heard_as, person_says, cloud_works)
+    }
+
+    /// Whoever speaks is the person, or is not, as `is_theirs` says; nobody is
+    /// asked for none.
+    fn judged(
+        is_theirs: Option<bool>,
+        pace: Option<Pace>,
+        room: Room,
+        heard_as: EchoHeardAs,
+        person_says: &str,
+        cloud_works: usize,
+    ) -> Self {
         let room = Arc::new(room);
         let events = Arc::new(Recorded::default());
         let local = Arc::new(Local {
@@ -523,6 +565,13 @@ impl Sim {
         let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
         let listener = match pace {
             Some(pace) => listener.with_pace(pace),
+            None => listener,
+        };
+        let listener = match is_theirs {
+            Some(is_theirs) => listener.with_judge(Box::new(Whose {
+                is_theirs,
+                heard: 0,
+            })),
             None => listener,
         };
         let voices = Voices {
@@ -871,6 +920,60 @@ fn what_is_stopped_while_it_is_made_holds_up_nothing() {
         *sim.events.made.lock().unwrap(),
         [Some((Provider::Kokoro, None))]
     );
+}
+
+/// Nothing is heard of Desk yet, and still only the person stops it.
+#[test]
+fn others_never_stop_what_is_still_being_made_and_the_person_does() {
+    for is_theirs in [false, true] {
+        let sim = Sim::judged(
+            Some(is_theirs),
+            Some(Pace::TALK),
+            Room::with_echo(0.0),
+            EchoHeardAs::Nothing,
+            "hold on a second",
+            9,
+        );
+        let stalled = Arc::new(Stalled::default());
+        sim.engine
+            .speak_by(REPLY.into(), sim.fish().unwrap(), stalled.clone());
+        sim.wait_for("it to be asked for", |_| {
+            stalled.0.load(Ordering::SeqCst) > 0
+        });
+        sim.room.says(2.0);
+        sim.hears_for(5.0);
+        let stopped = sim.events.stopped.lock().unwrap().clone();
+        let utterances = sim.events.utterances.lock().unwrap();
+        let sent: Vec<_> = utterances.iter().map(|said| said.text.as_str()).collect();
+        if is_theirs {
+            assert_eq!(stopped, [StopReason::BargeIn]);
+            assert_eq!(sent, ["hold on a second"]);
+        } else {
+            assert_eq!((stopped.len(), sent.len()), (0, 0));
+            assert_eq!(sim.engine.state(), VoiceState::Speaking);
+        }
+        assert!(sim.local.said.lock().unwrap().is_empty());
+    }
+}
+
+/// An agent's own voice may be a copy of the person's: its echo is known by its
+/// words.
+#[test]
+fn a_cloud_voice_that_sounds_like_the_person_neither_stops_itself_nor_is_sent() {
+    let sim = Sim::judged(
+        Some(true),
+        Some(Pace::TALK),
+        Room::with_echo(ECHO_LEVEL),
+        EchoHeardAs::Reply,
+        "",
+        9,
+    );
+    sim.engine.speak(REPLY.into(), sim.fish());
+    sim.spoke_to_the_end();
+    sim.hears_for(3.0);
+    assert_eq!(sim.cloud.said.lock().unwrap().len(), 3);
+    assert!(sim.events.stopped.lock().unwrap().is_empty());
+    assert!(sim.events.utterances.lock().unwrap().is_empty());
 }
 
 /// A cloud voice that is let be for a while.

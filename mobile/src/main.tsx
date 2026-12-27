@@ -9,6 +9,7 @@ import { listenToComputers } from "./computers";
 import { followKeyboard } from "./keyboard";
 import { followDesks } from "./live";
 import { Failed } from "./Failed";
+import { listenToMyVoice } from "./myVoice";
 import { listenToModels } from "./speech";
 import { listenToTalk } from "./talking";
 import { restoreTheme } from "./theme";
@@ -23,6 +24,7 @@ followKeyboard();
 listenToComputers().catch(loud("following the computers"));
 listenToWorkspaces().catch(loud("following the workspaces"));
 listenToModels().catch(loud("following the speech models"));
+listenToMyVoice().catch(loud("following the person’s voice"));
 listenToTalk().catch(loud("following the spoken conversation"));
 
 createRoot(document.getElementById("root")!).render(

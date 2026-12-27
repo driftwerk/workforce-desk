@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{ThreadId, current};
 
 use desk_mobile_sound::State;
@@ -9,7 +9,8 @@ use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::scripted::{
-    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running, voices,
+    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running,
+    running_by, voices,
 };
 use crate::view::{End, Microphone, Reason};
 
@@ -49,6 +50,34 @@ impl Keeps for Files {
     }
 }
 
+/// What the phone is heard by where the person can be told from others.
+#[derive(Default)]
+struct Tested(Mutex<Vec<(Route, Mode)>>, watch::Sender<()>, AtomicUsize);
+
+impl Tested {
+    fn are(&self, by: &[(Route, Mode)]) {
+        *self.0.lock().unwrap() = by.to_vec();
+        self.1.send_replace(());
+    }
+}
+
+impl Knows for Tested {
+    fn at(&self, route: Route, mode: Mode) -> Result<Thresholds, Everyone> {
+        match self.0.lock().unwrap().contains(&(route, mode)) {
+            true => Ok(Thresholds::MEASURED),
+            false => Err(Everyone::NotTested),
+        }
+    }
+
+    fn changed(&self) -> watch::Receiver<()> {
+        self.1.subscribe()
+    }
+
+    fn makes_way(&self) {
+        self.2.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// A conversation with `scout` on a scripted phone, at a scripted computer.
 struct Test {
     talks: Arc<Talks>,
@@ -60,6 +89,7 @@ struct Test {
     id: Uuid,
     /// What each voice needs while it is there.
     models: Arc<()>,
+    knows: Arc<Tested>,
     /// The computer that makes the agent's voice.
     desk: Option<Arc<Desk>>,
     begun: When,
@@ -120,6 +150,7 @@ impl Test {
             lines,
             id: Uuid::new_v4(),
             models: Arc::default(),
+            knows: Arc::default(),
             desk: None,
             begun: BEGUN,
             _folder: folder,
@@ -132,6 +163,7 @@ impl Test {
             agent: agent.to_owned(),
             listens: None,
             held,
+            knows: self.knows.clone(),
             speaker: self.desk.as_ref().map(|desk| {
                 let desk: Arc<dyn Computer> = Arc::new(At(Arc::clone(desk)));
                 (desk, "computer".to_owned())
@@ -149,7 +181,7 @@ impl Test {
             move |events, opens| {
                 let says: Vec<_> = says.split('|').collect();
                 let voice = loads(&says, &reader, events, opens)?;
-                Ok(Loaded::new(voice, models))
+                Ok(Loaded::new(voice, true, models))
             },
         )
     }
@@ -318,6 +350,26 @@ async fn an_agent_speaks_in_its_own_voice_and_desk_in_the_built_in_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn desk_asks_again_in_the_built_in_voice_and_the_computer_makes_none_of_it() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?", ""]).await;
+    test.knows.are(&[(Route::Phone, Mode::Standard)]);
+    until("only them", || test.view().everyone.is_none().then_some(())).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    peer.say(turn_end(id)).await;
+    until("its end", || {
+        test.phone.plays_out();
+        (own(&test.phone) == 1 && test.view().phase == Phase::Listening).then_some(())
+    })
+    .await;
+    test.says().await;
+    test.reads(&["Say that again?"]).await;
+    assert_eq!(desk.asked(), ["It is all green."]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_agent_speaks_in_the_voice_of_the_phone_chosen_for_it() {
     let desk = Desk::new();
     let mut chosen = voices();
@@ -354,6 +406,36 @@ async fn what_its_own_voice_cant_say_the_built_in_one_says_whole_and_once() {
         lacks,
         json!({ "why": "noCredit", "provider": "Fish Audio" })
     );
+}
+
+/// The phone still says one sentence as the next is asked for: who interrupts
+/// meanwhile waited for nothing, and the voice isn't slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_waited_for_while_the_phone_still_speaks_isnt_slow() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    desk.next(Comes::After(Duration::ZERO));
+    desk.next(Comes::Never);
+    test.says().await;
+    let id = test.sent(1).await;
+    let long = "It is all green ".repeat(15);
+    peer.say(delta(id, &format!("{}. Nothing is waiting. ", long.trim())))
+        .await;
+    until("being asked", || (desk.asked().len() == 2).then_some(())).await;
+    sleep(Duration::from_millis(2_700)).await;
+    test.talks.asks(Person::Interrupt).unwrap();
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(own(&test.phone), 1);
+    assert_eq!(test.view().lacks, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_that_begins_ends_what_else_is_done_with_the_voice() {
+    let (mut test, _peer) = Test::talking(&["Hi"]).await;
+    let made_way = |test: &Test| test.knows.2.load(Ordering::SeqCst);
+    assert_eq!(made_way(&test), 1);
+    test.starts("another", Vec::new(), &["Hi"]).unwrap_err();
+    assert_eq!(made_way(&test), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -610,6 +692,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         agent: agent.to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        knows: test.knows.clone(),
         speaker: None,
         when: BEGUN,
     };
@@ -892,13 +975,20 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         agent: "scout".to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        knows: test.knows.clone(),
         speaker: None,
         when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
     let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
     let reader = Arc::clone(&test.reader);
-    let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
+    let loads = move |events, opens| {
+        Ok(Loaded::new(
+            loads(&["Hi"], &reader, events, opens)?,
+            false,
+            (),
+        ))
+    };
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
     test.comes_to(Phase::Listening).await;
@@ -950,13 +1040,14 @@ impl Test {
             agent: "scout".to_owned(),
             listens: None,
             held: Vec::new(),
+            knows: self.knows.clone(),
             speaker: None,
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
         let loads = move |events, opens| {
             let voice = loads(&["Hi"], &reader, events, opens)?;
-            Ok(Loaded::new(voice, Mutex::new(Slow(slow))))
+            Ok(Loaded::new(voice, false, Mutex::new(Slow(slow))))
         };
         let way = place::way(&self.place);
         self.talks.start(start, way, || Ok(sound), loads).unwrap();
@@ -1148,6 +1239,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             agent: "scout".to_owned(),
             listens,
             held: Vec::new(),
+            knows: test.knows.clone(),
             speaker: None,
             when: BEGUN,
         };
@@ -1232,4 +1324,28 @@ fn of_what_was_kept_only_the_last_are_told_of() {
         .chain(["waits".to_owned()])
         .collect();
     assert_eq!(left, expected);
+}
+
+#[tokio::test]
+async fn whom_it_listens_to_follows_the_sound_and_what_was_tested() {
+    let (test, _peer) = Test::talking(&["Hi"]).await;
+    let comes_to = async |everyone| {
+        let is = || (test.view().everyone == everyone).then_some(());
+        until("another", is).await;
+    };
+    comes_to(Some(Everyone::NotTested)).await;
+    test.knows.are(&[(Route::Phone, Mode::Standard)]);
+    comes_to(None).await;
+    let others = [
+        running_by(Route::Bluetooth, Mode::Without),
+        running_by(Route::Phone, Mode::VoiceIsolation),
+    ];
+    for other in others {
+        test.phone.is(other);
+        comes_to(Some(Everyone::NotTested)).await;
+        assert_eq!(test.view().listens, Listening::Held);
+        test.phone.is(running());
+        comes_to(None).await;
+        assert_eq!(test.view().listens, Listening::Open);
+    }
 }

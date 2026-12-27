@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { NetworkKind, SpeechModels } from "./native";
+import type { ModelSet, NetworkKind, SpeechModels } from "./native";
 import { cancelFetch, fetchSet, setOf, useSpeech } from "./speech";
 import { Button, readHeading } from "./ui";
-import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, sizeWords, toFetch } from "./words";
+import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, SET_WORDS, sizeWords, toFetch } from "./words";
 
-/** What a spoken conversation needs and this phone lacks: its size, fetching
- *  it, and how that goes. Nothing once it's all here. */
-export function FetchVoice() {
+/** What this phone lacks of a set, what a spoken conversation needs if none is
+ *  named: its size, fetching it, and how that goes. Nothing once it's all
+ *  here. */
+export function FetchVoice({ name = "talk" }: { name?: ModelSet }) {
   const speech = useSpeech((s) => s.speech);
-  const set = setOf(speech, "talk");
+  const set = setOf(speech, name);
   return speech && set ? <Stand set={set} network={speech.network} /> : null;
 }
 
@@ -31,16 +32,17 @@ const FOLLOWS_MS = 2_000;
 
 const titleOf = (set: SpeechModels, network: NetworkKind): string => {
   const { step } = set;
+  const { starts, within, needs, needsRest } = SET_WORDS[set.name];
   switch (step.type) {
     case "missing":
-      return set.here > 0 ? `Desk needs the rest of its voice: ${toFetch(set)}` : `Desk needs to fetch its voice first: ${toFetch(set)}`;
+      return `${set.here > 0 ? needsRest : needs}: ${toFetch(set)}`;
     case "ready":
-      return "Desk’s voice is on this phone";
+      return `${starts} is on this phone`;
     case "fetching":
     case "settling":
-      return "Fetching Desk’s voice";
+      return `Fetching ${within}`;
     default:
-      return pausedWords(step, network, set.over).title;
+      return pausedWords(set, step, network).title;
   }
 };
 
@@ -112,7 +114,7 @@ function Offer({ set, network }: { set: SpeechModels; network: NetworkKind }) {
 /** A fetching under way, or held up. */
 function Under({ set, network }: { set: SpeechModels; network: NetworkKind }) {
   const { step } = set;
-  const paused = step.type === "waiting" || step.type === "stopped" ? pausedWords(step, network, set.over) : null;
+  const paused = step.type === "waiting" || step.type === "stopped" ? pausedWords(set, step, network) : null;
   const { anyway } = fetchChoices(network);
   const isCostly = step.type === "waiting" && step.why === "costly";
   return (

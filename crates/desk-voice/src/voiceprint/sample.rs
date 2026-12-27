@@ -56,6 +56,30 @@ pub fn clearest(print: &Voiceprint, takes: &[Take]) -> Option<Vec<f32>> {
         .map(|c| c.2.to_vec())
 }
 
+/// `samples` as a 16 kHz mono 16-bit PCM WAV file.
+pub fn wav(samples: &[f32]) -> Vec<u8> {
+    let data = (samples.len() * 2) as u32;
+    let header = [
+        b"RIFF".as_slice(),
+        &(36 + data).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &SPEECH_RATE.to_le_bytes(),
+        &(SPEECH_RATE * 2).to_le_bytes(),
+        &2u16.to_le_bytes(),
+        &16u16.to_le_bytes(),
+        b"data",
+        &data.to_le_bytes(),
+    ]
+    .concat();
+    let pcm = samples
+        .iter()
+        .flat_map(|s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes());
+    header.into_iter().chain(pcm).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

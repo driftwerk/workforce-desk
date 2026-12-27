@@ -15,7 +15,8 @@ import type {
   VoiceprintSummary,
 } from "../voice/api";
 import { refreshDevices } from "./Audio";
-import { TestRoom, counted, headline, inputNow, percent } from "./TestRoom";
+import { counted, percent } from "../voice/reading";
+import { TestRoom, headline, inputNow } from "./TestRoom";
 import { DEFAULT_AUDIO, useSettings } from "./store";
 
 vi.mock("../platform", async (original) => ({

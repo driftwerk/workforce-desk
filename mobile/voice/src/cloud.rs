@@ -25,6 +25,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
+use crate::ear::lasts;
 use crate::voices::{Choices, Voices};
 
 /// How long the person may wait in silence for a sentence to be made, and how
@@ -68,6 +69,9 @@ const SOCKET: &str = "/ws/desk";
 const VOICES: &str = "/api/desk/voices";
 const SAY: &str = "/api/desk/voices/say";
 const FEATURE: &str = "desk.phone_voices";
+
+/// How long the person still hears what was given to be said.
+pub type StillHeard = Box<dyn Fn() -> Duration + Send + Sync>;
 
 type Coming<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -228,8 +232,6 @@ struct Inside {
     lost_at: Option<Instant>,
     /// The reply the built-in voice reads to its end.
     built_in: Option<Uuid>,
-    /// Until when what was made is heard.
-    heard_until: Option<Instant>,
     /// The last that were made, with what they say.
     sounds: VecDeque<(VoiceSpec, String, Audio)>,
 }
@@ -276,13 +278,6 @@ impl Inside {
             self.sounds.push_front(sound);
         }
     }
-
-    /// `sound` follows what is heard already.
-    fn hears(&mut self, sound: &Audio) {
-        let now = Instant::now();
-        let from = self.heard_until.map_or(now, |until| until.max(now));
-        self.heard_until = Some(from + lasts(sound));
-    }
 }
 
 pub struct Cloud {
@@ -291,6 +286,7 @@ pub struct Cloud {
     place: String,
     agent: String,
     runtime: Handle,
+    still_heard: StillHeard,
     inside: Mutex<Inside>,
     lacks: watch::Sender<Option<Lacks>>,
     /// What is known of the voices isn't so any more.
@@ -317,6 +313,7 @@ impl Speaking {
         place: String,
         agent: String,
         runtime: Handle,
+        still_heard: StillHeard,
     ) -> Self {
         computer.reconnects(false);
         let cloud = Arc::new(Cloud {
@@ -324,6 +321,7 @@ impl Speaking {
             place,
             agent,
             runtime,
+            still_heard,
             inside: Mutex::default(),
             lacks: watch::Sender::default(),
             is_stale: Notify::new(),
@@ -351,11 +349,6 @@ impl Speaking {
     /// The phone was held: what it was connected to may be long gone.
     pub fn wakes(&self) {
         self.cloud.computer.reconnects(true);
-    }
-
-    /// What was made isn't heard any more.
-    pub fn falls_silent(&self) {
-        self.cloud.inside().heard_until = None;
     }
 
     /// The voice the agent speaks in now, if any but the standard one.
@@ -462,14 +455,10 @@ impl Cloud {
             return Err(Unmade::Unwanted);
         }
         let now = Instant::now();
-        let silent_from = {
-            let mut inside = self.inside();
-            if let Some(sound) = inside.sound_of(voice, text) {
-                inside.hears(&sound);
-                return Ok(sound);
-            }
-            inside.heard_until.map_or(now, |until| until.max(now))
-        };
+        if let Some(sound) = self.inside().sound_of(voice, text) {
+            return Ok(sound);
+        }
+        let silent_from = now + (self.still_heard)();
         let within = (silent_from + SILENT_FOR - now).min(MADE_WITHIN);
         let unwanted = async {
             while is_wanted() {
@@ -496,9 +485,6 @@ impl Cloud {
                     let mut inside = self.inside();
                     (inside.rests, inside.fails) = (None, 0);
                     inside.keeps(voice, text, sound);
-                    if is_wanted() {
-                        inside.hears(sound);
-                    }
                 }
                 self.says(None);
             }
@@ -815,13 +801,10 @@ fn read<T: DeserializeOwned>(voices: &str) -> Option<T> {
         .ok()
 }
 
-fn lasts(sound: &Audio) -> Duration {
-    Duration::from_secs_f64(sound.samples.len() as f64 / f64::from(sound.rate.max(1)))
-}
-
 fn is_cut_short(text: &str, sound: &Audio) -> bool {
     let words = without_directions(text).split_whitespace().count();
-    words >= FEW_WORDS && lasts(sound).as_secs_f64() < words as f64 / WORDS_A_SECOND
+    words >= FEW_WORDS
+        && lasts(&sound.samples, sound.rate).as_secs_f64() < words as f64 / WORDS_A_SECOND
 }
 
 /// What is heard of a sentence with nothing in it to be said.

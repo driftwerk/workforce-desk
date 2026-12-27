@@ -13,49 +13,15 @@ import {
   roomPart,
   roomStop,
   type AudioDevice,
-  type Counted,
   type RoomSummary,
   type RoomVerdict,
   type VoiceprintSummary,
 } from "../voice/api";
+import { ROOM_COMMANDS, counted, isOver } from "../voice/reading";
 import { suggest } from "../voice/suggest";
 import { LevelMeter, useAudioDevices } from "./Audio";
 import { Countdown } from "./Countdown";
 import { setAudio, useSettings } from "./store";
-
-/** What the person reads aloud in a round: short commands, as they'd talk to
- *  Desk, with a pause between each. */
-export const ROOM_COMMANDS = [
-  "What’s on my board today?",
-  "Read me the last message.",
-  "Stop.",
-  "Atlas, what failed overnight?",
-  "Move that card to done.",
-  "Who’s working on the release?",
-  "Remind me at four o’clock.",
-  "Say that again, more slowly.",
-  "Open the pull request.",
-  "Yes, go ahead.",
-  "Thanks, that’s all for now.",
-  "Juno, which tickets are unassigned?",
-  "How long is the deploy going to take?",
-  "No, not that one.",
-  "Show me what changed this morning.",
-  "Pause the build.",
-];
-
-/** A rate as the card says it: 0%, 0.7%, 12%. */
-export const percent = (fraction: number): string => {
-  const p = fraction * 100;
-  if (p === 0) return "0%";
-  return `${p < 10 ? Math.round(p * 10) / 10 : Math.round(p)}%`;
-};
-
-/** Errors out of trials, with how bad it could still be. */
-export const counted = (c: Counted): string =>
-  c.trials === 0
-    ? "nothing to measure"
-    : `${c.errors} of ${c.trials} (${percent(c.errors / c.trials)}, could be up to ${percent(c.upper)})`;
 
 /** The microphone in use: the one chosen, else the system's. */
 export const inputNow = (
@@ -74,9 +40,8 @@ export const headline = (v: RoomVerdict): string => {
   if (v.passed) return "Your room passed: Desk gets at least 99% right here.";
   if (v.missed.trials < ROOM_TRIALS)
     return `Desk heard you in only ${v.missed.trials} stretches of speech. It needs ${ROOM_TRIALS} to be sure. Read another round.`;
-  const missed = v.missed.errors / v.missed.trials > 0.01;
-  const answered =
-    v.accepted.trials > 0 && v.accepted.errors / v.accepted.trials > 0.01;
+  const missed = isOver(v.missed);
+  const answered = isOver(v.accepted);
   if (missed && answered)
     return "Desk missed you and answered other people too often to be sure in this room.";
   if (missed) return "Desk missed you too often to be sure in this room.";

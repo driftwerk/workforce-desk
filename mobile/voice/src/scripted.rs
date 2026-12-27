@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use desk_mobile_core::{Unanswered, Why as Away, Wire};
-use desk_mobile_sound::{Done, Ended, Hears, Route, State, Why};
+use desk_mobile_sound::{Done, Ended, Hears, Mode, Route, State, Why};
 use desk_mobile_talk::{Answer, Coming, Way};
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
@@ -38,7 +38,17 @@ pub fn running() -> State {
         hears_desk: false,
         muted: false,
         music_stays_low: false,
+        mode: Mode::Standard,
     }
+}
+
+/// Heard and speaking by `by`, with the microphone in `to`.
+pub fn running_by(by: Route, to: Mode) -> State {
+    let mut now = running();
+    if let State::Running { route, mode, .. } = &mut now {
+        (*route, *mode) = (by, to);
+    }
+    now
 }
 
 pub fn paused() -> State {
@@ -141,19 +151,10 @@ impl Sound for Phone {
     }
 
     fn mute(&self, on: bool) {
-        if let State::Running {
-            route,
-            hears_desk,
-            music_stays_low,
-            ..
-        } = self.is_now()
-        {
-            self.is(State::Running {
-                route,
-                hears_desk,
-                muted: on,
-                music_stays_low,
-            });
+        let mut now = self.is_now();
+        if let State::Running { muted, .. } = &mut now {
+            *muted = on;
+            self.is(now);
         }
     }
 

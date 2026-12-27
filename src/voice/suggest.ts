@@ -1,4 +1,5 @@
 import type { AudioDevice, RoomVerdict } from "./api";
+import { isOver } from "./reading";
 
 /** The room is loud at or above this level (dB below full scale of its
  *  median 25 ms stretch): a quiet room sits near -60, an office near -40. */
@@ -13,9 +14,6 @@ export interface Suggestion {
 
 const BUILT_IN = /built-?in|macbook|internal|laptop|imac|studio display/i;
 
-const over = (c: { errors: number; trials: number }): boolean =>
-  c.trials > 0 && c.errors / c.trials > 0.01;
-
 /** What would help after a failed Test my room, from what it measured:
  *  `device` is the microphone tested, `inputs` every one connected, and
  *  `pushToTalk` whether "Push to talk only" is on already. Nothing when it
@@ -29,7 +27,7 @@ export const suggest = (
   if (v.passed) return [];
   const loud = v.roomLevel !== null && v.roomLevel >= LOUD_ROOM_DB;
   const out: Suggestion[] = [];
-  if (over(v.missed)) {
+  if (isOver(v.missed)) {
     if (loud)
       out.push({
         text: "Your room is loud. A headset, or sitting closer to the microphone, would help Desk hear you.",
@@ -39,7 +37,7 @@ export const suggest = (
         text: "Desk missed you. Try sitting closer to the microphone, then test again.",
       });
   }
-  if (over(v.accepted) && !pushToTalk)
+  if (isOver(v.accepted) && !pushToTalk)
     out.push({
       text: "Desk answered other people. Push to talk avoids that: it hears only while you hold the keys.",
       action: "push-to-talk",
