@@ -19,7 +19,7 @@ quote="$wait await wait(4000); const c = [...document.querySelectorAll(\".answer
 hover="$settle const r = document.querySelectorAll(\".threads-row\")[7]; r.dispatchEvent(new MouseEvent(\"mouseover\", { bubbles: true, relatedTarget: document.body })); await wait(900);"
 focus="$settle document.body.dispatchEvent(new KeyboardEvent(\"keydown\", { key: \"Tab\", bubbles: true })); document.querySelectorAll(\".threads-row\")[3].focus(); await wait(400);"
 back="$row document.querySelector(\".crumb\").click(); await wait(800);"
-replace="$row document.querySelectorAll(\".threads-row\")[6].click(); await wait(2500);"
+replace="$row document.querySelector(\".threads-bar-open\")?.click(); await wait(1500); document.querySelectorAll(\".threads-row\")[6].click(); await wait(2500);"
 switch="$row side(\"Kestrel\"); await wait(4000);"
 leave="$row side(\"Overview\"); await wait(1500);"
 comeback="$row side(\"field-ops\"); await wait(1500); side(\"Desk\"); await wait(4000);"

@@ -3,21 +3,19 @@ import { splitKey } from "../chat/thread";
 import { agentKey, type ChatMessage } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
-import { workChannelOn } from "../threads/channels";
 import { loadedSummary, type ThreadRef } from "../threads/list";
-import { knownChannels } from "../threads/oldChannels";
 import { hasThreads, selectThread } from "../threads/store";
 
 /** Thread `parent` of DM `key` as the Threads view has it, where that view
  *  shows it: in Desk's main window, for an agent's own DM on a hub with DM
- *  threads, or for one of its boss's old work channels. */
+ *  threads, its boss's old work channels among them. */
 const inView = (key: string, parent: string): ThreadRef | null => {
   const chat = useChat.getState();
   if (useDesk.getState().detached) return null;
   const { boss, parent: within } = splitKey(key);
   if (boss || within !== undefined) return null;
   const agent = chat.roster.find((a) => agentKey(a) === key);
-  return agent && (hasThreads(chat, agent) || !!workChannelOn(knownChannels(key), parent)) ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
+  return agent && hasThreads(chat, agent) ? { kind: "dm", hub: agent.hubId, agent: agent.id, parent } : null;
 };
 
 /** Message `id` of DM `key`, where it is loaded. */
