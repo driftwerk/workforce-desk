@@ -116,27 +116,37 @@ export async function needsMoved(hub: HubAccount): Promise<void> {
 export const readAllNeeds = (): Promise<void> => Promise.all(needsHubs(useChat.getState()).map(needsMoved)).then(() => undefined);
 
 /** The reads of a hub's list an item drawn here waits on, by hub. */
-const lookups = new Map<string, Promise<void>>();
+const lookups = new Map<string, Promise<boolean>>();
 
-/** Reads the list of `hubId` for item `id`, when it isn't known here. A
- *  grid's own window follows no hub, so it doesn't know what one offers:
- *  there the list is asked for anyway, and a hub that keeps none says so. */
-export async function lookForNeed(hubId: string, id: string): Promise<void> {
+/** Reads the list of `hubId` before what it offers is known here: whether
+ *  it is worth asking again, as it is unless the hub answered or keeps
+ *  none. */
+const readUnfollowed = async (hub: HubAccount): Promise<boolean> => {
+  const begun = ++readsBegun;
+  try {
+    const read = fresher(hub.id, await needsOf(hub).list(), begun);
+    if (read) kept(hub.id, read);
+    return false;
+  } catch (e) {
+    console.warn(`couldn’t read what needs you on ${hub.label}:`, e);
+    return !(e instanceof HubError && (e.status === 403 || e.status === 404));
+  }
+};
+
+/** Reads the list of `hubId` for item `id`, when it isn't known here:
+ *  whether to look again. A grid's own window follows no hub, so it doesn't
+ *  know what one offers and nothing reads the list again there: it is asked
+ *  for anyway, and a read that fails is for the caller to try again. */
+export async function lookForNeed(hubId: string, id: string): Promise<boolean> {
   const known = () => !!useNeedsYou.getState().items[hubId]?.some((x) => x.id === id);
   await lookups.get(hubId);
   const hub = hubOf(hubId);
-  if (!hub || known()) return;
+  if (!hub || known()) return false;
   const read =
     lookups.get(hubId) ??
-    (useChat.getState().hubFeatures[hubId]
-      ? needsMoved(hub)
-      : needsOf(hub)
-          .list()
-          .then((items) => kept(hubId, items))
-          .catch((e: unknown) => console.warn(`couldn’t read what needs you on ${hub.label}:`, e))
-    ).finally(() => lookups.delete(hubId));
+    (useChat.getState().hubFeatures[hubId] ? needsMoved(hub).then(() => false) : readUnfollowed(hub)).finally(() => lookups.delete(hubId));
   lookups.set(hubId, read);
-  await read;
+  return read;
 }
 
 /** The dialog each session's CLI shows before it starts that a read of

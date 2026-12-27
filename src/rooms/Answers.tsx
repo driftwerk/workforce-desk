@@ -2,7 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { openInMain } from "../grids/elsewhere";
 import type { AnswerOption } from "../hub/types";
-import { lookForNeed, useNeedsYou } from "../needs/store";
+import { lookForNeed, READ_EVERY_MS, useNeedsYou } from "../needs/store";
 import { turnsDown } from "../needs/waiting";
 import { plainError } from "../ui/plainError";
 import { CardsOn, settledAlready, useCards } from "./cards";
@@ -108,7 +108,17 @@ const useTalkAsked = (id: string, options: readonly AnswerOption[]): { talk: boo
   const listed = useNeedsYou((s) => !!hubId && !!s.items[hubId]?.some((n) => n.id === id && n.talk));
   const onlyNo = options.length > 0 && options.every((o) => turnsDown(labelOf(o)));
   useEffect(() => {
-    if (hubId && onlyNo) void lookForNeed(hubId, id);
+    if (!hubId || !onlyNo) return;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    let drawn = true;
+    const look = async () => {
+      if ((await lookForNeed(hubId, id)) && drawn) again = setTimeout(() => void look(), READ_EVERY_MS);
+    };
+    void look();
+    return () => {
+      drawn = false;
+      clearTimeout(again);
+    };
   }, [hubId, onlyNo, id]);
   return {
     talk: listed || options.some((o) => labelOf(o).trim().toLowerCase() === FOR_THE_PAIR),

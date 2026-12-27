@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../chat/types";
 import { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
-import { resetNeeds, useNeedsYou } from "../needs/store";
+import { lookForNeed, needsMoved, READ_EVERY_MS, resetNeeds, useNeedsYou } from "../needs/store";
 import { useChat } from "../chat/store";
 import type { DeskSocket, DeskTransport } from "../hub/transport";
 import type { DeskExtras } from "../hub/types";
@@ -864,6 +864,48 @@ describe("a request to talk", () => {
     await screen.findByRole("button", { name: "Open the request to allow it" });
     expect(buttons()).toEqual(["Open the request to allow it", "No", "Hold, I'll look"]);
     expect(net.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  const listed = (items: unknown[]) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), json: async () => ({ items }) });
+  const onlyNo = (itemId: string) => show(said("**Needs you.** Robin wants to talk to quill on far", { item: { itemId, options: ["No"] } }, "question"));
+
+  it("is looked for again in a grid's own window when its hub couldn't be read, until its row goes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      useDesk.setState({ detached: true });
+      net.fetch.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+      net.fetch.mockResolvedValue(listed([{ id: "t6", talk: { id: "x" } }]));
+      const first = onlyNo("t6");
+      await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
+      expect(net.fetch).toHaveBeenCalledTimes(2);
+      first.unmount();
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS * 3);
+      expect(net.fetch).toHaveBeenCalledTimes(2);
+      net.fetch.mockReset();
+      net.fetch.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(listed([{ id: "t6", talk: { id: "x" } }]));
+      onlyNo("t6");
+      await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+      expect(buttons()).not.toContain("Open the request to allow it");
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS);
+      expect(buttons()).toContain("Open the request to allow it");
+      await vi.advanceTimersByTimeAsync(READ_EVERY_MS * 3);
+      expect(net.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps what a newer read had when one begun before its hub's features were known answers last", async () => {
+    let answerFirst: (r: unknown) => void = () => {};
+    net.fetch.mockImplementationOnce(() => new Promise((r) => (answerFirst = r))).mockResolvedValue(listed([{ id: "t7", talk: { id: "x" } }]));
+    const looked = lookForNeed("home", "t7");
+    await vi.waitFor(() => expect(net.fetch).toHaveBeenCalledTimes(1));
+    useChat.setState({ hubFeatures: { home: new Set(["desk.needs_you"]) } });
+    await needsMoved(useChat.getState().hubs[0]!);
+    answerFirst(listed([]));
+    await looked;
+    expect(useNeedsYou.getState().items.home?.map((n) => n.id)).toEqual(["t7"]);
   });
 
   it("reads no list for an item that offers more than No", async () => {

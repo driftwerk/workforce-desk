@@ -367,7 +367,7 @@ describe("a request's card", () => {
     await shown("t1");
     fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
     await settledDown();
-    expect(screen.getByRole("alert").textContent).toBe("Harbor has no way for Desk to make its own key. Make one there and paste it here.");
+    expect(screen.getByRole("alert").textContent).toBe("Harbor has no way for Desk to make its own key. Make one there and paste it here, or ask whoever runs it.");
     expect(screen.getByRole("button", { name: "Add a key for Harbor…" })).toBeTruthy();
   });
 
