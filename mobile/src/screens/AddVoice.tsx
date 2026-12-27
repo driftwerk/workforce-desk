@@ -124,7 +124,7 @@ function Adding({ computer, voices, whose }: { computer: Computer; voices: Voice
     );
   };
 
-  const isntAdded = (isMine: () => boolean, why: string) => (isMine() ? setProblem(why) : useLive.setState({ news: `“${name}” wasn’t added. ${why}` }));
+  const isntAdded = (isMine: () => boolean, why: string) => (isMine() ? setProblem(why) : useLive.setState({ news: `“${name.trim() || shown?.lookup.name}” wasn’t added. ${why}` }));
 
   const adds = () => {
     const isLatest = noVoiceSince(computer.id, own);

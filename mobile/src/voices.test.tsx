@@ -506,11 +506,12 @@ describe("samples", () => {
 describe("a voice by its id", () => {
   const add = { page: "addVoice", computer: "mac", for: "mac/desk" } as const;
   /** Leaves for `page` while a voice is added; what lets the add end. */
-  const leftWhileAdding = async (page?: Page, whose: string = add.for): Promise<() => void> => {
+  const leftWhileAdding = async (page?: Page, whose: string = add.for, name?: string): Promise<() => void> => {
     await open(page);
     const { push } = await import("./nav");
     await act(async () => push({ ...add, for: whose }));
     await adding(LIGHTHOUSE);
+    if (name !== undefined) fireEvent.change(screen.getByLabelText("What to call it"), { target: { value: name } });
     let takes = (): void => undefined;
     hub.holds.set("POST /api/desk/voices/custom", new Promise((resolve) => (takes = resolve)));
     await press("Add voice");
@@ -569,6 +570,32 @@ describe("a voice by its id", () => {
     await waitFor(() => expect(hub.voices.custom.map((c) => c.id)).toContain(LIGHTHOUSE));
     await later();
     expect(hub.voices.agents).toEqual([{ ...DESK, voice: { provider: FISH, model: "s2.1-pro", voice: SARAH }, speed: 1.25 }]);
+  });
+
+  it("isn’t given to the agent if the default voice was chosen while it was added", async () => {
+    hub.voices.agents = [mine()];
+    const takes = await leftWhileAdding();
+    await press("Use the default voice");
+    takes();
+    await waitFor(() => expect(hub.voices.custom.map((c) => c.id)).toContain(LIGHTHOUSE));
+    await later();
+    expect(hub.voices.agents).toEqual([{ ...DESK, voice: null, speed: 1 }]);
+  });
+
+  it("knows of each computer apart whether another was chosen since", async () => {
+    await open();
+    const { chooseVoice, noVoiceSince } = await import("./voices");
+    const [isLatest, isLatestThere] = [noVoiceSince("mac", DESK), noVoiceSince("server", DESK)];
+    act(() => chooseVoice("mac", { ...DESK, voice: null }));
+    expect([isLatest(), isLatestThere()]).toEqual([false, true]);
+    await later();
+  });
+
+  it("is called by its provider’s name where it wasn’t added and has no other", async () => {
+    hub.fails.set("POST /api/desk/voices/custom", { status: 200, body: { state: "not-found" } });
+    const takes = await leftWhileAdding(undefined, add.for, " ");
+    takes();
+    expect(await screen.findByText(/^“Lighthouse keeper” wasn’t added\./)).toBeDefined();
   });
 
   it("is given to the agent if only its speed was chosen meanwhile", async () => {
