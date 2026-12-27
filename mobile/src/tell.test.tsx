@@ -1314,7 +1314,7 @@ describe("answering what a session asks", () => {
     });
 
     it("is dismissed by a computer of another clock", async () => {
-      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [{ ...first, since: "2026-12-26T09:00:00Z" }] });
+      const hub = hubOf({ sessions: [session("one", { state: "asking" })], needs: [{ ...first, since: new Date(Date.now() - 60_000).toISOString() }] });
       hub.ahead = 98_765;
       await open();
       await toNeed();
