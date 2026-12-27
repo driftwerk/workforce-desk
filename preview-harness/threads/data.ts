@@ -57,7 +57,7 @@ const SNIPPETS = [
 ];
 
 const MARKS = ["running", "needs", "running", null, "done", null, "stopped", "done", "done", "needs", "done", "done", null, "done", "done", null] as const;
-const ORIGINS = ["main", "main", "main", "slack", "main", "main", "main", "main", "retired", "main", "main", "retired", "main", "main", "main", "slack"] as const;
+const ORIGINS = ["main", "main", "main", "slack", "main", "main", "main", "main", "slack", "main", "main", "dm", "main", "main", "main", "slack"] as const;
 
 /** Threads per agent, newest first: most on Desk's main conversation. */
 export const threadsOf = (agent: string, n: number) => {

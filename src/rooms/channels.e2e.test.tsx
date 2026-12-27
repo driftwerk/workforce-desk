@@ -318,8 +318,9 @@ describe("a boss's old work channels, end to end", () => {
     expect(hub.asked.filter((a) => a.endsWith("?retired"))).toEqual([]);
   });
 
-  it("shows nothing of a retired hub's channels, though it would list them: their threads plain, no Open on main's pointer to one", async () => {
+  it("shows a retired hub's channels' threads as plain ones, nothing of a channel left, though it would list them, and main's pointer to one asking nothing", async () => {
     hub.retired = true;
+    hub.history = hub.history.map((m) => (m.id === "p1" ? { ...m, text: "#Friday's release · needs you: ship it tonight?" } : m));
     await opened(LISTS_RETIRED);
     await vi.waitFor(() => expect(rowNamed(/^The export is half done, Wren’s DM$/)).toBeTruthy());
     expect(within(list()).queryByRole("button", { name: /^(Billing export|Friday's release|Flaky deploys|Old invoices)/ })).toBeNull();
@@ -327,8 +328,10 @@ describe("a boss's old work channels, end to end", () => {
     expect(screen.queryByRole("option", { name: "Old channels" })).toBeNull();
     expect(within(screen.getByRole("tablist", { name: "Which threads" })).queryByRole("tab", { name: /Needs you/ })).toBeNull();
     expect(hub.asked.filter((a) => a.endsWith("?retired"))).toEqual([]);
-    expect(document.querySelector('[data-message-id="p1"]')).not.toBeNull();
+    expect(document.querySelector('[data-message-id="p1"]')?.textContent).toContain("ship it tonight?");
     expect(document.querySelector('[data-message-id="p1"] .ptr-open')).toBeNull();
+    expect(document.querySelector('[data-message-id="p1"].ptr-needs')).toBeNull();
+    expect(document.querySelector('[data-message-id="p1"] .ptr-label')).toBeNull();
   });
 
   it("shows a retired channel you've written in since as the helper it became", async () => {

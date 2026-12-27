@@ -72,11 +72,12 @@ for theme in night day; do
       "channels-needs-$theme-$w" "theme=$theme&channels=1&view=needs" ""
   done
 done
+settled='await new Promise(r => setTimeout(r, 3000));'
 W=1440 node shoot.mjs "$out" \
   channels-running-1440 "channels=1&open=1&pick=p-o-larkspur" "" \
-  channels-failing-1440 "channels=1&open=1&pick=p-o-restore" "" \
+  channels-failing-1440 "channels=1&open=1&pick=p-o-restore" "$settled" \
   channels-stopped-day-1440 "theme=day&channels=1&open=1&pick=p-o-key" "" \
-  channels-archived-1440 "channels=1&open=1&pick=p-o-audit" ""
+  channels-archived-1440 "channels=1&open=1&pick=p-o-audit" "$settled"
 W=800 node shoot.mjs "$out" channels-cold-800 "theme=day&channels=1&open=1" ""
 # A hub that retired its channels (h0): nothing of them in Threads, each
 # one's conversation a plain thread as its hub lists it; main's pointer
