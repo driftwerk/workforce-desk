@@ -39,6 +39,9 @@ final class Picker: NSObject {
   private let work = DispatchQueue(label: "desk.files", qos: .userInitiated)
   /// Told nothing when iOS wouldn't show what to choose from.
   private var done: ((Picked?) -> Void)?
+  /// Whether the person chose or cancelled: what they chose may take a while to
+  /// come, with nothing shown.
+  private var hasAnswered = false
 
   init(_ pick: Pick, done: @escaping (Picked?) -> Void) {
     self.pick = pick
@@ -90,13 +93,11 @@ final class Picker: NSObject {
 
   private func show(_ picker: UIViewController, over front: InFront) {
     front { screen in
-      picker.show(over: screen) { isShown in
+      let gone = { if !self.hasAnswered { self.end(with: []) } }
+      picker.show(over: screen, gone: gone) { isShown in
         guard isShown else { return self.end(nil) }
         // Closed while it still came up, it may have stayed.
-        if self.done == nil { return picker.dismiss(animated: true) }
-        // Swiped away, it may tell no one: iOS promises only Cancel.
-        let sheet = picker.presentationController
-        if sheet?.delegate == nil { sheet?.delegate = self }
+        if self.hasAnswered { picker.dismiss(animated: true) }
       }
     }
   }
@@ -198,21 +199,22 @@ final class Picker: NSObject {
   }
 }
 
-extension Picker: UIAdaptivePresentationControllerDelegate {
-  func presentationControllerDidDismiss(_: UIPresentationController) { end(with: []) }
-}
-
 extension Picker: PHPickerViewControllerDelegate {
   func picker(_ photos: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    hasAnswered = true
     photos.dismiss(animated: true)
     takes(results.map(\.itemProvider))
   }
 }
 
 extension Picker: UIDocumentPickerDelegate {
-  func documentPickerWasCancelled(_: UIDocumentPickerViewController) { end(with: []) }
+  func documentPickerWasCancelled(_: UIDocumentPickerViewController) {
+    hasAnswered = true
+    end(with: [])
+  }
 
   func documentPicker(_: UIDocumentPickerViewController, didPickDocumentsAt files: [URL]) {
+    hasAnswered = true
     work.async {
       let taken = files.enumerated().map { at, file in
         defer { try? FileManager.default.removeItem(at: file) }
@@ -227,6 +229,7 @@ extension Picker: UIDocumentPickerDelegate {
 
 extension Picker: UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   func imagePickerControllerDidCancel(_ camera: UIImagePickerController) {
+    hasAnswered = true
     camera.dismiss(animated: true)
     end(with: [])
   }
@@ -235,6 +238,7 @@ extension Picker: UIImagePickerControllerDelegate, UINavigationControllerDelegat
     _ camera: UIImagePickerController,
     didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
   ) {
+    hasAnswered = true
     camera.dismiss(animated: true)
     let shot = info[.originalImage] as? UIImage
     work.async {
