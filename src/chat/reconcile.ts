@@ -93,7 +93,9 @@ const sameAuthor = (k: ChatMessage, m: ChatMessage): boolean =>
 /** The live messages `kept` (a page the hub just read) now shows, to drop:
  *  one it kept under its id or its client id, and what a turn said live (its
  *  answer, its tools, its failure) once its turn is over and the hub kept
- *  the turn's own word on the message it was asked with. An answer with no
+ *  the turn's own word on the message it was asked with; a boss's words to
+ *  you replying to a message (a helper's answers) only by their ids, as one
+ *  message has many. An answer with no
  *  id of the hub's is the kept answer nearest it in time (not from well
  *  before it, nor far after) that says the same (or, saying nothing, ran
  *  the tools it ran, and not from before it), by the same one and to the
@@ -105,7 +107,7 @@ export const keptOf = (kept: readonly ChatMessage[], live: readonly ChatMessage[
   const byWords: ChatMessage[] = [];
   for (const m of live) {
     if (ids.has(m.id) || (m.clientId && clientIds.has(m.clientId))) drop.add(m.id);
-    else if (m.role !== "user" && m.replyTo && m.status !== "streaming" && answered.has(m.replyTo)) drop.add(m.id);
+    else if (m.role !== "user" && m.replyTo && !m.told && m.status !== "streaming" && answered.has(m.replyTo)) drop.add(m.id);
     else if (unnamed(m) && (wordsOf(m) !== "" || m.tools.length > 0)) byWords.push(m);
   }
   if (byWords.length === 0) return drop;
@@ -152,14 +154,14 @@ const inOrder = once((kept: readonly ChatMessage[]): ChatMessage[] => {
 const pageOf = once((kept: readonly ChatMessage[]) => ({
   ids: new Set(kept.map((m) => m.id)),
   clientIds: new Set(kept.flatMap((m) => (m.clientId ? [m.clientId] : []))),
-  answered: new Set(kept.flatMap((m) => (m.role !== "user" && m.replyTo ? [m.replyTo] : []))),
+  answered: new Set(kept.flatMap((m) => (m.role !== "user" && m.replyTo && !m.told ? [m.replyTo] : []))),
   answers: inOrder(kept).filter((k) => k.role === "assistant"),
 }));
 
 /** Whether `m` is an answer to a turn of the conversation: what a reminder,
- *  a job or another delivery says doesn't answer what failed. */
+ *  a job, another delivery or a helper says doesn't answer what failed. */
 const answers = (m: ChatMessage): boolean =>
-  m.role === "assistant" && m.status === "complete" && !!m.content.trim() && !!m.replyTo && !m.delivery;
+  m.role === "assistant" && m.status === "complete" && !!m.content.trim() && !!m.replyTo && !m.delivery && !m.told;
 
 /** Whether live `m`, not kept, goes by its own time: an answer with no id of
  *  the hub's, which no read will name, or a turn's failure, timed as it

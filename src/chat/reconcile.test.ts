@@ -114,6 +114,25 @@ describe("a DM on a hub with client ids", () => {
     expect([...keptOf(kept, live)]).toEqual(["m-2"]);
   });
 
+  it("keeps each of a helper's answers to one message, live or kept, once", () => {
+    const ask = row({ id: "h-a", from: "user", text: "check the PRs", client_id: "c-a", seq: 10 });
+    const started = row({ id: "h-s", from: "agent", text: "Started a helper on it.", seq: 11, mark: { in_reply_to: "c-a" } });
+    const first = row({ id: "h-1", from: "agent", text: "Merged two.", seq: 12, mark: { told: true, in_reply_to: "h-a" } });
+    const second = row({ id: "h-2", from: "agent", text: "Rebased the rest.", seq: 13, mark: { told: true, in_reply_to: "h-a" } });
+    const page = [ask, started, first];
+    expect([...keptOf(page, [second])]).toEqual([]);
+    expect([...keptOf([...page, second], [second])]).toEqual(["h-2"]);
+    expect(shownWith([...page, second], [second]).map((m) => m.id)).toEqual(["h-a", "h-s", "h-1", "h-2"]);
+    expect(shownWith(page, [second]).map((m) => m.id)).toEqual(["h-a", "h-s", "h-1", "h-2"]);
+  });
+
+  it("leaves a failed turn showing when only a helper answers after it", () => {
+    const answer = row({ id: "h-1", from: "agent", text: "Merged two.", seq: 6, mark: { told: true, in_reply_to: "h-m" } });
+    const shown = shownWith([...base, asked, failure, answer], []);
+    expect(shown.find((m) => m.id === "h-e")).toMatchObject({ status: "error" });
+    expect(shown.find((m) => m.id === "h-e")?.superseded).toBeFalsy();
+  });
+
   it("orders kept rows by the hub's numbering, then what isn't kept yet in the order it was said", () => {
     const live: ChatMessage[] = [
       { id: "m-b", role: "user", content: "second", at: "2026-11-06T07:00:02Z", status: "complete", tools: [], clientId: "b" },

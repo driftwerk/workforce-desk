@@ -317,6 +317,10 @@ export const FEATURES = {
   workChannels: "boss.work_channels",
   /** A stopped work channel can be let run again on its own. */
   channelResume: "boss.channel_resume",
+  /** A reply in a thread of a boss's DM goes to the helper on its row, a
+   *  helper's answers are rows of the DM replying to the message it is on,
+   *  and a helper stops and resumes on its own routes (./channels.ts). */
+  threadsAreHelpers: "boss.threads_are_helpers",
   /** The hub link says when a boss's work channel or thread begins a turn
    *  you didn't start there (`channels_changed`). */
   channelsPushed: "desk.channels",

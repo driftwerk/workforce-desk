@@ -41,6 +41,8 @@ const json = (body: unknown, status = 200) => ({ ok: status < 400, status, heade
 const channel = (over: Partial<WorkChannel> = {}): WorkChannel => ({
   conversation: "c-1",
   item: "i-1",
+  helps: null,
+  name: null,
   handle: "w1",
   anchor: "row-1",
   title: "Billing export",
