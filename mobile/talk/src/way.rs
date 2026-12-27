@@ -2,7 +2,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use desk_mobile_core::{Places, Unanswered, Wire};
+use desk_mobile_core::{Places, Speaker, Unanswered, Wire};
 use desk_mobile_link::Answer;
 use uuid::Uuid;
 
@@ -39,9 +39,26 @@ impl Way for Reached {
 
     fn ask(&self, method: &'static str, target: String, body: Option<String>) -> Coming<Answer> {
         let (places, id) = (Arc::clone(&self.places), self.id);
-        Box::pin(async move {
-            let body = body.map(|body| ("application/json", Bytes::from(body)));
-            places.request(id, method, &target, body).await
-        })
+        Box::pin(async move { places.request(id, method, &target, body.map(json)).await })
     }
+}
+
+impl Way for Speaker {
+    fn is_hub(&self) -> bool {
+        false
+    }
+
+    fn connect(&self, target: String) -> Coming<Wire> {
+        let speaker = self.clone();
+        Box::pin(async move { Self::connect(&speaker, &target).await })
+    }
+
+    fn ask(&self, method: &'static str, target: String, body: Option<String>) -> Coming<Answer> {
+        let speaker = self.clone();
+        Box::pin(async move { Self::ask(&speaker, method, &target, body.map(json)).await })
+    }
+}
+
+fn json(body: String) -> (&'static str, Bytes) {
+    ("application/json", body.into())
 }

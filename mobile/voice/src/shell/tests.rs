@@ -8,13 +8,16 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::*;
-use crate::scripted::{BREAKS, LOUD, Phone, Reader, loads, running};
+use crate::scripted::{
+    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running, voices,
+};
 use crate::view::{End, Microphone, Reason};
 
 const LONG: Duration = Duration::from_secs(10);
 const WORD: Duration = Duration::from_millis(600);
 
 const PAGE: Uuid = Uuid::from_u128(1);
+const HELD: Since = Since::Held { dialed: None };
 const BEGUN: When = When { page: PAGE, at: 0 };
 
 #[derive(Default)]
@@ -57,6 +60,8 @@ struct Test {
     id: Uuid,
     /// What each voice needs while it is there.
     models: Arc<()>,
+    /// The computer that makes the agent's voice.
+    desk: Option<Arc<Desk>>,
     begun: When,
     _folder: tempfile::TempDir,
 }
@@ -115,6 +120,7 @@ impl Test {
             lines,
             id: Uuid::new_v4(),
             models: Arc::default(),
+            desk: None,
             begun: BEGUN,
             _folder: folder,
         }
@@ -126,6 +132,10 @@ impl Test {
             agent: agent.to_owned(),
             listens: None,
             held,
+            speaker: self.desk.as_ref().map(|desk| {
+                let desk: Arc<dyn Computer> = Arc::new(At(Arc::clone(desk)));
+                (desk, "computer".to_owned())
+            }),
             when: self.begun,
         };
         self.phone.is(running());
@@ -146,7 +156,25 @@ impl Test {
 
     /// One that is connected and listens, and hears `says` in turn.
     async fn talking(says: &[&str]) -> (Self, Peer) {
-        let mut test = Self::new();
+        Self::new().talks_with(says).await
+    }
+
+    /// The same, with an agent whose voice `desk` makes.
+    async fn talking_by(desk: &Arc<Desk>, says: &[&str]) -> (Self, Peer) {
+        let desk = Some(Arc::clone(desk));
+        let talking = Self {
+            desk,
+            ..Self::new()
+        }
+        .talks_with(says)
+        .await;
+        // Known a moment after it is connected to.
+        sleep(Duration::from_millis(300)).await;
+        talking
+    }
+
+    async fn talks_with(self, says: &[&str]) -> (Self, Peer) {
+        let mut test = self;
         test.starts("scout", Vec::new(), says).unwrap();
         let peer = test.connects().await;
         test.comes_to(Phase::Listening).await;
@@ -252,6 +280,118 @@ async fn what_is_said_is_sent_and_its_answer_read_out() {
     assert!(times.kept.is_some() && !times.is_interrupted);
 }
 
+/// How often the agent's own voice was heard.
+fn own(phone: &Phone) -> usize {
+    phone.said().iter().filter(|first| **first == OWN).count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_speaks_in_its_own_voice_and_desk_in_the_built_in_one() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    let phone = &test.phone;
+    let hears_own = |times| until("its own voice", move || (own(phone) == times).then_some(()));
+    hears_own(1).await;
+    test.phone.pauses();
+    test.comes_to(Phase::Paused).await;
+    test.phone.is(running());
+    until("Desk's own words", || {
+        test.phone.plays_out();
+        (test.read() == ["Where were we."]).then_some(())
+    })
+    .await;
+    hears_own(2).await;
+    peer.say(turn_end(id)).await;
+    until("its end", || {
+        test.phone.plays_out();
+        (test.view().phase == Phase::Listening).then_some(())
+    })
+    .await;
+    assert_eq!(desk.asked(), ["It is all green."], "it isn't made again");
+    assert_eq!(test.read(), ["Where were we."]);
+    let times = until("being timed", || test.talks.times().pop()).await;
+    assert_eq!(times.voice.map(|by| by.name()), Some("Fish Audio"));
+    assert!(times.made.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_speaks_in_the_voice_of_the_phone_chosen_for_it() {
+    let desk = Desk::new();
+    let mut chosen = voices();
+    chosen["agents"][0]["voice"] = json!({ "provider": "kokoro", "voice": "bf_emma" });
+    chosen["agents"][0]["speed"] = json!(1.25);
+    desk.has(chosen);
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    test.reads(&["It is all green."]).await;
+    assert_eq!(test.reader.last(), (Some("bf_emma".into()), Some(1.25)));
+    assert!(desk.asked().is_empty());
+    assert_eq!(test.view().lacks, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_its_own_voice_cant_say_the_built_in_one_says_whole_and_once() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+    desk.next(Comes::After(Duration::ZERO));
+    desk.next(Comes::Refused(409, "no_credit"));
+    test.says().await;
+    let id = test.sent(1).await;
+    let answer = "It is all green. Nothing is waiting. The tests passed. ";
+    peer.say(delta(id, answer)).await;
+    test.reads(&["Nothing is waiting.", "The tests passed."])
+        .await;
+    assert_eq!(own(&test.phone), 1);
+    assert_eq!(desk.asked().len(), 2);
+    let lacks = test.view().lacks.unwrap();
+    let lacks = serde_json::to_value(lacks).unwrap();
+    assert_eq!(
+        lacks,
+        json!({ "why": "noCredit", "provider": "Fish Audio" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_interrupted_or_ended_while_its_voice_is_made_waits_for_nothing() {
+    let desk = Desk::new();
+    let (test, peer) = Test::talking_by(&desk, &["How is the build?", "And the tests?"]).await;
+    desk.next(Comes::Never);
+    test.says().await;
+    let first = test.sent(1).await;
+    peer.say(delta(first, "It is all green. ")).await;
+    until("being asked", || (desk.asked().len() == 1).then_some(())).await;
+    test.talks.asks(Person::Interrupt).unwrap();
+    test.says().await;
+    let second = test.sent(2).await;
+    let from = std::time::Instant::now();
+    peer.say(delta(second, "They all passed. ")).await;
+    until("the next answer", || {
+        test.phone.plays_out();
+        (own(&test.phone) == 1).then_some(())
+    })
+    .await;
+    assert!(from.elapsed() < Duration::from_secs(3));
+    assert_eq!(test.view().lacks, None);
+    assert!(!test.read().contains(&"It is all green.".to_owned()));
+
+    desk.next(Comes::Never);
+    peer.say(delta(second, "Nothing is waiting. ")).await;
+    until("being asked", || (desk.asked().len() == 3).then_some(())).await;
+    let from = std::time::Instant::now();
+    test.talks.end(Ending::default());
+    test.comes_to(Phase::Ended).await;
+    until("its voice being gone", || {
+        (Arc::strong_count(&test.models) == 1).then_some(())
+    })
+    .await;
+    assert!(from.elapsed() < Duration::from_secs(3));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_call_cuts_is_read_out_again_after_it_and_nothing_twice() {
     let (test, peer) = Test::talking(&["How is the build?"]).await;
@@ -355,18 +495,23 @@ async fn one_said_aloud_and_sent_again_by_hand_is_kept_as_typed() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_phone_that_slept_connects_anew_and_once() {
     for is_in_front_first in [true, false] {
-        let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
-        assert!(test.talks.went_on());
+        let desk = Desk::new();
+        let (mut test, _peer) = Test::talking_by(&desk, &["How is the build?"]).await;
+        assert_eq!(test.talks.returns(), Since::WentOn);
         let beats = Arc::clone(&locked(&test.talks.open).as_ref().unwrap().beats);
         locked(&beats).last -= HELD_AFTER * 2;
         if is_in_front_first {
-            assert!(!test.talks.went_on());
+            assert_eq!(test.talks.returns(), HELD);
         }
         test.line().await;
-        if !is_in_front_first {
-            assert!(!test.talks.went_on());
+        if is_in_front_first {
+            assert_eq!(desk.reconnects(), [false], "whoever asked does it");
+        } else {
+            assert_eq!(desk.reconnects(), [false, true]);
+            let dialed = Some(SPEAKER);
+            assert_eq!(test.talks.returns(), Since::Held { dialed });
         }
-        assert!(test.talks.went_on(), "it slept once");
+        assert_eq!(test.talks.returns(), Since::WentOn, "it slept once");
     }
 }
 
@@ -419,7 +564,7 @@ async fn an_end_turns_the_microphone_off_at_once_and_gives_the_messages_back() {
     assert_eq!(ended.why, Some(Reason::Ended(End::Asked)));
     assert_eq!(test.saved(), [("Typed.".to_owned(), Standing::Waiting)]);
     assert_eq!(test.talks.asks(Person::Typed(waits)), Err(NONE.to_owned()));
-    assert!(!test.talks.went_on());
+    assert_eq!(test.talks.returns(), HELD);
 
     // The page was suspended, and writes what it had.
     test.talks.save(test.id, Name::Outbox, "[]").unwrap();
@@ -454,7 +599,7 @@ async fn a_second_start_follows_the_first_or_is_refused() {
     let refused = test.starts("ada", Vec::new(), &[]).unwrap_err();
     assert_eq!(refused.code, Refused::Another);
     assert!(test.lines.try_recv().is_err());
-    assert!(test.talks.went_on());
+    assert_eq!(test.talks.returns(), Since::WentOn);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -465,6 +610,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         agent: agent.to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        speaker: None,
         when: BEGUN,
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
@@ -501,7 +647,7 @@ async fn a_place_let_go_ends_its_conversation_and_nothing_of_it_is_written() {
     let (test, _peer) = Test::talking(&["How is the build?"]).await;
     test.files.kept.lock().unwrap().clear();
     test.talks.removes(Uuid::new_v4());
-    assert!(test.talks.went_on());
+    assert_eq!(test.talks.returns(), Since::WentOn);
     test.talks.removes(test.id);
     let ended = test.comes_to(Phase::Ended).await;
     assert_eq!(ended.why, Some(Reason::Ended(End::Removed)));
@@ -746,6 +892,7 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         agent: "scout".to_owned(),
         listens: None,
         held: vec![typed("Held.")],
+        speaker: None,
         when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
@@ -803,6 +950,7 @@ impl Test {
             agent: "scout".to_owned(),
             listens: None,
             held: Vec::new(),
+            speaker: None,
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
@@ -1000,6 +1148,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             agent: "scout".to_owned(),
             listens,
             held: Vec::new(),
+            speaker: None,
             when: BEGUN,
         };
         let never = |_, _| -> Result<Loaded> { unreachable!() };

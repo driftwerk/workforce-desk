@@ -98,6 +98,11 @@ pub(super) fn shown_address(hub: &Url) -> String {
     hub.origin().ascii_serialization()
 }
 
+/// What the voices of the agents at `hub` are kept under, on any computer.
+pub(super) fn voices_at(hub: &Url) -> Option<String> {
+    matches!(hub.scheme(), "http" | "https").then(|| shown_address(hub))
+}
+
 impl Record {
     /// One this phone was connected to before is known there by `client_id`.
     pub(super) fn new(address: Url, client_id: Option<Uuid>) -> Self {

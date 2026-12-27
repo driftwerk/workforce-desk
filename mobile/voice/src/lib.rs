@@ -5,6 +5,7 @@
 //! sound, no connection and no clock. The rest gives it all three.
 
 mod asked;
+mod cloud;
 mod ear;
 mod engine;
 mod hears;
@@ -20,16 +21,18 @@ mod sound;
 mod times;
 mod turn;
 mod view;
+mod voices;
 mod words;
 
 pub use asked::{Asked, Ending, When};
+pub use cloud::Computer;
 pub use desk_mobile_sound::{Done, Ended, Hears, State};
 pub use engine::{Loaded, load};
 pub use log::log_filter;
 pub use outbox::Keeps;
 pub use refusal::{Refusal, Refused};
 pub use rules::{Heat, Listening, Person};
-pub use shell::{Start, Talks};
+pub use shell::{Since, Start, Talks};
 pub use sound::{SharedSound, Sound};
 pub use times::Times;
 pub use view::View;

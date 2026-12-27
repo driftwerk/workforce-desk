@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use desk_mobile_core::Name;
+use desk_mobile_sound::State;
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
@@ -17,11 +18,12 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::asked::{Asked, Ending, Page, When};
+use crate::cloud::{Computer, Speaking};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
-use crate::queue::Say;
+use crate::queue::{Say, Whose};
 use crate::refusal::{Refusal, Refused};
 use crate::rules::{Act, Heat, Input, Listening, Loop, Person, Voice};
 use crate::sound::SharedSound;
@@ -50,8 +52,28 @@ struct Beats {
     last: Instant,
     /// It was held, and its connection isn't made anew yet.
     must_wake: bool,
-    /// It was held since it was last in front.
-    was_held: bool,
+    dial: Dial,
+}
+
+/// Whether the computer that speaks is to be connected to anew.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Dial {
+    #[default]
+    Good,
+    /// The app was held since it was last in front.
+    Due,
+    /// It was, and this computer was connected to anew after it.
+    Done(Uuid),
+}
+
+/// How it was with a conversation while the app was away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// It has gone on all the while: its connection is as good as it was.
+    WentOn,
+    /// It was held, or there is none. What the phone is connected to may be
+    /// long gone, but for the computer that was `dialed` anew already.
+    Held { dialed: Option<Uuid> },
 }
 
 impl Beats {
@@ -61,7 +83,7 @@ impl Beats {
             last: clock.now(),
             clock,
             must_wake: false,
-            was_held: false,
+            dial: Dial::Good,
         }
     }
 
@@ -69,8 +91,18 @@ impl Beats {
         let now = self.clock.now();
         let is_held = now.duration_since(self.last) > HELD_AFTER;
         self.last = now;
-        self.must_wake |= is_held;
-        self.was_held |= is_held;
+        if is_held {
+            (self.must_wake, self.dial) = (true, Dial::Due);
+        }
+    }
+
+    /// Whether `speaker` is to be connected to anew now, which is done once.
+    fn dials(&mut self, speaker: Uuid) -> bool {
+        let is_due = self.dial == Dial::Due;
+        if is_due {
+            self.dial = Dial::Done(speaker);
+        }
+        is_due
     }
 }
 
@@ -115,6 +147,9 @@ pub struct Start {
     /// is.
     pub listens: Option<Listening>,
     pub held: Vec<Outgoing>,
+    /// The computer that makes the agent's voice, and what that is kept under
+    /// there; none where there is no computer.
+    pub speaker: Option<(Arc<dyn Computer>, String)>,
     pub when: When,
 }
 
@@ -176,6 +211,7 @@ impl Talks {
             agent,
             listens,
             held,
+            speaker,
             when,
         } = start;
         let mut open = locked(&self.open);
@@ -221,6 +257,9 @@ impl Talks {
         }
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
+        let speaking = speaker.map(|(computer, place)| {
+            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
+        });
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
         let mut rules = Loop::new(place, &agent, listens.unwrap_or_default(), false, now);
@@ -232,6 +271,7 @@ impl Talks {
             agent: agent.clone(),
             rules,
             conversation,
+            speaking,
             sound: Sounding(Arc::clone(&sound)),
             ear,
             voice: None,
@@ -345,16 +385,22 @@ impl Talks {
         }
     }
 
-    /// Whether a conversation has gone on all the while the app was away, so
-    /// that its connection is as good as it was.
-    pub fn went_on(&self) -> bool {
+    /// The app is in front again. Whoever asks connects anew to all that was
+    /// held.
+    pub fn returns(&self) -> Since {
         let open = locked(&self.open);
         let Some(open) = open.as_ref().filter(|open| !open.inputs.is_closed()) else {
-            return false;
+            return Since::Held { dialed: None };
         };
         let mut beats = locked(&open.beats);
         beats.beat();
-        !std::mem::take(&mut beats.was_held)
+        match std::mem::take(&mut beats.dial) {
+            Dial::Good => Since::WentOn,
+            Dial::Due => Since::Held { dialed: None },
+            Dial::Done(speaker) => Since::Held {
+                dialed: Some(speaker),
+            },
+        }
     }
 
     pub fn read(&self, place: Uuid, name: Name) -> Result<Option<String>, String> {
@@ -435,6 +481,7 @@ struct Shell {
     agent: String,
     rules: Loop,
     conversation: Conversation,
+    speaking: Option<Speaking>,
     sound: Sounding,
     ear: Arc<Ear>,
     voice: Option<Loaded>,
@@ -482,6 +529,7 @@ impl Shell {
     ) {
         let mut loading = Some(loading);
         let mut state = self.sound.0.state();
+        let mut lacks = self.speaking.as_ref().map(Speaking::lacks);
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -504,6 +552,14 @@ impl Shell {
                     None => pending().await,
                 }
             };
+            let lacked = async {
+                if let Some(lacks) = &mut lacks
+                    && lacks.changed().await.is_ok()
+                {
+                    return *lacks.borrow_and_update();
+                }
+                pending().await
+            };
             let input = tokio::select! {
                 biased;
                 // First, as what the person asks for next goes by it.
@@ -511,16 +567,22 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
+                lacks = lacked => Input::Lacks(lacks),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
                 }
                 _ = beats.tick() => {
-                    let must_wake = {
+                    let (must_wake, dials) = {
                         let mut beats = locked(&self.beats);
                         beats.beat();
-                        std::mem::take(&mut beats.must_wake)
+                        let speaking = self.speaking.as_ref();
+                        let dials = speaking.filter(|to| beats.dials(to.computer()));
+                        (std::mem::take(&mut beats.must_wake), dials)
                     };
+                    if let Some(speaking) = dials {
+                        speaking.wakes();
+                    }
                     if must_wake {
                         self.conversation.wake();
                     }
@@ -552,6 +614,14 @@ impl Shell {
     /// Does what follows of `input`; whether the conversation goes on.
     async fn takes(&mut self, input: Input) -> bool {
         let is_told = matches!(input, Input::Talk(_));
+        let is_cut = matches!(
+            input,
+            Input::Sound(State::Paused { .. })
+                | Input::Voice(Voice::Stopped(_) | Voice::Dropped(_) | Voice::Cut)
+        );
+        if let Some(speaking) = self.speaking.as_ref().filter(|_| is_cut) {
+            speaking.falls_silent();
+        }
         let now = locked(&self.beats).clock.now();
         for act in self.rules.takes(input, now) {
             if act == Act::End {
@@ -607,16 +677,32 @@ impl Shell {
                 let kept = Arc::clone(&self.talks.times);
                 spawn_blocking(move || kept.keep(times));
             }
-            Act::Speak(say) => self.tells_voice(|voice| match say {
-                Say::Words(words) => voice.speak(words, None),
-                Say::Tone => voice.play(tones::soft()),
-            }),
+            Act::Speak(Say::Tone, _) => self.tells_voice(|voice| voice.play(tones::soft())),
+            Act::Speak(Say::Words(words), Whose::Desk) => {
+                self.tells_voice(|voice| voice.speak(words, None));
+            }
+            Act::Speak(Say::Words(words), Whose::Agent(reply)) => self.reads(words, reply),
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
             Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
             Act::LetGo => self.tells_voice(Cascade::let_go),
             Act::End => {}
         }
+    }
+
+    /// Says the agent's `words`, of the answer to the message `reply`, in its
+    /// own voice.
+    fn reads(&self, words: String, reply: Option<Uuid>) {
+        let own = self.speaking.as_ref().and_then(|speaking| {
+            let voice = speaking.voice()?;
+            let is_cloud = voice.provider.is_cloud_speech();
+            Some((is_cloud.then(|| speaking.of(reply)), voice))
+        });
+        self.tells_voice(|voice| match own {
+            Some((Some(cloud), own)) => voice.speak_by(words, own, cloud),
+            Some((None, own)) => voice.speak(words, Some(own)),
+            None => voice.speak(words, None),
+        });
     }
 
     fn tells_voice(&self, tells: impl FnOnce(&Cascade)) {

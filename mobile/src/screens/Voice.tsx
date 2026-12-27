@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { removeModels, talkTimes, type SpeechModels } from "../native";
 import { push } from "../nav";
 import { setOf, useSpeech } from "../speech";
-import { PART_WORDS, seconds, usual, waitedIn, type Part, type Waited } from "../times";
+import { MAKER_WORDS, PART_WORDS, seconds, usual, usualMakers, waitedIn, type Part, type Waited } from "../times";
 import { Bar, Button, Problem, Sheet } from "../ui";
 import { sizeWords } from "../words";
 
@@ -82,6 +82,7 @@ function Quickness() {
         </div>
         <PartList parts={parts} />
       </div>
+      <Makers waits={waits} />
       <h3 className="heading">The last {waits.length === 1 ? "one" : Math.min(waits.length, SHOWN)}</h3>
       <ul className="card rows">
         {waits
@@ -102,6 +103,33 @@ function Quickness() {
       </ul>
       <p className="space muted">Only times are kept, never what was said.</p>
     </section>
+  );
+}
+
+/** How long each voice takes to make the first sentence of an answer. */
+function Makers({ waits }: { waits: readonly Waited[] }) {
+  const makers = usualMakers(waits);
+  return (
+    makers.length > 0 && (
+      <div className="card fetch">
+        <h3>Making the first sentence</h3>
+        <ul className="sizes">
+          {makers.map(({ by, in: took, failed }) => (
+            <li key={by}>
+              <span>
+                {MAKER_WORDS[by]}
+                {failed && (
+                  <small className="muted">
+                    Failed {failed.times === 1 ? "once" : `${failed.times} times`}, after {seconds(failed.after)}
+                  </small>
+                )}
+              </span>
+              {took !== null && <span className="muted">usually {seconds(took)}</span>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
   );
 }
 

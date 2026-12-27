@@ -262,6 +262,7 @@ export class StubNative {
       asks: [],
       notice: null,
       why: null,
+      lacks: null,
       needsTap: false,
       messages,
     };
