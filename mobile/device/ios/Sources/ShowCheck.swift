@@ -80,7 +80,7 @@ private struct ShowCheck {
     }
     picker?.begin(over: front)
     // The first time, longer than it is given to come up.
-    after(how == .cancelled ? 12 : 4) {
+    after(how == .cancelled ? 12 : 8) {
       guard came.isEmpty else { return told("\(from) wasn't up in time, or was given up on") }
       front { top in
         switch top {
@@ -97,7 +97,10 @@ private struct ShowCheck {
         after(how == .untold ? from.answersWithin + 3 : 3) {
           guard came.count == 1, let picked = came[0], picked.files.isEmpty, picked.refused.isEmpty
           else { return told("\(from), \(how), came to \(came)") }
-          front { left in told(left === top ? "\(from), \(how), stays" : nil) }
+          front { left in
+            let stays = left is PHPickerViewController || left is UIDocumentPickerViewController
+            told(stays ? "\(from), \(how), stays" : nil)
+          }
         }
       }
     }
@@ -118,6 +121,7 @@ private struct ShowCheck {
       closed.append($0)
       viewer = nil
     }
+    write("now", to: "show-check-viewing.txt")
     front { viewer?.begin(over: $0) }
     after(12) {
       guard closed.isEmpty else { return told("the viewer was given up on") }

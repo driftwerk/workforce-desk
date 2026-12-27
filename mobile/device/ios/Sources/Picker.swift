@@ -7,8 +7,8 @@ enum Source: String, Decodable {
   case photos, camera, files, paste
 
   /// How long after its screen is gone a choice may still come. Desk closes the
-  /// others once they answered, but iOS closes the files itself, and may copy
-  /// what was chosen first.
+  /// others once they answered, but iOS closes the files itself, and tells what
+  /// was chosen only after that.
   var answersWithin: TimeInterval { self == .files ? 10 : 1 }
 }
 
@@ -100,12 +100,8 @@ final class Picker: NSObject {
 
   private func show(_ picker: UIViewController, over front: InFront) {
     front { screen in
-      let gone = {
-        DispatchQueue.main.asyncAfter(deadline: .now() + self.pick.from.answersWithin) {
-          if !self.hasAnswered { self.end(with: []) }
-        }
-      }
-      picker.show(over: screen, gone: gone) { isShown in
+      let gone = { if !self.hasAnswered { self.end(with: []) } }
+      picker.show(over: screen, quiet: self.pick.from.answersWithin, gone: gone) { isShown in
         guard isShown else { return self.end(nil) }
         // Closed while it still came up, it may have stayed.
         if self.hasAnswered { picker.dismiss(animated: true) }

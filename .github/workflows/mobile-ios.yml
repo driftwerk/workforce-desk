@@ -141,11 +141,12 @@ jobs:
           came="$(xcrun simctl get_app_container booted "$app" data)/tmp/show-check.txt"
           rm -f "${came%.txt}"*
           SIMCTL_CHILD_DESK_SHOW_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
-          until=$((SECONDS + 230)); seen=
+          until=$((SECONDS + 230)); seen=; shown="$RUNNER_TEMP/logs/shown"
           until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do
-            if [ -z "$seen" ] && xcrun simctl io booted screenshot "$RUNNER_TEMP/shown.png" 2>/dev/null; then
-              sips -s format bmp -z 32 16 "$RUNNER_TEMP/shown.png" --out "$RUNNER_TEMP/shown.bmp" >/dev/null
-              python3 scripts/is-red.py "$RUNNER_TEMP/shown.bmp" && seen=1
+            if [ -z "$seen" ] && [ -s "${came%.txt}-viewing.txt" ]; then
+              xcrun simctl io booted screenshot "$shown.png" 2>/dev/null \
+                && sips -s format bmp -z 32 16 "$shown.png" --out "$shown.bmp" >/dev/null \
+                && python3 scripts/is-red.py "$shown.bmp" && seen=1 || true
             fi
             sleep 1
           done

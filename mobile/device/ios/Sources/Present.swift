@@ -9,10 +9,11 @@ extension UIViewController {
   /// its own, such as the photos and files to choose from, only a while after it
   /// is asked: right then they seem refused.
   ///
-  /// Once it was shown, `gone` is told when it isn't any more, however it went:
-  /// iOS doesn't promise to tell of each way.
+  /// Once it was shown, `gone` is told when it hasn't been for `quiet` seconds,
+  /// however it went: iOS doesn't promise to tell of each way.
   func show(
-    over: UIViewController?, gone: @escaping () -> Void, _ told: @escaping (Bool) -> Void
+    over: UIViewController?, quiet: TimeInterval, gone: @escaping () -> Void,
+    _ told: @escaping (Bool) -> Void
   ) {
     guard let over else { return told(false) }
     var isSettled = false
@@ -21,7 +22,7 @@ extension UIViewController {
       if isSettled { return self.dismiss(animated: true) }
       isSettled = true
       told(true)
-      self.waitUntilGone(gone)
+      self.waitUntilGone(quiet, gone)
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + patience) {
       guard !isSettled else { return }
@@ -32,8 +33,11 @@ extension UIViewController {
     }
   }
 
-  private func waitUntilGone(_ gone: @escaping () -> Void) {
-    if presentingViewController == nil { return gone() }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.waitUntilGone(gone) }
+  private func waitUntilGone(_ quiet: TimeInterval, _ gone: @escaping () -> Void) {
+    let wasGone = presentingViewController == nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + (wasGone ? quiet : 0.5)) {
+      if wasGone, self.presentingViewController == nil { return gone() }
+      self.waitUntilGone(quiet, gone)
+    }
   }
 }
