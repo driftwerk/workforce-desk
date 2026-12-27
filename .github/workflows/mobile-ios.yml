@@ -138,8 +138,9 @@ jobs:
         timeout-minutes: 5
         run: |
           app=xyz.driftwerk.desk.mobile
-          SIMCTL_CHILD_DESK_SHOW_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
           came="$(xcrun simctl get_app_container booted "$app" data)/tmp/show-check.txt"
+          rm -f "$came"
+          SIMCTL_CHILD_DESK_SHOW_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
           until=$((SECONDS + 150))
           until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do sleep 1; done
           cat "$came"

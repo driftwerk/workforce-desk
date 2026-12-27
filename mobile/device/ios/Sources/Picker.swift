@@ -62,8 +62,6 @@ final class Picker: NSObject {
       how.preferredAssetRepresentationMode = .current
       let photos = PHPickerViewController(configuration: how)
       photos.delegate = self
-      // Swiped away, it tells its own delegate nothing.
-      photos.presentationController?.delegate = self
       show(photos, over: front)
     case .files:
       let files = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
@@ -93,7 +91,12 @@ final class Picker: NSObject {
   private func show(_ picker: UIViewController, over front: InFront) {
     front { screen in
       picker.show(over: screen) { isShown in
-        if !isShown { self.end(nil) }
+        guard isShown else { return self.end(nil) }
+        // Closed while it still came up, it may have stayed.
+        if self.done == nil { return picker.dismiss(animated: true) }
+        // Swiped away, it may tell no one: iOS promises only Cancel.
+        let sheet = picker.presentationController
+        if sheet?.delegate == nil { sheet?.delegate = self }
       }
     }
   }

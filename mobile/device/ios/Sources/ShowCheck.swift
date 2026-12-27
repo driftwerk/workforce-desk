@@ -10,8 +10,8 @@ func checkShownIfAsked(over front: @escaping Picker.InFront) {
   guard ProcessInfo.processInfo.environment["DESK_SHOW_CHECK"] != nil else { return }
   let folder = FileManager.default.temporaryDirectory
   DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-    check(.photos, folder, front) { photos in
-      check(.files, folder, front) { files in
+    checkTwice(.photos, folder, front) { photos in
+      checkTwice(.files, folder, front) { files in
         checkViewer(folder, front) { viewer in
           let wrong = [photos, files, viewer].compactMap { $0 }
           let said = wrong.isEmpty ? "passed" : "FAILED: \(wrong.joined(separator: "; "))"
@@ -29,6 +29,16 @@ private func after(_ seconds: TimeInterval, _ does: @escaping () -> Void) {
   DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: does)
 }
 
+/// The first time on a new simulator can take longer than the person is made to
+/// wait, so what goes wrong once is tried again.
+private func checkTwice(
+  _ from: Source, _ folder: URL, _ front: @escaping Picker.InFront, _ told: @escaping Told
+) {
+  check(from, folder, front) { wrong in
+    wrong == nil ? told(nil) : check(from, folder, front, told)
+  }
+}
+
 private func check(
   _ from: Source, _ folder: URL, _ front: @escaping Picker.InFront, _ told: @escaping Told
 ) {
@@ -41,8 +51,11 @@ private func check(
   picker?.begin(over: front)
   // Longer than it is given to come up.
   after(15) {
-    guard came.isEmpty else { return told("\(from) was given up on") }
+    guard came.isEmpty else { return told("\(from) wasn't up in time, or was given up on") }
     front { top in
+      guard top?.presentationController?.delegate != nil else {
+        return told("nothing hears \(from) swiped away")
+      }
       switch top {
       case let photos as PHPickerViewController:
         guard let listens = photos.delegate else { return told("nothing listens to the photos") }

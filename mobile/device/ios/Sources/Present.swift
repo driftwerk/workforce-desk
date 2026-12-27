@@ -4,7 +4,7 @@ import UIKit
 private let patience: TimeInterval = 10
 
 extension UIViewController {
-  /// Shows `given` over this, and tells once whether iOS did. It shows some of
+  /// Shows this over `over`, and tells once whether iOS did. It shows some of
   /// its own, such as the photos and files to choose from, only a while after it
   /// is asked: right then they seem refused.
   func show(over: UIViewController?, _ told: @escaping (Bool) -> Void) {
