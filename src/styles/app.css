@@ -2011,10 +2011,13 @@ button.thread-bar:hover {
 
 /* What a boss's main DM shows of its channels (mockups 1 and 3): a line
    pointing to what one said, amber when it asks you; your words moved to
-   one; the boss's one-line offer to move them there. */
+   one; the boss's one-line offer to move them there. A line's name and
+   what it says after it give way together, a short tail kept whole, and
+   on a narrow line the tail goes; a question keeps room to be read. */
 .ptr {
   display: grid;
-  grid-template-columns: 14px minmax(0, max-content) minmax(0, 1fr) auto auto;
+  grid-template-columns: 14px minmax(0, max-content) minmax(0, max-content) minmax(0, 1fr) auto auto;
+  container-type: inline-size;
   align-items: center;
   column-gap: 9px;
   padding: 6px 10px;
@@ -2042,6 +2045,17 @@ button.thread-bar:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ptr:not(.ptr-needs, .ptr-asks) > .ptr-time {
+  grid-column: 5;
+}
+.ptr:not(.ptr-needs, .ptr-asks) > .ptr-open {
+  grid-column: 6;
+}
+@container (max-width: 420px) {
+  .ptr:not(.ptr-needs, .ptr-asks) > .ptr-what {
+    display: none;
+  }
+}
 .ptr-time {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -2053,6 +2067,7 @@ button.thread-bar:hover {
   text-underline-offset: 3px;
 }
 .ptr.ptr-needs {
+  grid-template-columns: 14px minmax(0, max-content) minmax(16ch, 1fr) auto auto;
   padding: 10px 12px;
   border-radius: var(--radius);
   background: var(--blocked-soft);
@@ -2063,7 +2078,7 @@ button.thread-bar:hover {
   color: var(--blocked);
 }
 .ptr.ptr-asks {
-  grid-template-columns: 14px minmax(0, max-content) minmax(0, 1fr) auto;
+  grid-template-columns: 14px minmax(0, max-content) minmax(16ch, 1fr) auto;
   row-gap: 8px;
 }
 .ptr-acts {

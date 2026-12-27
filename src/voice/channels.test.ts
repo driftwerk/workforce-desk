@@ -46,6 +46,7 @@ const channel = (anchor: string, title: string, over: Partial<WorkChannel> = {})
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
+  retiredAt: null,
   slack: null,
   read: null,
   unread: null,
@@ -134,6 +135,11 @@ describe("where what's said to a boss aloud goes", () => {
     expect(spokenIn(BASE)).toBe(BASE);
   });
 
+  it("is main where the thread open is a retired channel's, whose answers come to main", () => {
+    useChat.setState({ channels: { [BASE]: [{ ...BILLING, item: null, state: "archived", retiredAt: "2026-12-20T08:00:00Z" }] } });
+    expect(spokenIn(BASE)).toBe(BASE);
+  });
+
   it("speaks to the channel open, and reads out only its answers, waiting as the boss's", () => {
     fresh().heard({ agent: "Allan", text: "how's the export going?" });
     expect(useChat.getState().send).toHaveBeenCalledWith(IN_BILLING, "how's the export going?", expect.anything());
@@ -156,15 +162,15 @@ describe("where what's said to a boss aloud goes", () => {
 
 describe("the switch command", () => {
   it("finds a place by its whole title, the titles it starts, or all its words, and main", () => {
-    expect(switchAsked("Switch to billing export.", CHANNELS)).toEqual({ to: { anchor: "row-1", title: "Billing export", group: "Working" } });
-    expect(switchAsked("go to fridays release", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release", group: "Done" } });
-    expect(switchAsked("okay take me to the release channel", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release", group: "Done" } });
-    expect(switchAsked("back to main", CHANNELS)).toEqual({ to: { anchor: null, title: "Main", group: "Main" } });
-    expect(switchAsked("Go back to the main chat, please", CHANNELS)).toEqual({ to: { anchor: null, title: "Main", group: "Main" } });
+    expect(switchAsked("Switch to billing export.", CHANNELS)).toEqual({ to: { anchor: "row-1", title: "Billing export" } });
+    expect(switchAsked("go to fridays release", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release" } });
+    expect(switchAsked("okay take me to the release channel", CHANNELS)).toEqual({ to: { anchor: "row-3", title: "Friday's release" } });
+    expect(switchAsked("back to main", CHANNELS)).toEqual({ to: { anchor: null, title: "Main" } });
+    expect(switchAsked("Go back to the main chat, please", CHANNELS)).toEqual({ to: { anchor: null, title: "Main" } });
     expect(switchAsked("switch to billing", CHANNELS)).toEqual({
       among: [
-        { anchor: "row-2", title: "Billing retries", group: "Needs you" },
-        { anchor: "row-1", title: "Billing export", group: "Working" },
+        { anchor: "row-2", title: "Billing retries" },
+        { anchor: "row-1", title: "Billing export" },
       ],
     });
   });
@@ -177,9 +183,9 @@ describe("the switch command", () => {
   });
 
   it("says where it went, or which it could be", () => {
-    expect(switchSaid({ to: { anchor: "row-1", title: "Billing export", group: "Working" } })).toBe("Now in Billing export.");
-    expect(switchSaid({ to: { anchor: null, title: "Main", group: "Main" } })).toBe("Back in main.");
-    const among = (...titles: string[]) => ({ among: titles.map((title, i) => ({ anchor: `r${i}`, title, group: "Working" })) });
+    expect(switchSaid({ to: { anchor: "row-1", title: "Billing export" } })).toBe("Now in Billing export.");
+    expect(switchSaid({ to: { anchor: null, title: "Main" } })).toBe("Back in main.");
+    const among = (...titles: string[]) => ({ among: titles.map((title, i) => ({ anchor: `r${i}`, title })) });
     expect(switchSaid(among("A", "B"))).toBe("Which one: A or B?");
     expect(switchSaid(among("A", "B", "C"))).toBe("Which one: A, B or C?");
   });

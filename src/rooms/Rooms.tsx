@@ -50,7 +50,7 @@ import { SearchBar, SearchResults, useDmSearch } from "./DmSearch";
 import { useSearchMarks } from "../ui/searchMarks";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
 import { SlackDraftCard } from "./SlackDraft";
-import { offersMove } from "./workList";
+import { offersMove } from "./oldRows";
 import { AnswerQuote, HelperChip, StartedChip, ThreadChip, ThreadWorking, threadsWorking, useDmThreads, useThreadsAreHelpers } from "./DmThread";
 import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, isAnswerRow } from "../threads/answers";

@@ -17,6 +17,8 @@ interface Old {
   pausedSaid?: string;
   unread?: number;
   thread?: { from: "user" | "agent"; text: string; at: number; note?: boolean }[];
+  /** What main's line says of it once the hub folded its updates. */
+  folded?: string;
 }
 
 const OLD: Old[] = [
@@ -62,7 +64,13 @@ const OLD: Old[] = [
   { id: "o-sidebar", text: "tidy the sidebar groups", at: 160 },
   { id: "o-vendor", text: "ask the vendor about SSO", at: 150 },
   { id: "o-quarry", text: "ship quarry tonight if green", at: 140 },
-  { id: "o-bucket", text: "which cron jobs still write to the old reports bucket", at: 130 },
+  {
+    id: "o-bucket",
+    text: "which cron jobs still write to the old reports bucket",
+    at: 130,
+    folded:
+      "3 updates · last: found four cron jobs still writing to the old reports bucket: the nightly export, the weekly digest, the invoice archiver and a forgotten test job on the staging box that nobody has owned since the spring move",
+  },
   { id: "o-fonts", text: "the fonts look blurry on the windows build", at: 120 },
   { id: "o-invoices", text: "chase the two unpaid invoices from october", at: 110 },
   { id: "o-ci", text: "CI is slow again", at: 100 },
@@ -120,18 +128,40 @@ export const oldChannels = (archived: boolean) =>
     unread: { count: o.unread ?? 0, for_you: o.unread ?? 0, first: null, last: null, capped: false },
   }));
 
+/** The boss's channels as a hub that retired them lists them when asked
+ *  (`retired=1`): each its work main's again, archived, saying when, with
+ *  what's unread in it. */
+export const retiredChannels = () =>
+  oldChannels(true).map((c) => ({
+    ...c,
+    item: null,
+    handle: null,
+    channel_state: "archived",
+    paused: null,
+    paused_said: null,
+    resumable: null,
+    running: false,
+    sessions: [],
+    needs: 0,
+    retired_at: ago(60),
+  }));
+
+/** `text` as the hub names a channel after it: whole, or cut at the last
+ *  word that fits in 60 characters. */
+const cut = (text: string): string => (text.length <= 60 ? text : text.slice(0, text.lastIndexOf(" ", 60)));
+
 /** Main's history: each of the person's messages, then the boss's pointer
  *  line to the channel it opened for it. */
 export const OLD_HISTORY = OLD.flatMap((o) => [
   said(`m-${o.id}`, "user", o.text, o.at),
-  said(`p-${o.id}`, "agent", `#${o.text.slice(0, 60)} · ${o.needs ? "asks you something" : "started a session on it"}`, o.at - 1, { pointer: { conversation: `c-${o.id}`, updates: 1 } }),
+  said(`p-${o.id}`, "agent", `#${cut(o.text)} · ${o.needs ? "asks you something" : (o.folded ?? "started a session on it")}`, o.at - 1, { pointer: { conversation: `c-${o.id}`, updates: 1 } }),
 ]).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
 /** The threads as today's `/threads` lists them: those with a message,
- *  counting notes. */
-export const oldThreads = () =>
+ *  counting notes, at work where its hub still `runs` the channels. */
+export const oldThreads = (runs: boolean) =>
   OLD.filter((o) => o.thread?.length)
-    .map((o) => ({ parent: `p-${o.id}`, replies: o.thread!.length, last_at: ago(lastOf(o)), authors: [...new Set(o.thread!.map((t) => t.from))], working: !!o.running }))
+    .map((o) => ({ parent: `p-${o.id}`, replies: o.thread!.length, last_at: ago(lastOf(o)), authors: [...new Set(o.thread!.map((t) => t.from))], working: runs && !!o.running }))
     .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at));
 
 /** Thread `parent`'s own messages, oldest first. */

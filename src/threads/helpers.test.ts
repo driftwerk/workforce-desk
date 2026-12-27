@@ -3,6 +3,7 @@ import type { WorkChannel } from "../chat/channels";
 import { helperChild as helper } from "./testing";
 import type { ChatMessage } from "../chat/types";
 import {
+  helped,
   helperChip,
   helpersByAnchor,
   helperName,
@@ -11,6 +12,7 @@ import {
   helpersLine,
   helperState,
   isReply,
+  prLabel,
   SAID_MAX,
   withHelper,
 } from "./helpers";
@@ -125,5 +127,22 @@ describe("a boss's helpers", () => {
     expect(withHelper(listed, helper()).mark).toBeNull();
     const h2 = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name", mark: "needs" })!;
     expect(withHelper(h2, helper({ running: true }))).toMatchObject({ name: "Hub's name", mark: "needs" });
+  });
+
+  it("take an old channel's thread over, by their name, else the channel's, keeping what's unread", () => {
+    const unread = { count: 2, for_you: 1, first: null, last: null, capped: false };
+    const old = { ...parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z" })!, name: "Billing export", origin: "retired" as const, unread };
+    expect(helped(old, helper({ name: "Export helper" }))).toMatchObject({ name: "Export helper", mark: null, origin: null, unread });
+    expect(helped(old, helper({ name: null }))).toMatchObject({ name: "Billing export", origin: null });
+    const plain = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name" })!;
+    expect(helped(plain, helper({ name: "Export helper" }))).toBe(plain);
+  });
+});
+
+describe("a helper's PR", () => {
+  it("is said by its number where it has one", () => {
+    expect(prLabel("driftwerk/workforce#612")).toBe("PR #612");
+    expect(prLabel("https://github.com/driftwerk/workforce/pull/612/")).toBe("PR #612");
+    expect(prLabel(" the billing PR ")).toBe("the billing PR");
   });
 });

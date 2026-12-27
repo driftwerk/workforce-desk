@@ -38,9 +38,9 @@ import {
   type Hearing,
   type LearnLanguage,
 } from "./api";
+import { titleOf } from "../threads/channels";
 import { announcement, movedRows, movedTo, showSpoken, spokenIn, switchAsked, switchSaid, type SwitchAsked } from "./channels";
 import { spokenVoiceOf, useVoiceChoices } from "./choices";
-import { titleOf } from "../rooms/workList";
 import { targetDm } from "./dms";
 import { voiceEngine } from "./engines";
 import { claimMode, forget, holdDone, micFailed, owner, pressHold, releaseHold, repliesOver, replyStarted, switchTalk, toggleMute, toggleTalk, useMic } from "./mic";

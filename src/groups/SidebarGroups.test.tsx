@@ -103,7 +103,7 @@ describe("groups in the sidebar", () => {
   it("nests no work channels under the boss shown, even in a narrow window", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.startsWith("(max-width"), addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
     const work = { item: "i1", helps: null, name: null, handle: "w1", ticket: null, pr: null, state: "open" as const, paused: null, pausedSaid: null, resumable: null, running: false, queued: false, sessions: [], replies: 1, lastAt: null };
-    const more = { doneEvidence: null, ticketTitle: null, openedAt: null, archivesAt: null, slack: null, read: null, unread: null };
+    const more = { doneEvidence: null, ticketTitle: null, openedAt: null, archivesAt: null, slack: null, read: null, unread: null, retiredAt: null };
     useDesk.setState({ view: "rooms", activeRoom: null, inbox: false });
     useChat.setState({ activeAgent: "remote/ada", channels: { "remote/ada": [{ ...work, ...more, conversation: "c1", anchor: "a1", title: "Billing export", needs: 1 }] } });
     groups();
