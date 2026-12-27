@@ -179,7 +179,7 @@ const { Rooms } = await import("../../src/rooms/Rooms");
 const { NeedsView } = await import("../../src/needs/NeedsView");
 const { readAllNeeds } = await import("../../src/needs/store");
 const { SidePanel, Stage } = await import("../../src/panels/Stage");
-const { useMainKey } = await import("../../src/shell/mainName");
+const { useMainKey, useMainName } = await import("../../src/shell/mainName");
 const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../../src/threads/ThreadsView");
 const { coversMain } = await import("../../src/threads/layout");
 const { useThreads } = await import("../../src/threads/store");
@@ -253,6 +253,7 @@ function Shell() {
   const shown = thread ? [...panels, thread] : panels;
   const layout = useThreadsLayout(shown.length);
   const mainKey = useMainKey();
+  const mainName = useMainName();
   const view = useDesk((s) => s.view);
   const settings = useUi((u) => u.settings !== null);
   return (
@@ -267,7 +268,7 @@ function Shell() {
           <Stage
             away={coversMain(layout)}
             mainKey={mainKey}
-            mainName="Desk"
+            mainName={mainName}
             panels={shown}
             main={view === "rooms" ? <Rooms /> : view === "needs" ? <NeedsView /> : <h1 style={{ padding: 32, textTransform: "capitalize" }}>{view}</h1>}
           />
