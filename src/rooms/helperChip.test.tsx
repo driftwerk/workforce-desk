@@ -86,7 +86,7 @@ describe("a helper's chip under your message in main", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
     fireEvent.click(chip());
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "wren", parent: "row-1" }, named: "Larkspur PRs" });
+    expect(useThreads.getState()).toMatchObject({ selected: { kind: "dm", hub: "dw", agent: "wren", parent: "row-1" }, named: "Larkspur PRs" });
     expect(chip().getAttribute("aria-current")).toBe("true");
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
   });

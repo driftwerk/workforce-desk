@@ -34,6 +34,7 @@ const OPENINGS: readonly RegExp[] = [
   /^(?:hi|hey|hello|yo)\s+/i,
   /^(?:ok(?:ay)?|right|so|um+|well|alright|thanks|thank\s+you)\b\s*[,!.:;—–-]\s*/i,
   /^(?:ok(?:ay)?|alright)\s+(?:so\s+)?/i,
+  /^(?:so|well|um+)\s+/i,
   /^(?:please|pls|can\s+(?:you|u)|could\s+you|would\s+you|will\s+you)\s+/i,
 ];
 

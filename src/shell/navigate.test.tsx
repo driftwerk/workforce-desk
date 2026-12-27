@@ -153,21 +153,26 @@ describe("asking for focus", () => {
 });
 
 describe("asking for the stage", () => {
-  it("steps a covering Threads view back for anything but a thread", () => {
+  it("steps a covering Threads view back for anything but an agent's thread, a room's opening in its room", () => {
     const before = useThreads.getState().stageAsks;
     openTarget({ kind: "room", roomId: "r", threadId: null });
     expect(useThreads.getState().stageAsks).toBe(before + 1);
-    openTarget({ kind: "thread", ref: { kind: "room", room: "r", thread: "t" } });
+    openTarget({ kind: "thread", ref: { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } });
     expect(useThreads.getState().stageAsks).toBe(before + 1);
+    openTarget({ kind: "thread", ref: { kind: "room", room: "r1", thread: "m-1" } });
+    expect(useThreads.getState().stageAsks).toBe(before + 2);
   });
 });
 
 describe("a thread target", () => {
-  it("opens the Threads view on that thread, focusing nothing in the sidebar", () => {
+  it("opens that thread on the stage's far right over its agent's chat, without the list", () => {
     useThreads.setState({ open: false, selected: null });
+    const openDm = vi.fn();
+    useChat.setState({ openDm });
     const ref = { kind: "dm", hub: "dw", agent: "kestrel", parent: "p1" } as const;
     openTarget({ kind: "thread", ref });
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: ref });
-    expect(useDesk.getState()).toMatchObject({ view: "dashboard", openId: null, activeRoom: null });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: ref });
+    expect(useDesk.getState()).toMatchObject({ openId: null, activeRoom: null });
+    expect(openDm).toHaveBeenCalledWith("dw/kestrel");
   });
 });

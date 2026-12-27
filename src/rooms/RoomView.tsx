@@ -23,6 +23,8 @@ import { SidePanel } from "../panels/Stage";
 import { useFocusRequest } from "../shell/focus";
 import { inRoom } from "../unread/badges";
 import { useInPane } from "./inPane";
+import { WORDLESS } from "../threads/list";
+import { firstSummary } from "../threads/summary";
 
 /** Files dropped anywhere on a room or thread go with its next message. */
 type Files = ReturnType<typeof usePendingFiles>;
@@ -215,6 +217,7 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
   const needs = useMemo(() => inRoom(floorNeeds, room.id), [floorNeeds, room.id]);
   if (!parent) return null;
   const replies = all.filter((m) => m.threadId === parent.id);
+  const summary = firstSummary([parent.content, replies[0]?.content]);
   const writers = [...new Set([parent.author, ...replies.map((m) => m.author)])];
   return (
     <SidePanel
@@ -225,7 +228,9 @@ export function ThreadPanel({ room, thread }: { room: Room; thread: string }) {
       title={
         <span className="thread-head">
           <span className="thread-head-row">
-            <b className="display rpanel-name">Thread</b>
+            <b className="display rpanel-name" title={summary?.full}>
+              {summary?.short ?? WORDLESS}
+            </b>
             <span className="member-stack">
               {writers.map((w) => (
                 <MemberMark key={w} member={w} name={author(w).name} size="sm" />

@@ -39,8 +39,9 @@ import { listedIn } from "./workList";
 import { openChannel, PaneChannel } from "./picked";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import type { ThreadRef } from "../threads/list";
-import { summaryOf } from "../threads/summary";
+import { READING, readRepliesOf, summaryFor, type ThreadRef } from "../threads/list";
+import { summaryOf, type Summary } from "../threads/summary";
+import { isWorkingNote } from "../chat/notes";
 import { parentOpenIn, selectThread, useThreads } from "../threads/store";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
@@ -140,22 +141,31 @@ const wordsOf = (key: string, id: string): string | undefined => {
   return (s.histories[key]?.messages.find((m) => m.id === id) ?? s.conversations[key]?.messages.find((m) => m.id === id) ?? s.starting[key]?.find((m) => m.id === id))?.content;
 };
 
-/** Opens thread `parent` of agent `agent`'s DM in the Threads view, by
- *  `named` or the start of its message; where that view doesn't show it,
- *  or it is one of its boss's work channels, beside the DM in Rooms or in
- *  its place: from a grid's pane or the side panel (`inPane`), which have
- *  no room for it, the DM opens there first. */
+/** Shows agent `agent`'s chat in main, where its threads open, unless it
+ *  shows there already. */
+export const showChat = (agent: string): void => {
+  const chat = useChat.getState();
+  const desk = useDesk.getState();
+  if (desk.view === "rooms" && !desk.activeRoom && chat.activeAgent === agent) return;
+  if (chat.panelAgent === agent) chat.setPanelAgent(null);
+  void desk.openRoom(null);
+  useUi.getState().setAgentTab(agent, "chat");
+  chat.openDm(agent);
+};
+
+/** Opens thread `parent` of agent `agent`'s DM on the stage's far right
+ *  over its chat, by `named` or what its message is about; where the
+ *  Threads view doesn't show it, or it is one of its boss's work channels,
+ *  beside the DM in Rooms or in its place: from a grid's pane or the side
+ *  panel (`inPane`), which have no room for it, the DM opens there first. */
 export const openDmThread = (agent: string, parent: string, inPane = false, named?: string): void => {
   const ref = inView(agent, parent);
   const channel = listedIn(useChat.getState().channels[agent] ?? [], parent);
-  if (ref && !channel) return selectThread(ref, null, named ?? summaryOf(wordsOf(agent, parent))?.short ?? null);
-  if (inPane) {
-    const chat = useChat.getState();
-    if (chat.panelAgent === agent) chat.setPanelAgent(null);
-    void useDesk.getState().openRoom(null);
-    useUi.getState().setAgentTab(agent, "chat");
-    chat.openDm(agent);
+  if (ref && !channel) {
+    showChat(agent);
+    return selectThread(ref, null, named ?? summaryOf(wordsOf(agent, parent))?.short ?? null);
   }
+  if (inPane) showChat(agent);
   if (channel) openChannel(agent, parent);
   else useUi.getState().setDmThread(agent, parent);
 };
@@ -459,9 +469,20 @@ const ThreadComposer = memo(function ThreadComposer({
   );
 });
 
-/** A thread of the DM: its first message, the replies, and a reply box. */
+/** What thread `parent` of DM `key` is about, from the words loaded of
+ *  it: the message it is on, unless that is a working note, else its first
+ *  reply that says something. */
+const useThreadSummary = (key: string, parent: string): Summary | null => {
+  const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
+  const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
+  return useMemo(() => summaryFor(null, [first && !isWorkingNote(first) ? first.content : null, replies && readRepliesOf(replies, true).first]), [first, replies]);
+};
+
+/** A thread of the DM: what it is about, its first message, the replies,
+ *  and a reply box. */
 export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
   const close = useUi((u) => u.setDmThread);
+  const summary = useThreadSummary(agentKey(agent), parent);
   return (
     <SidePanel
       className="thread-panel"
@@ -471,7 +492,9 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
       title={
         <span className="thread-head">
           <span className="thread-head-row">
-            <b className="display rpanel-name">Thread</b>
+            <b className="display rpanel-name" title={summary?.full}>
+              {summary?.short ?? READING}
+            </b>
           </span>
         </span>
       }

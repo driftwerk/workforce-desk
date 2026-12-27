@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import type { ListedThread, ThreadRow } from "./list";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
-import { forgetThread, goneFrom, MOVED_DEBOUNCE_MS, PAGE, readDm, readOlder, readRooms, refreshThreads, ROOM_PAGE, selectThread, showRoomThread, threadsLast, threadsMoved, threadsOpen, useListing, useThreads } from "./store";
+import { useUi } from "../shell/ui";
+import { forgetThread, goneFrom, MOVED_DEBOUNCE_MS, oneThreadOpen, PAGE, readDm, readOlder, refreshThreads, selectThread, threadsLast, threadsMoved, threadsOpen, useChatAgent, useListing, useThreads } from "./store";
 
 // The view's state: open or folded, the thread open, and each agent's
 // threads read a page at a time, or whole from an older hub.
@@ -86,14 +87,29 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("open and picked", () => {
-  it("opens on the thread picked, keeping what it had loaded for the same one", () => {
+  it("opens the thread picked without the list, keeping what it had loaded for the same one", () => {
     selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: { parent: "t-1" } });
-    useThreads.setState({ opened: { id: "t-1" } as never, open: false });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "t-1" }, kept: true });
+    useThreads.setState({ opened: { id: "t-1" } as never });
     selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
-    expect(useThreads.getState()).toMatchObject({ open: true, opened: { id: "t-1" } });
+    expect(useThreads.getState()).toMatchObject({ opened: { id: "t-1" } });
     selectThread(null);
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: null, opened: null });
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: null, opened: null, kept: false });
+  });
+
+  it("keeps one thread open: one opened beside a room or a DM closes the view's, and the view's closes it", () => {
+    const stop = oneThreadOpen();
+    selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "t-1" });
+    useUi.getState().setDmThread("h/kestrel", "t-2");
+    expect(useThreads.getState().selected).toBeNull();
+    useUi.getState().setRoomThread("r", "p");
+    expect(useUi.getState()).toMatchObject({ roomThreads: { r: "p" }, dmThreads: {} });
+    selectThread({ kind: "room", room: "r", thread: "q" });
+    expect(useUi.getState()).toMatchObject({ roomThreads: {}, dmThreads: {} });
+    expect(useThreads.getState().selected).toMatchObject({ thread: "q" });
+    useUi.getState().setRoomThread("r", null);
+    expect(useThreads.getState().selected).toMatchObject({ thread: "q" });
+    stop();
   });
 
   it("forgets a thread gone without opening the view", () => {
@@ -323,45 +339,6 @@ describe("threadsMoved", () => {
 
 });
 
-describe("room threads", () => {
-  it("starts again when more replies came than a page holds, and joins up otherwise", async () => {
-    let replies = Array.from({ length: ROOM_PAGE + 20 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", createdAt: minute(i + 200) }));
-    const search = vi.fn(async (f: { before?: string }, limit: number) => replies.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ message })));
-    useDesk.setState({ hub: { search, roomMessage: async () => ({ id: "p", roomId: "r" }) } as never, timelines: {} });
-    await readRooms();
-    await readRooms(true);
-    expect(useThreads.getState().rooms).toMatchObject({ more: false });
-    replies = [{ id: "new", roomId: "r", threadId: "p", createdAt: minute(0) }, ...replies];
-    await readRooms();
-    expect(useThreads.getState().rooms.replies).toHaveLength(ROOM_PAGE + 21);
-    replies = [...Array.from({ length: ROOM_PAGE }, (_, i) => ({ id: `n${i}`, roomId: "r", threadId: "p", createdAt: minute(i - 200) })), ...replies];
-    await readRooms();
-    expect(useThreads.getState().rooms).toMatchObject({ more: true });
-    expect(useThreads.getState().rooms.replies).toHaveLength(ROOM_PAGE);
-    useDesk.setState({ hub: null });
-  });
-
-  it("goes on paging past a full page that holds a message in no thread", async () => {
-    const hits = [{ id: "top", roomId: "r", createdAt: minute(0) }, ...Array.from({ length: ROOM_PAGE + 5 }, (_, i) => ({ id: `m${i}`, roomId: "r", threadId: "p", createdAt: minute(i + 1) }))];
-    const search = vi.fn(async (f: { before?: string }, limit: number) => hits.filter((m) => !f.before || m.createdAt < f.before).slice(0, limit).map((message) => ({ message })));
-    useDesk.setState({ hub: { search, roomMessage: async () => ({ id: "p", roomId: "r" }) } as never, timelines: {} });
-    await readRooms();
-    expect(useThreads.getState().rooms).toMatchObject({ more: true });
-    useDesk.setState({ hub: null });
-  });
-
-  it("forgets one its hub no longer has, and keeps one it couldn't read", async () => {
-    const roomMessage = vi.fn().mockRejectedValueOnce(new HubError(500, "busy")).mockRejectedValueOnce(new HubError(404, "no such message"));
-    useDesk.setState({ hub: { roomMessage } as never, timelines: {} });
-    const ref = { kind: "room", room: "r", thread: "p" } as const;
-    useThreads.setState({ open: false, selected: ref });
-    await showRoomThread("r", "p");
-    expect(useThreads.getState().selected).toEqual(ref);
-    await showRoomThread("r", "p");
-    expect(useThreads.getState()).toMatchObject({ open: false, selected: null });
-  });
-});
-
 describe("useListing", () => {
   it("names a hub whose agents couldn't be read, and doesn't wait on its threads", () => {
     hubWith([FEATURES.dmThreads, FEATURES.threads]);
@@ -372,24 +349,74 @@ describe("useListing", () => {
     expect(result.current).toMatchObject({ unreachable: ["Hub"], complete: true, cursor: null });
     useChat.setState({ rosterErrors: {} });
   });
+
+  it("lists one agent's threads alone where asked, paging and naming only its hub", () => {
+    useChat.setState({
+      hubs: [
+        { id: "h", label: "Hub", url: "http://hub.test", local: false },
+        { id: "g", label: "Other hub", url: "http://g.test", local: false },
+      ] as never,
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", isDefault: false },
+        { hubId: "g", id: "wren", name: "Wren", isDefault: false },
+      ] as never,
+      hubFeatures: { h: new Set([FEATURES.dmThreads, FEATURES.threads]), g: new Set([FEATURES.dmThreads, FEATURES.threads]) },
+      rosterErrors: { g: "unreachable" },
+    });
+    useThreads.setState({
+      dms: {
+        "h/kestrel": { hub: "h", agent: "kestrel", threads: [thread(1)], more: false, oldest: minute(1), state: "ready", paged: true },
+        "g/wren": { hub: "g", agent: "wren", threads: [thread(2)], more: true, oldest: minute(2), state: "ready", paged: true },
+      },
+    });
+    const { result } = renderHook(() => useListing("h/kestrel"));
+    expect(result.current.rows.map((r) => r.key)).toEqual(["h/kestrel#t-1"]);
+    expect(result.current).toMatchObject({ complete: true, unreachable: [] });
+    useChat.setState({ rosterErrors: {} });
+  });
+});
+
+describe("useChatAgent", () => {
+  it("is the agent whose chat main shows, on its chat tab, where its hub has DM threads, boss or not; none on every other screen", () => {
+    hubWith([FEATURES.dmThreads]);
+    useChat.setState({ activeAgent: "h/kestrel" });
+    useDesk.setState({ view: "rooms", activeRoom: null });
+    const { result, rerender } = renderHook(() => useChatAgent());
+    expect(result.current).toBe("h/kestrel");
+    act(() => useDesk.setState({ activeRoom: "r1" }));
+    expect(result.current).toBeNull();
+    for (const view of ["dashboard", "settings", "sessions", "board"] as const) {
+      act(() => useDesk.setState({ view: view as never, activeRoom: null }));
+      expect(result.current, view).toBeNull();
+    }
+    act(() => useDesk.setState({ view: "rooms" }));
+    expect(result.current).toBe("h/kestrel");
+    act(() => useUi.getState().setAgentTab("h/kestrel", "settings"));
+    expect(result.current, "its settings tab").toBeNull();
+    act(() => useUi.getState().setAgentTab("h/kestrel", "chat"));
+    expect(result.current).toBe("h/kestrel");
+    act(() => useChat.setState({ hubFeatures: { h: new Set() } }));
+    rerender();
+    expect(result.current, "a hub without DM threads").toBeNull();
+  });
 });
 
 describe("goneFrom", () => {
   const ref = { kind: "dm", hub: "h", agent: "kestrel", parent: "t-9" } as const;
-  const feed = (more: boolean, state: "ready" | "loading" = "ready") => ({ dms: { "h/kestrel": { hub: "h", agent: "kestrel", threads: [], more, oldest: null, state, paged: true } }, rooms: { replies: [], more: false, oldest: null, state: "ready" as const } });
-  const known = { agents: new Set(["h/kestrel"]), rooms: new Set(["r"]) };
+  const feed = (more: boolean, state: "ready" | "loading" = "ready") => ({ "h/kestrel": { hub: "h", agent: "kestrel", threads: [], more, oldest: null, state, paged: true } });
+  const agents = new Set(["h/kestrel"]);
 
-  it("is gone only once settled without it", () => {
-    expect(goneFrom(ref, feed(false), known, [])).toBe(true);
-    expect(goneFrom(ref, feed(true), known, [])).toBe(false);
-    expect(goneFrom(ref, feed(false, "loading"), known, [])).toBe(false);
-    expect(goneFrom(ref, feed(false), known, [{ ref } as ThreadRow])).toBe(false);
-    expect(goneFrom(ref, feed(false), known, [], true)).toBe(false);
+  it("is gone only once settled without it, unless kept", () => {
+    expect(goneFrom(ref, feed(false), agents, [])).toBe(true);
+    expect(goneFrom(ref, feed(true), agents, [])).toBe(false);
+    expect(goneFrom(ref, feed(false, "loading"), agents, [])).toBe(false);
+    expect(goneFrom(ref, feed(false), agents, [{ ref } as ThreadRow])).toBe(false);
+    expect(goneFrom(ref, feed(false), agents, [], true)).toBe(false);
   });
 
-  it("is gone with its agent or room, unknown while those aren't read", () => {
-    expect(goneFrom(ref, feed(true), { agents: new Set(), rooms: null }, [])).toBe(true);
-    expect(goneFrom({ kind: "room", room: "x", thread: "p" }, feed(true), known, [])).toBe(true);
-    expect(goneFrom({ kind: "room", room: "x", thread: "p" }, feed(true), { agents: null, rooms: null }, [])).toBe(false);
+  it("is gone with its agent, unknown while agents aren't read, and a room's thread is never the view's", () => {
+    expect(goneFrom(ref, feed(true), new Set(), [])).toBe(true);
+    expect(goneFrom(ref, feed(true), null, [])).toBe(false);
+    expect(goneFrom({ kind: "room", room: "x", thread: "p" }, feed(true), null, [])).toBe(true);
   });
 });

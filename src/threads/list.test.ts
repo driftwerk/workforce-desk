@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { RoomMessage } from "../hub/types";
 import type { ChatMessage } from "../chat/types";
 import {
   anchorOf,
@@ -17,7 +16,6 @@ import {
   readRepliesOf,
   refKey,
   refOf,
-  roomRow,
   sortRows,
   tabCounts,
   unreadThreads,
@@ -158,16 +156,6 @@ describe("dmRow", () => {
     const helper = { conversation: "c", state: "paused", said: "It stopped after two failed turns.", sessions: 0, pr: null };
     expect(dmRow(listed("p", { mark: "stopped", helper }), owner, undefined).paused).toBe("It stopped after two failed turns.");
     expect(dmRow(listed("p", { mark: "running", helper }), owner, undefined).paused).toBeNull();
-  });
-});
-
-describe("roomRow", () => {
-  const msg = (over: Partial<RoomMessage>): RoomMessage => ({ id: "m", roomId: "r1", threadId: null, author: "you", content: "", hop: 0, createdAt: "2026-12-26T09:00:00Z", ...over });
-  it("is a room thread's row, by its newest reply", () => {
-    const parent = msg({ id: "p", content: "Ask the vendor about SSO", replyCount: 4, lastReplyAt: "2026-12-26T09:47:00Z" });
-    const newest = msg({ id: "n", threadId: "p", author: "h1/quarry", content: "Sent the questions", createdAt: "2026-12-26T09:47:00Z" });
-    const r = roomRow({ room: "r1", roomName: "releases", parent, newest, unread: 1 }, (k) => (k === "h1/quarry" ? "Quarry" : k));
-    expect(r).toMatchObject({ key: "room:r1/p", name: "Ask the vendor about SSO", who: "Quarry", snippet: "Sent the questions", replies: 4, origin: "room", where: "Room releases", unread: 1, mine: true });
   });
 });
 

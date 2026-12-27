@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
-import type { RoomMessage, SearchHit } from "../hub/types";
 import type { ThreadRow } from "./list";
 import {
   afterOf,
@@ -16,7 +15,6 @@ import {
   mergeFound,
   NO_FILTERS,
   parseFound,
-  roomFound,
   runFind,
   setFindText,
   summaryOf,
@@ -128,25 +126,6 @@ describe("a hub's answer", () => {
   ])("says a match's words as %s", (_, mark, said) => {
     const match = { id: "a", at: "2026-12-03T11:48:00Z", excerpt: plain, mark };
     expect(parseFound({ threads: [{ agent: "main", parent: "m1", matches: [match] }] }, "h", owners).threads[0]!.matches[0]!.excerpt).toBe(said);
-  });
-});
-
-const roomMessage = (id: string, thread: string | undefined, at: string, author = "desk"): RoomMessage => ({ id, roomId: "r1", threadId: thread, author, content: `content ${id}`, createdAt: at }) as RoomMessage;
-
-describe("room hits", () => {
-  it("are grouped by their thread in the hub's order, with no thread's hit left out", () => {
-    const hits: SearchHit[] = [
-      { roomId: "r1", message: roomMessage("a", "t1", "2026-12-20T10:00:00Z"), snippet: "the \uE000rate limit\uE001 again" },
-      { roomId: "r1", message: roomMessage("b", "t2", "2026-12-21T10:00:00Z", "you"), snippet: "" },
-      { roomId: "r1", message: roomMessage("c", "t1", "2026-12-19T10:00:00Z"), snippet: "older" },
-      { roomId: "r1", message: roomMessage("d", undefined, "2026-12-22T10:00:00Z"), snippet: "not in a thread" },
-    ];
-    const groups = roomFound(hits, (a) => (a === "you" ? "You" : "Desk"), (_r, t) => `Thread ${t}`, () => "releases");
-    expect(groups.map((g) => [g.key, g.name, g.where, g.rank, g.matches.map((m) => m.id)])).toEqual([
-      ["room:r1/t1", "Thread t1", "Room releases", null, ["a", "c"]],
-      ["room:r1/t2", "Thread t2", "Room releases", null, ["b"]],
-    ]);
-    expect(groups[1]!.matches[0]).toMatchObject({ who: "You", mine: true, excerpt: "content b" });
   });
 });
 
@@ -297,7 +276,7 @@ describe("a search", () => {
 
   const settle = () => new Promise((r) => setTimeout(r, 0));
 
-  it("asks a new hub for its threads and an older one for each DM, and says which is older", async () => {
+  it("asks a new hub for that agent's threads alone, and an older one for its DM, saying it's older", async () => {
     useChat.setState({
       hubs: [
         { id: "new", label: "Team hub", url: "http://new.test", local: false },
@@ -311,15 +290,21 @@ describe("a search", () => {
     });
     asked.body = { threads: [hubThread("main", "m1", 0.5, [{ id: "r1", at: "2026-12-03T11:48:00Z" }])], more: false };
     asked.dm = [{ id: "d1", from: "agent", at: "2026-12-02T00:00:00Z", excerpt: "the rate limit" }];
-    runFind({ q: "rate limit", filters: { ...NO_FILTERS, from: "you", when: "week", finished: false }, open: null, now: Date.parse("2026-12-26T00:00:00Z") });
+    const ask = { q: "rate limit", filters: { ...NO_FILTERS, from: "you" as const, when: "week" as const, finished: false }, open: null, now: Date.parse("2026-12-26T00:00:00Z") };
+    runFind(ask, "new/main");
     await settle();
-    const threads = asked.urls.find((u) => u.startsWith("/api/desk/threads/search"))!;
-    const params = new URL(threads, "http://x").searchParams;
+    expect(asked.urls).toHaveLength(1);
+    const params = new URL(asked.urls[0]!, "http://x").searchParams;
     expect(Object.fromEntries(params)).toEqual({ q: "rate limit", limit: "50", from: "you", after: "2026-12-19T00:00:00.000Z", finished: "false" });
-    expect(asked.urls).toContain("dm:finch:rate limit");
+    expect(useThreadFind.getState()).toMatchObject({ older: [] });
+    expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/main#m1"]);
+    asked.urls = [];
+    runFind(ask, "old/finch");
+    await settle();
+    expect(asked.urls).toEqual(["dm:finch:rate limit"]);
     const s = useThreadFind.getState();
     expect(s.older).toEqual(["Old hub"]);
-    expect(s.sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/main#m1"]);
+    expect(Object.keys(s.sources)).toEqual(["dm:old/finch"]);
     expect(s.sources["dm:old/finch"]!.threads, "an agent's match isn't the person's, from: you").toEqual([]);
   });
 
@@ -335,26 +320,30 @@ describe("a search", () => {
     const search = vi.fn(async () => []);
     useDesk.setState({ hub: { search } as never });
     asked.body = { threads: [hubThread("main", "m1", 0.5, [{ id: "r1", at: "2026-12-03T11:48:00Z" }]), hubThread("kestrel", "k1", 0.4, [{ id: "r2", at: "2026-12-03T11:48:00Z" }])], more: false };
-    runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "new", agent: "main", parent: "m1" }, now: 0 });
+    runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "new", agent: "main", parent: "m1" }, now: 0 }, "new/main");
     await settle();
     expect(new URL(asked.urls[0]!, "http://x").searchParams.get("in")).toBe("m1");
     expect(search).not.toHaveBeenCalled();
     expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/main#m1"]);
   });
 
-  it("searches this computer's room threads and drops an older search's answer", async () => {
-    useChat.setState({ hubs: [] as never, roster: [] as never, hubFeatures: {} });
-    let answer: (hits: SearchHit[]) => void = () => undefined;
-    const search = vi.fn(() => new Promise<SearchHit[]>((r) => (answer = r)));
-    useDesk.setState({ hub: { search } as never, rooms: { r1: { id: "r1", name: "releases" } } as never });
-    runFind({ q: "old", filters: NO_FILTERS, open: null, now: 0 });
-    const first = answer;
-    runFind({ q: "new", filters: NO_FILTERS, open: null, now: 0 });
-    first([{ roomId: "r1", message: roomMessage("a", "t1", "2026-12-20T10:00:00Z"), snippet: "old" }]);
-    answer([{ roomId: "r1", message: roomMessage("b", "t2", "2026-12-20T10:00:00Z"), snippet: "new" }]);
+  it("keeps to that agent's threads: another agent's on its hub left out, this computer's rooms never asked", async () => {
+    useChat.setState({
+      hubs: [{ id: "new", label: "Team hub", url: "http://new.test", local: false }] as never,
+      roster: [
+        { hubId: "new", id: "main", name: "Desk", isDefault: true },
+        { hubId: "new", id: "kestrel", name: "Kestrel", isDefault: false },
+      ] as never,
+      hubFeatures: { new: new Set([FEATURES.threadsSearch]) },
+    });
+    const search = vi.fn(async () => []);
+    useDesk.setState({ hub: { search } as never });
+    asked.body = { threads: [hubThread("main", "m1", 0.5, [{ id: "r1", at: "2026-12-03T11:48:00Z" }]), hubThread("kestrel", "k1", 0.4, [{ id: "r2", at: "2026-12-03T11:48:00Z" }])], more: false };
+    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 }, "new/kestrel");
     await settle();
-    expect(search).toHaveBeenLastCalledWith({ q: "new", has: [], inThread: true }, 100);
-    expect(useThreadFind.getState().sources.rooms!.threads.map((t) => [t.key, t.where])).toEqual([["room:r1/t2", "Room releases"]]);
+    expect(search).not.toHaveBeenCalled();
+    expect(Object.keys(useThreadFind.getState().sources)).toEqual(["threads:new"]);
+    expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/kestrel#k1"]);
   });
 
   it("reads an older hub's DM a page further, its matches added to the DM's group", async () => {
@@ -367,7 +356,7 @@ describe("a search", () => {
       "": { matches: [{ id: "d2", from: "agent", at: "2026-12-02T00:00:00Z", excerpt: "rate" }], more: true },
       d2: { matches: [{ id: "d1", from: "user", at: "2026-12-01T00:00:00Z", excerpt: "rate" }], more: false },
     };
-    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
+    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 }, "old/finch");
     await settle();
     findMore();
     await settle();
@@ -383,19 +372,18 @@ describe("a search", () => {
       roster: [{ hubId: "old", id: "finch", name: "Finch", isDefault: false }] as never,
       hubFeatures: { old: new Set([FEATURES.search]) },
     });
-    runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "old", agent: "finch", parent: "p" }, now: 0 });
+    runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "old", agent: "finch", parent: "p" }, now: 0 }, "old/finch");
     await settle();
     expect(asked.urls).toEqual([]);
     expect(useThreadFind.getState()).toMatchObject({ ran: "rate", older: ["Old hub"], sources: {} });
   });
 
-  it("names a hub that doesn't answer in time, hasn't said what it can do, or whose agents can't be read", async () => {
+  it("names its hub when it doesn't answer in time, hasn't said what it can do, or its agents can't be read", async () => {
     vi.useFakeTimers();
     useChat.setState({
       hubs: [
         { id: "slow", label: "Slow hub", url: "http://slow.test", local: false },
         { id: "quiet", label: "Quiet hub", url: "http://quiet.test", local: false },
-        { id: "down", label: "Down hub", url: "http://down.test", local: false },
         { id: "flaky", label: "Flaky hub", url: "http://flaky.test", local: false },
       ] as never,
       roster: [
@@ -403,18 +391,23 @@ describe("a search", () => {
         { hubId: "quiet", id: "wren", name: "Wren", isDefault: false },
         { hubId: "flaky", id: "kite", name: "Kite", isDefault: false },
       ] as never,
-      hubFeatures: { slow: new Set([FEATURES.threadsSearch]), down: new Set([FEATURES.threadsSearch]), flaky: new Set([FEATURES.threadsSearch]) },
-      rosterErrors: { down: "unreachable", flaky: "unreachable" },
+      hubFeatures: { slow: new Set([FEATURES.threadsSearch]), flaky: new Set([FEATURES.threadsSearch]) },
+      rosterErrors: { flaky: "unreachable" },
     });
     asked.hang = true;
-    runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 });
+    const ask = { q: "rate", filters: NO_FILTERS, open: null, now: 0 };
+    runFind(ask, "quiet/wren");
     await vi.advanceTimersByTimeAsync(0);
-    expect(useThreadFind.getState().sources["threads:slow"]!.state).toBe("loading");
-    expect(useThreadFind.getState().sources["threads:quiet"]!.state).toBe("failed");
-    expect(useThreadFind.getState().sources["threads:down"]!.state).toBe("failed");
+    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, failed: ["Quiet hub"] });
+    runFind(ask, "flaky/kite");
+    await vi.advanceTimersByTimeAsync(0);
     expect(useThreadFind.getState().sources["threads:flaky"]!.state).toBe("loading");
+    runFind(ask, "slow/main");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Object.keys(useThreadFind.getState().sources)).toEqual(["threads:slow"]);
+    expect(useThreadFind.getState().sources["threads:slow"]!.state).toBe("loading");
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub", "Quiet hub", "Down hub", "Flaky hub"] });
+    expect(foundOf(useThreadFind.getState().sources, new Map(), NO_FILTERS)).toMatchObject({ loading: false, answered: false, failed: ["Slow hub"] });
   });
 
   it("forgets what it found once the words are cleared by hand", () => {

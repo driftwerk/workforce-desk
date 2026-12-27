@@ -1,6 +1,6 @@
-/* The Threads view (DW-1231), as the mockups draw it: between Desk's
-   sidebar and main, a list of every thread with the one picked beside it;
-   closed, a slim bar of its own with the Threads icon. */
+/* The Threads view (DW-1231): between Desk's sidebar and main, a list of
+   every thread, a short line each; closed, a slim bar of its own with the
+   Threads icon. The thread open is the stage's far right column. */
 
 .threads {
   flex: none;
@@ -8,7 +8,6 @@
   min-height: 0;
   min-width: 0;
 }
-.threads-over,
 .threads-alone {
   flex: 1;
 }
@@ -42,7 +41,6 @@
 }
 .threads-close,
 .threads-toggle,
-.threads-back,
 .threads-select select {
   height: 30px;
   display: inline-flex;
@@ -58,7 +56,6 @@
 }
 .threads-close:hover,
 .threads-toggle:hover,
-.threads-back:hover,
 .threads-select select:hover {
   color: var(--text);
 }
@@ -231,6 +228,10 @@
 .threads-name {
   color: var(--text);
 }
+.threads-row.reading .threads-name {
+  color: var(--faint);
+  font-style: italic;
+}
 .threads-row.unread .threads-who,
 .threads-row.unread .threads-name {
   color: var(--text);
@@ -252,6 +253,24 @@
   padding: 24px 12px;
   color: var(--muted);
   text-align: center;
+}
+.threads-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 24px 12px;
+  padding: 20px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+.threads-start p {
+  margin: 0;
+  max-width: 32ch;
+}
+.threads-start-title {
+  color: var(--text);
+  font-weight: 600;
 }
 .threads-more {
   padding: 12px;
@@ -402,26 +421,9 @@
   color: var(--on-signal);
 }
 
-.threads-pane {
-  flex: none;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-}
-.threads-over .threads-pane,
-.threads-alone .threads-pane {
-  flex: 1;
-  border-right: 0;
-}
 .threads-pane-head {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px;
-  padding: calc(var(--title-h) + 2px) 14px 12px;
   border-bottom: 1px solid var(--border);
 }
 .threads-pane-title {

@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../chat/types";
-import type { ReadPoint, RoomMessage } from "../hub/types";
+import type { ReadPoint } from "../hub/types";
 import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
 import { isWorkingNote } from "../chat/notes";
@@ -7,9 +7,8 @@ import { firstLine, plural } from "../ui/glance";
 import { byName } from "./answers";
 import { firstSummary, namedSummary, type Summary } from "./summary";
 
-// The Threads view's list: every thread a person can see, each a row, as
-// pure functions over what the hubs list. A DM's threads come from its
-// agent's hub (`/threads`); a room's from this computer's hub.
+// The Threads view's list: an agent's DM threads, each a row, as pure
+// functions over what its hub lists (`/threads`).
 
 /** What a thread's row says of it: it waits on you, is at work, was stopped,
  *  or is finished. */
@@ -270,37 +269,6 @@ const WHERE: Readonly<Record<Origin, (owner: string) => string>> = {
   slack: () => "Slack",
   retired: () => "Old channel",
   room: (room) => `Room ${room}`,
-};
-
-/** A room's thread: its parent, its newest reply where read, and what's
- *  unread in it. */
-export interface RoomThread {
-  room: string;
-  roomName: string;
-  parent: RoomMessage;
-  newest: RoomMessage | null;
-  unread: number;
-}
-
-/** Room thread `t` as its row, its authors named by `nameOf`. */
-export const roomRow = (t: RoomThread, nameOfAuthor: (key: string) => string): ThreadRow => {
-  const latest = t.newest ?? t.parent;
-  return {
-    ref: { kind: "room", room: t.room, thread: t.parent.id },
-    key: refKey({ kind: "room", room: t.room, thread: t.parent.id }),
-    ...named(summaryFor(null, [t.parent.content, t.newest?.content]), false),
-    who: nameOfAuthor(latest.author),
-    snippet: firstLine(latest.content),
-    lastAt: t.parent.lastReplyAt ?? latest.createdAt,
-    replies: t.parent.replyCount ?? 0,
-    mark: null,
-    origin: "room",
-    where: WHERE.room(t.roomName),
-    unread: t.unread,
-    mine: t.parent.author === "you",
-    helper: null,
-    paused: null,
-  };
 };
 
 const newer = (a: string, b: string): number => {

@@ -46,7 +46,7 @@ describe("a helper's name", () => {
 
   it("is else the start of the message it is on", () => expect(helperName(helper({ name: null }), "check the PRs\nand more")).toBe("Check the PRs"));
 
-  it("is a helper where nothing names it", () => expect(helperName(helper({ name: null, title: null }), undefined)).toBe("Helper"));
+  it("is a helper where nothing names it", () => expect(helperName(helper({ name: null, title: undefined }), undefined)).toBe("Helper"));
 });
 
 describe("a helper's answers in main", () => {

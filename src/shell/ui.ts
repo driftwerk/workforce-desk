@@ -54,10 +54,11 @@ interface UiState {
   scroll: Record<string, number>;
   /** The file open in each agent's Files tab, by agent key. */
   agentFiles: Record<string, string>;
-  /** The thread open in each room, by room id. */
+  /** The thread open beside a room, by room id: one at most, of a room or
+   *  a DM. */
   roomThreads: Record<string, string>;
-  /** The thread open beside each DM, by agent key: the id of the message it
-   *  is on. */
+  /** The thread open beside a DM, by agent key: the id of the message it is
+   *  on; one at most, of a room or a DM. */
   dmThreads: Record<string, string>;
   /** The channel open in each boss's Work list, by its DM's key: the
    *  anchor of the thread it is. A boss with none shows its main one. */
@@ -151,13 +152,15 @@ export const useUi = create<UiState>((set) => ({
   setAgentFile: (agent, file) => set((s) => ({ agentFiles: { ...s.agentFiles, [agent]: file } })),
   setRoomThread: (room, thread) =>
     set((s) => {
+      if (thread) return { roomThreads: { [room]: thread }, dmThreads: {} };
       const { [room]: _was, ...rest } = s.roomThreads;
-      return { roomThreads: thread ? { ...rest, [room]: thread } : rest };
+      return { roomThreads: rest };
     }),
   setDmThread: (agent, parent) =>
     set((s) => {
+      if (parent) return { dmThreads: { [agent]: parent }, roomThreads: {} };
       const { [agent]: _was, ...rest } = s.dmThreads;
-      return { dmThreads: parent ? { ...rest, [agent]: parent } : rest };
+      return { dmThreads: rest };
     }),
   setChannel: (boss, anchor) =>
     set((s) => {

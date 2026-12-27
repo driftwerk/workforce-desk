@@ -219,7 +219,7 @@ describe("a boss's Work list", () => {
     await shown();
     useChat.setState((s) => ({ conversations: { ...s.conversations, [BASE]: { ...s.conversations[BASE]!, features: new Set([...FEATURED, FEATURES.threadsAreHelpers]) } } }));
     openDmThread(BASE, "row-5");
-    expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-5" } });
+    expect(useThreads.getState()).toMatchObject({ selected: { kind: "dm", hub: "dw", agent: "allan", parent: "row-5" } });
     expect(useUi.getState().dmThreads[BASE]).toBeUndefined();
     act(() => openDmThread(BASE, "row-1"));
     expect(opened()).toBe("row-1");

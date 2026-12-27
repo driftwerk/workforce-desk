@@ -4,15 +4,14 @@ import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
 import { agentKey, FEATURES, type Agent, type HubAccount } from "../chat/types";
-import { deskListeners, useDesk } from "../hub/store";
-import type { DeskEvent } from "../hub/types";
-import { DmThreadBody, useAnswers, useHelperChip, useHelperOn } from "../rooms/DmThread";
+import { useDesk } from "../hub/store";
+import { DmThreadBody, DmThreadPanel, useAnswers, useHelperChip, useHelperOn, useOpenDmThread } from "../rooms/DmThread";
 import { resumeHelper, stopHelper, type WorkChannel } from "../chat/channels";
 import { STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "./helpers";
 import { liftsPause } from "../rooms/bossState";
 import { plainError } from "../ui/plainError";
-import { RoomThreadBody } from "../rooms/RoomView";
-import { placeKey } from "../rooms/window";
+import { ThreadPanel, useOpenThread } from "../rooms/RoomView";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { useMainKey } from "../shell/mainName";
 import { useUi } from "../shell/ui";
 import { useTalks } from "../talks/store";
@@ -22,6 +21,8 @@ import { shortcutLabel } from "../shortcuts/keys";
 import { useAppShortcut } from "../shortcuts/manager";
 import { useMinute } from "../floor/time";
 import { Badge } from "../ui/Badge";
+import { useTip } from "../ui/Tip";
+import { SidePanel } from "../panels/Stage";
 import {
   clockOf,
   filterRows,
@@ -29,9 +30,12 @@ import {
   inTab,
   MARK_TONES,
   MARK_WORDS,
+  READING,
+  readRepliesOf,
   refKey,
   sameRef,
   sortRows,
+  summaryFor,
   tabCounts,
   unreadThreads,
   type Origin,
@@ -42,25 +46,27 @@ import {
   type Where,
 } from "./list";
 import { plural } from "../ui/glance";
-import { columnsOpen, coversMain, layoutOf, PANE_PX, useWindowWidth, type ThreadsLayout } from "./layout";
+import { isWorkingNote } from "../chat/notes";
+import type { OpenPanel } from "../panels/Stage";
+import { columnsOpen, coversMain, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
 import {
   forgetThread,
   goneFrom,
   listedSignature,
+  oneThreadOpen,
   PAGE,
   readOlder,
   readOpened,
   readThreads,
   refreshThreads,
-  roomsMoved,
   selectThread,
   setFilters,
   setSort,
   setThreadFind,
   setThreadsOpen,
-  showRoomThread,
   threadsMoved,
   toggleThreads,
+  useChatAgent,
   useListing,
   useThreads,
   type Listing,
@@ -69,17 +75,18 @@ import { cursorIn } from "../chat/history";
 import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Unloaded } from "./SearchResults";
 import "../styles/threads.css";
 
-// The Threads view (DW-1231): every thread in one list beside main, the one
-// picked open beside it, folded to a slim bar of its own when closed.
+// The Threads view (DW-1231): every thread in one list beside main, folded
+// to a slim bar of its own when closed; the thread open, from the list or
+// anywhere else, is one column on the stage's far right.
 
-/** Where the view sits now, from the window, the sidebar, what's open, and
- *  the `columns` open on the stage's right. */
+/** Where the view sits now, from the window, the sidebar, whether it is
+ *  open over an agent's chat, and the `columns` open on the stage's right. */
 export const useThreadsLayout = (columns = 0): ThreadsLayout => {
-  const open = useThreads((s) => s.open);
-  const picked = useThreads((s) => s.selected !== null);
+  const agent = useChatAgent();
+  const open = useThreads((s) => s.open) && agent !== null;
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
-  return layoutOf({ open, picked, window, side, columns });
+  return layoutOf({ open, window, side, columns });
 };
 
 /** What's open in the columns on the stage's right, a name a line, from the
@@ -96,7 +103,9 @@ export const useColumnsOpen = (): string => {
   const ticket = useBoard((s) => s.open);
   const talk = useTalks((s) => s.open);
   const session = useDesk((s) => s.openId);
+  const thread = useThreads((s) => s.selected);
   return columnsOpen({
+    thread,
     roomThread: room && roomThread ? { room, thread: roomThread } : null,
     dmThread: dm && dmThread ? { agent: dm, parent: dmThread } : null,
     agent: dashboard ? agent : null,
@@ -108,20 +117,14 @@ export const useColumnsOpen = (): string => {
   }).join("\n");
 };
 
-/** Keeps the list read: every source on start and as agents come and go,
+/** Keeps every agent's threads read: on start and as agents come and go,
  *  those nothing tells Desk of again as the roster is read again, and ⌘\
  *  opening and closing the view. */
 function useThreadsFeed(): void {
   const listed = useChat(listedSignature);
   const roster = useChat((s) => s.roster);
-  const local = useDesk((s) => s.connected);
-  useEffect(() => readThreads(), [listed, local]);
+  useEffect(() => readThreads(), [listed]);
   useEffect(() => refreshThreads(), [roster]);
-  useEffect(() => {
-    const heard = (e: DeskEvent) => e.type === "roomMessage" && e.message.threadId && roomsMoved();
-    deskListeners.add(heard);
-    return () => void deskListeners.delete(heard);
-  }, []);
   useAppShortcut("toggleThreads", toggleThreads, true, { fromFields: "composers" });
 }
 
@@ -136,8 +139,7 @@ const TABS: readonly { tab: Tab; label: string; marked?: true; anchored?: true }
 const WHERES: readonly { where: Where; label: string }[] = [
   { where: "all", label: "Everywhere" },
   { where: "main", label: "Main" },
-  { where: "dm", label: "Other agents" },
-  { where: "room", label: "Rooms" },
+  { where: "dm", label: "Its DM" },
   { where: "slack", label: "Slack" },
   { where: "retired", label: "Old channels" },
 ];
@@ -185,25 +187,25 @@ function MarkPill({ mark }: { mark: ThreadRow["mark"] }) {
 }
 
 const ThreadLine = memo(function ThreadLine({ row, on }: { row: ThreadRow; on: boolean }) {
+  const { anchor, tip } = useTip(row.line, row.name);
   return (
     <button
       type="button"
-      className={`threads-row${on ? " on" : ""}${row.unread ? " unread" : ""}`}
+      className={`threads-row${on ? " on" : ""}${row.unread ? " unread" : ""}${row.reading ? " reading" : ""}`}
       aria-current={on ? "true" : undefined}
       aria-label={`${row.name}${row.unread ? `, ${row.unread} unread` : ""}${row.mark ? `, ${MARK_WORDS[row.mark]}` : ""}, ${row.where}`}
       onClick={() => selectThread(row.ref)}
+      {...anchor}
     >
       <span className="threads-dot" aria-hidden="true" />
       <span className="threads-origin" role="img" aria-label={row.where} title={row.where}>
         <Icon>{ORIGIN_ICONS[row.origin]}</Icon>
       </span>
       <span className="threads-who">{row.who}</span>
-      <span className="threads-text">
-        <span className="threads-name">{row.name}</span>
-        {row.snippet && <span className="threads-snippet"> · {row.snippet}</span>}
-      </span>
+      <span className="threads-text threads-name">{row.name}</span>
       <MarkPill mark={row.mark} />
       <span className="threads-time">{clockOf(row.lastAt)}</span>
+      {tip}
     </button>
   );
 });
@@ -225,9 +227,10 @@ function Pick<T extends string>({ label, value, options, onPick }: { label: stri
 
 const threadCount = (n: number, complete: boolean) => `${n}${complete ? "" : "+"} thread${n === 1 && complete ? "" : "s"}`;
 
-/** The list: tabs, filters, and the rows under their days. */
-function ThreadList({ listing, width }: { listing: Listing; width: number | null }) {
-  const q = useFindFeed();
+/** The list of agent `agent`'s threads: tabs, filters, and the rows under
+ *  their days. */
+function ThreadList({ agent, listing, width }: { agent: string; listing: Listing; width: number | null }) {
+  const q = useFindFeed(agent);
   return (
     <section className="threads-list" aria-label="Threads" style={width ? { width } : undefined}>
       <header className="threads-head">
@@ -240,14 +243,15 @@ function ThreadList({ listing, width }: { listing: Listing; width: number | null
         </button>
       </header>
       <ThreadSearchField />
-      {q ? <FoundList q={q} rows={listing.rows} /> : <ListBody listing={listing} />}
+      {q ? <FoundList q={q} rows={listing.rows} /> : <ListBody agent={agent} listing={listing} />}
     </section>
   );
 }
 
 /** The list while nothing is searched for: tabs, filters, and the rows
  *  under their days, read further as it scrolls. */
-function ListBody({ listing }: { listing: Listing }) {
+function ListBody({ agent, listing }: { agent: string; listing: Listing }) {
+  const name = useChat((s) => s.roster.find((a) => agentKey(a) === agent)?.name ?? "this agent");
   const filters = useThreads((s) => s.filters);
   const sort = useThreads((s) => s.sort);
   const selected = useThreads((s) => s.selected);
@@ -256,18 +260,19 @@ function ListBody({ listing }: { listing: Listing }) {
   const shown = useMemo(() => sortRows(filterRows(listing.shown, filters), sort), [listing.shown, filters, sort]);
   const groups = useMemo(() => (sort === "replies" ? [{ label: "", rows: shown }] : groupByDay(shown, now)), [shown, sort, now]);
   const tabs = TABS.filter((t) => (!t.marked || listing.marked) && (!t.anchored || listing.anchored));
+  const wheres = useMemo(() => WHERES.filter((w) => w.where === "all" || w.where === filters.where || listing.rows.some((r) => r.origin === w.where)), [listing.rows, filters.where]);
   const end = useRef<HTMLDivElement>(null);
   const wants = !listing.complete && (sort !== "newest" || shown.length < PAGE);
   useEffect(() => {
-    if (wants) void readOlder();
-  }, [wants, listing.cursor]);
+    if (wants) void readOlder(agent);
+  }, [wants, listing.cursor, agent]);
   useEffect(() => {
     const el = end.current;
     if (!el || listing.complete || typeof IntersectionObserver === "undefined") return;
-    const o = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && void readOlder(), { rootMargin: "400px" });
+    const o = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && void readOlder(agent), { rootMargin: "400px" });
     o.observe(el);
     return () => o.disconnect();
-  }, [listing.complete, listing.cursor]);
+  }, [listing.complete, listing.cursor, agent]);
   return (
     <>
       <div role="tablist" aria-label="Which threads" className="threads-tabs">
@@ -279,7 +284,7 @@ function ListBody({ listing }: { listing: Listing }) {
         ))}
       </div>
       <div className="threads-filters">
-        <Pick label="Where" value={filters.where} options={WHERES.map((w) => ({ value: w.where, label: w.label }))} onPick={(where) => setFilters({ where })} />
+        <Pick label="Where" value={filters.where} options={wheres.map((w) => ({ value: w.where, label: w.label }))} onPick={(where) => setFilters({ where })} />
         <button type="button" className="threads-toggle" aria-pressed={filters.unreadOnly} onClick={() => setFilters({ unreadOnly: !filters.unreadOnly })}>
           Unread only
         </button>
@@ -293,7 +298,11 @@ function ListBody({ listing }: { listing: Listing }) {
       )}
       <div className="threads-scroll">
         {listing.rows.length === 0 && listing.complete ? (
-          <p className="threads-empty">No threads yet. Longer work Desk does for you shows up here.</p>
+          <div className="threads-empty threads-start">
+            <ThreadsIcon size={20} />
+            <p className="threads-start-title">No threads with {name} yet</p>
+            <p className="small">Hover over a message and pick Reply in thread to start one. Longer work {name} does for you shows up here too.</p>
+          </div>
         ) : shown.length === 0 && listing.complete ? (
           <p className="threads-empty">No threads here.</p>
         ) : (
@@ -343,39 +352,27 @@ const helperLine = (chip: Chip): ReactNode => {
   return words ? markedLine(STATE_TONES[chip.state], `${words.charAt(0).toUpperCase()}${words.slice(1)}`, rest) : rest;
 };
 
-/** What of thread `picked` is yet to be read: a DM thread's earlier pages,
- *  or a room thread's replies before and after what it shows. A read that
+/** A DM's thread, as the view opens it. */
+type DmRef = Extract<ThreadRef, { kind: "dm" }>;
+
+/** What of thread `picked` is yet to be read: its earlier pages. A read that
  *  moves nothing ends it, as the hub has no more to give. */
-export function useThreadUnloaded(picked: ThreadRef, agent: Agent | undefined): Unloaded {
-  const key = picked.kind === "dm" ? (agent ? threadKey(agentKey(agent), picked.parent) : null) : placeKey(picked.room, picked.thread);
-  const dm = useChat(
+export function useThreadUnloaded(picked: DmRef, agent: Agent | undefined): Unloaded {
+  const key = agent ? threadKey(agentKey(agent), picked.parent) : null;
+  const [said, at] = useChat(
     useShallow((s): [Unloaded["state"], string] => {
-      const h = picked.kind === "dm" && key ? s.histories[key] : undefined;
+      const h = key ? s.histories[key] : undefined;
       const state = !h || h.state === "loading" || h.earlier === "loading" ? "reading" : h.state === "failed" || h.earlier === "failed" ? "failed" : h.more ? "more" : "done";
       return [state, (h && cursorIn(h.messages, "first")) ?? ""];
     }),
   );
-  const room = useDesk(
-    useShallow((s): [Unloaded["state"], string] => {
-      const w = picked.kind === "room" && key ? s.windows[key] : undefined;
-      const paging = key ? s.paging[key] : undefined;
-      const state = paging === "loading" ? "reading" : paging === "failed" ? "failed" : w && (w.older.kind !== "start" || w.newer.kind !== "end") ? "more" : "done";
-      return [state, JSON.stringify(w ?? null)];
-    }),
-  );
-  const [said, at] = picked.kind === "dm" ? dm : room;
   const mark = `${key} ${at}`;
   const [readAt, setReadAt] = useState<string | null>(null);
   const read = useCallback(() => {
     if (!key) return;
     setReadAt(mark);
-    if (picked.kind === "dm") return void useChat.getState().loadEarlier(key);
-    const w = useDesk.getState().windows[key];
-    void useDesk
-      .getState()
-      .page(picked.room, picked.thread, w?.older.kind !== "start" ? "older" : "newer")
-      .catch(() => undefined);
-  }, [key, picked, mark]);
+    useChat.getState().loadEarlier(key);
+  }, [key, mark]);
   const state = said === "more" && mark === readAt ? "done" : said;
   return useMemo(() => ({ state, read }), [state, read]);
 }
@@ -418,49 +415,49 @@ function HelperStop({ agent, hub, helper, chip }: { agent: Agent; hub: HubAccoun
   );
 }
 
-/** The thread picked: its name and state, then the thread itself. */
-function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: ThreadRow | undefined; alone: boolean; width: number | null }) {
-  const agent = useChat((s) => (picked.kind === "dm" ? s.roster.find((a) => agentKey(a) === `${picked.hub}/${picked.agent}`) : undefined));
+/** The thread open, as the stage's far right column: what it is about and
+ *  how it stands, then the thread itself. */
+export function ThreadColumn({ picked, row }: { picked: DmRef; row: ThreadRow | undefined }) {
+  const base = `${picked.hub}/${picked.agent}`;
+  const parent = picked.parent;
+  const agent = useChat((s) => s.roster.find((a) => agentKey(a) === base));
   const hub = useChat((s) => (agent ? s.hubs.find((h) => h.id === agent.hubId) : undefined));
-  const room = useDesk((s) => (picked.kind === "room" ? s.rooms[picked.room] : undefined));
-  const roomReady = useDesk((s) => picked.kind === "room" && !!s.timelines[picked.room]?.some((m) => m.id === picked.thread));
   const opened = useThreads((s) => s.opened);
   const openedAnswers = useThreads((s) => s.openedAnswers);
-  const base = picked.kind === "dm" ? `${picked.hub}/${picked.agent}` : "";
-  const parent = picked.kind === "dm" ? picked.parent : "";
   const helper = useHelperOn(base, parent);
-  const counts = useChat((s) => picked.kind === "room" || !!s.conversations[base]?.features?.has(FEATURES.threads) || !s.conversations[base]?.features?.has(FEATURES.threadsAreHelpers));
+  const counts = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads) || !s.conversations[base]?.features?.has(FEATURES.threadsAreHelpers));
   const first = useChat((s) => s.histories[base]?.messages.find((m) => m.id === parent));
-  const loadedFirst = picked.kind === "dm" && !!first;
+  const loadedFirst = !!first;
   const anchor = first ?? (opened?.id === parent ? opened : { id: parent });
   const summary = useChat((s) => s.threads[base]?.find((t) => t.parent === parent));
   const chip = useHelperChip(base, anchor, helper, summary, useAnswers(base, anchor, openedAnswers));
-  const connected = useDesk((s) => s.connected);
-  const [tries, setTries] = useState(0);
-  const [unreadable, setUnreadable] = useState(false);
   const find = useThreads((s) => s.find);
-  const [paneEl, setPaneEl] = useState<HTMLElement | null>(null);
+  const [headEl, setHeadEl] = useState<HTMLElement | null>(null);
+  const replies = useChat((s) => s.histories[threadKey(base, parent)]?.messages);
   useEffect(() => {
-    if (picked.kind === "dm" && !loadedFirst) void readOpened(picked);
+    if (!loadedFirst) void readOpened(picked);
   }, [picked, loadedFirst]);
-  useEffect(() => {
-    if (picked.kind !== "room" || roomReady || !connected) return;
-    setUnreadable(false);
-    void showRoomThread(picked.room, picked.thread).then((shown) => setUnreadable(!shown));
-  }, [picked, roomReady, connected, tries]);
   const named = useThreads((s) => s.named);
-  const name = row?.name ?? named ?? "Thread";
+  const own = useMemo(
+    () => summaryFor(null, ["content" in anchor && !isWorkingNote(anchor) ? anchor.content : null, replies && readRepliesOf(replies, true).first]),
+    [anchor, replies],
+  );
+  const known = row && !row.reading ? row : null;
+  const name = known?.name ?? named ?? own?.short ?? row?.name ?? READING;
+  const line = known?.line ?? own?.full ?? name;
   const unloaded = useThreadUnloaded(picked, agent);
   return (
-    <section ref={setPaneEl} className="threads-pane" aria-label={`Thread ${name}`} style={width ? { width } : undefined}>
-      <header className="threads-pane-head">
-        {alone && (
-          <button type="button" className="threads-back" onClick={() => selectThread(null)}>
-            ‹ Threads
-          </button>
-        )}
+    <SidePanel
+      className="thread-panel threads-pane"
+      label={`Thread ${name}`}
+      noun="the thread"
+      onClose={() => selectThread(null)}
+      chrome={({ focus, close }) => (
+      <header ref={setHeadEl} className="rpanel-head threads-pane-head">
         <div className="threads-pane-title">
-          <h2 className="display">{name}</h2>
+          <h2 className="display" title={line}>
+            {name}
+          </h2>
           {helper && chip ? (
             <p className="threads-pane-state small">{helperLine(chip)}</p>
           ) : (
@@ -482,30 +479,20 @@ function ThreadPane({ picked, row, alone, width }: { picked: ThreadRef; row: Thr
             <path d="M20 20l-4-4" />
           </Icon>
         </button>
-        {!alone && (
-          <button type="button" className="threads-icon-btn" aria-label="Close thread" title="Close thread" onClick={() => selectThread(null)}>
-            <Icon size={13}>
-              <path d="M6 6l12 12M18 6L6 18" />
-            </Icon>
-          </button>
-        )}
+        <span className="rpanel-actions">
+          {focus}
+          {close}
+        </span>
       </header>
-      {find && <ThreadFindBar find={find} pane={paneEl} unloaded={unloaded} />}
-      {picked.kind === "dm" && agent && hub ? (
+      )}
+    >
+      {find && <ThreadFindBar find={find} pane={headEl?.parentElement ?? null} unloaded={unloaded} />}
+      {agent && hub ? (
         <DmThreadBody key={refKey(picked)} agent={agent} hub={hub} parent={picked.parent} opened={opened} openedAnswers={openedAnswers} />
-      ) : picked.kind === "room" && room && roomReady ? (
-        <RoomThreadBody key={refKey(picked)} room={room} thread={picked.thread} />
-      ) : unreadable ? (
-        <p className="threads-empty" role="alert">
-          This thread couldn’t be read.{" "}
-          <button type="button" className="btn btn-sm" onClick={() => setTries((n) => n + 1)}>
-            Try again
-          </button>
-        </p>
       ) : (
         <p className="threads-empty">Loading the thread…</p>
       )}
-    </section>
+    </SidePanel>
   );
 }
 
@@ -516,11 +503,8 @@ function ThreadsBar({ listing }: { listing: Listing }) {
   const needs = listing.shown.filter((r) => inTab(r, "needs")).length;
   const running = listing.shown.filter((r) => inTab(r, "running")).length;
   const more = listing.complete ? "" : "+";
-  const last = useThreads((s) => s.selected);
-  const lastName = listing.rows.find((r) => sameRef(r.ref, last))?.name;
   const keys = useSettings((s) => s.keys.toggleThreads);
-  const said = [`Threads`, unread ? `${unread} unread` : null, keys ? `${shortcutLabel(keys)} opens it` : null].filter(Boolean).join(" · ");
-  const title = lastName ? `${said}\nOpens on ${lastName}, where you left off` : said;
+  const title = [`Threads`, unread ? `${unread} unread` : null, keys ? `${shortcutLabel(keys)} opens it` : null].filter(Boolean).join(" · ");
   return (
     <aside className="threads-bar" aria-label="Threads, closed">
       <button type="button" className="threads-bar-open" aria-label={`Open Threads${unread ? `, ${unread} unread` : ""}`} aria-expanded={false} title={title} onClick={() => setThreadsOpen(true)}>
@@ -556,20 +540,17 @@ function ThreadsBar({ listing }: { listing: Listing }) {
  *  shows (its grid, dashboard, app or DM), not something else picked. */
 const loading = (was: string, now: string): boolean => was.endsWith(":") && now.startsWith(was);
 
-/** The view between Desk's sidebar and main, as `layout` places it. Main
- *  covered, picking something for main, even what it shows, or opening a
- *  column on its right brings it back. */
+/** The view between Desk's sidebar and main, as `layout` places it. In
+ *  main's place, picking something for main, even what it shows, or opening
+ *  a column on its right (the thread picked among them) folds it. */
 export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
-  useThreadsFeed();
-  const listing = useListing();
-  const selected = useThreads((s) => s.selected);
-  const dms = useThreads((s) => s.dms);
-  const rooms = useThreads((s) => s.rooms);
-  const rosterRead = useChat((s) => s.rosterRead);
-  const rosterErrors = useChat((s) => s.rosterErrors);
-  const roster = useChat((s) => s.roster);
-  const loaded = useDesk((s) => s.loaded);
-  const roomList = useDesk((s) => s.rooms);
+  const agent = useChatAgent();
+  return agent ? <AgentThreads key={agent} agent={agent} layout={layout} /> : null;
+}
+
+/** The view over agent `agent`'s chat, listing its threads alone. */
+function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout }) {
+  const listing = useListing(agent);
   const mainKey = useMainKey();
   const columns = useColumnsOpen();
   const asks = useThreads((s) => s.stageAsks);
@@ -581,26 +562,50 @@ export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
     const picked = mainKey !== before.mainKey && !loading(before.mainKey, mainKey);
     const had = new Set(before.columns.split("\n"));
     const opened = columns.split("\n").some((c) => c && !had.has(c));
-    if (!covered || !(picked || opened || asks !== before.asks)) return;
-    if (layout.kind === "alone") setThreadsOpen(false);
-    else selectThread(null);
-  }, [mainKey, columns, asks, covered, layout.kind]);
-  const named = useThreads((s) => s.named);
-  const agentsKnown = rosterRead && !(selected?.kind === "dm" && rosterErrors[selected.hub] !== undefined);
-  const gone =
-    !!selected &&
-    goneFrom(selected, { dms, rooms }, { agents: agentsKnown ? new Set(roster.map(agentKey)) : null, rooms: loaded ? new Set(Object.keys(roomList)) : null }, listing.rows, named !== null);
-  useEffect(() => {
-    if (gone && selected) forgetThread(selected);
-  }, [gone, selected]);
+    if (covered && (picked || opened || asks !== before.asks)) setThreadsOpen(false);
+  }, [mainKey, columns, asks, covered]);
   if (layout.kind === "closed") return <ThreadsBar listing={listing} />;
-  const row = selected ? listing.rows.find((r) => sameRef(r.ref, selected)) : undefined;
-  const pane = selected && !gone && (layout.kind !== "beside" || layout.pane);
-  const list = layout.kind !== "alone" || !pane;
   return (
     <div className={`threads threads-${layout.kind}`}>
-      {list && <ThreadList listing={listing} width={layout.kind === "alone" ? null : layout.list} />}
-      {pane && <ThreadPane key={refKey(selected)} picked={selected} row={row} alone={layout.kind === "alone"} width={layout.kind === "beside" ? PANE_PX : null} />}
+      <ThreadList agent={agent} listing={listing} width={layout.kind === "alone" ? null : layout.list} />
     </div>
   );
+}
+
+/** The one thread open in Desk's main window, as the stage's far right
+ *  column: the one the view or a search opened, while its agent's chat
+ *  shows, forgotten once it is gone for good or another agent's chat
+ *  shows; else one opened beside a room or a DM. Keeps every thread read
+ *  meanwhile, for the view and the Unread page. */
+export function useThreadPanel(): OpenPanel | null {
+  useThreadsFeed();
+  useEffect(oneThreadOpen, []);
+  const chat = useChatAgent();
+  const room = useOpenThread();
+  const dm = useOpenDmThread();
+  const selected = useThreads((s) => s.selected);
+  const kept = useThreads((s) => s.kept);
+  const dms = useThreads((s) => s.dms);
+  const rosterRead = useChat((s) => s.rosterRead);
+  const rosterErrors = useChat((s) => s.rosterErrors);
+  const roster = useChat((s) => s.roster);
+  const listing = useListing();
+  const row = selected ? listing.rows.find((r) => sameRef(r.ref, selected)) : undefined;
+  const agentsKnown = rosterRead && !(selected?.kind === "dm" && rosterErrors[selected.hub] !== undefined);
+  const gone = !!selected && goneFrom(selected, dms, agentsKnown ? new Set(roster.map(agentKey)) : null, listing.rows, kept);
+  const shown = selected?.kind === "dm" && `${selected.hub}/${selected.agent}` === chat ? selected : null;
+  useEffect(() => {
+    if (selected && (gone || (chat && !shown))) forgetThread(selected);
+  }, [gone, selected, chat, shown]);
+  return useMemo((): OpenPanel | null => {
+    const element =
+      shown && !gone ? (
+        <ThreadColumn key={refKey(shown)} picked={shown} row={row} />
+      ) : room ? (
+        <ThreadPanel key={`${room.room.id}/${room.thread}`} room={room.room} thread={room.thread} />
+      ) : dm ? (
+        <DmThreadPanel key={`${agentKey(dm.agent)}#${dm.parent}`} agent={dm.agent} hub={dm.hub} parent={dm.parent} />
+      ) : null;
+    return element && { kind: "thread", label: "Thread", element: <ErrorBoundary name="thread">{element}</ErrorBoundary> };
+  }, [shown, gone, row, room, dm]);
 }

@@ -12,6 +12,8 @@ describe("summaryOf", () => {
 
   it("drops tags, greetings and polite openings", () => {
     expect(short("#ok I looked at the flaky checkout test and it is the clock")).toBe("I looked at the flaky checkout test…");
+    expect(short("#ok so rotate the signing key tonight?")).toBe("Rotate the signing key tonight?");
+    expect(short("well, so the backup restore is slow")).toBe("The backup restore is slow");
     expect(short("hey desk, can you rotate the signing key tonight?")).toBe("Rotate the signing key tonight?");
     expect(short("Hi! please check the larkspur PRs")).toBe("Check the larkspur PRs");
     expect(short("ok so why is the nightly so slow")).toBe("Why is the nightly so slow");

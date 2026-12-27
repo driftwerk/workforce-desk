@@ -1084,16 +1084,16 @@ describe("a boss's turn answering you in a thread", () => {
       seedTurn(helping());
       render(<Rooms />);
       fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
-      expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
+      expect(useThreads.getState()).toMatchObject({ selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
       expect(useUi.getState().dmThreads["dw/allan"]).toBeUndefined();
     });
 
-    it("opens it in the Threads view from the narrow side panel, leaving main as it is", async () => {
+    it("opens it in the Threads view from the narrow side panel, over the agent's chat", async () => {
       seedTurn(helping(), { activeAgent: null });
       render(<DirectMessage agent="dw/allan" />);
       fireEvent.click(await screen.findByRole("button", { name: "Allan is working in a thread" }));
-      expect(useThreads.getState()).toMatchObject({ open: true, selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
-      expect(useChat.getState().activeAgent).toBeNull();
+      expect(useThreads.getState()).toMatchObject({ selected: { kind: "dm", hub: "dw", agent: "allan", parent: "k4" } });
+      expect(useChat.getState().activeAgent).toBe("dw/allan");
     });
 
     it("opens it beside the DM in Rooms in a grid's own window, which has no Threads view", async () => {
