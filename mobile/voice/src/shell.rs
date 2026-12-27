@@ -271,13 +271,17 @@ impl Talks {
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
         let speaking = speaker.map(|(computer, place)| {
-            let speaks = Arc::clone(&ear);
+            // It would keep what is heard from ever ending.
+            let speaks = Arc::downgrade(&ear);
             Speaking::begins(
                 computer,
                 place,
                 agent.clone(),
                 self.runtime.clone(),
-                Box::new(move || speaks.still_heard()),
+                Box::new(move || {
+                    let speaks = speaks.upgrade();
+                    speaks.map_or(Duration::ZERO, |ear| ear.still_heard())
+                }),
             )
         });
         let beats = Arc::new(Mutex::new(Beats::new()));
