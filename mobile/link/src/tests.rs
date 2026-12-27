@@ -136,12 +136,15 @@ mod asking {
         assert_eq!((answer.status, answer.body), (200, sent));
         assert_eq!(answer.content_type.as_deref(), Some("text/plain"));
 
+        let heard = link.heard();
+        assert!(heard > 0);
         let long = link.request("GET", "/long", None).await.unwrap();
         assert_eq!(long.body.len(), LONG);
         assert_eq!(
             link.request("GET", "/other", None).await.unwrap().status,
             403
         );
+        assert!(link.heard() > heard);
     }
 
     #[tokio::test]

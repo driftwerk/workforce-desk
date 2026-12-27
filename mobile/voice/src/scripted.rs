@@ -316,8 +316,11 @@ pub const SPEAKER: Uuid = Uuid::from_u128(7);
 
 struct Speaks {
     has_feature: bool,
-    /// It answers nothing, though the phone takes it to be connected.
-    is_lost: bool,
+    /// After how long it says what its voices are. None while it answers
+    /// nothing, though the phone takes it to be connected.
+    answers_after: Option<Duration>,
+    /// How many messages came from it.
+    heard: u64,
     voices: Value,
     comes: VecDeque<Comes>,
     asked: Vec<String>,
@@ -380,7 +383,8 @@ impl Computer {
             chosen: watch::Sender::default(),
             inside: Mutex::new(Speaks {
                 has_feature: true,
-                is_lost: false,
+                answers_after: Some(Duration::ZERO),
+                heard: 0,
                 voices: voices(),
                 comes: VecDeque::new(),
                 asked: Vec::new(),
@@ -402,8 +406,13 @@ impl Computer {
         self.inside().has_feature = false;
     }
 
-    pub fn is_lost(&self, is_lost: bool) {
-        self.inside().is_lost = is_lost;
+    pub fn answers_after(&self, after: Option<Duration>) {
+        self.inside().answers_after = after;
+    }
+
+    /// A part of something comes from it.
+    pub fn sends(&self) {
+        self.inside().heard += 1;
     }
 
     pub fn has(&self, voices: Value) {
@@ -461,10 +470,7 @@ impl Computer {
         if target != "/api/desk/voices/say" {
             assert_eq!(target, "/api/desk/voices");
             inside.reads += 1;
-            return match inside.is_lost {
-                true => Comes::Never,
-                false => Comes::After(Duration::ZERO),
-            };
+            return inside.answers_after.map_or(Comes::Never, Comes::After);
         }
         let body: Value = serde_json::from_str(&body.unwrap()).unwrap();
         assert_eq!(
@@ -472,7 +478,7 @@ impl Computer {
             (&json!("computer"), &json!("scout"))
         );
         inside.asked.push(body["text"].as_str().unwrap().to_owned());
-        if inside.is_lost {
+        if inside.answers_after.is_none() {
             return Comes::Never;
         }
         inside
@@ -555,6 +561,10 @@ impl crate::Computer for At {
         Box::pin(async move {
             let _ = is_online.wait_for(|is_online| !is_online).await;
         })
+    }
+
+    fn heard(&self) -> u64 {
+        self.0.inside().heard
     }
 
     fn reconnects(&self, anew: bool) {

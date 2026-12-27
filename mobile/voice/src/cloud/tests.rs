@@ -146,27 +146,76 @@ async fn a_voice_that_was_changed_is_asked_for_at_once() {
     assert_eq!(test.says(Uuid::new_v4()).await, MADE);
 }
 
+const SLOW: (Option<Unmade>, Duration) = lacks(Why::Slow, SILENT_FOR);
+
 #[tokio::test(start_paused = true)]
-async fn a_connection_that_died_unnoticed_isnt_called_a_slow_voice() {
+async fn a_connection_that_died_unnoticed_is_made_anew_and_the_voice_had_again() {
     let test = Test::new().await;
-    let slow = lacks(Why::Slow, SILENT_FOR);
-    test.desk.is_lost(true);
-    assert_eq!(test.says(Uuid::new_v4()).await, slow);
-    assert_eq!(test.lacks(), None);
+    // That the voice failed before has nothing to do with it.
+    test.desk.next(Comes::Refused(502, "unavailable"));
+    test.says(Uuid::new_v4()).await;
+    sleep(RESTS_FOR).await;
+    test.desk.answers_after(None);
+    assert_eq!(test.says(Uuid::new_v4()).await, SLOW);
+    assert_eq!(test.desk.reconnects(), [false]);
     sleep(ANSWERS_WITHIN).await;
     assert_eq!(test.lacks(), Some(Why::NotConnected));
     assert_eq!(test.desk.reconnects(), [false, true]);
-
-    // It is there again, and still says nothing.
-    assert_eq!(test.says(Uuid::new_v4()).await, slow);
-    sleep(ANSWERS_WITHIN).await;
-    assert_eq!(test.lacks(), Some(Why::ComputerSilent));
-    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
-
-    test.desk.is_lost(false);
-    sleep(RESTS_FOR * 2).await;
+    test.desk.answers_after(Some(Duration::ZERO));
     assert_eq!(test.says(Uuid::new_v4()).await, MADE);
     assert_eq!(test.lacks(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_is_lost_again_and_again_is_waited_for_once_in_a_while() {
+    let test = Test::new().await;
+    let is_lost = async |then| {
+        test.desk.answers_after(None);
+        assert_eq!(test.says(Uuid::new_v4()).await, SLOW);
+        sleep(ANSWERS_WITHIN).await;
+        assert_eq!(test.lacks(), Some(then));
+        test.desk.answers_after(Some(Duration::ZERO));
+    };
+    is_lost(Why::NotConnected).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    is_lost(Why::ComputerSilent).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+    sleep(LOST_AGAIN_AFTER).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    is_lost(Why::NotConnected).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_replaced_while_it_is_checked_isnt_made_anew_once_more() {
+    let test = Test::new().await;
+    test.desk.answers_after(None);
+    assert_eq!(test.says(Uuid::new_v4()).await, SLOW);
+    test.desk.is_online(false);
+    sleep(SECOND).await;
+    assert_eq!(test.lacks(), Some(Why::NotConnected));
+    test.desk.answers_after(Some(Duration::ZERO));
+    test.desk.is_online(true);
+    sleep(ANSWERS_WITHIN * 2).await;
+    assert_eq!(test.desk.reconnects(), [false]);
+    assert_eq!(test.lacks(), None);
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_over_which_something_comes_is_never_cut() {
+    for answers_after in [Some(SECOND * 4), Some(SECOND * 60)] {
+        let test = Test::new().await;
+        test.desk.answers_after(answers_after);
+        test.desk.next(Comes::Never);
+        assert_eq!(test.says(Uuid::new_v4()).await, SLOW);
+        assert_eq!(test.lacks(), None);
+        sleep(SECOND).await;
+        test.desk.sends();
+        sleep(ANSWERS_WITHIN).await;
+        assert_eq!(test.lacks(), Some(Why::Slow));
+        assert_eq!(test.desk.reconnects(), [false]);
+    }
 }
 
 #[tokio::test(start_paused = true)]

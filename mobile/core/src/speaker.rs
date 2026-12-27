@@ -41,6 +41,12 @@ impl Speaker {
         }
     }
 
+    /// How many messages came from it so far, over the link there is.
+    pub fn heard(&self) -> u64 {
+        let link = self.computers.link_to(self.id);
+        link.map_or(0, |link| link.heard())
+    }
+
     /// Tries at once to connect to it where that has failed, or `anew` whatever
     /// there is.
     pub fn reconnects(&self, anew: bool) {
