@@ -18,7 +18,16 @@ struct Fake {
 impl Phone for Fake {
     fn ask(&self) {
         let sound = self.sound.get().and_then(Weak::upgrade).unwrap();
-        assert!(sound.inner.try_lock().is_ok(), "iOS is asked under a lock");
+        // Another thread may hold the lock a moment; under this one, it
+        // never comes free.
+        let free = (0..1000).any(|_| {
+            let free = sound.inner.try_lock().is_ok();
+            if !free {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            free
+        });
+        assert!(free, "iOS is asked under a lock");
         locked(&self.asked).push("ask".into());
     }
 
@@ -638,21 +647,18 @@ fn one_that_ends_as_another_begins_is_shown_as_off() {
     }));
     sound.heard(&[0.5; 960], 48_000);
     hearing.recv_timeout(within).unwrap();
-    let until = |done: &dyn Fn() -> bool| {
+    let holds = |wanted: fn(Option<u64>) -> bool| {
         let since = Instant::now();
-        while !done() {
+        while !wanted(locked(&sound.inner).holder) {
             assert!(since.elapsed() < within);
             std::thread::sleep(Duration::from_millis(1));
         }
     };
     let ending = std::thread::spawn(move || conversation.end());
-    until(&|| locked(&sound.inner).holder.is_none());
-    locked(&sound.phone.asked).clear();
+    holds(|holder| holder.is_none());
     let opens = Arc::clone(&sound);
     let opening = std::thread::spawn(move || opens.open().unwrap());
-    // iOS is asked once the new holder is kept: watching for that, not the
-    // lock, leaves the lock free as it is asked.
-    until(&|| locked(&sound.phone.asked).iter().any(|a| a == "ask"));
+    holds(|holder| holder.is_some());
     go.send(()).unwrap();
     ending.join().unwrap();
     let next = opening.join().unwrap();
