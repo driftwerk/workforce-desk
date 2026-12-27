@@ -94,7 +94,7 @@ private struct ShowCheck {
           return told("\(from) isn't shown, but \(String(describing: top))")
         }
         if how == .untold || from == .files { top?.dismiss(animated: true) }
-        after(3) {
+        after(how == .untold ? from.answersWithin + 3 : 3) {
           guard came.count == 1, let picked = came[0], picked.files.isEmpty, picked.refused.isEmpty
           else { return told("\(from), \(how), came to \(came)") }
           front { left in told(left === top ? "\(from), \(how), stays" : nil) }
