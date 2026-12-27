@@ -16,6 +16,7 @@ use desk_voice::decode::decode;
 use desk_voice::directions::without_directions;
 use desk_voice::hub::{CloudSpeech, SpeechError};
 use desk_voice::{Audio, VoiceSpec};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::runtime::Handle;
@@ -25,7 +26,7 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::ear::lasts;
-use crate::voices::Voices;
+use crate::voices::{Choices, Voices};
 
 /// How long the person may wait in silence for a sentence to be made, and how
 /// long one may take while they still hear those before it.
@@ -87,6 +88,10 @@ pub trait Computer: Way {
     /// Its voices as they were last known.
     fn voices(&self) -> Result<Option<String>, String>;
     fn keep_voices(&self, voices: &str) -> Result<(), String>;
+    /// What the person chose that it hasn't taken yet.
+    fn choices(&self) -> Result<Option<String>, String>;
+    /// Hears each time that may have changed.
+    fn chosen(&self) -> watch::Receiver<()>;
 }
 
 impl Computer for Speaker {
@@ -112,6 +117,14 @@ impl Computer for Speaker {
 
     fn keep_voices(&self, voices: &str) -> Result<(), String> {
         Self::keep_voices(self, voices)
+    }
+
+    fn choices(&self) -> Result<Option<String>, String> {
+        Self::choices(self)
+    }
+
+    fn chosen(&self) -> watch::Receiver<()> {
+        Self::chosen(self)
     }
 }
 
@@ -192,11 +205,23 @@ enum Stands {
     Dead,
 }
 
+/// The voices as the computer had them when the choices had changed so often.
+struct Read {
+    said: String,
+    voices: Voices,
+    changes: u64,
+}
+
 #[derive(Default)]
 struct Inside {
     /// None while they aren't known, or Desk there makes none for phones.
     voices: Option<Voices>,
-    /// They as the computer said them last.
+    /// What the person chose that isn't among the voices yet.
+    choices: Choices,
+    /// What of it the computer hasn't taken yet, and how often that changed.
+    untaken: Choices,
+    changes: u64,
+    /// The voices as the computer said them last.
     said: Option<String>,
     /// It told that they changed, and they weren't read since.
     are_changed: bool,
@@ -301,7 +326,10 @@ impl Speaking {
             lacks: watch::Sender::default(),
             is_stale: Notify::new(),
         });
-        let follows = Arc::clone(&cloud).follows();
+        let follows = Arc::clone(&cloud);
+        let follows = async move {
+            tokio::join!(follows.follows_choices(), follows.follows());
+        };
         Self {
             follows: cloud.runtime.spawn(follows),
             cloud,
@@ -387,7 +415,8 @@ impl Cloud {
     fn voice(&self) -> Option<VoiceSpec> {
         let inside = self.inside();
         let voices = inside.voices.as_ref();
-        let voice = voices.and_then(|voices| voices.speaks(&self.place, &self.agent));
+        let voice =
+            voices.and_then(|voices| voices.speaks(&self.place, &self.agent, &inside.choices));
         match &voice {
             Some(voice) if voice.provider.is_cloud_speech() => {}
             Some(_) => self.says(None),
@@ -597,8 +626,43 @@ impl Cloud {
         })
     }
 
+    /// Knows what the person chose from the moment they do, whether or not the
+    /// computer is there to take it.
+    async fn follows_choices(&self) {
+        let mut chosen = self.computer.chosen();
+        loop {
+            let of = Arc::clone(&self.computer);
+            let choices = spawn_blocking(move || of.choices()).await;
+            match choices.map_err(|why| why.to_string()).flatten() {
+                Ok(choices) => {
+                    let choices = choices.as_deref().and_then(read);
+                    self.are_untaken(choices.unwrap_or_default());
+                }
+                Err(why) => tracing::warn!(error = %why, "the voices chosen can't be read"),
+            }
+            if chosen.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// One that the computer took, or refused, counts until it said how its
+    /// voices are since: else the voice before would be back for a moment.
+    fn are_untaken(&self, untaken: Choices) {
+        let is_any_settled = {
+            let mut inside = self.inside();
+            inside.choices = untaken.over(&inside.choices);
+            inside.untaken = untaken;
+            inside.changes += 1;
+            inside.choices != inside.untaken
+        };
+        if is_any_settled {
+            self.is_stale.notify_one();
+        }
+    }
+
     /// Hears from the computer how its voices stand, for as long as it is let.
-    async fn follows(self: Arc<Self>) {
+    async fn follows(&self) {
         let of = Arc::clone(&self.computer);
         let kept = spawn_blocking(move || of.voices()).await;
         match kept.map_err(|why| why.to_string()).flatten() {
@@ -618,7 +682,7 @@ impl Cloud {
     }
 
     async fn hears(&self, mut wire: Wire) {
-        let mut reads: Option<Coming<Option<(String, Voices)>>> = None;
+        let mut reads: Option<Coming<Option<Read>>> = None;
         let mut unread = 0;
         loop {
             let read = async {
@@ -650,9 +714,9 @@ impl Cloud {
                 }
                 () = self.is_stale.notified() => reads = Some(self.reads(Duration::ZERO)),
                 read = read => match read {
-                    Some((said, voices)) => {
+                    Some(read) => {
                         (reads, unread) = (None, 0);
-                        self.are(said, voices);
+                        self.are(read);
                     }
                     None => {
                         let doubled = 1 << unread.min(MOST_AGAIN);
@@ -665,14 +729,19 @@ impl Cloud {
     }
 
     /// The voices as the computer has them, asked for `after` a while.
-    fn reads(&self, after: Duration) -> Coming<Option<(String, Voices)>> {
+    fn reads(&self, after: Duration) -> Coming<Option<Read>> {
+        let changes = self.inside().changes;
         let computer = Arc::clone(&self.computer);
         Box::pin(async move {
             sleep(after).await;
             let answer = computer.ask("GET", VOICES.to_owned(), None).await.ok()?;
             let said = String::from_utf8(answer.body.to_vec()).ok()?;
             let voices = read(&said).filter(|_| answer.status == 200)?;
-            Some((said, voices))
+            Some(Read {
+                said,
+                voices,
+                changes,
+            })
         })
     }
 
@@ -686,9 +755,18 @@ impl Cloud {
 
     /// The computer is there, and says what its voices are. Where something of
     /// them changed, the agent's is asked for again at once.
-    fn are(&self, said: String, voices: Voices) {
+    fn are(&self, read: Read) {
+        let Read {
+            said,
+            voices,
+            changes,
+        } = read;
         let (is_new, may_be_had) = {
             let mut inside = self.inside();
+            if inside.changes == changes {
+                inside.choices = inside.untaken.clone();
+            }
+            inside.voices = Some(voices);
             let is_new = inside.said.as_ref() != Some(&said);
             let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
             let may_be_had = is_changed && inside.rests != Some(Rests::Over);
@@ -701,7 +779,6 @@ impl Cloud {
         if may_be_had || self.lacks.borrow().is_some_and(was_away) {
             self.says(None);
         }
-        self.knows(Some(voices));
         if is_new {
             self.inside().said = Some(said.clone());
             self.keeps(said);
@@ -718,7 +795,7 @@ impl Cloud {
     }
 }
 
-fn read(voices: &str) -> Option<Voices> {
+fn read<T: DeserializeOwned>(voices: &str) -> Option<T> {
     serde_json::from_str(voices)
         .inspect_err(|why| tracing::warn!(error = %why, "the voices can't be read"))
         .ok()

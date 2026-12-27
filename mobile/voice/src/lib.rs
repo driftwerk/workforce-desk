@@ -15,6 +15,7 @@ mod outbox;
 mod queue;
 mod refusal;
 mod rules;
+mod sample;
 #[cfg(test)]
 mod scripted;
 mod shell;
@@ -34,6 +35,7 @@ pub use mine::{Mine, Models, Setup, Shown, Spot, Telling, Tells};
 pub use outbox::Keeps;
 pub use refusal::{Refusal, Refused};
 pub use rules::{Heat, Listening, Person};
+pub use sample::{VoiceInfo, kokoro_voices, sample};
 pub use shell::{Knows, Since, Start, Talks};
 pub use sound::{SharedSound, Sound};
 pub use times::Times;

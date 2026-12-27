@@ -11,6 +11,7 @@ import { setOf, useSpeech } from "../speech";
 import { MAKER_WORDS, PART_WORDS, seconds, usual, usualMakers, waitedIn, type Part, type Waited } from "../times";
 import { Bar, Button, Problem, Sheet } from "../ui";
 import { sizeWords } from "../words";
+import { AgentVoices } from "./AgentVoices";
 
 const NOT_REMOVED = "Desk couldn’t remove all of it. Try again.";
 const IN_USE = "A conversation is using it. You can remove it once that has ended.";
@@ -63,6 +64,7 @@ export function Voice() {
           </li>
         </ul>
       </section>
+      <AgentVoices />
       <Quickness />
       <button type="button" className="link" onClick={() => push({ page: "licences" })}>
         Licences

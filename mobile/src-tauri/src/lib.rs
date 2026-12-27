@@ -12,6 +12,7 @@ mod models;
 mod myvoice;
 mod pairing;
 mod talk;
+mod voices;
 mod workspaces;
 
 use std::path::Path;
@@ -325,7 +326,7 @@ fn once(
             return handler(invoke);
         }
         match message.command() {
-            "file_upload" | "files_pick" | "hub_fetch" | "hub_socket_open" => {
+            "file_upload" | "files_pick" | "hub_fetch" | "hub_socket_open" | "voice_sample" => {
                 resolver.clone().reject("What came of it isn't known.");
             }
             _ => resolver.clone().resolve(()),
@@ -409,6 +410,9 @@ pub fn run() {
             talk::talk_taken_back,
             talk::talk_times,
             talk::talk_typed,
+            voices::voice_sample,
+            voices::voice_sample_here,
+            voices::voices_here,
             workspaces::workspace_approve,
             workspaces::workspace_check,
             workspaces::workspace_connect,

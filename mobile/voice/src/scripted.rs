@@ -326,6 +326,7 @@ struct Speaks {
     comes: VecDeque<Comes>,
     asked: Vec<String>,
     kept: Option<String>,
+    choices: Option<String>,
     reconnects: Vec<bool>,
     line: Option<mpsc::Sender<String>>,
     /// How often it was asked for its voices.
@@ -335,6 +336,7 @@ struct Speaks {
 /// A computer that makes voices, as a test has it do.
 pub struct Computer {
     is_online: watch::Sender<bool>,
+    chosen: watch::Sender<()>,
     inside: Mutex<Speaks>,
 }
 
@@ -379,6 +381,7 @@ impl Computer {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             is_online: watch::Sender::new(true),
+            chosen: watch::Sender::default(),
             inside: Mutex::new(Speaks {
                 has_feature: true,
                 answers_after: Some(Duration::ZERO),
@@ -387,6 +390,7 @@ impl Computer {
                 comes: VecDeque::new(),
                 asked: Vec::new(),
                 kept: None,
+                choices: None,
                 reconnects: Vec::new(),
                 line: None,
                 reads: 0,
@@ -445,6 +449,12 @@ impl Computer {
 
     pub fn keeps(&self, voices: &Value) {
         self.inside().kept = Some(voices.to_string());
+    }
+
+    /// The person chose what it hasn't taken yet.
+    pub fn is_to_take(&self, choices: &Value) {
+        self.inside().choices = Some(choices.to_string());
+        self.chosen.send_replace(());
     }
 
     pub fn reads(&self) -> usize {
@@ -569,5 +579,13 @@ impl crate::Computer for At {
     fn keep_voices(&self, voices: &str) -> Result<(), String> {
         self.0.inside().kept = Some(voices.to_owned());
         Ok(())
+    }
+
+    fn choices(&self) -> Result<Option<String>, String> {
+        Ok(self.0.inside().choices.clone())
+    }
+
+    fn chosen(&self) -> watch::Receiver<()> {
+        self.0.chosen.subscribe()
     }
 }

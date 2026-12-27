@@ -19,6 +19,8 @@ import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, stand
 import { DIDNT_END, endWords, isForSettings, lackWords, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, Sheet, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
+import { useMaker } from "../voices";
+import { sentWords } from "../voiceWords";
 import { Spots } from "./MyVoice";
 import { Card as NeedCard } from "./Needs";
 
@@ -62,7 +64,7 @@ export function Talking({ at }: { at: string }) {
         note={place && placeName}
         onBack={leave}
         leaves={shows === "talk" ? "Back, and keep talking" : undefined}
-        action={<IconButton icon="settings" label="Voice settings" onPress={() => push({ page: "voice" })} />}
+        action={<IconButton icon="settings" label={`How ${name} sounds`} onPress={() => push({ page: "sounds", at })} />}
       />
       {body()}
     </main>
@@ -107,6 +109,9 @@ function Fetch({ at }: { at: string }) {
 /** What the microphone is for, once, before the iPhone asks for it. */
 function Explain({ at }: { at: string }) {
   const isWanted = useMyVoice((s) => !!s.mine?.isWanted);
+  const { place, id } = partsOf(at);
+  const maker = useMaker(usePlaces().find((p) => p.id === place), id);
+  const name = useAgentName(at);
   return (
     <Notice
       title="Desk listens until you end it"
@@ -117,6 +122,7 @@ function Explain({ at }: { at: string }) {
         </Button>
       }
     >
+      {maker && <p className="muted">{sentWords(maker.name, `${name}’s`)}</p>}
       <p className="muted">{isWanted ? "Desk listens only to you where that passed your test, and says so where it can’t." : everyoneWords("off", "open")}</p>
     </Notice>
   );
