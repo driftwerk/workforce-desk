@@ -638,18 +638,21 @@ fn one_that_ends_as_another_begins_is_shown_as_off() {
     }));
     sound.heard(&[0.5; 960], 48_000);
     hearing.recv_timeout(within).unwrap();
-    let holds = |wanted: fn(Option<u64>) -> bool| {
+    let until = |done: &dyn Fn() -> bool| {
         let since = Instant::now();
-        while !wanted(locked(&sound.inner).holder) {
+        while !done() {
             assert!(since.elapsed() < within);
             std::thread::sleep(Duration::from_millis(1));
         }
     };
     let ending = std::thread::spawn(move || conversation.end());
-    holds(|holder| holder.is_none());
+    until(&|| locked(&sound.inner).holder.is_none());
+    locked(&sound.phone.asked).clear();
     let opens = Arc::clone(&sound);
     let opening = std::thread::spawn(move || opens.open().unwrap());
-    holds(|holder| holder.is_some());
+    // iOS is asked once the new holder is kept: watching for that, not the
+    // lock, leaves the lock free as it is asked.
+    until(&|| locked(&sound.phone.asked).iter().any(|a| a == "ask"));
     go.send(()).unwrap();
     ending.join().unwrap();
     let next = opening.join().unwrap();
