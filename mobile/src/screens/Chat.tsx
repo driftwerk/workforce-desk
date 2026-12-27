@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useState, useSyncExter
 import { exerciseAnswered, formAnswer, formsAnswered } from "../../../src/chat/forms";
 import { thinkingLine } from "../../../src/chat/thinking";
 import type { ChatMessage } from "../../../src/chat/types";
-import { isAnswerRow } from "../../../src/threads/answers";
+import { answersByAnchor, answersTo, byName, isAnswerRow, repliesOf } from "../../../src/threads/answers";
 import type { ThreadRow } from "../../../src/threads/list";
 import { firstLine, plural } from "../../../src/ui/glance";
 import { clock } from "../../../src/floor/time";
@@ -29,7 +29,7 @@ import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../pla
 import { useShown } from "../shown";
 import { runningIn, useSpoken } from "../spoken";
 import { talkWith } from "../talking";
-import { keepsThreads, readNewest, useListing } from "../threads";
+import { keepsThreads, readNewest, useDmRows } from "../threads";
 import { Bar, Button, Empty, IconButton, Mark, Sheet } from "../ui";
 import { lostWords } from "../words";
 import { Reply } from "../Reply";
@@ -263,11 +263,20 @@ function Conversation({ at, place }: { at: string; place: Place }) {
   useEffect(() => {
     if (online && listsThreads) void readNewest(at);
   }, [at, online, listsThreads]);
-  const listing = useListing();
-  const threads = useMemo(() => new Map(listing.rows.flatMap((r) => (r.ref.kind === "dm" && keyOf(r.ref.hub, r.ref.agent) === at ? [[r.ref.parent, r]] : []))), [listing.rows, at]);
+  const { rows: threadRows, repliesOnly } = useDmRows(at);
+  const threads = useMemo(() => {
+    const byParent = new Map(threadRows.flatMap((r) => (r.ref.kind === "dm" ? [[r.ref.parent, r]] : [])));
+    const answers = answersByAnchor(read.messages);
+    return new Map(
+      messages.flatMap((m) => {
+        const row = byParent.get(m.id) ?? (m.clientId ? byParent.get(m.clientId) : undefined);
+        return row ? [[m.id, { row, replies: repliesOf(row.replies, answersTo(answers, m).length, repliesOnly) }]] : [];
+      }),
+    );
+  }, [threadRows, repliesOnly, messages, read.messages]);
   const quotes = useMemo(() => {
-    const byId = new Map(read.messages.map((m) => [m.id, m]));
-    return new Map(messages.filter(isAnswerRow).map((m) => [m.id, firstLine(byId.get(m.replyTo!)?.content ?? "")]));
+    const named = byName(read.messages);
+    return new Map(messages.filter(isAnswerRow).map((m) => [m.id, firstLine(named.get(m.replyTo!)?.content ?? "")]));
   }, [messages, read.messages]);
   const lastTheirs = messages.findLastIndex((m) => m.role === "user");
   const unsent = box.length > 0;
@@ -460,7 +469,7 @@ function Unreached({ at, name, place, reach, box, parcels }: { at: string; name:
   );
 }
 
-const isIn = (missing: ReadonlySet<string>, card: CardOf | undefined): boolean => typeof card === "object" && missing.has(card.item);
+export const isIn = (missing: ReadonlySet<string>, card: CardOf | undefined): boolean => typeof card === "object" && missing.has(card.item);
 
 interface Shown {
   at: string;
@@ -476,14 +485,16 @@ interface Shown {
   submit?: (summary: string, values: Record<string, unknown>) => Promise<boolean>;
   /** The start of the message it answers, where it is a helper's answer. */
   quote?: string;
-  /** The thread on it, as listed. */
-  thread?: ThreadRow;
+  /** The thread on it, as listed, and how many replies it has. */
+  thread?: { row: ThreadRow; replies: number };
+  /** Whether it is the match a search is at. */
+  hit?: boolean;
 }
 
-const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit, quote, thread }: Shown) {
+export const Message = memo(function Message({ at, place, card, missing, message: m, answered, practised, submit, quote, thread, hit }: Shown) {
   const mine = m.role === "user";
   return (
-    <article data-message-id={m.id} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
+    <article data-message-id={m.id} data-hit={hit || undefined} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
       {quote !== undefined && <p className="quote muted">↳ answering “{quote || "a message further up"}”</p>}
       {m.content.trim() !== "" && (mine ? <p>{asRead(m.content)}</p> : <Reply at={at} id={m.id} text={m.content} answered={answered} practised={practised} submit={submit} />)}
       {card && <Card place={place} message={m} card={card} missing={missing} writable={!!submit} />}
@@ -497,13 +508,13 @@ const Message = memo(function Message({ at, place, card, missing, message: m, an
             </p>
           ))
         ))}
-      {thread && <ThreadChip row={thread} />}
+      {thread && <ThreadChip {...thread} />}
     </article>
   );
 });
 
 /** The thread on a message, under it: a tap opens it. */
-function ThreadChip({ row }: { row: ThreadRow }) {
+function ThreadChip({ row, replies }: { row: ThreadRow; replies: number }) {
   if (row.ref.kind !== "dm") return null;
   const { hub, agent, parent } = row.ref;
   return (
@@ -512,7 +523,7 @@ function ThreadChip({ row }: { row: ThreadRow }) {
       <b>{row.name}</b>
       <MarkTag mark={row.mark} />
       <span className="muted">
-        {plural(row.replies, "reply", "replies")} · {row.snippet}
+        {plural(replies, "reply", "replies")} · {row.snippet}
       </span>
     </button>
   );

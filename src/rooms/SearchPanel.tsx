@@ -9,6 +9,7 @@ import { useFocusRequest } from "../shell/focus";
 import { openTarget } from "../shell/navigate";
 import { useUi } from "../shell/ui";
 import { snippetParts } from "../ui/marks";
+import { Marked } from "../ui/Marked";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { handle } from "./mentions";
 import { MemberMark } from "./MemberMark";
@@ -171,7 +172,7 @@ export function SearchPanel() {
                         <span className="faint small">{dayClock(h.message.createdAt)}</span>
                       </span>
                       <span className="search-snippet small">
-                        {snippetParts(h.snippet).map((p, i) => (p.match ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}
+                        <Marked parts={snippetParts(h.snippet)} />
                       </span>
                     </span>
                   </button>

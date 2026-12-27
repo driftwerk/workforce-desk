@@ -3,8 +3,6 @@ import { jsonBody, pairedHub } from "../hub/net";
 import { parseThread, type ListedThread } from "../threads/list";
 import { threadChannel, type ChatMessage, type DeskLine, type HubAccount } from "./types";
 
-export { threadChannel, threadParent } from "./types";
-
 // A thread in a DM, on a hub with `desk.dm_threads`: a conversation of its
 // own on a message, kept under the agent's key and the parent's id, so it has
 // its own history and queue and its turns run beside the DM's.

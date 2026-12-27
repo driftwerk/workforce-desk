@@ -9,8 +9,6 @@ import type { Place } from "./places";
 import type { UnreadSummary } from "../hub/types";
 import type { ThreadRow } from "../threads/list";
 
-export { firstLine, plural };
-
 // The Unread page's rows: one per place with something unread, what's for
 // you before what's only new, then newest first. Each says who and what in
 // words, never an id.

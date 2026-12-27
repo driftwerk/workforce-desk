@@ -5,6 +5,7 @@ import { workspace } from "../dev/data";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
 import { cannotReply, contextFor, keepsThreads } from "./threads";
+import { hitsIn, stepped } from "./screens/Thread";
 import type { Place } from "./places";
 
 let native: StubNative;
@@ -319,6 +320,63 @@ describe("a thread’s page", () => {
     expect((screen.getByRole("textbox", { name: "Reply in the thread" }) as HTMLTextAreaElement).value).toBe("Ship it");
   });
 
+  it("keeps what was typed while a reply was on its way", async () => {
+    const hub = joins("w", LISTS);
+    threaded(hub);
+    await open();
+    await threadsTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Fix the flaky upload test/ }));
+    const box = await screen.findByRole("textbox", { name: "Reply in the thread" });
+    fireEvent.change(box, { target: { value: "Ship it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.change(box, { target: { value: "Ship it, and the docs" } });
+    await waitFor(() => expect(hub.heard.filter((f) => f.type === "chat")).toHaveLength(1));
+    expect(await within(screen.getByRole("log")).findByText("w heard: Ship it")).toBeDefined();
+    expect((screen.getByRole("textbox", { name: "Reply in the thread" }) as HTMLTextAreaElement).value).toBe("Ship it, and the docs");
+  });
+
+  it("shows a reply’s words, files and card as the chat does", async () => {
+    const hub = joins("w", LISTS);
+    const parent = threaded(hub, { replies: ["Three **don’t match**."] });
+    hub.keep(`scout#${parent}`, { text: "", at: "2026-12-27T09:20:00Z", attachments: [{ artifact_id: "f9", media_type: "application/pdf", filename: "Reconciliation.pdf", size: 2_400_000 }] });
+    hub.keep(`scout#${parent}`, { text: "Shall I write to the supplier?", at: "2026-12-27T09:21:00Z", desk: { item: { itemId: "ask-1", question: "Write to the supplier?" } } as never });
+    await open();
+    await threadsTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Fix the flaky upload test/ }));
+    const log = await screen.findByRole("log", { name: "Thread: Fix the flaky upload test" });
+    expect((await within(log).findByText("don’t match")).tagName).toBe("STRONG");
+    expect(await within(log).findByText(/Reconciliation\.pdf/)).toBeDefined();
+    const asks = (await within(log).findByText("Shall I write to the supplier?")).closest("article")!;
+    expect(asks.textContent!.length).toBeGreaterThan("Shall I write to the supplier?".length);
+  });
+
+  it("marks the thread read up to the newest thing in it", async () => {
+    const hub = joins("w", LISTS);
+    const parent = threaded(hub);
+    hub.keep(`scout#${parent}`, { text: "Read the logs again.", at: "2026-12-27T09:50:00Z", mark: { note: true } as never });
+    const note = hub.saidWith(`scout#${parent}`).at(-1)!.id;
+    await open();
+    await threadsTab();
+    fireEvent.click(await screen.findByRole("button", { name: /Fix the flaky upload test/ }));
+    await screen.findByRole("log", { name: "Thread: Fix the flaky upload test" });
+    const { useThreads } = await import("./threads");
+    await waitFor(() => expect(useThreads.getState().seen[`w/scout#${parent}`]?.message).toBe(note));
+  });
+
+  it("opens at a helper’s answer a search found, without reading back for it", async () => {
+    const hub = joins("w", SEARCHES);
+    const parent = threaded(hub);
+    hub.keep("scout", { text: "The upload test is green.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: parent } as never });
+    const answer = hub.saidWith("scout").at(-1)!.id;
+    hub.found = [{ agent: "scout", parent, name: "Fix the flaky upload test", matches: [{ id: answer, at: "2026-12-27T09:40:00Z", who: { kind: "agent" }, kind: "reply", excerpt: "The upload test is green." }] }];
+    await open();
+    await threadsTab();
+    await search("green");
+    fireEvent.click(within(await screen.findByRole("region", { name: "Fix the flaky upload test" })).getByRole("button"));
+    await waitFor(() => expect(document.querySelector(`[data-message-id="${answer}"]`)?.getAttribute("data-hit")).toBe("true"));
+    expect(screen.getByText(/1 of 1 for “green”/)).toBeDefined();
+  });
+
   it("won’t send a command in a thread", async () => {
     const hub = joins("w", LISTS);
     threaded(hub);
@@ -345,6 +403,48 @@ describe("a chat’s threads", () => {
     fireEvent.click(chip);
     const log = await screen.findByRole("log", { name: "Thread: Fix the flaky upload test" });
     expect(await within(log).findByText("All green now.")).toBeDefined();
+  });
+});
+
+describe("a chat’s threads, by what their place counts", () => {
+  it("counts a helper’s answers among the replies where the place lists threads without them", async () => {
+    const hub = joins("w", ["desk.dm_threads"]);
+    const parent = threaded(hub);
+    hub.keep("scout", { text: "All green now.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: parent } as never });
+    await open();
+    const chip = await screen.findByRole("button", { name: /Fix the flaky upload test/ });
+    expect(within(chip).getByText(/2 replies/)).toBeDefined();
+  });
+
+  it("finds the message a thread and an answer are on by Desk’s own id", async () => {
+    const hub = joins("w", LISTS);
+    hub.keep("scout", { from: "user", text: "Check the invoices", at: "2026-12-27T09:00:00Z", client_id: "c-1" });
+    hub.keep("scout#c-1", { text: "Two match.", at: "2026-12-27T09:10:00Z" });
+    hub.keep("scout", { text: "Both match now.", at: "2026-12-27T09:40:00Z", mark: { told: true, in_reply_to: "c-1" } as never });
+    hub.threads.scout = [{ parent: "c-1", replies: 2, last_at: "2026-12-27T09:40:00Z", authors: ["agent"], name: "Invoices", snippet: { who: "agent", text: "Two match.", at: "2026-12-27T09:10:00Z" } }];
+    await open();
+    expect(await screen.findByText(/↳ answering “Check the invoices”/)).toBeDefined();
+    const chip = await screen.findByRole("button", { name: /Invoices/ });
+    expect(within(chip).getByText(/2 replies/)).toBeDefined();
+    expect(chip.closest("article")?.textContent).toContain("Check the invoices");
+  });
+});
+
+describe("a thread’s matches", () => {
+  const said = (id: string, content: string): ChatMessage => ({ id, role: "assistant", content, at: NOW, status: "complete", tools: [] });
+
+  it("are the messages holding the words searched for", () => {
+    expect(hitsIn([said("a", "the retry loop"), said("b", "no"), said("c", "Retry later")], ["retry"])).toEqual(["a", "c"]);
+    expect(hitsIn([said("a", "the retry loop")], [])).toEqual([]);
+  });
+
+  it("step from the first, or back from the last, when none is chosen yet", () => {
+    const hits = ["a", "b", "c"];
+    expect(stepped(hits, -1, 1)).toBe("a");
+    expect(stepped(hits, -1, -1)).toBe("c");
+    expect(stepped(hits, 2, 1)).toBe("a");
+    expect(stepped(hits, 0, -1)).toBe("c");
+    expect(stepped([], -1, 1)).toBeNull();
   });
 });
 

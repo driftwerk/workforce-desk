@@ -1,8 +1,9 @@
 import { useEffect, useMemo } from "react";
 import { dayClock, dayName, useMinute } from "../../../src/floor/time";
-import { anyOf, findTerms, foundOf, summaryOf, type FindFilters, type FoundMatch, type FoundThread } from "../../../src/threads/found";
+import { anyOf, findTerms, foundOf, MATCH_WORDS, summaryOf, type FindFilters, type FoundMatch, type FoundThread } from "../../../src/threads/found";
 import { clockOf, filterRows, groupByDay, MARK_TONES, MARK_WORDS, tabCounts, type Mark, type Tab, type ThreadRow, type Where } from "../../../src/threads/list";
 import { excerptParts } from "../../../src/ui/marks";
+import { Marked } from "../../../src/ui/Marked";
 import { choose } from "../chat";
 import { clearFind, featuresSignature, findMore, runFind, setFindFilters, setFindText, useFind, useUnsearchable } from "../find";
 import { Icon } from "../icons";
@@ -63,7 +64,8 @@ export const MarkTag = ({ mark }: { mark: Mark | null }) =>
     </span>
   );
 
-/** The thread page of row `ref`, at a search's match when one opened it. */
+/** The page of the thread on message `parent` of the DM with `agent` of
+ *  `place`, at a search's match when one opened it. */
 const openThread = (place: string, agent: string, parent: string, find?: { q: string; at: string }): void =>
   push({ page: "thread", computer: place, agent, parent, ...(find ? { find } : {}) });
 
@@ -196,6 +198,7 @@ function Results({ q }: { q: string }) {
   const byKey = useMemo(() => new Map(listing.rows.map((r) => [r.key, r])), [listing.rows]);
   const found = useMemo(() => foundOf(sources, byKey, filters), [sources, byKey, filters]);
   const terms = useMemo(() => findTerms(q), [q]);
+  const now = useMinute();
   const asked = ran === q;
   return (
     <>
@@ -238,7 +241,7 @@ function Results({ q }: { q: string }) {
       )}
       {asked && found.threads.length > 0 && <p className="muted find-summary">{summaryOf(found.threads, found.more)}</p>}
       {found.threads.map((t) => (
-        <FoundCard key={t.key} found={t} q={q} terms={terms} />
+        <FoundCard key={t.key} found={t} q={q} terms={terms} now={now} />
       ))}
       {found.next && (
         <Button busy={found.paging} onPress={findMore}>
@@ -254,9 +257,7 @@ function Results({ q }: { q: string }) {
   );
 }
 
-const KIND_WORDS: Readonly<Record<FoundMatch["kind"], string>> = { anchor: "message", reply: "reply", message: "message" };
-
-function FoundCard({ found: t, q, terms }: { found: FoundThread; q: string; terms: readonly string[] }) {
+function FoundCard({ found: t, q, terms, now }: { found: FoundThread; q: string; terms: readonly string[]; now: number }) {
   const open = (m: FoundMatch): void => {
     if (t.target.kind === "dm") {
       choose(keyOf(t.target.hub, t.target.agent));
@@ -274,7 +275,7 @@ function FoundCard({ found: t, q, terms }: { found: FoundThread; q: string; term
         <MarkTag mark={t.mark} />
       </div>
       <p className="muted thread-where">
-        {t.where} · {dayName(t.at)}
+        {t.where} · {dayName(t.at, now)}
         {t.target.kind === "dm" && " · opens the chat"}
       </p>
       <ul className="found-matches">
@@ -282,9 +283,11 @@ function FoundCard({ found: t, q, terms }: { found: FoundThread; q: string; term
           <li key={m.id}>
             <button type="button" className="found-match" onClick={() => open(m)}>
               <span className="muted">
-                {m.who} · {dayClock(m.at)} · {KIND_WORDS[m.kind]}
+                {m.who} · {dayClock(m.at, now)} · {MATCH_WORDS[m.kind]}
               </span>
-              <span className="found-text">{excerptParts(m.excerpt, terms).map((p, i) => (p.match ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</span>
+              <span className="found-text">
+                <Marked parts={excerptParts(m.excerpt, terms)} />
+              </span>
             </button>
           </li>
         ))}

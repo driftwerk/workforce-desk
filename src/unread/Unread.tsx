@@ -18,7 +18,8 @@ import { isLive, useUpdates } from "../updates/store";
 import { stuckOf } from "./badges";
 import { useDmPreview } from "./previews";
 import { advance, markEverythingRead, markUnread } from "./reads";
-import { firstLine, groupRows, plural, type RowMark, type UnreadRow } from "./rows";
+import { firstLine, plural } from "../ui/glance";
+import { groupRows, type RowMark, type UnreadRow } from "./rows";
 import { useLocalUnread, useUnreadDms, useUnreadRows } from "./Marks";
 import { useUnread } from "./summary";
 

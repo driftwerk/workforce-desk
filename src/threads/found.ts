@@ -27,6 +27,9 @@ export interface FoundMatch {
   excerpt: string;
 }
 
+/** What each kind of match is, in words. */
+export const MATCH_WORDS: Readonly<Record<FoundKind, string>> = { anchor: "message", reply: "reply", message: "message" };
+
 /** What choosing a match opens: its thread in the view, or the DM an older
  *  hub searched, in main. */
 export type FoundTarget = { kind: "thread"; ref: ThreadRef } | { kind: "dm"; hub: string; agent: string };

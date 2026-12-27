@@ -60,10 +60,13 @@ const SHARED = [
   "src/threads/answers.ts",
   "src/threads/found.ts",
   "src/threads/list.ts",
+  "src/threads/turns.ts",
+  "src/ui/Marked.tsx",
   "src/ui/glance.ts",
   "src/ui/graphemes.ts",
   "src/ui/marks.ts",
   "src/ui/plain.ts",
+  "src/ui/searchMarks.ts",
   "src/voice/speed.ts",
   "src/voice/voiceId.ts",
 ];

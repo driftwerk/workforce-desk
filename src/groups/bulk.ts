@@ -1,5 +1,5 @@
 import type { MenuEntry } from "../ui/Menu";
-import { plural } from "../unread/rows";
+import { plural } from "../ui/glance";
 
 /** One thing a row offers: what it's called, what doing it does, and how
  *  it's called for several ("Mark 3 read"; else "Stop 3 sessions"). */

@@ -1,6 +1,5 @@
 import { BUSY, foldTurn, newTurn, RICH_KINDS, type Turn } from "../../src/chat/conversation";
-import { threadChannel } from "../../src/chat/thread";
-import { DESK_DM, FEATURES, type ChatMessage, type DeskLine, type DeskTurn, type ServerMessage } from "../../src/chat/types";
+import { DESK_DM, FEATURES, threadChannel, type ChatMessage, type DeskLine, type DeskTurn, type ServerMessage } from "../../src/chat/types";
 import { without } from "./keys";
 import type { Carried } from "./outbox";
 

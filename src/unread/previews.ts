@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { readConversation, textOf, type HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import type { ChatMessage } from "../chat/types";
-import { firstLine, plural } from "./rows";
+import { firstLine, plural } from "../ui/glance";
 
 // What a DM with something unread last said, for its row on the Unread
 // page: a hub counts a DM's unread by ids alone. It's read from the DM's

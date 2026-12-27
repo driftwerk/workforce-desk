@@ -39,6 +39,7 @@ import {
   type ThreadRef,
   type ThreadRow,
 } from "./list";
+import { oneAtATime } from "./turns";
 
 // The Threads view's state: whether it is open, the thread open in it, its
 // filters, and every thread it lists, read a page at a time from each
@@ -169,33 +170,14 @@ const putDm = (key: string, f: (was: DmFeed | undefined) => DmFeed | undefined):
     return now ? { dms: { ...s.dms, [key]: now } } : s;
   });
 
-const reading = new Map<string, Promise<void>>();
-const waiting = new Map<string, Promise<void>>();
-
-/** One read at a time per source: asked again meanwhile, it waits for the
- *  read under way and reads once more, however often it was asked for the
- *  same `ask`. */
-const oneAtATime = (source: string, ask: string, read: () => Promise<void>): Promise<void> => {
-  const id = `${source} ${ask}`;
-  const queued = waiting.get(id);
-  if (queued) return queued;
-  const start = () => {
-    waiting.delete(id);
-    return read();
-  };
-  const next = (reading.get(source) ?? Promise.resolve()).then(start, start);
-  waiting.set(id, next);
-  reading.set(source, next);
-  void next.finally(() => reading.get(source) === next && reading.delete(source));
-  return next;
-};
+const inTurn = oneAtATime();
 
 const ROOM_PAGING: Paging<RoomMessage> = { key: (m) => m.id, unchanged: () => true };
 
 /** Reads agent `key`'s DM threads: its newest page again, or with `older`
  *  the page after those read. */
 export const readDm = (key: string, older = false): Promise<void> =>
-  oneAtATime(`dm:${key}`, older ? "older" : "newest", async () => {
+  inTurn(`dm:${key}`, older ? "older" : "newest", async () => {
     const at = target(key);
     if (!at) return;
     const paged = !!useChat.getState().hubFeatures[at.agent.hubId]?.has(FEATURES.threads);
@@ -221,7 +203,7 @@ export const readDm = (key: string, older = false): Promise<void> =>
 export const rereadDm = (key: string): Promise<void> => {
   const was = useThreads.getState().dms[key];
   if (!was?.paged || !was.oldest) return readDm(key);
-  return oneAtATime(`dm:${key}`, "again", async () => {
+  return inTurn(`dm:${key}`, "again", async () => {
     const at = target(key);
     const depth = useThreads.getState().dms[key]?.oldest;
     if (!at || !depth) return;
@@ -261,7 +243,7 @@ const placeOf = (m: RoomMessage): string => `room:${m.roomId}/${m.threadId}`;
 /** Reads this computer's room threads by their newest replies: the newest
  *  again, or with `older` those before what's read. */
 export const readRooms = (older = false): Promise<void> =>
-  oneAtATime("rooms", older ? "older" : "newest", async () => {
+  inTurn("rooms", older ? "older" : "newest", async () => {
     const hub = useDesk.getState().hub;
     const was = useThreads.getState().rooms;
     if (!hub || (older && (!was.more || !was.oldest))) return;

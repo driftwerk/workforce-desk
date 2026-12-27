@@ -5,10 +5,10 @@ import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
 import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
-import { mainKey, threadChannel, threadKey, type ThreadSummary } from "../chat/thread";
+import { mainKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
 import { useHubCommands } from "../chat/commands";
-import { agentKey, FEATURES, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
+import { agentKey, FEATURES, threadChannel, type Agent, type ChatMessage, type HubAccount } from "../chat/types";
 import { draftKey, useDraft } from "../restore/drafts";
 import { useStayPut } from "../restore/scroll";
 import { SidePanel, useOutOfSight } from "../panels/Stage";
@@ -61,7 +61,6 @@ export const threadsWorking = (threads: readonly ThreadSummary[]): string | null
   const n = threads.filter((t) => t.working).length;
   return n ? `${n} thread${n === 1 ? "" : "s"} working` : null;
 };
-
 
 /** Opens thread `parent` of agent `agent`'s DM beside the DM in Rooms, or
  *  in its place when it is one of its boss's work channels: from a grid's

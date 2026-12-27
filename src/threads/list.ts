@@ -3,6 +3,7 @@ import type { ReadPoint, RoomMessage } from "../hub/types";
 import { conversationUnreadOf, type ConversationUnread } from "../hubs/surface";
 import { instant } from "../rooms/time";
 import { firstLine, plural } from "../ui/glance";
+import { byName } from "./answers";
 
 // The Threads view's list: every thread a person can see, each a row, as
 // pure functions over what the hubs list. A DM's threads come from its
@@ -164,14 +165,17 @@ export interface Anchor {
   mine: boolean;
 }
 
+/** Message `m` as the anchor of the thread on it. */
+export const anchorOf = (m: Pick<ChatMessage, "content" | "role">): Anchor => ({ text: m.content, mine: m.role === "user" });
+
 /** What `messages` of DM `key` hold of the messages threads `wanted` hang
  *  on, by thread key; null for one they don't hold. */
-export const anchorsIn = (key: string, wanted: readonly string[], messages: readonly Pick<ChatMessage, "id" | "content" | "role">[]): Record<string, Anchor | null> => {
-  const byId = new Map(messages.map((m) => [m.id, m]));
+export const anchorsIn = (key: string, wanted: readonly string[], messages: readonly Pick<ChatMessage, "id" | "clientId" | "content" | "role">[]): Record<string, Anchor | null> => {
+  const byId = byName(messages);
   return Object.fromEntries(
     wanted.map((id) => {
       const m = byId.get(id);
-      return [`${key}#${id}`, m ? { text: m.content, mine: m.role === "user" } : null];
+      return [`${key}#${id}`, m ? anchorOf(m) : null];
     }),
   );
 };

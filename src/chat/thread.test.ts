@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyConversation } from "./conversation";
 import { useChat, turnOf } from "./store";
-import { bossKey, channelOf, contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, mainKey, splitKey, threadChannel, threadKey } from "./thread";
+import { bossKey, channelOf, contextBefore, copyToChat, CONTEXT_LINES, fetchThreads, mainKey, splitKey, threadKey } from "./thread";
+import { threadChannel } from "./types";
 import type { Agent, ChatMessage, HubAccount } from "./types";
 
 const net = vi.hoisted(() => ({ fetch: vi.fn() }));

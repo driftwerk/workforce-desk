@@ -1,13 +1,16 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { exerciseAnswered, formsAnswered } from "../../../src/chat/forms";
 import type { ChatMessage } from "../../../src/chat/types";
-import { clock } from "../../../src/floor/time";
 import { findTerms } from "../../../src/threads/found";
-import { answersByAnchor, answersTo, withAnswers } from "../../../src/threads/answers";
+import { answersByAnchor, answersTo, isNamed, repliesOf, withAnswers } from "../../../src/threads/answers";
 import { nameOf, type Said } from "../../../src/threads/list";
 import { plural } from "../../../src/ui/glance";
 import { phraseParts } from "../../../src/ui/marks";
+import { FIND_MARKS, useSearchMarks } from "../../../src/ui/searchMarks";
 import { agentOn } from "../agents";
 import { shownIn, useChats } from "../chat";
+import { useMissing } from "../Card";
+import { answeredElsewhere, cardsIn } from "../cards";
 import { Composer } from "../Composer";
 import { keyOf, threadKeyOf } from "../keys";
 import { atWorkIn, SILENT, type Line } from "../line";
@@ -16,11 +19,9 @@ import { Day, daysOver, Log } from "../Log";
 import { useLive } from "../live";
 import { useNav } from "../nav";
 import { isReached, isWorkspace, useNameOf, usePlaces, type Place } from "../places";
-import { Reply } from "../Reply";
-import { besideOf, cannotReply, draftReply, markThreadRead, readBeside, readThread, readThreadEarlier, replyIn, useListing, useThreads } from "../threads";
+import { besideOf, cannotReply, draftReply, markThreadRead, readBeside, readThread, readThreadEarlier, replyIn, useDmRows, useThreads } from "../threads";
 import { Bar, Button, IconButton, Mark } from "../ui";
-import { asRead } from "../Unsent";
-import { Thinking, useInFront, Written } from "./Chat";
+import { isIn, Message, Thinking, useInFront, Written } from "./Chat";
 import { MarkTag } from "./Threads";
 
 const NO_REPLYING = { sending: false, problem: null, sent: null };
@@ -35,8 +36,13 @@ const repliesWord = (n: number, loading: boolean): string => (n ? plural(n, "rep
 const asMessage = (id: string, { who, text, at }: Said): ChatMessage => ({ id, role: who === "user" ? "user" : "assistant", content: text, at, status: "complete", tools: [] });
 
 /** The messages of `messages` holding any of `terms`. */
-const hitsIn = (messages: readonly ChatMessage[], terms: readonly string[]): string[] =>
+export const hitsIn = (messages: readonly ChatMessage[], terms: readonly string[]): string[] =>
   terms.length ? messages.filter((m) => phraseParts(m.content, terms).some((p) => p.match)).map((m) => m.id) : [];
+
+/** The match `by` steps from match `n` of `hits` (-1 where none is chosen
+ *  yet: the first, or the last going back), round from either end. */
+export const stepped = (hits: readonly string[], n: number, by: 1 | -1): string | null =>
+  hits.length ? hits[n < 0 ? (by > 0 ? 0 : hits.length - 1) : (n + by + hits.length) % hits.length]! : null;
 
 /** A thread of the person's DM with `agent` of place `computer`, on message
  *  `parent`: its first message, its replies, and where to reply. */
@@ -56,35 +62,44 @@ function Thread({ place, agent: agentId, parent, find }: { place: Place; agent: 
   const agent = agentOn(useLive((s) => s.desks[place.id]), agentId, chat?.name ?? null);
   const name = agent.name ?? "This agent";
   const opened = useThreads((s) => s.opened[at]);
-  const row = useListing().rows.find((r) => r.key === at);
+  const { rows, repliesOnly } = useDmRows(key);
+  const row = rows.find((r) => r.key === at);
   const listed = useThreads((s) => s.feeds[key]?.threads.find((t) => t.parent === parent) ?? null);
   const beside = besideOf(main, opened, parent);
   const said = useMemo(() => listed?.anchor && asMessage(parent, listed.anchor), [parent, listed?.anchor]);
-  const anchor = beside.find((m) => m.id === parent) ?? said ?? null;
-  const own = useMemo(() => shownIn(opened?.read?.messages ?? NONE).filter((m) => m.id !== parent), [opened?.read?.messages, parent]);
-  const messages = useMemo(() => withAnswers(own, anchor ? answersTo(answersByAnchor(beside), anchor) : []), [own, beside, anchor]);
+  const anchor = beside.find((m) => isNamed(m, parent)) ?? said ?? null;
+  const answers = useMemo(() => (anchor ? answersTo(answersByAnchor(beside), anchor) : NONE), [beside, anchor]);
+  const own = useMemo(() => shownIn(opened?.read?.messages ?? NONE).filter((m) => !isNamed(m, parent)), [opened?.read?.messages, parent]);
+  const messages = useMemo(() => withAnswers(own, answers), [own, answers]);
+  const all = useMemo(() => (anchor ? [anchor, ...messages] : messages), [anchor, messages]);
+  const cards = useMemo(() => (remote ? answeredElsewhere(cardsIn(all)) : cardsIn(all)), [all, remote]);
+  const missing = useMissing(place, cards);
+  const formsDone = useMemo(() => formsAnswered(all), [all]);
+  const lastTheirs = all.findLastIndex((m) => m.role === "user");
   const working = useLines((s) => isAtWork(s[at] ?? SILENT));
   const covered = useNav((s) => s.over.at(-1)?.page !== "thread");
   const inFront = useInFront();
   const [atEnd, setAtEnd] = useState(!find);
-  const last = own.at(-1);
+  const [pane, setPane] = useState<HTMLElement | null>(null);
+  const last = opened?.read?.messages.at(-1);
   const terms = useMemo(() => findTerms(find?.q ?? ""), [find?.q]);
-  const hits = useMemo(() => hitsIn(anchor ? [anchor, ...messages] : messages, terms), [anchor, messages, terms]);
+  const hits = useMemo(() => hitsIn(all, terms), [all, terms]);
   const [hit, setHit] = useState<string | null>(find?.at ?? null);
-  const ids = useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
-  const hitShown = !!hit && (hit === parent ? !!anchor : ids.has(hit));
+  const ids = useMemo(() => new Set(all.map((m) => m.id)), [all]);
+  const hitShown = !!hit && ids.has(hit);
   const read = !!opened?.read;
   const why = cannotReply(at, place, placeName, name);
+  useSearchMarks(pane, terms, hit, all.length, FIND_MARKS);
   useEffect(() => {
     if (!online) return;
     void readThread(at);
     void readBeside(at);
     return remote ? holdLine(at, () => void readThread(at)) : undefined;
   }, [at, online, remote]);
+  const wanted = find?.at && !ids.has(find.at) ? find.at : null;
   useEffect(() => {
-    const was = useThreads.getState().opened[at]?.read;
-    if (read && find?.at && find.at !== parent && !was?.messages.some((m) => m.id === find.at)) void readThreadEarlier(at, find.at);
-  }, [at, find?.at, parent, read]);
+    if (read && wanted) void readThreadEarlier(at, wanted);
+  }, [at, wanted, read]);
   useEffect(() => {
     if (hit && hitShown) document.querySelector(`[data-message-id="${CSS.escape(hit)}"]`)?.scrollIntoView({ block: "center" });
   }, [hit, hitShown]);
@@ -94,31 +109,38 @@ function Thread({ place, agent: agentId, parent, find }: { place: Place; agent: 
   const days = useMemo(() => daysOver(messages), [messages]);
   const title = row?.name ?? nameOf(null, anchor?.content);
   const n = hit ? hits.indexOf(hit) : -1;
-  const step = (by: number) => setHit(hits[(Math.max(n, 0) + by + hits.length) % hits.length] ?? null);
+  const shown = (m: ChatMessage, i: number) => (
+    <Message
+      at={at}
+      place={place}
+      card={cards.get(m.id)}
+      missing={isIn(missing, cards.get(m.id))}
+      message={m}
+      answered={formsDone.get(m.id)}
+      practised={exerciseAnswered(m, i, lastTheirs)}
+      hit={m.id === hit}
+    />
+  );
   return (
-    <main className="screen chat thread">
+    <main ref={setPane} className="screen chat thread">
       <Bar title={title} note={working ? `Working · ${name} · ${placeName}` : `${name} · ${placeName}`} mark={<Mark name={name} small />} action={<MarkTag mark={row?.mark ?? null} />} />
       {hits.length > 0 && (
         <div className="hits" role="status">
           <span>
-            {n >= 0 ? `${n + 1} of ${hits.length}` : `${hits.length} ${hits.length === 1 ? "match" : "matches"}`} for “{find!.q}”
+            {n >= 0 ? `${n + 1} of ${hits.length}` : plural(hits.length, "match", "matches")} for “{find!.q}”
           </span>
-          <IconButton icon="up" label="Previous match" onPress={() => step(-1)} />
-          <IconButton icon="down" label="Next match" onPress={() => step(1)} />
+          <IconButton icon="up" label="Previous match" onPress={() => setHit(stepped(hits, n, -1))} />
+          <IconButton icon="down" label="Next match" onPress={() => setHit(stepped(hits, n, 1))} />
         </div>
       )}
       <Log label={`Thread: ${title}`} onEnd={setAtEnd}>
-        {anchor ? (
-          <Message at={at} message={anchor} terms={terms} hit={anchor.id === hit} first />
-        ) : (
-          <p className="muted note">{online ? "Getting the message this thread is on…" : "The message this thread is on isn’t here."}</p>
-        )}
-        <p className="replies-rule">{repliesWord(Math.max(listed?.replies ?? 0, messages.length), opened?.state === "loading")}</p>
+        {anchor ? shown(anchor, 0) : <p className="muted note">{online ? "Getting the message this thread is on…" : "The message this thread is on isn’t here."}</p>}
+        <p className="replies-rule">{repliesWord(Math.max(repliesOf(listed?.replies ?? 0, answers.length, repliesOnly), messages.length), opened?.state === "loading")}</p>
         {opened?.read?.before && online && <Button onPress={() => void readThreadEarlier(at)}>Earlier replies</Button>}
         {messages.map((m, i) => (
           <Fragment key={m.id}>
             <Day day={days[i]!} />
-            <Message at={at} message={m} terms={terms} hit={m.id === hit} />
+            {shown(m, anchor ? i + 1 : i)}
           </Fragment>
         ))}
         {remote && <Written at={at} shown={ids} />}
@@ -137,22 +159,6 @@ function Thread({ place, agent: agentId, parent, find }: { place: Place; agent: 
         <Replying at={at} name={name} />
       )}
     </main>
-  );
-}
-
-function Message({ at, message: m, terms, hit, first = false }: { at: string; message: ChatMessage; terms: readonly string[]; hit: boolean; first?: boolean }) {
-  const mine = m.role === "user";
-  const marked = hit && terms.length > 0;
-  return (
-    <article data-message-id={m.id} data-hit={hit || undefined} data-first={first || undefined} className={mine ? "bubble" : m.status === "error" ? "reply problem" : "reply"} aria-label={`${mine ? "You" : "Reply"}, ${clock(m.at)}`}>
-      {marked ? (
-        <p>{phraseParts(m.content, terms).map((p, i) => (p.match ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</p>
-      ) : mine ? (
-        <p>{asRead(m.content)}</p>
-      ) : (
-        <Reply at={at} id={m.id} text={m.content} practised={false} />
-      )}
-    </article>
   );
 }
 

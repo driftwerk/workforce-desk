@@ -4,8 +4,8 @@ import type { Person, SharedHub } from "./hub";
 import type { StubNative } from "./native";
 import { RemoteHub } from "./remote";
 
-// Threads for the browser: `?threads=list`, `empty`, `search`, `none`,
-// `thread`, `notes`, `computer`, `refused` or `chat`, each with threads of
+// Threads for the browser: `?threads=list`, `empty`, `search`, `older`,
+// `none`, `thread`, `rich`, `notes`, `computer`, `refused` or `chat`, each with threads of
 // every kind and length on a computer and on workspaces, one too old to list
 // them and, for a search, one that doesn't answer.
 
@@ -17,10 +17,12 @@ const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000)
 interface Seed {
   name: string | null;
   asked: string;
-  replies: string[];
+  replies: (string | Partial<HubMessage>)[];
   mark?: "needs" | "running" | "stopped" | "done";
   unread?: number;
   minutes: number;
+  /** Its helper's answer, kept in main replying to the message it's on. */
+  answer?: string;
 }
 
 const WORKS: Seed[] = [
@@ -31,6 +33,7 @@ const WORKS: Seed[] = [
     mark: "needs",
     unread: 2,
     minutes: 12,
+    answer: "The fix is merged and the upload test has passed 40 runs in a row.",
   },
   {
     name: "Quarterly numbers for the shop, the warehouse and the three new stores opening in spring",
@@ -44,19 +47,35 @@ const WORKS: Seed[] = [
   { name: "Renew the domain", asked: "Remind me about the domain renewal", replies: ["I stopped here: the registrar wants a card I can’t see."], mark: "stopped", minutes: 60 * 24 * 6 },
 ];
 
-const LEDGER: Seed[] = [{ name: "Supplier invoices that don’t match the purchase orders", asked: "Check the invoices against the orders", replies: ["Three don’t match. The biggest gap is on the paper order."], unread: 1, mark: "needs", minutes: 95 }];
+const LEDGER: Seed[] = [
+  {
+    name: "Supplier invoices that don’t match the purchase orders",
+    asked: "Check the invoices against the orders",
+    replies: [
+      "Three don’t match:\n\n1. **Paper order** — billed 4,200, ordered 3,900\n2. `INV-0042` charges delivery twice\n3. The toner invoice has no order at all\n\nThe export is at https://files.example.com/exports/invoices/2026/december/supplier-reconciliation-final-v3-with-every-column.csv",
+      { text: "", attachments: [{ artifact_id: "f9", media_type: "application/pdf", filename: "Invoice reconciliation for every supplier, December.pdf", size: 2_400_000 }] },
+      { text: "Shall I write to the paper supplier about the gap?", desk: { item: { itemId: "ask-1", question: "Write to the paper supplier?", options: [{ label: "Yes" }, { label: "Not yet" }] } } as HubMessage["desk"] },
+    ],
+    unread: 1,
+    mark: "needs",
+    minutes: 95,
+  },
+];
 
 const HOME: Seed[] = [{ name: "Draft the newsletter", asked: "Draft this month’s newsletter", replies: ["Here is a first draft with the three stories you picked."], minutes: 30 }];
 
+const words = (reply: string | Partial<HubMessage>): string => (typeof reply === "string" ? reply : (reply.text ?? ""));
+
 /** Seeds `seeds` as `agent`'s threads, each on a message of the person's in
- *  its DM kept oldest first, the ids of those messages in `seeds`' order. */
-const sow = (seeds: readonly Seed[], keep: (at: string, row: Partial<HubMessage>) => string, list: (threads: object[]) => void): string[] => {
+ *  its DM kept oldest first, the ids of those messages in `seeds`' order;
+ *  listed with their answers among their replies where `repliesOnly`. */
+const sow = (seeds: readonly Seed[], keep: (at: string, row: Partial<HubMessage>) => string, list: (threads: object[]) => void, repliesOnly = false): string[] => {
   const sown = new Map(
     [...seeds]
       .sort((a, b) => b.minutes - a.minutes)
       .map((t) => {
         const parent = keep("", { from: "user", text: t.asked, at: ago(t.minutes + 30) });
-        t.replies.forEach((text, i) => keep(parent, { text, at: ago(t.minutes + t.replies.length - i) }));
+        t.replies.forEach((reply, i) => keep(parent, { ...(typeof reply === "string" ? { text: reply } : reply), at: ago(t.minutes + t.replies.length - i) }));
         return [t, parent] as const;
       }),
   );
@@ -64,28 +83,32 @@ const sow = (seeds: readonly Seed[], keep: (at: string, row: Partial<HubMessage>
   list(
     seeds.map((t, i) => ({
       parent: parents[i],
-      replies: t.replies.length,
+      replies: t.replies.length + (repliesOnly && t.answer ? 1 : 0),
       last_at: ago(t.minutes),
       authors: ["user", "agent"],
       name: t.name,
       mark: t.mark,
       anchor: { who: "user", text: t.asked, at: ago(t.minutes + 30) },
-      snippet: t.replies.length ? { who: "agent", text: t.replies.at(-1), at: ago(t.minutes) } : null,
+      snippet: t.replies.length ? { who: "agent", text: words(t.replies.at(-1)!), at: ago(t.minutes) } : null,
       unread: { count: t.unread ?? 0, for_you: t.unread ?? 0 },
     })),
   );
   return parents;
 };
 
-const onWorkspace = (hub: RemoteHub, agent: string, seeds: readonly Seed[]): string[] =>
-  sow(
+const onWorkspace = (hub: RemoteHub, agent: string, seeds: readonly Seed[]): string[] => {
+  const parents = sow(
     seeds,
     (parent, row) => {
       hub.keep(parent ? `${agent}#${parent}` : agent, row);
       return hub.saidWith(parent ? `${agent}#${parent}` : agent).at(-1)!.id;
     },
     (threads) => (hub.threads[agent] = threads),
+    hub.link.includes("desk.threads"),
   );
+  seeds.forEach((t, i) => t.answer && hub.keep(agent, { text: t.answer, at: ago(5), mark: { told: true, in_reply_to: parents[i] } as HubMessage["mark"] }));
+  return parents;
+};
 
 const onComputer = (hub: SharedHub, me: Person, agent: string, seeds: readonly Seed[]): string[] => {
   let n = 0;
@@ -116,7 +139,7 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
   const works = joined(native, "works", "Example Works", scene === "older" ? ["desk.dm_threads", "desk.search"] : SEARCHES);
   const empty = scene === "empty";
   const parents = empty ? [] : onWorkspace(works, "scout", WORKS);
-  if (!empty) onWorkspace(works, "ledger", LEDGER);
+  const ledger = empty ? [] : onWorkspace(works, "ledger", LEDGER);
   const home = empty ? [] : onComputer(hub, me, "desk", HOME);
   joined(native, "old", "Old Works and Partners Ltd", []);
   if (scene === "search") {
@@ -136,7 +159,6 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
       { agent: "ledger", parent: "nowhere", name: "Retry the supplier export overnight", matches: [{ id: "l9", at: ago(60 * 50), who: { kind: "you" }, kind: "anchor", excerpt: "Can you \uE000retry\uE001 the export overnight, the \uE000loop\uE001 stopped at row 900?" }] },
     ];
   }
-  works.keep("scout", { text: "The fix is merged and the upload test has passed 40 runs in a row.", at: ago(5), mark: { told: true, in_reply_to: parents[0] } as HubMessage["mark"] });
   if (scene === "refused") works.does.push("busy");
   return async () => {
     const [{ push, show }, { setFindText }, { draftReply, replyIn }, { choose }] = await Promise.all([import("../src/nav"), import("../src/find"), import("../src/threads"), import("../src/chat")]);
@@ -158,6 +180,7 @@ export const stageThreads = (scene: string, native: StubNative, hub: SharedHub, 
       works.dms[`scout#${parents[3]}`] = [];
       at("works", "scout", parents[3]!);
     }
+    if (scene === "rich") at("works", "ledger", ledger[0]!);
     if (scene === "computer") at("mac", "desk", home[0]!);
     if (scene === "refused") {
       at("works", "scout", parents[1]!);

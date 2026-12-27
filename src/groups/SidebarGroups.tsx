@@ -104,7 +104,8 @@ import { CloseSessions, RemoveSessions, type Closable } from "../session/CloseSe
 import { cannot, tally, talliedEntry, type Choice } from "./bulk";
 import { useSections } from "../shell/SideSection";
 import { advance, markUnread } from "../unread/reads";
-import { dmReadPoint, plural, sessionReadPoint, sessionUnreadPoint } from "../unread/rows";
+import { plural } from "../ui/glance";
+import { dmReadPoint, sessionReadPoint, sessionUnreadPoint } from "../unread/rows";
 import { stageWanted } from "../threads/store";
 
 const ENGINE = ENGINE_SHORT;

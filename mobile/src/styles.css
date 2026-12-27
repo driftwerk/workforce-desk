@@ -236,9 +236,10 @@ mark { border-radius: 4px; background: var(--signal-soft); color: var(--signal-s
 .find-summary { padding: 0 4px; font-size: .85rem; }
 .hits { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 14px; border-radius: 14px; background: var(--raised); font-size: .88rem; }
 .hits span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.thread [data-first] { padding-bottom: 4px; }
 .thread .reply[data-hit] { padding: 10px 14px; border: 1px solid var(--signal); border-radius: 16px; background: var(--raised); }
 .thread .bubble[data-hit] { box-shadow: 0 0 0 2px var(--signal); }
+::highlight(thread-find) { background-color: var(--signal-soft); color: var(--signal-soft-text); }
+::highlight(thread-find-current) { background-color: var(--signal); color: var(--on-signal); }
 .thread > .problem { padding: 0 16px; }
 .replies-rule { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: .8rem; font-weight: 600; }
 .replies-rule::before, .replies-rule::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
