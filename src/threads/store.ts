@@ -12,7 +12,7 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
-import { withChannels } from "./channels";
+import { isWorkChannel, withChannels } from "./channels";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
@@ -475,7 +475,8 @@ export const useListing = (only?: string): Listing => {
       const owner = { hub: a.hubId, agent: a.id, name: a.name, main: a.isDefault };
       const loaded = byName(histories[key]?.messages ?? []);
       const helpers = helpersOf(key);
-      return withChannels(f.threads, [...(channels[key] ?? []), ...(archived[key] ?? [])]).flatMap((t) => {
+      const children = [...(channels[key] ?? []), ...(archived[key] ?? [])].filter((c) => c.retiredAt === null || !helpers?.has(c.anchor));
+      return withChannels(f.threads, children).flatMap((t) => {
         const k = `${key}#${t.parent}`;
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
@@ -498,7 +499,7 @@ export const useListing = (only?: string): Listing => {
       complete: !sources.some((x) => x.more),
       cursor: at,
       unreachable: [...new Set(failed)],
-      marked: feeds.some((f) => f.paged) || rows.some((r) => r.origin === "retired"),
+      marked: feeds.some((f) => f.paged) || Object.keys(scoped).some((key) => [...(channels[key] ?? []), ...(archived[key] ?? [])].some((c) => isWorkChannel(c) && c.retiredAt === null)),
       anchored: feeds.some((f) => f.threads.some((t) => t.anchor)),
     };
   }, [only, dms, anchors, readReplies, reading, roster, hubs, rosterErrors, histories, channels, archived, helping, reads]);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchChannels, resumeChannel, resumeHelper, setChannelState, startChannel, stopChannel, stopHelper, type WorkChannel } from "./channels";
+import { fetchChannels, resumeChannel, resumeHelper, stopChannel, stopHelper, type WorkChannel } from "./channels";
 import { emptyConversation } from "./conversation";
 import { useChat } from "./store";
 import { useBossStates } from "../rooms/bossState";
@@ -62,6 +62,7 @@ const shown: WorkChannel = {
   ticketTitle: null,
   openedAt: null,
   archivesAt: null,
+  retiredAt: null,
   slack: null,
   read: null,
   unread: null,
@@ -147,12 +148,8 @@ describe("Changing a channel on its hub", () => {
     ]);
   });
 
-  it("opens one for new work, marks one, stops one and lets it run again, on main's scope", async () => {
-    net.fetch.mockResolvedValue(json({ conversation: "c-9", item: "i-9" }));
-    expect(await startChannel(hub, "allan", "Sentinel tags")).toBe("c-9");
-    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels?scope=main", { type: "application/json", data: '{"title":"Sentinel tags"}' });
-    await setChannelState(hub, "allan", "c-1", "done");
-    expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/state?scope=main", { type: "application/json", data: '{"state":"done"}' });
+  it("stops one and lets it run again, on main's scope", async () => {
+    net.fetch.mockResolvedValue(json({ conversation: "c-1", stopped: true }));
     await stopChannel(hub, "allan", "c-1");
     expect(net.fetch).toHaveBeenLastCalledWith("POST", "/api/desk/conversations/allan/channels/c-1/stop?scope=main", expect.anything());
     net.fetch.mockResolvedValue(json({ conversation: "c-1", resumed: "failing" }));
@@ -196,10 +193,18 @@ describe("Changing a channel on its hub", () => {
   });
 
   it("throws what the hub refused with", async () => {
-    net.fetch.mockResolvedValue(json({ error: "A channel is for open work at the top of the list." }, 400));
-    await expect(startChannel(hub, "allan", "x")).rejects.toThrow();
-    net.fetch.mockResolvedValue(json({ item: "i-9" }));
-    await expect(startChannel(hub, "allan", "x")).rejects.toThrow("The hub didn't say which channel it opened.");
+    net.fetch.mockResolvedValue(json({ error: "channels_retired", said: "work channels are retired" }, 410));
+    await expect(stopChannel(hub, "allan", "c-1")).rejects.toThrow();
+  });
+
+  it("asks for the retired ones alone when told to, and reads when each was retired", async () => {
+    const retired = { ...billing, item: null, handle: null, channel_state: "archived", retired_at: "2026-12-20T08:00:00Z" };
+    net.fetch.mockResolvedValue(json({ conversations: [{ channels: [retired] }] }));
+    const [read] = (await fetchChannels(hub, "allan", { retired: true }))!;
+    expect(net.fetch).toHaveBeenLastCalledWith("GET", "/api/desk/conversations/allan/channels?scope=main&retired=1");
+    expect([read!.item, read!.state, read!.retiredAt, read!.title]).toEqual([null, "archived", "2026-12-20T08:00:00Z", billing.title]);
+    await fetchChannels(hub, "allan");
+    expect(net.fetch).toHaveBeenLastCalledWith("GET", "/api/desk/conversations/allan/channels?scope=main");
   });
 });
 

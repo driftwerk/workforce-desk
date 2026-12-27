@@ -1,6 +1,5 @@
 import type { WorkChannel } from "../chat/channels";
 import type { ConversationUnread } from "../hubs/surface";
-import { pausedLine, titleOf } from "../rooms/workList";
 import { readBy } from "../unread/badges";
 import type { ListedThread, Mark } from "./list";
 import { namedSummary } from "./summary";
@@ -10,8 +9,27 @@ import { namedSummary } from "./summary";
 // with its name, its mark and what's unread in it, and one its hub's thread
 // listing leaves out is listed from the channel itself.
 
-/** Whether `c` is a work channel: a child holding work that is no helper. */
-export const isWorkChannel = (c: WorkChannel): boolean => c.item !== null && c.helps === null;
+/** Whether `c` is a work channel: a child holding work that is no helper,
+ *  or one its hub retired, whose work is main's again. */
+export const isWorkChannel = (c: WorkChannel): boolean => (c.item !== null || c.retiredAt !== null) && c.helps === null;
+
+/** Work channel `c`'s title, or what it's called without one. */
+export const titleOf = (c: WorkChannel): string => c.title || "Untitled work";
+
+/** Why a paused channel waits, in plain words. */
+const PAUSED_LINES: Record<string, string> = {
+  stop: "stopped",
+  global_stop: "stopped",
+  failing: "paused · its turns kept failing",
+  channels: "paused while channels are off",
+  plan: "paused at your plan's limit",
+  limit: "paused at your limit",
+  budget: "paused · its budget is spent",
+  runaway: "paused · it ran far more turns than usual",
+};
+
+/** Why a channel paused for `why` waits, in plain words. */
+export const pausedLine = (why: string): string => PAUSED_LINES[why] ?? "paused";
 
 /** The work channel on row `anchor` among a boss's `children`: the open one
  *  where the row has more. */
@@ -19,8 +37,9 @@ export const workChannelOn = (children: readonly WorkChannel[], anchor: string):
   children.filter((c) => isWorkChannel(c) && c.anchor === anchor).sort((a, b) => Number(b.state === "open") - Number(a.state === "open"))[0];
 
 /** What channel `c`'s thread row is marked: its questions first, then
- *  finished, stopped, then at work. */
+ *  finished, stopped, then at work; nothing once retired, its work main's. */
 export const channelMark = (c: WorkChannel): Mark | null => {
+  if (c.retiredAt !== null) return null;
   if (c.state === "open" && c.needs > 0) return "needs";
   if (c.state !== "open") return "done";
   if (c.paused) return "stopped";

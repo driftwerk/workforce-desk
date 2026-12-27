@@ -83,3 +83,16 @@ W=1440 node shoot.mjs "$out" \
   channels-h0-thread-1440 "channels=1&hub=h0&open=1&pick=p-o-spam" "" \
   channels-h0-main-day-1440 "theme=day&channels=1&hub=h0" ""
 W=800 node shoot.mjs "$out" channels-cold-800 "theme=day&channels=1&open=1" ""
+# A hub that retired its channels and lists the retired ones (h0, retired=1):
+# each an old channel in Threads by its work's name, with what's unread in
+# it and no mark, a plain thread to reply in; main's pointer opens it.
+for theme in night day; do
+  for w in 1440 1100 800; do
+    W=$w node shoot.mjs "$out" \
+      "channels-retired-list-$theme-$w" "theme=$theme&channels=1&hub=h0&retired=1" "$threads" \
+      "channels-retired-thread-$theme-$w" "theme=$theme&channels=1&hub=h0&retired=1&open=1&pick=p-o-spam" ""
+  done
+done
+W=1440 node shoot.mjs "$out" \
+  channels-retired-main-day-1440 "theme=day&channels=1&hub=h0&retired=1" "" \
+  channels-retired-only-old-1440 "channels=1&hub=h0&retired=1&open=1" "$oldch"

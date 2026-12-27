@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelMark, channelName, holdsAnything, isWorkChannel, leftOf, pausedWhy, withChannel, withChannels, workChannelOn, writingIn } from "./channels";
+import { channelMark, channelName, holdsAnything, isWorkChannel, leftOf, pausedLine, pausedWhy, titleOf, withChannel, withChannels, workChannelOn, writingIn } from "./channels";
 import { dmRow, type ListedThread } from "./list";
 import { helperChild } from "./testing";
 
@@ -37,6 +37,23 @@ describe("which children are old work channels", () => {
     expect(isWorkChannel(helperChild())).toBe(false);
     expect(isWorkChannel({ ...channel, item: null })).toBe(false);
     expect(isWorkChannel({ ...channel, helps: "ask-1" })).toBe(false);
+  });
+
+  it("is a retired one too, its work main's again", () => {
+    const retired = { ...channel, item: null, state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z" };
+    expect(isWorkChannel(retired)).toBe(true);
+    expect(isWorkChannel({ ...retired, helps: "ask-1" })).toBe(false);
+  });
+
+  it("goes by its work's title, else says it has none", () => {
+    expect(titleOf(channel)).toBe("Billing export");
+    expect(titleOf({ ...channel, title: "" })).toBe("Untitled work");
+  });
+
+  it("says why it is paused in plain words, any reason it doesn't know just paused", () => {
+    expect(pausedLine("stop")).toBe("stopped");
+    expect(pausedLine("budget")).toBe("paused · its budget is spent");
+    expect(pausedLine("something new")).toBe("paused");
   });
 
   it("takes the open one where a row has more", () => {
@@ -80,6 +97,7 @@ describe("a channel's mark", () => {
     [{ paused: "failing" }, "stopped"],
     [{ state: "done" as const, needs: 1 }, "done"],
     [{ state: "archived" as const }, "done"],
+    [{ state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z", needs: 1 }, null],
   ])("%o is %s", (over, mark) => expect(channelMark({ ...channel, ...over })).toBe(mark));
 });
 
@@ -156,5 +174,14 @@ describe("an old channel's thread", () => {
     expect(pausedWhy({ ...channel, paused: "failing" })).toBe("Paused · its turns kept failing.");
     expect(pausedWhy({ ...channel, paused: "stop" })).toBeNull();
     expect(pausedWhy({ ...channel, paused: "budget", state: "done" })).toBeNull();
+  });
+});
+
+describe("a retired channel among a DM's threads", () => {
+  it("is listed as an old channel by its work's name with what's unread in it, and no mark", () => {
+    const retired = { ...channel, item: null, state: "archived" as const, retiredAt: "2026-12-20T08:00:00Z", unread: { count: 2, for_you: 1, first: null, last: null, capped: false } };
+    const [t] = withChannels([], [retired]);
+    expect(t).toMatchObject({ parent: "row-9", name: "Billing export", mark: null, origin: "retired", unread: { for_you: 1 } });
+    expect(dmRow(t!, owner, undefined)).toMatchObject({ name: "Billing export", mark: null, where: "Old channel", unread: 1 });
   });
 });

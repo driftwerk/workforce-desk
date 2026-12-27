@@ -11,6 +11,7 @@ import {
   helpersLine,
   helperState,
   isReply,
+  prLabel,
   SAID_MAX,
   withHelper,
 } from "./helpers";
@@ -125,5 +126,13 @@ describe("a boss's helpers", () => {
     expect(withHelper(listed, helper()).mark).toBeNull();
     const h2 = parseThread({ parent: "row-1", replies: 2, last_at: "2026-12-26T10:00:00Z", name: "Hub's name", mark: "needs" })!;
     expect(withHelper(h2, helper({ running: true }))).toMatchObject({ name: "Hub's name", mark: "needs" });
+  });
+});
+
+describe("a helper's PR", () => {
+  it("is said by its number where it has one", () => {
+    expect(prLabel("driftwerk/workforce#612")).toBe("PR #612");
+    expect(prLabel("https://github.com/driftwerk/workforce/pull/612/")).toBe("PR #612");
+    expect(prLabel(" the billing PR ")).toBe("the billing PR");
   });
 });

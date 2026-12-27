@@ -2,10 +2,9 @@ import type { WorkChannel } from "../chat/channels";
 import type { HubMessage } from "../chat/history";
 import { useChat } from "../chat/store";
 import { splitKey, threadKey } from "../chat/thread";
-import type { DeliveryKind } from "../chat/types";
+import { FEATURES, type DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
-import { groupsOf, jumpsOf, titleOf, type Jump } from "../rooms/workList";
-import { workChannelOn } from "../threads/channels";
+import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
 import { loadedSummary } from "../threads/list";
 import { knownChannels } from "../threads/oldChannels";
 import { chatAgent, parentOpenIn, selectThread, useThreads } from "../threads/store";
@@ -15,11 +14,13 @@ import { newsOf } from "./updates";
 // open in the Threads view, a switch command opens another there, and what
 // another tells you is announced by its name.
 
-/** The conversation of boss `base` what's said to it aloud goes to: its
- *  old work channel open beside its chat, else main. */
+/** The conversation of boss `base` what's said to it aloud goes to: the
+ *  thread open beside its chat, on a hub whose threads are helpers, else
+ *  its old work channel open there, else main. */
 export const spokenIn = (base: string): string => {
   const anchor = chatAgent() === base ? parentOpenIn(base)(useThreads.getState()) : undefined;
-  return anchor && workChannelOn(knownChannels(base), anchor) ? threadKey(base, anchor) : base;
+  const helpers = !!useChat.getState().conversations[base]?.features?.has(FEATURES.threadsAreHelpers);
+  return anchor && (helpers || workChannelOn(knownChannels(base), anchor)) ? threadKey(base, anchor) : base;
 };
 
 /** Shows boss `base`'s old work channel on `anchor` in the Threads view;
@@ -40,9 +41,26 @@ const wordsOf = (text: string): string =>
 const SWITCH = /^(?:(?:ok|okay|please|now)\s+)*(?:(?:switch|go|move|jump|change|take me)(?:\s+back)?|back)\s+to\s+(?:the\s+)?(.+?)(?:\s+(?:channel|please))*$/;
 const MAIN = new Set(["main", "main chat", "main conversation"]);
 
+/** A place a switch command can go: main (null) or a work channel. */
+export interface Place {
+  anchor: string | null;
+  title: string;
+}
+
+/** Main, then boss's work channels among `channels`, as its Work list
+ *  ordered them: what needs you, what's at work, then what's done. */
+const placesOf = (channels: readonly WorkChannel[]): Place[] => {
+  const listed = channels.filter((c) => c.item !== null && isWorkChannel(c) && c.state !== "archived");
+  const open = listed.filter((c) => c.state === "open");
+  return [
+    { anchor: null, title: "Main" },
+    ...[...open.filter((c) => c.needs > 0), ...open.filter((c) => c.needs === 0), ...listed.filter((c) => c.state === "done")].map((c) => ({ anchor: c.anchor, title: titleOf(c) })),
+  ];
+};
+
 /** What a switch command asks for: the one place it names, or the places
  *  it could be. */
-export type SwitchAsked = { to: Jump } | { among: Jump[] };
+export type SwitchAsked = { to: Place } | { among: Place[] };
 
 /** The place among `channels`, boss's Work list, that `text` asks to
  *  switch to ("switch to billing export", "back to main"): by its whole
@@ -52,7 +70,7 @@ export type SwitchAsked = { to: Jump } | { among: Jump[] };
 export const switchAsked = (text: string, channels: readonly WorkChannel[]): SwitchAsked | null => {
   const asked = SWITCH.exec(wordsOf(text))?.[1];
   if (!asked) return null;
-  const [main, ...places] = jumpsOf(groupsOf(channels), "");
+  const [main, ...places] = placesOf(channels);
   if (MAIN.has(asked)) return { to: main! };
   const titled = places.map((place) => ({ place, words: wordsOf(place.title) }));
   const wanted = asked.split(" ");

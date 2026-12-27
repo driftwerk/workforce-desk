@@ -1,11 +1,17 @@
 import type { WorkChannel } from "../chat/channels";
 import type { ThreadSummary } from "../chat/thread";
 import type { ChatMessage } from "../chat/types";
-import { prLabel } from "../rooms/workList";
 import { firstLine, plural } from "../ui/glance";
 import { repliesOf } from "./answers";
 import { isWorkingNote } from "../chat/notes";
 import { clip, summaryFor, type ListedThread, type Mark } from "./list";
+
+/** A PR as a fact says it: "PR #612" for `owner/repo#612` or a pull's
+ *  address, else as the hub has it. */
+export const prLabel = (pr: string): string => {
+  const n = /(?:#|\/pull\/)(\d+)\/?$/.exec(pr.trim())?.[1];
+  return n ? `PR #${n}` : pr.trim();
+};
 
 // A boss's helper as its thread shows it, on a hub whose threads are
 // helpers: the chip under the person's message in main, and the open
