@@ -124,6 +124,17 @@ export const HISTORY = [
   { id: "h-5", from: "agent", text: "The Quarry deploy needs your OK. The migration locks the orders table for about 40 seconds, so I'd run it at 18:00 when traffic is lowest.", at: ago(21) },
 ];
 
+/** An ordinary agent's chat: the messages its newest threads are on, each
+ *  with the agent's answer in the chat, oldest first. */
+export const historyOf = (agent: string) =>
+  threadsOf(agent, 300)
+    .slice(0, 4)
+    .reverse()
+    .flatMap((t, i) => [
+      { id: t.parent, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: ago(240 - i * 50) },
+      { id: `${t.parent}-said`, from: t.anchor.who === "user" ? "agent" : "user", text: SNIPPETS[(i * 5) % SNIPPETS.length]!, at: ago(238 - i * 50) },
+    ]);
+
 export const ROOMS = [
   { id: "r-releases", name: "releases" },
   { id: "r-ops", name: "field-ops" },

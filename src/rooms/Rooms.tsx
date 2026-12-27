@@ -672,6 +672,11 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
         <>
           {standing && hub && <BossBanner key={`${activeAgent}:${standing.paused?.at ?? ""}`} chatKey={activeAgent} hub={hub} agent={agent.id} name={agent.name} standing={standing} />}
           {conversation && hub && <BossConversationWork chatKey={activeAgent} hub={hub} boss={agent} shown={!outOfSight} />}
+          {noThreads && (
+            <div className="history-note" role="note">
+              <span className="faint small">{noThreads}</span>
+            </div>
+          )}
           {searching && <SearchBar s={search} name={agent.name} onStep={step} onClose={closeSearch} />}
           <div className={searching ? "dm-body dm-body-searching" : "dm-body"}>
           <div className="timeline">
@@ -686,11 +691,6 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
               }}
             >
               <div ref={slot.list} className="dm-list">
-                {noThreads && (
-                  <div className="history-note" role="note">
-                    <span className="faint small">{noThreads}</span>
-                  </div>
-                )}
                 {history?.more && (
                   <div className="history-note">
                     {history.earlier === "failed" ? (

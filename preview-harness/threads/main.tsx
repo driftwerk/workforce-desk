@@ -14,7 +14,7 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
+import { AGENTS, ago, HISTORY, historyOf, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
 
 // The Threads view against a fake hub. Query: theme=night|day, hub=old,
@@ -25,7 +25,9 @@ import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThre
 // never answers), page=<n> (an older hub's DM search answers n at a time),
 // earlier=fail (a thread's earlier pages can't be read), chips=1 (Desk's
 // main conversation is a boss's whose threads are helpers: hub=old drops
-// boss.threads_are_helpers, hub=h2 adds the paged listing).
+// boss.threads_are_helpers, hub=h2 adds the paged listing), agent=<id> (the
+// chat open is that agent's, not Desk's), threads=older|none (its hub keeps
+// no threads: an older one, or one without Postgres).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -43,7 +45,11 @@ const PAGED = CHIPS ? H2 : !OLD;
 // The boss whose threads are helpers goes by an id of its own: the preview
 // adds its design's conversation to the agent called desk.
 const MAIN = CHIPS ? "boss" : "desk";
-const FEATURES = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
+const SHOWN = q.get("agent") ?? MAIN;
+const THREADLESS = q.get("threads");
+const THREAD_FEATURES = ["desk.dm_threads", "desk.thread_starts", "desk.threads", "desk.threads_search"];
+const OFFERED = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
+const FEATURES = THREADLESS ? [...OFFERED.filter((f) => !THREAD_FEATURES.includes(f)), ...(THREADLESS === "older" ? ["desk.deliveries"] : [])] : OFFERED;
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -94,7 +100,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const t = (lists[m[1]!] ?? []).find((x) => x.parent === around);
       return json({ messages: t ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at }] : [], more: false, more_after: false });
     }
-    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : HISTORY) : [], more: false });
+    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : HISTORY) : m[1] === SHOWN ? historyOf(SHOWN) : [], more: false });
   }
   if (path.endsWith("/read")) return json({});
   if (path === "/api/desk/needs-you") return json({ items: [] });
@@ -177,7 +183,7 @@ useDesk.setState({
   rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
 } as never);
 useUi.setState({ dmThreads: {}, channels: {} } as never);
-useChat.getState().openDm(`${HUB}/${MAIN}`);
+useChat.getState().openDm(`${HUB}/${SHOWN}`);
 const pick = q.get("pick");
 useThreads.setState({
   open: q.get("open") === "1",
