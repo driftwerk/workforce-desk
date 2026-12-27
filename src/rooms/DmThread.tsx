@@ -340,8 +340,9 @@ const ThreadComposer = memo(function ThreadComposer({
   const features = useChat((s) => offersOf(s, agent));
   const updates = useBossUpdatesOf((s) => s[base]);
   const copies = !channel && !features?.has(FEATURES.threadsAreHelpers) && !(always && canStartThreads(features) && !channelsOn(updates, features));
+  const queued = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
   const waiting = useChat((s) => waitsHere(s, keyOf));
-  const holding = busy || waiting;
+  const holding = busy || queued;
   const hubCommands = useHubCommands(hub);
   const waits = (text: string, files: boolean) => waitsInQueue({ busy, waiting, followsUp: false, command: isCommand(text, hubCommands), files });
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));

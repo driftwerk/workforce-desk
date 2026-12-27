@@ -48,7 +48,15 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 const ordinary = { hubId: "acme", id: "scout", name: "Scout", model: null, provider: null, isDefault: false };
 const boss = { hubId: "acme", id: "lead", name: "Lead", model: null, provider: null, isDefault: false };
 
-/** The hub: `lead` runs as one conversation; every DM holds `said`. */
+/** What the hub reads of a DM around an older message, once `answered`. */
+const older = { answered: Promise.resolve() };
+const EARLIER = [
+  { id: "o1", from: "user", text: "the deploy failed overnight", at: "2026-11-30T09:00:00Z" },
+  { id: "p9", from: "assistant", text: "the cache is stale", at: "2026-11-30T09:01:00Z" },
+];
+
+/** The hub: `lead` runs as one conversation; every DM holds `said`, and
+ *  the older stretch around `p9`. */
 const serve = () =>
   vi.stubGlobal(
     "fetch",
@@ -58,6 +66,7 @@ const serve = () =>
       if (path.startsWith("/api/desk/boss/")) return json({ error: "Not Found" });
       if (path.endsWith("/channels")) return json({ channels: [] });
       if (path.endsWith("/threads")) return json({ threads: [] });
+      if (String(url).includes("around=")) return older.answered.then(() => json({ messages: EARLIER, more: false, more_after: false }));
       return json({ messages: String(url).includes("channel=") ? [] : [{ id: "k0", from: "assistant", text: said, at: "2026-12-01T09:00:00Z" }], more: false });
     }),
   );
@@ -89,6 +98,7 @@ function ChatAndThread({ agent }: { agent: typeof ordinary }) {
 const actionsOf = (text: string) => screen.getByText(text).closest(".room-msg")?.querySelector(".msg-actions")?.textContent ?? "";
 
 beforeEach(() => {
+  older.answered = Promise.resolve();
   vi.stubGlobal("WebSocket", FakeSocket);
   FakeSocket.reset();
   kept.state.clear();
@@ -144,6 +154,36 @@ describe.each([
     const shown = screen.getAllByText("Fixed since the cache was cleared.");
     expect(shown).toHaveLength(1);
     expect(shown[0]!.closest(".thread-panel")).not.toBeNull();
+  });
+
+  it("holds a reply typed while the thread reads the chat around an older message, then sends it with that chat", async () => {
+    let answer!: () => void;
+    older.answered = new Promise((r) => (answer = r));
+    await open(agent, THREADS);
+    act(() => useUi.getState().setDmThread(`acme/${agent.id}`, "p9"));
+    await vi.waitFor(() => expect(FakeSocket.find("/ws", agent.id, "desk:thread:p9")).toBeDefined());
+    const thread = FakeSocket.find("/ws", agent.id, "desk:thread:p9")!;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+      thread.receive({ type: "connected", session_id: `s-${agent.id}-p9`, features: THREADS });
+    });
+    const box = await screen.findByRole("textbox", { name: `Reply in thread to ${agent.name}` });
+    fireEvent.change(box, { target: { value: "cleared yet?" } });
+    fireEvent.submit(box.closest("form")!);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+    expect(thread.chats).toHaveLength(0);
+    await act(async () => answer());
+    await vi.waitFor(() => expect(thread.chats).toHaveLength(1));
+    expect(thread.chats[0]).toMatchObject({
+      content: "cleared yet?",
+      desk: {
+        place: { kind: "dm", thread: "p9" },
+        context: [
+          { from: "You", text: "the deploy failed overnight" },
+          { from: agent.name, text: "the cache is stale" },
+        ],
+      },
+    });
   });
 
   it("offers Always reply in a thread", async () => {

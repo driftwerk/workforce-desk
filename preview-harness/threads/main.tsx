@@ -65,6 +65,9 @@ const GROUP = q.get("group");
 const THREAD_FEATURES = ["desk.dm_threads", "desk.thread_starts", "desk.threads", "desk.threads_search"];
 const OFFERED = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
 const FEATURES = THREADLESS ? [...OFFERED.filter((f) => !THREAD_FEATURES.includes(f)), ...(THREADLESS === "older" ? ["desk.deliveries"] : [])] : OFFERED;
+// What a group's boss conversation isn't offered, as the hub has it: what
+// its DM alone keeps.
+const DM_ALONE = ["desk.search", "desk.dm_threads", "boss.work_channels", "boss.channel_resume", "boss.helpers", "desk.thread_starts", "desk.delete", "desk.edit"];
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -146,7 +149,8 @@ class HarnessSocket {
       this.readyState = 1;
       this.onopen?.();
       const channel = new URL(url).searchParams.get("channel") ?? "main";
-      this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: `s-${channel}`, features: FEATURES }) });
+      const offered = channel.startsWith("desk:boss:") ? FEATURES.filter((f) => !DM_ALONE.includes(f)) : FEATURES;
+      this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: `s-${channel}`, features: offered }) });
     }, 0);
   }
   send() {}
