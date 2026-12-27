@@ -4,7 +4,7 @@ import { anyOf, findTerms, foundOf, summaryOf, type FindFilters, type FoundMatch
 import { clockOf, filterRows, groupByDay, MARK_TONES, MARK_WORDS, tabCounts, type Mark, type Tab, type ThreadRow, type Where } from "../../../src/threads/list";
 import { excerptParts } from "../../../src/ui/marks";
 import { choose } from "../chat";
-import { clearFind, featuresSignature, findMore, runFind, setFindFilters, setFindText, useFind } from "../find";
+import { clearFind, featuresSignature, findMore, runFind, setFindFilters, setFindText, useFind, useUnsearchable } from "../find";
 import { Icon } from "../icons";
 import { keyOf } from "../keys";
 import { useLive } from "../live";
@@ -189,6 +189,7 @@ function Results({ q }: { q: string }) {
   const filters = useFind((s) => s.filters);
   const sources = useFind((s) => s.sources);
   const older = useFind((s) => s.older);
+  const unsearchable = useUnsearchable();
   const ran = useFind((s) => s.ran);
   const listing = useListing();
   useFindFeed(q, filters);
@@ -228,6 +229,11 @@ function Results({ q }: { q: string }) {
       {older.length > 0 && (
         <p className="strip" role="status">
           {places(older)} can only search each chat’s own messages, not the replies in threads.
+        </p>
+      )}
+      {unsearchable.length > 0 && (
+        <p className="strip" role="status">
+          {places(unsearchable)} {unsearchable.length === 1 ? "is" : "are"} too old to search. Update Desk there to search {unsearchable.length === 1 ? "its" : "their"} threads.
         </p>
       )}
       {asked && found.threads.length > 0 && <p className="muted find-summary">{summaryOf(found.threads, found.more)}</p>}

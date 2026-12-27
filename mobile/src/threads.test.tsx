@@ -165,6 +165,21 @@ describe("searching threads", () => {
     await waitFor(() => expect(document.querySelector(`[data-message-id="${reply}"]`)?.getAttribute("data-hit")).toBe("true"));
   });
 
+  it("names a place too old to search at all, beside what the others found", async () => {
+    const hub = joins("w", SEARCHES);
+    const parent = threaded(hub);
+    const reply = hub.saidWith(`scout#${parent}`)[0]!.id;
+    hub.found = [{ agent: "scout", parent, name: "Fix the flaky upload test", matches: [{ id: reply, at: "2026-12-27T09:10:00Z", who: { kind: "agent" }, kind: "reply", excerpt: "Found it: the retry loop never waits." }] }];
+    joins("v", LISTS, { name: "Old Works" });
+    joins("u", LISTS, { name: "Linkless Works" }).hasLink = false;
+    await open();
+    await threadsTab();
+    await search("retry loop");
+    expect(await screen.findByRole("region", { name: "Fix the flaky upload test" })).toBeDefined();
+    expect(screen.getByText(/Old Works and Linkless Works are too old to search/)).toBeDefined();
+    expect(screen.queryByText(/didn’t answer/)).toBeNull();
+  });
+
   it("searches each chat’s own messages at an older place, and says so", async () => {
     const hub = joins("w", ["desk.dm_threads", "desk.search"]);
     hub.keep("scout", { text: "The deploy finished at noon.", at: "2026-12-27T08:00:00Z" });

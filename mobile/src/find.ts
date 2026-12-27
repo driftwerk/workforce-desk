@@ -1,9 +1,10 @@
 import { FEATURES } from "../../src/chat/types";
+import { useMemo } from "react";
 import { finder, hubPlan, joinPlans, type FindAsk, type FindPlan, type FoundOwner } from "../../src/threads/found";
 import { agentOn, firstOf } from "./agents";
 import { useLive } from "./live";
-import { hubOf, isReached, placesNow, type Place } from "./places";
-import { agentsAt } from "./threads";
+import { hubOf, isReached, nameAmong, placesNow, usePlaces, type Place } from "./places";
+import { agentsAt, featuresIn } from "./threads";
 
 // Searching every thread from the phone: each place as it can, its threads
 // at once, else each DM's own messages, and one out of reach named as not
@@ -25,9 +26,25 @@ const planOf = (ask: FindAsk): FindPlan => {
   return joinPlans(
     placesNow().map((place) => {
       const reached = isReached(place);
-      const features = reached ? (fresh[place.id]?.features ?? undefined) : undefined;
+      const features = reached ? (featuresIn(fresh[place.id]) ?? undefined) : undefined;
       return hubPlan(hubOf(place), features, ownersAt(place), !reached || fresh[place.id]?.agents === "failed", ask);
     }),
+  );
+};
+
+const searches = (features: ReadonlySet<string>): boolean => features.has(FEATURES.threadsSearch) || features.has(FEATURES.search);
+
+/** The reached places, by name, too old to be searched at all. */
+export const useUnsearchable = (): string[] => {
+  const places = usePlaces();
+  const fresh = useLive((s) => s.fresh);
+  return useMemo(
+    () =>
+      places.filter((p) => {
+        const features = isReached(p) ? featuresIn(fresh[p.id]) : null;
+        return !!features && !searches(features);
+      }).map((p) => nameAmong(p, places)),
+    [places, fresh],
   );
 };
 
@@ -37,6 +54,6 @@ export const runFind = (ask: FindAsk): void => phoneFinder.run(ask.q, planOf(ask
 /** The places' features, as one string that changes only when one does. */
 export const featuresSignature = (fresh: ReturnType<typeof useLive.getState>["fresh"]): string =>
   Object.entries(fresh)
-    .map(([id, f]) => `${id}:${f.agents}:${f.features ? "said" : "unsaid"}:${[...(f.features ?? [])].filter((x) => x === FEATURES.threadsSearch || x === FEATURES.search).join(",")}`)
+    .map(([id, f]) => `${id}:${f.agents}:${f.features ? "said" : f.silent ? "silent" : "unsaid"}:${[...(f.features ?? [])].filter((x) => x === FEATURES.threadsSearch || x === FEATURES.search).join(",")}`)
     .sort()
     .join(" ");
