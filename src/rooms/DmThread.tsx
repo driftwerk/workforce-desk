@@ -5,7 +5,7 @@ import { formAnswer } from "../chat/forms";
 import { withHistory } from "../chat/legacy";
 import { cardsAt } from "../chat/cards";
 import { onceEach, shownWith } from "../chat/reconcile";
-import { answeringIn, answeringOf, isRunning, useChat, workingRowOf } from "../chat/store";
+import { answeringIn, answeringOf, isRunning, offersOf, useChat, waitsHere, workingRowOf } from "../chat/store";
 import { mainKey, threadKey, type ThreadSummary } from "../chat/thread";
 import { canStartThreads, isCommand, useRepliesInThreads } from "../chat/threadReplies";
 import { useHubCommands } from "../chat/commands";
@@ -338,11 +338,12 @@ const ThreadComposer = memo(function ThreadComposer({
   // channels starts none, and a reply to a helper is the helper's.
   const base = mainKey(keyOf);
   const always = useRepliesInThreads(base);
-  const features = useChat((s) => s.conversations[base]?.features);
+  const features = useChat((s) => offersOf(s, agent));
   const updates = useBossUpdatesOf((s) => s[base]);
   const copies = !channel && !features?.has(FEATURES.threadsAreHelpers) && !(always && canStartThreads(features) && !channelsOn(updates, features));
-  const waiting = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
-  const holding = busy || waiting;
+  const queued = useChat((s) => !!s.queues[keyOf]?.items.length && !s.queues[keyOf]!.paused);
+  const waiting = useChat((s) => waitsHere(s, keyOf));
+  const holding = busy || queued;
   const hubCommands = useHubCommands(hub);
   const waits = (text: string, files: boolean) => waitsInQueue({ busy, waiting, followsUp: false, command: isCommand(text, hubCommands), files });
   const [draft, setDraft] = useDraft(draftKey.dm(keyOf));

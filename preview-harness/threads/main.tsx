@@ -14,7 +14,7 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { AGENTS, ago, HISTORY, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
+import { AGENTS, ago, HISTORY, historyOf, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
 import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
 import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } from "./channels";
 
@@ -29,8 +29,12 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } f
 // boss.threads_are_helpers, hub=h2 adds the paged listing), channels=1
 // (Desk's main conversation is a boss's that still runs work channels, its
 // question in Needs you: hub=h0 is one that retired them), agent=<id> (the
-// agent whose chat main shows: wren has no threads), view=<view> (another
-// screen than Rooms; needs: Needs you in main's place), settings=1
+// agent whose chat main shows: wren has no threads), threads=older|none (its
+// hub keeps no threads: an older one, or one without Postgres),
+// remote=1|machine (the hub is a team's, or another computer's engine
+// reached with this computer's key, not this computer's), group=<name> (the
+// chat open is the agent's boss conversation over that group), view=<view>
+// (another screen than Rooms; needs: Needs you in main's place), settings=1
 // (Settings open, as Desk's window shows it in place of the sidebar,
 // Threads and the stage).
 
@@ -56,7 +60,16 @@ const PAGED = CHIPS ? H2 : OLDCH ? false : !OLD;
 // The boss whose threads are helpers goes by an id of its own: the preview
 // adds its design's conversation to the agent called desk.
 const MAIN = CHIPS || OLDCH ? "boss" : "desk";
-const FEATURES = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
+const SHOWN = q.get("agent") ?? MAIN;
+const THREADLESS = q.get("threads");
+const REMOTE = q.get("remote");
+const GROUP = q.get("group");
+const THREAD_FEATURES = ["desk.dm_threads", "desk.thread_starts", "desk.threads", "desk.threads_search"];
+const OFFERED = [...BASE, ...BOSS, ...(PAGED ? ["desk.threads", "desk.threads_search"] : [])];
+const FEATURES = THREADLESS ? [...OFFERED.filter((f) => !THREAD_FEATURES.includes(f)), ...(THREADLESS === "older" ? ["desk.deliveries"] : [])] : OFFERED;
+// What a group's boss conversation isn't offered, as the hub has it: what
+// its DM alone keeps.
+const DM_ALONE = ["desk.search", "desk.dm_threads", "boss.work_channels", "boss.channel_resume", "boss.helpers", "desk.thread_starts", "desk.delete", "desk.edit"];
 const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -116,7 +129,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const start = t && !t.lost ? [{ id: around, from: t.anchor.who === "user" ? "user" : "agent", text: t.anchor.text, at: t.anchor.at, ...(t.anchor.note ? { mark: { note: true } } : {}) }] : [];
       return json({ messages: start, more: false, more_after: false });
     }
-    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : OLDCH ? OLD_HISTORY : HISTORY) : [], more: false });
+    return json({ messages: m[1] === MAIN ? (CHIPS ? CHIP_HISTORY : OLDCH ? OLD_HISTORY : HISTORY) : m[1] === SHOWN ? historyOf(SHOWN) : [], more: false });
   }
   if (path.endsWith("/read")) return json({});
   if (path === "/api/desk/needs-you") return json({ items: OLDCH ? OLD_NEEDS : [] });
@@ -139,7 +152,8 @@ class HarnessSocket {
       this.readyState = 1;
       this.onopen?.();
       const channel = new URL(url).searchParams.get("channel") ?? "main";
-      this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: `s-${channel}`, features: FEATURES }) });
+      const offered = channel.startsWith("desk:boss:") ? FEATURES.filter((f) => !DM_ALONE.includes(f)) : FEATURES;
+      this.onmessage?.({ data: JSON.stringify({ type: "connected", session_id: `s-${channel}`, features: offered }) });
     }, 0);
   }
   send() {}
@@ -154,6 +168,7 @@ globalThis.WebSocket = HarnessSocket as never;
 const { createRoot } = await import("react-dom/client");
 const { applyTheme, resolveTheme } = await import("../../src/theme/store");
 const { useChat } = await import("../../src/chat/store");
+const { bossKey } = await import("../../src/chat/thread");
 const { useDesk } = await import("../../src/hub/store");
 const { useUi } = await import("../../src/shell/ui");
 const { useReads } = await import("../../src/unread/reads");
@@ -185,12 +200,16 @@ const localHub = {
   unread: async () => ({ rooms: [], sessions: [] }),
 };
 useChat.setState({
-  hubs: [{ id: HUB, label: "This computer", url: "http://dw.test", local: true, revision: "t" }] as never,
+  hubs: [
+    REMOTE === "machine"
+      ? { id: HUB, label: "Studio Mac", url: "http://dw.test", local: false, machine: "m1", revision: "t" }
+      : { id: HUB, label: REMOTE ? "Team hub" : "This computer", url: "http://dw.test", local: !REMOTE, revision: "t" },
+  ] as never,
   roster: AGENTS.map((a) => ({ hubId: HUB, id: a.id === "desk" ? MAIN : a.id, name: a.name, model: null, provider: null, isDefault: a.isDefault })) as never,
   rosterRead: true,
   hubFeatures: { [HUB]: new Set(FEATURES) } as never,
 });
-useSettings.setState({ threadReplies: [] } as never);
+useSettings.setState({ threadReplies: [], ...(GROUP ? { groups: [{ id: "g-1", name: GROUP, collapsed: false, items: [] }] } : {}) } as never);
 useReads.setState({ local: {}, dms: {}, loaded: true } as never);
 useDesk.setState({
   view: (q.get("view") as never) ?? "rooms",
@@ -203,8 +222,7 @@ useDesk.setState({
 } as never);
 useUi.setState({ dmThreads: {} });
 if (q.get("settings") === "1") useUi.getState().openSettings();
-const AGENT = q.get("agent") ?? MAIN;
-useChat.getState().openDm(`${HUB}/${AGENT}`);
+useChat.getState().openDm(GROUP ? bossKey(`${HUB}/${SHOWN}`, { group: "g-1", scope: "g-1" }) : `${HUB}/${SHOWN}`);
 const pick = q.get("pick");
 useThreads.setState({
   open: q.get("open") === "1",

@@ -1924,6 +1924,11 @@ body.side-resizing * {
   text-align: center;
   padding: 6px 0;
 }
+/* Above the chat, outside its scroller: kept off the stage's edges as
+   the messages are. */
+.history-note.no-threads {
+  padding: 6px 28px;
+}
 .thread-bar {
   align-self: flex-start;
   margin-left: 46px;
