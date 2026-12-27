@@ -213,7 +213,10 @@ impl Judge for Verdict {
     fn verify(&mut self, from: u64, to: u64, _lead: Option<u64>, _commit: bool) -> Judged {
         self.asked.lock().unwrap().push((from, to));
         if self.you {
-            Judged::You { audio: Vec::new() }
+            Judged::You {
+                audio: Vec::new(),
+                from,
+            }
         } else {
             Judged::Someone
         }

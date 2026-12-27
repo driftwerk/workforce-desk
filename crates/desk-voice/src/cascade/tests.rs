@@ -221,6 +221,7 @@ impl Judge for Whose {
         match self.is_theirs {
             true => Judged::You {
                 audio: vec![PERSON_LEVEL; to.saturating_sub(from) as usize],
+                from,
             },
             false => Judged::Someone,
         }

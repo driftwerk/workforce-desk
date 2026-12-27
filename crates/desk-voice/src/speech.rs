@@ -39,6 +39,8 @@ pub(crate) const REPORT: u64 = SPEECH_RATE as u64 * 3 / 10;
 /// How long ago what the person said over others may have begun to be acted on
 /// still, in samples: a "stop" that comes later could stop something else.
 const STALE: u64 = SPEECH_RATE as u64 * 5;
+/// What is logged as something isn't acted on for that.
+pub const TOO_LATE: &str = "voice: what the person said over others came too late";
 /// How loud that speech is at least, next to the turn.
 const BEGINS_AT: f32 = 0.5;
 /// How long a stretch of that speech tells it by how loud it is, in samples: a
@@ -720,7 +722,8 @@ struct Held {
     is_unplaced: bool,
     /// What `samples` say was shown as the person's.
     is_shown: bool,
-    /// Something shown as the person's was then judged someone else's.
+    /// Something shown as the person's was then judged someone else's, or no
+    /// words were heard in it for good.
     is_broken: bool,
     /// Some of it is the person's and couldn't be told from what others said,
     /// as that has fallen behind (`true`) or was cut off.
@@ -781,6 +784,9 @@ pub struct Listener {
     ears: Box<dyn Ears>,
     conversation: Conversation,
     push_to_talk: Option<Vec<f32>>,
+    /// What was shown as the person's was dropped as they held to say something:
+    /// they are asked for it again once they let go.
+    is_unanswered: bool,
     transcribing: bool,
     barge: Barge,
     said: Said,
@@ -861,6 +867,7 @@ impl Listener {
             ears,
             conversation: Conversation::new(timing, now),
             push_to_talk: None,
+            is_unanswered: false,
             transcribing: false,
             barge: Barge::default(),
             said: Said::default(),
@@ -945,6 +952,7 @@ impl Listener {
         self.floor = Floor::Free;
         self.barge.end();
         if self.push_to_talk.is_some() {
+            self.is_unanswered |= was_theirs;
             return;
         }
         self.stopped_speaking(out);
@@ -1038,23 +1046,16 @@ impl Listener {
         }
     }
 
-    /// Takes in a piece of a turn that ends at a pace, `text` if it's already
-    /// heard. All of the turn is heard again with it: a word cut by the pause
-    /// comes whole, and what they say next is known sooner.
-    fn piece(
-        &mut self,
-        samples: &[f32],
-        span: (u64, u64),
-        text: Option<String>,
-        now: Instant,
-        out: &mut dyn FnMut(Heard),
-    ) {
-        let quiet = self.pace.map_or(PAUSE, |p| p.look);
-        self.piece_ended(samples, span, text, quiet, now, out);
+    /// How long it is quiet before a stretch of speech is taken to have ended.
+    fn look(&self) -> Duration {
+        self.pace.map_or(PAUSE, |p| p.look)
     }
 
-    /// [`piece`](Self::piece), whose last word was `quiet` ago.
-    fn piece_ended(
+    /// Takes in a piece of a turn that ends at a pace, whose last word was
+    /// `quiet` ago, `text` if it's already heard. All of the turn is heard again
+    /// with it: a word cut by the pause comes whole, and what they say next is
+    /// known sooner.
+    fn piece(
         &mut self,
         samples: &[f32],
         span: (u64, u64),
@@ -1063,10 +1064,9 @@ impl Listener {
         now: Instant,
         out: &mut dyn FnMut(Heard),
     ) {
-        let look = self.pace.map_or(PAUSE, |p| p.look);
         let looked_at = self
             .clock
-            .saturating_sub(samples_of(quiet.saturating_sub(look)));
+            .saturating_sub(samples_of(quiet.saturating_sub(self.look())));
         let ended = now.checked_sub(quiet + self.behind).unwrap_or(now);
         let mut held = match self.held.take() {
             Some(held) if span.1.saturating_sub(held.span.0) <= MAX_ANEW => held,
@@ -1147,24 +1147,24 @@ impl Listener {
             judged: judged.as_ref().map(|_| ended.elapsed()),
             ..held.times
         };
-        let is_someone = matches!(judged, Some(Judged::Someone));
         let mixed = match judged {
             Some(Judged::Mixed { behind }) => Some(behind),
             _ => None,
         };
         let theirs = match judged {
             Some(Judged::Someone | Judged::Mixed { .. }) => None,
-            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing)),
+            Some(Judged::You { audio, .. }) => Some(self.final_text(&audio, held.hearing)),
             None if held.hearing.learning().is_some() && self.cloud.is_some() => {
                 Some(self.final_text(&held.samples, held.hearing))
             }
             None => Some(held.words.clone()),
         };
+        let is_gone = theirs.as_ref().is_none_or(|words| words.trim().is_empty());
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
         Held {
             samples: Vec::new(),
             is_shown: false,
-            is_broken: held.is_broken || held.is_shown && is_someone,
+            is_broken: held.is_broken || held.is_shown && is_gone,
             mixed: held.mixed.max(mixed),
             words: String::new(),
             settled: match (held.settled, theirs) {
@@ -1329,7 +1329,10 @@ impl Listener {
     /// Listens this way from now on (see [`ListenMode`]).
     pub fn set_mode(&mut self, mode: ListenMode, now: Instant) {
         tracing::info!(?mode, "voice: listening");
-        if mode != ListenMode::Open && self.held.take().is_some() {
+        if mode != ListenMode::Open
+            && let Some(held) = self.held.take()
+        {
+            self.is_unanswered |= self.push_to_talk.is_some() && held.was_theirs();
             tracing::info!("voice: a turn held through pauses was dropped with the conversation");
         }
         self.conversation.set_mode(mode, now);
@@ -1433,11 +1436,7 @@ impl Listener {
             Some(until) => {
                 self.floor = Floor::Others(until);
                 self.tells(false, out);
-                if self.conversation.is_speaking() {
-                    out(Heard::Ignored);
-                } else {
-                    self.cut(until, now, out);
-                }
+                self.cut(until, now, out);
             }
             None if self.clock.saturating_sub(since) >= DOUBT
                 && !matches!(self.floor, Floor::Others(_)) =>
@@ -1465,7 +1464,13 @@ impl Listener {
         }
         let quiet = self.clock.saturating_sub(until);
         let quiet = Duration::from_secs_f64(quiet as f64 / f64::from(SPEECH_RATE));
-        self.piece_ended(&samples, span, None, quiet, now, out);
+        if !self.conversation.is_speaking() {
+            self.piece(&samples, span, None, quiet, now, out);
+        } else if let Some((theirs, _)) = self.theirs(span) {
+            self.segment(&theirs, span, Who::Unchecked, quiet, now, out);
+        } else {
+            out(Heard::Ignored);
+        }
     }
 
     /// Where a stretch of speech begun at `start` is heard from: a little
@@ -1550,16 +1555,18 @@ impl Listener {
                     let rest = samples.get(already..).unwrap_or_default();
                     let span = (span.0.max(self.taken), span.1);
                     if !matches!(floor, Floor::Others(_)) {
-                        self.segment(rest, span, who, now, out);
+                        self.segment(rest, span, who, self.look(), now, out);
                     } else {
                         // A word is too short to be noticed as others talk on.
-                        if let Some(theirs) = self.theirs(span) {
-                            if self.is_stale(span) {
-                                tracing::info!("voice: a word of the person's from too long ago");
+                        match self.theirs(span) {
+                            Some((_, from)) if self.is_stale(from) => {
+                                tracing::info!("{TOO_LATE}");
                                 out(Heard::Unclear);
-                            } else {
-                                self.segment(&theirs, span, who, now, out);
                             }
+                            Some((theirs, _)) => {
+                                self.segment(&theirs, span, who, self.look(), now, out);
+                            }
+                            None => {}
                         }
                         self.taken = span.1;
                     }
@@ -1588,7 +1595,7 @@ impl Listener {
             .map(|p| p.at.saturating_sub(NAME_AUDIO))
             .filter(|at| *at < from);
         match judge.verify(from, to, lead, true) {
-            Judged::You { audio } => Who::You(audio),
+            Judged::You { audio, .. } => Who::You(audio),
             Judged::Someone | Judged::Mixed { .. } => Who::Someone,
         }
     }
@@ -1613,20 +1620,18 @@ impl Listener {
         self.is_yours((to.saturating_sub(len as u64), to))
     }
 
-    /// What of `[from, to)` is the person's, where that is asked.
-    fn theirs(&mut self, (from, to): (u64, u64)) -> Option<Vec<f32>> {
+    /// What of `[from, to)` is the person's, where that is asked, and where it
+    /// began.
+    fn theirs(&mut self, (from, to): (u64, u64)) -> Option<(Vec<f32>, u64)> {
         match self.judge.as_mut()?.verify(from, to, None, false) {
-            Judged::You { audio } => Some(audio),
+            Judged::You { audio, from } => Some((audio, from)),
             Judged::Someone | Judged::Mixed { .. } => None,
         }
     }
 
-    /// Whether what of `[from, to)` is the person's began too long ago to be
-    /// acted on.
-    fn is_stale(&mut self, (from, to): (u64, u64)) -> bool {
-        let now = self.clock + samples_of(self.behind);
-        let began = self.judge.as_mut().and_then(|j| j.began(from, to));
-        began.is_some_and(|at| now.saturating_sub(at) > STALE)
+    /// Whether what began at `from` did so too long ago to be acted on.
+    fn is_stale(&self, from: u64) -> bool {
+        (self.clock + samples_of(self.behind)).saturating_sub(from) > STALE
     }
 
     fn is_yours(&mut self, (from, to): (u64, u64)) -> bool {
@@ -1635,14 +1640,15 @@ impl Listener {
             .is_none_or(|j| matches!(j.verify(from, to, None, false), Judged::You { .. }))
     }
 
-    /// A finished stretch of speech. Over playback it's judged first, whether
-    /// or not anything would be done with its words: until now, it hasn't
-    /// been shown to be anyone.
+    /// A finished stretch of speech, whose last word was `quiet` ago. Over
+    /// playback it's judged first, whether or not anything would be done with its
+    /// words: until now, it hasn't been shown to be anyone.
     fn segment(
         &mut self,
         samples: &[f32],
         span: (u64, u64),
         who: Who,
+        quiet: Duration,
         now: Instant,
         out: &mut dyn FnMut(Heard),
     ) {
@@ -1682,7 +1688,7 @@ impl Listener {
                 if is_placed {
                     self.barged(now, out);
                 }
-                self.piece(samples, span, Some(text), now, out);
+                self.piece(samples, span, Some(text), quiet, now, out);
                 if let Some(held) = &mut self.held {
                     held.is_unplaced |= !is_placed;
                 }
@@ -1706,7 +1712,7 @@ impl Listener {
             return;
         }
         if self.is_paced() {
-            self.piece(samples, span, None, now, out);
+            self.piece(samples, span, None, quiet, now, out);
             return;
         }
         if self.waits().is_some() {
@@ -1883,6 +1889,9 @@ impl Listener {
         self.conversation.speech_ended(now);
         self.ears.reset();
         self.stopped_speaking(out);
+        if std::mem::take(&mut self.is_unanswered) {
+            out(Heard::Unclear);
+        }
         self.end_turn(now, out);
         Some(held)
     }
@@ -2881,6 +2890,7 @@ pub(crate) mod tests {
             if asked.you && is_held && to - from >= asked.least {
                 Judged::You {
                     audio: vec![0.1; KEPT],
+                    from,
                 }
             } else {
                 Judged::Someone

@@ -99,8 +99,9 @@ impl Thresholds {
 /// What personal verification made of a stretch of speech.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Judged {
-    /// The person, and the audio that is theirs, to be heard.
-    You { audio: Vec<f32> },
+    /// The person, and the audio that is theirs, to be heard. The first of it
+    /// began at `from`: up to a second and a half early for a word by itself.
+    You { audio: Vec<f32>, from: u64 },
     /// Someone else, or too little to say.
     Someone,
     /// The person, but not what is theirs of the audio: it wasn't separated
@@ -149,11 +150,6 @@ pub trait Judge: Send {
     /// Where the last speech like the person's ended that began at `since` or
     /// after, while speech goes on: known a second and a half after it began.
     fn heard_you(&self, _since: u64) -> Option<u64> {
-        None
-    }
-    /// Where in `[from, to)` the first of what is the person's begins, if any of
-    /// it is: up to a second and a half early for a word by itself.
-    fn began(&mut self, _from: u64, _to: u64) -> Option<u64> {
         None
     }
     /// Judges at `thresholds` from now on.
@@ -643,15 +639,16 @@ impl Judge for Personal {
         let Some(w) = self.judge(from, to, lead, commit) else {
             return Judged::Someone;
         };
-        if !commit {
-            return Judged::You { audio: w.audio };
-        }
-        match (self.extracted(from, to, &w), &self.extraction) {
-            (Some(audio), _) => Judged::You { audio },
+        let extracted = commit.then(|| self.extracted(from, to, &w)).flatten();
+        let began = from + w.spans.first().map_or(0, |first| first.start as u64);
+        let you = |audio| Judged::You { audio, from: began };
+        match (extracted, &self.extraction) {
+            _ if !commit => you(w.audio),
+            (Some(audio), _) => you(audio),
             (None, Some(e)) if e.is_needed() => Judged::Mixed {
                 behind: e.extractor.behind(),
             },
-            (None, _) => Judged::You { audio: w.audio },
+            (None, _) => you(w.audio),
         }
     }
 
@@ -661,11 +658,6 @@ impl Judge for Personal {
         scored
             .find(|(_, score)| theirs(score))
             .map(|(at, _)| at + WINDOW as u64)
-    }
-
-    fn began(&mut self, from: u64, to: u64) -> Option<u64> {
-        let theirs = self.judge(from, to, None, false)?;
-        theirs.spans.first().map(|first| from + first.start as u64)
     }
 
     fn retune(&mut self, thresholds: Thresholds) {
@@ -851,7 +843,7 @@ mod tests {
         let mut me = personal();
         feed(&mut me, 0.0, 3.0);
         assert!(
-            matches!(me.verify(0, 3 * SECOND as u64, None, true), Judged::You { audio } if audio.len() == 3 * SECOND)
+            matches!(me.verify(0, 3 * SECOND as u64, None, true), Judged::You { audio, .. } if audio.len() == 3 * SECOND)
         );
         let mut other = personal();
         feed(&mut other, 0.8, 3.0);
@@ -891,6 +883,26 @@ mod tests {
         }
     }
 
+    /// What the person said is known to have begun when they did, however long
+    /// others talked before and after.
+    #[test]
+    fn where_the_persons_part_began_is_told() {
+        let mut p = needing_extraction();
+        for (level, seconds) in [(0.8, 3.0), (0.0, 2.0), (0.8, 6.0)] {
+            feed(&mut p, level, seconds);
+        }
+        let to = 11 * SECOND as u64;
+        let Judged::You { from, .. } = p.verify(0, to, None, false) else {
+            panic!("not the person's");
+        };
+        assert_eq!(from, (half(6) - PAD) as u64);
+        let part = 2 * SECOND as u64;
+        assert!(matches!(
+            p.verify(part, to, None, false),
+            Judged::You { from: same, .. } if same == from
+        ));
+    }
+
     /// One window like the person's at an edge, which nothing else is over, is
     /// no surer than it was: all that may be theirs is kept.
     #[test]
@@ -909,7 +921,7 @@ mod tests {
         let mut p = personal();
         feed(&mut p, 0.8, 2.0);
         feed(&mut p, 0.0, 4.0);
-        let Judged::You { audio } = p.verify(0, 6 * SECOND as u64, None, true) else {
+        let Judged::You { audio, .. } = p.verify(0, 6 * SECOND as u64, None, true) else {
             panic!("the person talking after someone else is heard");
         };
         assert!(audio.len() < 5 * SECOND && audio.len() > 3 * SECOND);
@@ -934,7 +946,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         });
         p.speaking(false);
-        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+        let Judged::You { audio, .. } = p.verify(0, 3 * SECOND as u64, None, true) else {
             panic!("the person is heard");
         };
         assert_eq!(audio.len(), 3 * SECOND);
@@ -949,7 +961,7 @@ mod tests {
         let extractor = Extractor::start(Box::new(Marks));
         let mut p = personal().only_extracted(extractor, Box::new(move |_| has_speech));
         feed(&mut p, 0.8, before);
-        let Judged::You { audio } = says(&mut p, 0.0) else {
+        let Judged::You { audio, .. } = says(&mut p, 0.0) else {
             panic!("the person is heard");
         };
         audio
@@ -1049,7 +1061,7 @@ mod tests {
     fn speech_extraction_never_ran_over_is_transcribed_as_it_was_heard() {
         let mut p = personal().with_extractor(Extractor::start(Box::new(Marks)));
         feed(&mut p, 0.0, 3.0);
-        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+        let Judged::You { audio, .. } = p.verify(0, 3 * SECOND as u64, None, true) else {
             panic!("the person is heard");
         };
         assert!(audio.iter().all(|s| *s == 0.0));
@@ -1077,7 +1089,7 @@ mod tests {
         assert!(told);
         assert_eq!(p.notice(), None, "once");
         p.speaking(false);
-        let Judged::You { audio } = p.verify(0, 3 * SECOND as u64, None, true) else {
+        let Judged::You { audio, .. } = p.verify(0, 3 * SECOND as u64, None, true) else {
             panic!("the person is heard");
         };
         assert!(audio.iter().all(|s| *s == 0.0), "raw");
@@ -1097,7 +1109,7 @@ mod tests {
     }
 
     fn marked(judged: Judged) -> bool {
-        let Judged::You { audio } = judged else {
+        let Judged::You { audio, .. } = judged else {
             panic!("the person is heard");
         };
         audio.iter().all(|s| *s == 9.0)
@@ -1214,7 +1226,7 @@ mod tests {
         let at = 2 * SECOND as u64;
         assert!(matches!(
             after_them.verify(at, at + word, None, true),
-            Judged::You { audio } if audio.len() == word as usize
+            Judged::You { audio, .. } if audio.len() == word as usize
         ));
         let mut alone = personal();
         feed(&mut alone, 0.0, 2.0);
