@@ -90,9 +90,14 @@ final class Picker: NSObject {
 
   private func show(_ picker: UIViewController, over front: InFront) {
     front { screen in
-      screen?.present(picker, animated: true)
-      guard picker.presentingViewController != nil else { return self.end(nil) }
-      picker.presentationController?.delegate = self
+      picker.show(over: screen) { isShown in
+        guard isShown else { return self.end(nil) }
+        // Closed while it still came up, it may have stayed.
+        if self.done == nil { return picker.dismiss(animated: true) }
+        // Swiped away, it may tell no one: iOS promises only Cancel.
+        let sheet = picker.presentationController
+        if sheet?.delegate == nil { sheet?.delegate = self }
+      }
     }
   }
 
