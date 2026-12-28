@@ -542,6 +542,33 @@ fn why_the_tokens_werent_read_is_kept_until_they_are() {
     assert_eq!(link.problem(), None);
 }
 
+/// Why reading the tokens again once failed is no reason for the forward
+/// ending later, once calls went through it in between.
+#[test]
+fn an_old_failed_read_isnt_why_a_forward_that_worked_since_ended() {
+    let (box_port, _) = hub(ADMIN);
+    let f = fake(json!([host("devbox", box_port, ADMIN, DEVICE)]));
+    let link = link(&f, "devbox");
+    link.read().unwrap().unwrap();
+    let mut locked = host("devbox", box_port, ADMIN, DEVICE);
+    locked["refuse"] =
+        json!({"stderr": "dev@203.0.113.7: Permission denied (publickey).", "code": 255});
+    f.say(json!([locked]));
+    let e = link.read().unwrap_err();
+    assert_eq!(link.problem().as_ref(), Some(&e));
+    f.say(json!([host("devbox", box_port, ADMIN, DEVICE)]));
+
+    assert!(link.ready().is_some(), "the forward was up all along");
+    let socket = link.socket().to_string_lossy().into_owned();
+    let killed = std::process::Command::new("pkill")
+        .args(["-KILL", "-f", &socket])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    assert!(soon(150, || link.tunnel().up().is_none()), "down");
+    assert_ne!(link.problem(), Some(e));
+}
+
 /// What Desk Helper on the machine says when it fails is the machine's
 /// words, cleaned, and said to be its own.
 #[test]

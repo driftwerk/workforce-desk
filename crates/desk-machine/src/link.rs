@@ -294,7 +294,12 @@ impl Link {
     /// otherwise. Never runs ssh or waits.
     pub fn ready(&self) -> Option<Connection> {
         let kept = self.kept().clone()?;
-        (self.tunnel.up() == Some(kept.box_port)).then(|| Connection {
+        if self.tunnel.up() != Some(kept.box_port) {
+            return None;
+        }
+        // Why an earlier try failed is no reason for a later one.
+        *self.failed() = None;
+        Some(Connection {
             gateway_url: desk_core::net::machine_base(self.machine.id.as_str(), kept.box_port),
             admin_token: kept.admin_token,
             device_token: kept.device_token,

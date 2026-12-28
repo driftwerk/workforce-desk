@@ -1075,6 +1075,11 @@ impl Warned {
     /// on apart from one that says it isn't, and a plan's listing the same;
     /// any other's each time.
     fn now(&self, call: &Call) -> Option<u32> {
+        self.at(call, Instant::now())
+    }
+
+    /// [`Self::now`], were it `now`.
+    fn at(&self, call: &Call, now: Instant) -> Option<u32> {
         let kind = call.kind();
         let again_soon =
             matches!(kind, Kind::On | Kind::Off) || call.tool.as_str() == Some(SESSIONS);
@@ -1083,7 +1088,6 @@ impl Warned {
         }
         let of = (call.machine.clone(), kind);
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
         if let Some((at, unsaid)) = m.get_mut(&of)
             && now.duration_since(*at) < WARN_EVERY
         {
@@ -3120,11 +3124,10 @@ mod tests {
     #[test]
     fn takes_still_not_getting_through_are_warned_of_again_after_a_while() {
         let (warned, c) = (Warned::default(), read(off(A)));
-        assert_eq!([(); 3].map(|()| warned.now(&c)), [Some(0), None, None]);
-        for (at, _) in warned.0.lock().unwrap().values_mut() {
-            *at = at.checked_sub(WARN_EVERY).unwrap();
-        }
-        assert_eq!([(); 2].map(|()| warned.now(&c)), [Some(2), None]);
+        let t0 = Instant::now();
+        assert_eq!([(); 3].map(|()| warned.at(&c, t0)), [Some(0), None, None]);
+        let later = t0 + WARN_EVERY;
+        assert_eq!([(); 2].map(|()| warned.at(&c, later)), [Some(2), None]);
     }
 
     /// Machines that never answer hold up no other's takes, however many.
