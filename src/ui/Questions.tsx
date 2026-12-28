@@ -15,9 +15,10 @@ type Label = { "aria-labelledby": string } | { "aria-label": string };
  *  every one chosen): `onPick` is given the one pressed. */
 type Picking = { many?: false; value: string | null } | { many: true; value: readonly string[] };
 
-/** Answers as chips, each offered once. One answer: one radio group, where a tap or Space or
- *  Enter chooses one, the arrow keys (and Home and End) move to the next
- *  and choose it, as radios do, and only the chosen one is a tab stop.
+/** Answers as chips, each offered once. One answer: one radio group,
+ *  where a tap or Space or Enter chooses one, the arrow keys (and Home and
+ *  End) move to the next and choose it, as radios do, and only the chosen
+ *  one is a tab stop.
  *  Several: one checkbox each, a tap choosing it or letting it go. The
  *  chips stay focusable while a choice is saved, so the keyboard never
  *  loses its place. */
@@ -37,9 +38,9 @@ export function Chips({
   if (many)
     return (
       <span className="chip-row" role="group" {...label}>
-        {shown.map((o, i) => (
+        {shown.map((o) => (
           <button
-            key={`${i}:${o.key}`}
+            key={o.key}
             type="button"
             role="checkbox"
             className={value.includes(o.key) ? "chip-btn on" : "chip-btn"}
@@ -66,7 +67,7 @@ export function Chips({
     <span className="chip-row" role="radiogroup" {...label}>
       {shown.map((o, i) => (
         <button
-          key={`${i}:${o.key}`}
+          key={o.key}
           type="button"
           role="radio"
           className={o.key === value ? "chip-btn on" : "chip-btn"}
