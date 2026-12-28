@@ -1,3 +1,4 @@
+import { act } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const started = vi.hoisted(() => [] as string[]);
@@ -33,7 +34,11 @@ it.each([
   ["a grid's own window only shows it", "g1", ["voice.", "shown"]],
 ])("%s", async (_, id, expected) => {
   grid.id = id;
-  await import("./main");
-  await vi.waitFor(() => expect(started).toContain("shown"));
+  // Desk renders for real: act finishes React's work, effects too, before
+  // the test ends, so none of it runs once the page is gone.
+  await act(async () => {
+    await import("./main");
+    await vi.waitFor(() => expect(started).toContain("shown"));
+  });
   expect(started.filter((s) => ["voice.", "shown", "moved", "told"].includes(s))).toEqual(expected);
 });
