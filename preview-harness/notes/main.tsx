@@ -14,17 +14,19 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { BOSS_HISTORY, ENDED_FRAMES, LIVE_FRAMES } from "./data";
+import { BOSS_HISTORY, D1_HISTORY, D1_THREADS, ENDED_FRAMES, LIVE_FRAMES } from "./data";
 
 // A boss's DM that runs as one conversation, against a fake hub, its
 // working notes among what it tells you. Query: theme=night|day, live=1
 // (a turn of its own runs, saying words and running tools as it goes),
 // ended=1 (that turn ends, its closing words told after its end),
-// activity=everything (its turn's card in the chat).
+// activity=everything (its turn's card in the chat), scene=d1 (thread chips
+// with and without a real reply, and a form on one card).
 
 const q = new URLSearchParams(location.search);
 const LIVE = q.get("live") === "1";
 const FRAMES = q.get("ended") === "1" ? [...LIVE_FRAMES, ...ENDED_FRAMES] : LIVE_FRAMES;
+const D1 = q.get("scene") === "d1";
 const FEATURES = ["desk.place", "desk.stream", "desk.queue", "desk.client_ids", "desk.reads", "desk.search", "desk.dm_threads", "desk.thread_starts"];
 const HUB = "dw";
 const BOSS = "boss";
@@ -37,7 +39,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.origin === location.origin) return real(input, init);
   const path = url.pathname;
   if (path === `/api/desk/boss/${BOSS}/state`) return json({ runtime: "conversation", conversations: [] });
-  if (path === `/api/desk/conversations/${BOSS}`) return json({ messages: BOSS_HISTORY, more: false });
+  if (path === `/api/desk/conversations/${BOSS}`) return json({ messages: D1 ? D1_HISTORY : BOSS_HISTORY, more: false });
+  if (path === `/api/desk/conversations/${BOSS}/threads`) return json({ threads: D1 ? D1_THREADS : [] });
   if (path.endsWith("/read")) return json({});
   if (path === "/api/desk/needs-you") return json({ items: [] });
   if (path === "/api/desk/notices") return json({ notices: [], unseen: 0 });
@@ -96,7 +99,7 @@ useDesk.setState({
   view: "rooms",
   activeRoom: null,
   inbox: false,
-  hub: { unread: async () => ({ rooms: [], sessions: [] }) } as never,
+  hub: { unread: async () => ({ rooms: [], sessions: [] }), answerForm: async () => ({ done: "Sent." }) } as never,
   connected: true,
   loaded: true,
   rooms: {},

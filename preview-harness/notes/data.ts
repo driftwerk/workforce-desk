@@ -75,3 +75,32 @@ export const ENDED_FRAMES = [
   { type: "turn_end", id: "reply-1" },
   { type: "message", content: CLOSING, id: "reply-1" },
 ];
+
+/** What a form asks on one card: five questions, answered together. */
+const QUESTIONS = [
+  { key: "region", question: "Which region does the export run in?", options: ["EU", "US"] },
+  { key: "extras", question: "Which extras should it keep?", options: ["Alerts", "Backups", "Logs"], multi: true },
+  { key: "name", question: "What is the export called?" },
+  { key: "when", question: "When should it run?", options: ["Nightly", "Hourly", "On demand"] },
+  { key: "owner", question: "Who looks after it when it fails?" },
+];
+
+/** The same DM with D1's cases (scene=d1): your messages whose threads
+ *  hold no reply, one reply, or a helper working with none yet, a working
+ *  note between them, and a form of five questions on one card. */
+export const D1_HISTORY = [
+  said("d-1", "user", "is the nightly export finished?", 50),
+  note("d-n1", "Reading the export job's last run.", 49, "d-t1"),
+  said("d-2", "user", "what changed in the billing job this week?", 40),
+  said("d-3", "user", "set up a new export for the reports team", 20),
+  said("d-f", "agent", "A few details for the new export.", 19, { delivery: "question" }),
+  said("d-4", "user", "and check why the orders sync is slow", 5),
+].map((m) => (m.id === "d-f" ? { ...m, desk: { item: { itemId: "form-1", question: "A few details for the new export.", questions: QUESTIONS } } } : m));
+
+/** The threads the hub lists on those messages: none on the one with no
+ *  reply, the export's working with none yet, the billing one with one. */
+export const D1_THREADS = [
+  { parent: "d-1", replies: 0, last_at: ago(49), authors: ["agent"], working: true },
+  { parent: "d-2", replies: 1, last_at: ago(38), authors: ["agent"], working: false },
+  { parent: "d-4", replies: 0, last_at: ago(4), authors: [], working: false },
+];
