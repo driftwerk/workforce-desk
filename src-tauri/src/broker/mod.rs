@@ -70,6 +70,8 @@ pub trait Reached: Send + Sync + 'static {
     fn read(&self) -> Result<Option<Connection>, String>;
     /// Forgets the tokens: the next connection reads them again.
     fn forget(&self);
+    /// [`Self::connection`], when the forward is up already: never waits.
+    fn ready(&self) -> Option<Connection>;
     /// The machine's gateway port, as last read.
     fn gateway(&self) -> Option<u16>;
     /// The forward's Unix socket here, the only way to the machine's hub;
@@ -86,6 +88,9 @@ impl Reached for desk_machine::Link {
     }
     fn forget(&self) {
         desk_machine::Link::forget(self)
+    }
+    fn ready(&self) -> Option<Connection> {
+        desk_machine::Link::ready(self)
     }
     fn gateway(&self) -> Option<u16> {
         desk_machine::Link::gateway(self)
@@ -125,6 +130,9 @@ pub struct Broker {
     machine: Option<Arc<dyn Reached>>,
     /// The forward's socket its requests and sockets go through.
     unix: Option<std::path::PathBuf>,
+    /// Held by the one thread that waits for a machine's forward for the
+    /// requests with a time to be sent by ([`Broker::local_by`]).
+    coming_up: Arc<tokio::sync::Mutex<()>>,
     local: Kept,
     /// Reading it again when it can't be reached where it was.
     reread: Arc<crate::reread::Reread>,
@@ -238,6 +246,7 @@ impl Broker {
             place: Place::local(),
             machine: None,
             unix: None,
+            coming_up: Arc::default(),
             local: Kept::default(),
             reread: Arc::default(),
             // The token goes to the hub on this computer and nowhere else:
@@ -252,6 +261,53 @@ impl Broker {
             Some(m) => through(m, self.unix.is_some(), &self.place.idle).await,
             None => read(&self.source, &self.local, &self.place.idle).await,
         }
+    }
+
+    /// [`Self::local`], waited for until `by` when it is given. A machine's
+    /// forward may take far longer, and its thread can't be stopped, so one
+    /// thread waits for it however many requests do, and the others start
+    /// none.
+    async fn local_by(&self, by: Option<tokio::time::Instant>) -> Result<Local, Unanswered> {
+        self.within(by, async {
+            let Some(m) = self.machine.as_ref().filter(|_| by.is_some()) else {
+                return self.local().await;
+            };
+            let conn = match m.ready() {
+                Some(c) => Some(c),
+                None => {
+                    let turn = Arc::clone(&self.coming_up).lock_owned().await;
+                    let m = Arc::clone(m);
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _turn = turn;
+                        m.connection()
+                    })
+                    .await
+                    .map_err(|e| e.to_string())??
+                }
+            };
+            placed(conn, self.unix.is_some(), &self.place.idle)
+        })
+        .await
+    }
+
+    /// `reached` until `by`, when it is given: nothing was sent before it
+    /// is done.
+    async fn within<T>(
+        &self,
+        by: Option<tokio::time::Instant>,
+        reached: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, Unanswered> {
+        let got = match by {
+            None => reached.await,
+            Some(by) => tokio::time::timeout_at(by, reached)
+                .await
+                .unwrap_or_else(|_| Err(self.too_late())),
+        };
+        got.map_err(Unanswered::NotSent)
+    }
+
+    fn too_late(&self) -> String {
+        format!("{} wasn't reached in time to send it.", self.place.hub)
     }
 
     fn forget(&self) {
@@ -406,7 +462,7 @@ impl Broker {
 
     /// `allowed` sent, its answer read up to `most` bytes; when no answer
     /// comes, whether the hub may have had the request. Not sent once `by`
-    /// has passed, when it is given.
+    /// has passed, when it is given, and said not to have been by then.
     async fn send_capped(
         &self,
         allowed: routes::Allowed,
@@ -429,7 +485,7 @@ impl Broker {
         let send = |local: Local| {
             // Read after the wait for where the hub is, which may be long.
             if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
-                return Err(NotSent(format!("{hub} was reached too late to send it.")));
+                return Err(NotSent(self.too_late()));
             }
             let url = at(&local.base, &allowed.path, allowed.query.as_deref()).map_err(NotSent);
             let mut request = self
@@ -460,15 +516,19 @@ impl Broker {
                 MaybeSent(said)
             }
         };
-        let local = self.local().await.map_err(NotSent)?;
+        let local = self.local_by(by).await?;
         let mut response = match send(local.clone())?.await {
             Ok(r) => r,
             // Desk Helper may have moved the hub to new ports: where it is
             // is read again, and the request sent there if it moved (it
             // never reached the old address).
             Err(e) if e.is_connect() => {
-                self.reread().await;
-                let now = self.local().await.map_err(NotSent)?;
+                self.within(by, async {
+                    self.reread().await;
+                    Ok(())
+                })
+                .await?;
+                let now = self.local_by(by).await?;
                 // A machine's forward refused it: nothing got it, and the
                 // forward is up again now (or `local` failed).
                 if now.base == local.base && self.machine.is_none() {
@@ -504,9 +564,7 @@ impl Broker {
         // The hub refused before doing anything, so sending again is safe.
         if response.status() == StatusCode::UNAUTHORIZED {
             self.forget();
-            response = send(self.local().await.map_err(NotSent)?)?
-                .await
-                .map_err(unreachable)?;
+            response = send(self.local_by(by).await?)?.await.map_err(unreachable)?;
         }
         let status = response.status().as_u16();
         let content_type = response
@@ -590,8 +648,14 @@ async fn through(machine: &Arc<dyn Reached>, forwarded: bool, idle: &str) -> Res
     let m = Arc::clone(machine);
     let conn = tauri::async_runtime::spawn_blocking(move || m.connection())
         .await
-        .map_err(|e| e.to_string())??
-        .ok_or_else(|| idle.to_string())?;
+        .map_err(|e| e.to_string())??;
+    placed(conn, forwarded, idle)
+}
+
+/// Where `conn` says a machine's hub is, checked ([`through`]); `idle`
+/// while there is none.
+fn placed(conn: Option<Connection>, forwarded: bool, idle: &str) -> Result<Local, String> {
+    let conn = conn.ok_or_else(|| idle.to_string())?;
     let base = if forwarded {
         desk_core::net::machine_url(&conn.gateway_url)?
     } else {
@@ -1162,10 +1226,13 @@ mod tests {
         socket: Option<std::path::PathBuf>,
         /// How long its forward takes to come up, each time.
         up_in: Duration,
+        /// How many threads waited for it.
+        waits: std::sync::atomic::AtomicUsize,
     }
 
     impl Reached for FakeMachine {
         fn connection(&self) -> Result<Option<Connection>, String> {
+            self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(self.up_in);
             Ok(Some(Connection {
                 gateway_url: self.at.lock().unwrap().clone(),
@@ -1183,6 +1250,9 @@ mod tests {
             self.connection()
         }
         fn forget(&self) {}
+        fn ready(&self) -> Option<Connection> {
+            None
+        }
         fn gateway(&self) -> Option<u16> {
             Some(*self.gateway.lock().unwrap())
         }
@@ -1203,6 +1273,7 @@ mod tests {
             reads: Default::default(),
             socket: None,
             up_in,
+            waits: Default::default(),
         })
     }
 
@@ -1589,6 +1660,32 @@ mod tests {
         assert!(seen.try_recv().is_err(), "nothing was sent");
         assert_eq!(send(10_000).await.unwrap().status, 200);
         assert!(seen.recv().await.is_some());
+    }
+
+    /// Calls whose time is up while a machine's forward comes up are said not
+    /// to have been sent then, not once it is up; and one thread waits for
+    /// it, however many they are.
+    #[tokio::test]
+    async fn calls_past_their_time_dont_wait_for_a_forward_to_come_up() {
+        let (url, mut seen) = hub(vec![OK_JSON]).await;
+        let machine = fake_machine_up_in(&url, Duration::from_secs(8));
+        let broker = machine_broker(&machine);
+        let began = std::time::Instant::now();
+        for _ in 0..3 {
+            let send = || {
+                let by = tokio::time::Instant::now() + Duration::from_millis(100);
+                let body = Some(b"{}".to_vec());
+                broker.relay_machine_by("POST", "/api/desk/crew/served", body, 1024, Some(by))
+            };
+            let (one, two) = tokio::join!(send(), send());
+            for e in [one.unwrap_err(), two.unwrap_err()] {
+                assert!(matches!(e, Unanswered::NotSent(_)), "{e:?}");
+            }
+        }
+        assert!(began.elapsed() < Duration::from_secs(6), "not waited for");
+        assert!(seen.try_recv().is_err(), "nothing was sent");
+        let waits = machine.waits.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(waits, 1, "one thread waits");
     }
 
     /// Whether a relayed call may have reached the machine is said: not
