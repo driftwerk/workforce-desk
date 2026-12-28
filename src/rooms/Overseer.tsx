@@ -595,7 +595,7 @@ function Needs({
         </p>
       )}
       {questions?.length ? (
-        <DmForm id={id} questions={questions} />
+        <DmForm id={id} questions={questions} parked={parked} />
       ) : (
         <Answers
           id={id}
@@ -618,10 +618,12 @@ function Needs({
   );
 }
 
-/** A form in the chat, answered on the hub keeping its card. */
-function DmForm({ id, questions }: { id: string; questions: readonly FormQuestion[] }) {
+/** A form in the chat, answered on the hub keeping its card; one set
+ *  aside, dropped there too. A form never generalizes: its questions carry
+ *  their own answers. */
+function DmForm({ id, questions, parked }: { id: string; questions: readonly FormQuestion[]; parked?: boolean }) {
   const { cards, connected } = useCards();
-  return <FormCard id={id} questions={questions} connected={connected} send={(given) => cards().answerForm(id, given)} />;
+  return <FormCard id={id} questions={questions} connected={connected} send={(given) => cards().answerForm(id, given)} drop={parked ? () => cards().dropItem(id) : undefined} />;
 }
 
 /** What still waits on you: as the hub lays each out when it does, else
@@ -705,11 +707,18 @@ function ForYouPost({ item, content }: { item: MentionedItem; content: string })
   );
 }
 
+/** What ends a form's listing its hub cut short: how many more questions
+ *  Desk shows. */
+const MORE_IN_DESK = /^…and (\d+) more questions? in Desk$/;
+
 /** Whether `p` is a form's `questions` in words, one to a line, as its
- *  hub lists them where no form is drawn. */
+ *  hub lists them where no form is drawn: all of them, or the first that
+ *  fit and how many more Desk shows. */
 export const listsForm = (p: string, questions: readonly FormQuestion[]): boolean => {
   const lines = p.split("\n").map((l) => l.trim());
-  return lines.length === questions.length && lines.every((l, i) => l.startsWith(`${i + 1}. ${questions[i]!.question}`));
+  const more = Number(MORE_IN_DESK.exec(lines.at(-1) ?? "")?.[1] ?? 0);
+  const listed = more ? lines.slice(0, -1) : lines;
+  return lines.length > 0 && listed.length + more === questions.length && listed.every((l, i) => l.startsWith(`${i + 1}. ${questions[i]!.question}`));
 };
 
 /** A needs-you or still-waiting message of its own; a form's questions

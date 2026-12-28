@@ -22,10 +22,10 @@ const picksIn = (draft: FormDraft, key: string): readonly string[] => {
 export const picked = (draft: FormDraft, q: FormQuestion): readonly string[] => picksIn(draft, q.key);
 
 /** `draft` with `option` of `q` picked; let go of again where `q` takes
- *  several, which keep the order `q` offers them in. */
+ *  several, which keep the order `q` offers them in, each once. */
 export const picking = (draft: FormDraft, q: FormQuestion, option: string): FormDraft => {
   const was = picksIn(draft, q.key);
-  const now = !q.multi ? [option] : (q.options ?? []).filter((o) => (o === option ? !was.includes(o) : was.includes(o)));
+  const now = !q.multi ? [option] : [...new Set(q.options)].filter((o) => (o === option ? !was.includes(o) : was.includes(o)));
   return { ...draft, [q.key]: now };
 };
 

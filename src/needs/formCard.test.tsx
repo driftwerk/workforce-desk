@@ -7,6 +7,7 @@ import type { DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { FormQuestion } from "../hub/types";
 import { Message } from "../rooms/Message";
+import { listsForm } from "../rooms/Overseer";
 
 // A form the boss asks on one card, in its chat: every question drawn on
 // the card, and all their answers sent together, by key, to the hub
@@ -38,11 +39,19 @@ let n = 0;
 /** The form in words, as its hub lists it where no form is drawn. */
 const listed = (questions: FormQuestion[]) =>
   questions.map((q, i) => `${i + 1}. ${q.question}${q.options ? ` (${q.options.join(" / ")}${q.multi ? ", any of them" : ""})` : ""}`).join("\n");
-const card = (questions: FormQuestion[] = FORM, content = `A few details for the export.\n\n${listed(FORM)}\n\nNothing else waits on it.`) => {
+const messageOf = (id: string, questions: FormQuestion[], content: string, parked = false): ChatMessage => ({
+  id: `m-${id}`,
+  role: "assistant",
+  content,
+  at: "2026-12-28T10:00:00Z",
+  status: "complete",
+  tools: [],
+  desk: { item: { itemId: id, question: "A few details for the export.", questions, parked } },
+});
+const card = (questions: FormQuestion[] = FORM, content = `A few details for the export.\n\n${listed(FORM)}\n\nNothing else waits on it.`, parked = false) => {
   const id = `f${++n}`;
-  const message: ChatMessage = { id: `m${n}`, role: "assistant", content, at: "2026-12-28T10:00:00Z", status: "complete", tools: [], desk: { item: { itemId: id, question: "A few details for the export.", questions } } };
-  render(<Message message={message} author="Desk" authorKey="dw/desk" youOn="dw" onSubmitForm={() => true} />);
-  return id;
+  const view = render(<Message message={messageOf(id, questions, content, parked)} author="Desk" authorKey="dw/desk" youOn="dw" onSubmitForm={() => true} />);
+  return { id, again: (q: FormQuestion[]) => view.rerender(<Message message={messageOf(id, q, content, parked)} author="Desk" authorKey="dw/desk" youOn="dw" onSubmitForm={() => true} />) };
 };
 const row = (question: string) => within(screen.getByText(question).closest("li")!);
 const send = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Send answers" })));
@@ -70,7 +79,7 @@ describe("a form on one card", () => {
 
   it("sends every answer together, by key, to the hub keeping it, and then shows them", async () => {
     net.fetch.mockResolvedValue(json({ done: "Sent." }));
-    const id = card();
+    const { id } = card();
     fireEvent.click(row("Which region does the export run in?").getByRole("radio", { name: "EU" }));
     fireEvent.click(row("Which extras should it keep?").getByRole("checkbox", { name: "Logs" }));
     fireEvent.click(row("Which extras should it keep?").getByRole("checkbox", { name: "Alerts" }));
@@ -120,5 +129,51 @@ describe("a form on one card", () => {
     await send();
     expect(screen.getByRole("alert").textContent).toContain("isn't a question of this form");
     expect(row("When should it run?").getByRole("radio", { name: "Nightly" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows the answers and locks once its hub says it was answered while it shows", () => {
+    const { again } = card();
+    fireEvent.click(row("When should it run?").getByRole("radio", { name: "Nightly" }));
+    again(FORM.map((q) => ({ ...q, answer: q.key === "when" ? "Hourly" : undefined })));
+    expect(row("When should it run?").getByText("Hourly")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+
+  it("is dropped unanswered on its hub where it was set aside, and never offers that otherwise", async () => {
+    net.fetch.mockResolvedValue(json({ done: "Dropped." }));
+    const { id } = card(FORM, "A few details for the export.", true);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Drop" })));
+    expect(posted()).toEqual([["POST", `/api/desk/items/${id}/drop`, undefined]]);
+    expect(screen.getByRole("status").textContent).toBe("Dropped.");
+    cleanup();
+    card();
+    expect(screen.queryByRole("button", { name: "Drop" })).toBeNull();
+  });
+
+  it("offers an answer given twice once, and sends it once", async () => {
+    net.fetch.mockResolvedValue(json({ done: "Sent." }));
+    card([{ key: "extras", question: "Which extras?", options: ["Alerts", "Logs", "Alerts"], multi: true }], "Which extras?");
+    expect(screen.getAllByRole("checkbox").map((c) => c.textContent)).toEqual(["Alerts", "Logs"]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Alerts" }));
+    await send();
+    expect(posted()[0]![2]).toEqual({ questions: [{ key: "extras", answer: ["Alerts"] }] });
+  });
+});
+
+describe("the hub's listing of a form in words", () => {
+  it("is known whole, and cut short with how many more Desk shows, as the hub writes both", () => {
+    expect(listsForm(listed(FORM), FORM)).toBe(true);
+    const lines = listed(FORM).split("\n");
+    expect(listsForm(`${lines.slice(0, 2).join("\n")}\n…and 3 more questions in Desk`, FORM)).toBe(true);
+    expect(listsForm(`${lines.slice(0, 4).join("\n")}\n…and 1 more question in Desk`, FORM)).toBe(true);
+    expect(listsForm("…and 5 more questions in Desk", FORM)).toBe(true);
+  });
+
+  it("is never the boss's own words, nor a listing of another form", () => {
+    const lines = listed(FORM).split("\n");
+    expect(listsForm("Nothing else waits on it.", FORM)).toBe(false);
+    expect(listsForm(`${lines.slice(0, 2).join("\n")}\n…and 2 more questions in Desk`, FORM)).toBe(false);
+    expect(listsForm(lines.slice(0, 4).join("\n"), FORM)).toBe(false);
+    expect(listsForm(listed(FORM.slice(1)), FORM)).toBe(false);
   });
 });

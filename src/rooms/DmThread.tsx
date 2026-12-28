@@ -36,7 +36,7 @@ import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { loadedSummary, READING } from "../threads/list";
+import { knownReplies, loadedSummary, READING } from "../threads/list";
 import type { Summary } from "../threads/summary";
 import { parentOpenIn, useThreads } from "../threads/store";
 import { openDmThread } from "./openThread";
@@ -121,8 +121,9 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 };
 
 /** Under a message with replies: how many, when last, and who is working in
- *  it; opens the thread. With none yet, only that `name` is replying there
- *  under a message of yours (`mine`), and nothing else. */
+ *  it; opens the thread. With none yet, as its hub lists it or as read here
+ *  (an older hub's listing counts notes too), only that `name` is replying
+ *  there under a message of yours (`mine`), and nothing else. */
 export const ThreadChip = memo(function ThreadChip({
   agent,
   hub,
@@ -141,7 +142,10 @@ export const ThreadChip = memo(function ThreadChip({
   const working = useChat(
     (s) => thread.working || isRunning(s.conversations[threadKey(agent, thread.parent)]) || answeringIn(s.conversations[agent]) === thread.parent,
   );
-  if (!thread.replies) return working && mine ? <Replying agent={agent} name={name} parent={thread.parent} inPane={inPane} /> : null;
+  const history = useChat((s) => s.histories[threadKey(agent, thread.parent)]);
+  const cached = useThreads((s) => s.replies[threadKey(agent, thread.parent)]);
+  const known = knownReplies(history, cached, thread.lastAt);
+  if (!thread.replies || (known?.whole && known.count === 0)) return working && mine ? <Replying agent={agent} name={name} parent={thread.parent} inPane={inPane} /> : null;
   return (
     <ThreadOpener agent={agent} parent={thread.parent} inPane={inPane}>
       {thread.authors.length > 0 && (
@@ -577,9 +581,8 @@ export function DmThreadBody({
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const helper = useHelperOn(base, parent);
   const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
-  const helping = useThreadsAreHelpers(base);
   const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
-  const count = Math.max((helping ? listed : summary?.replies) ?? 0, said.filter(isReply).length);
+  const count = Math.max(listed ?? 0, said.filter(isReply).length);
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>

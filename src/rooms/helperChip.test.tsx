@@ -188,7 +188,7 @@ describe("a thread's count", () => {
 
   it("never counts a note, on an older hub too", () => {
     seed(OLDER, [], {
-      threads: { [BASE]: [{ parent: "row-2", replies: 1, lastAt: at(33), authors: ["agent"], working: false }] },
+      threads: { [BASE]: [{ parent: "row-2", replies: 2, lastAt: at(33), authors: ["agent"], working: false }] },
       histories: { [BASE]: read(MAIN), [threadKey(BASE, "row-2")]: read([msg("r-1", 32), msg("n-1", 33, { note: true })]) },
     });
     const { container } = render(<DmThreadBody agent={agent} hub={hub} parent="row-2" />);

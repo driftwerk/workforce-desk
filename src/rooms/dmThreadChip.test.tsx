@@ -1,6 +1,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { useChat } from "../chat/store";
+import { threadKey } from "../chat/thread";
 import { useUi } from "../shell/ui";
+import { useThreads } from "../threads/store";
 import { StartedChip, ThreadChip } from "./DmThread";
 
 afterEach(cleanup);
@@ -40,6 +43,21 @@ describe("a DM message's thread chip", () => {
       <ThreadChip agent="dw/desk" hub="dw" name="Desk" mine={false} thread={{ parent: "k4", replies: 0, lastAt: "", authors: [], working: true }} />,
     );
     expect(container.textContent).toBe("");
+  });
+
+  it("shows nothing where an older hub counted notes but every reply read here is one", () => {
+    const note = { id: "n1", role: "assistant" as const, content: "Reading the log.", at: "2026-11-12T16:38:00Z", status: "complete" as const, tools: [], note: true };
+    useChat.setState({ histories: { [threadKey("dw/desk", "k6")]: { state: "ready", messages: [note], more: false, earlier: "idle", loadedAt: "2026-11-12T16:39:00Z" } } });
+    const { container } = render(<ThreadChip agent="dw/desk" hub="dw" name="Desk" mine thread={{ parent: "k6", replies: 2, lastAt: "2026-11-12T16:38:00Z", authors: ["agent"], working: false }} />);
+    expect(container.textContent).toBe("");
+    useChat.setState({ histories: {} });
+  });
+
+  it("shows nothing where what was read of an older hub's thread for its newest reply holds no real one", () => {
+    useThreads.setState({ replies: { [threadKey("dw/desk", "k7")]: { lastAt: "2026-11-12T16:38:00Z", read: { first: null, count: 0, whole: true } } } });
+    const { container } = render(<ThreadChip agent="dw/desk" hub="dw" name="Desk" mine thread={{ parent: "k7", replies: 1, lastAt: "2026-11-12T16:38:00Z", authors: ["agent"], working: false }} />);
+    expect(container.textContent).toBe("");
+    useThreads.setState({ replies: {} });
   });
 
   it("says it is the open thread", () => {

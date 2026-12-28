@@ -205,6 +205,15 @@ export const readRepliesOf = (messages: readonly ChatMessage[], whole: boolean):
   return { first: said.find((m) => m.content.trim())?.content ?? null, count: said.length, whole };
 };
 
+/** A thread's replies as far as they are known here, its listing's newest
+ *  at `lastAt`: from its own history once read, else from what was read of
+ *  it for that same newest reply; none when neither is. */
+export const knownReplies = (
+  history: { state: string; messages: readonly ChatMessage[]; more: boolean } | undefined,
+  cached: { lastAt: string; read: ReadReplies } | undefined,
+  lastAt: string,
+): ReadReplies | undefined => (history?.state === "ready" ? readRepliesOf(history.messages, !history.more) : cached?.lastAt === lastAt ? cached.read : undefined);
+
 /** What a DM thread's row knows of its words beyond its listing: the
  *  message it hangs on, its replies, its helper's title, and whether more is
  *  being read. */
