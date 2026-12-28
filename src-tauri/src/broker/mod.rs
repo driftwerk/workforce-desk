@@ -357,7 +357,7 @@ impl Broker {
         }
         let allowed =
             routes::relay_local(method, target).map_err(|e| Unanswered::NotSent(e.to_string()))?;
-        self.send_capped(allowed, body.map(json), most).await
+        self.send_capped(allowed, body.map(json), most, None).await
     }
 
     /// A boss's relayed call sent to this machine's hub
@@ -370,6 +370,20 @@ impl Broker {
         body: Option<Vec<u8>>,
         most: usize,
     ) -> Result<Answer, Unanswered> {
+        self.relay_machine_by(method, target, body, most, None)
+            .await
+    }
+
+    /// [`Self::relay_machine`], never sent once `by` has passed, however
+    /// long its forward took to come up.
+    pub async fn relay_machine_by(
+        &self,
+        method: &str,
+        target: &str,
+        body: Option<Vec<u8>>,
+        most: usize,
+        by: Option<tokio::time::Instant>,
+    ) -> Result<Answer, Unanswered> {
         if self.machine.is_none() {
             return Err(Unanswered::NotSent(
                 "Desk relays a boss's calls to its machines alone.".into(),
@@ -377,7 +391,7 @@ impl Broker {
         }
         let allowed = routes::relay_machine(method, target)
             .map_err(|e| Unanswered::NotSent(e.to_string()))?;
-        self.send_capped(allowed, body.map(json), most).await
+        self.send_capped(allowed, body.map(json), most, by).await
     }
 
     async fn send_allowed(
@@ -385,18 +399,20 @@ impl Broker {
         allowed: routes::Allowed,
         body: Option<(String, Vec<u8>)>,
     ) -> Result<Answer, String> {
-        self.send_capped(allowed, body, usize::MAX)
+        self.send_capped(allowed, body, usize::MAX, None)
             .await
             .map_err(Unanswered::said)
     }
 
     /// `allowed` sent, its answer read up to `most` bytes; when no answer
-    /// comes, whether the hub may have had the request.
+    /// comes, whether the hub may have had the request. Not sent once `by`
+    /// has passed, when it is given.
     async fn send_capped(
         &self,
         allowed: routes::Allowed,
         body: Option<(String, Vec<u8>)>,
         most: usize,
+        by: Option<tokio::time::Instant>,
     ) -> Result<Answer, Unanswered> {
         use Unanswered::{MaybeSent, NotSent};
         let hub = &self.place.hub;
@@ -411,6 +427,10 @@ impl Broker {
         let method =
             Method::from_bytes(allowed.method.as_bytes()).map_err(|e| NotSent(e.to_string()))?;
         let send = |local: Local| {
+            // Read after the wait for where the hub is, which may be long.
+            if by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                return Err(NotSent(format!("{hub} was reached too late to send it.")));
+            }
             let url = at(&local.base, &allowed.path, allowed.query.as_deref()).map_err(NotSent);
             let mut request = self
                 .client
@@ -1140,10 +1160,13 @@ mod tests {
         next: Mutex<Option<(String, u16)>>,
         reads: std::sync::atomic::AtomicUsize,
         socket: Option<std::path::PathBuf>,
+        /// How long its forward takes to come up, each time.
+        up_in: Duration,
     }
 
     impl Reached for FakeMachine {
         fn connection(&self) -> Result<Option<Connection>, String> {
+            std::thread::sleep(self.up_in);
             Ok(Some(Connection {
                 gateway_url: self.at.lock().unwrap().clone(),
                 admin_token: SENTINEL.into(),
@@ -1169,12 +1192,17 @@ mod tests {
     }
 
     fn fake_machine(at: &str) -> Arc<FakeMachine> {
+        fake_machine_up_in(at, Duration::ZERO)
+    }
+
+    fn fake_machine_up_in(at: &str, up_in: Duration) -> Arc<FakeMachine> {
         Arc::new(FakeMachine {
             at: Mutex::new(at.into()),
             gateway: Mutex::new(4226),
             next: Mutex::default(),
             reads: Default::default(),
             socket: None,
+            up_in,
         })
     }
 
@@ -1339,6 +1367,7 @@ mod tests {
             next: Mutex::default(),
             reads: Default::default(),
             socket: Some(path),
+            up_in: Duration::ZERO,
         });
         let broker = Broker::machine_with("devbox", machine, Arc::default(), 7, false).unwrap();
         let answer = broker
@@ -1542,6 +1571,24 @@ mod tests {
                 got.headers
             );
         }
+    }
+
+    /// A relayed call with a time to be sent by isn't sent when its machine's
+    /// forward comes up after it; one in time is.
+    #[tokio::test]
+    async fn the_relay_never_sends_a_call_once_its_time_is_up() {
+        let (url, mut seen) = hub(vec![OK_JSON]).await;
+        let broker = machine_broker(&fake_machine_up_in(&url, Duration::from_millis(400)));
+        let send = |within: u64| {
+            let by = tokio::time::Instant::now() + Duration::from_millis(within);
+            let body = Some(b"{}".to_vec());
+            broker.relay_machine_by("POST", "/api/desk/crew/served", body, 1024, Some(by))
+        };
+        let e = send(100).await.unwrap_err();
+        assert!(matches!(e, Unanswered::NotSent(_)), "{e:?}");
+        assert!(seen.try_recv().is_err(), "nothing was sent");
+        assert_eq!(send(10_000).await.unwrap().status, 200);
+        assert!(seen.recv().await.is_some());
     }
 
     /// Whether a relayed call may have reached the machine is said: not
