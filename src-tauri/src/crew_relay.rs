@@ -31,7 +31,8 @@
 //!   counts Act fully as on only while this computer said so in the last
 //!   seconds, so what says it, and its boss's decisions, never wait behind
 //!   the other calls. One that waited longer than a machine would heed
-//!   ([`WORD_WAITS`]) isn't sent.
+//!   ([`WORD_WAITS`]) isn't sent, or sent again, and none keeps its turn
+//!   past [`WORD_FOR`].
 //! - **Capped:** a call or an answer over [`MOST_BODY`] is never carried.
 //!
 //! - **A plan's sessions on a machine** (`desk.sessions`,
@@ -86,6 +87,12 @@ const WORDS: [&str; 2] = [WORD_TAKE, "crew.decided"];
 /// How long a take waits for its turn: a machine heeds none older than this
 /// (the hub's `TAKE_AGE`), so a later one says it better.
 const WORD_WAITS: Duration = Duration::from_millis(2_500);
+/// How long a take is carried in all, its wait for its turn included,
+/// however long its hub waits for it: its way there while a machine heeds
+/// it, or being held there (the hub's `HOLD`, from when it was sent), and
+/// its way back. Takes lost with a link give their turns back by then, for
+/// those sent once it is up again.
+const WORD_FOR: Duration = Duration::from_secs(5);
 /// The largest call sent to a machine, and the largest answer read from
 /// one or posted back: the hub's own cap on answers.
 pub const MOST_BODY: usize = 256 * 1024;
@@ -409,8 +416,14 @@ fn code_of(reply: &Answer) -> Option<String> {
 }
 
 /// Call `call` carried to `machine`, sent again (with its own id) when no
-/// answer came.
-async fn carry<E: Ends>(ends: &E, call: &Call, machine: &MachineId, timing: Timing) -> Outcome {
+/// answer came, never after `resend_by`.
+async fn carry<E: Ends>(
+    ends: &E,
+    call: &Call,
+    machine: &MachineId,
+    resend_by: Instant,
+    timing: Timing,
+) -> Outcome {
     let name = call.machine.as_str();
     let Ok(body) = serde_json::to_vec(&call.served()) else {
         return unreached(name);
@@ -423,7 +436,11 @@ async fn carry<E: Ends>(ends: &E, call: &Call, machine: &MachineId, timing: Timi
     let mut last = String::new();
     for attempt in 0..=timing.again_after.len() {
         if attempt > 0 {
-            tokio::time::sleep(timing.again_after[attempt - 1]).await;
+            let again = Instant::now() + timing.again_after[attempt - 1];
+            if again >= resend_by {
+                break;
+            }
+            tokio::time::sleep_until(again).await;
         }
         match ends.serve(machine, body.clone()).await {
             Ok(r) if r.status == 200 => {
@@ -957,10 +974,11 @@ async fn carry_in_turn<E: Ends>(
     turns: &Turns,
     timing: Timing,
 ) -> Outcome {
-    let until = Instant::now() + time;
-    let turn_by = match call.tool.as_str() {
-        Some(WORD_TAKE) => until.min(Instant::now() + WORD_WAITS),
-        _ => until,
+    let now = Instant::now();
+    // A take is sent, and sent again, only while a machine would heed it.
+    let (until, send_by) = match call.tool.as_str() {
+        Some(WORD_TAKE) => (now + time.min(WORD_FOR), now + time.min(WORD_WAITS)),
+        _ => (now + time, now + time),
     };
     let name = call.machine.as_str();
     // Only Desk's own machines have a lane.
@@ -968,13 +986,13 @@ async fn carry_in_turn<E: Ends>(
         return unreached(name);
     };
     let lane = turns.lanes.of(&machine);
-    let Ok(Ok(_turn)) = tokio::time::timeout_at(turn_by, lane.acquire_owned()).await else {
+    let Ok(Ok(_turn)) = tokio::time::timeout_at(send_by, lane.acquire_owned()).await else {
         return refused(format!(
             "Desk is already sending {name} as much as it can. Try again in a moment."
         ));
     };
     let Ok(Ok(_carrying)) =
-        tokio::time::timeout_at(turn_by, Arc::clone(&turns.in_flight).acquire_owned()).await
+        tokio::time::timeout_at(send_by, Arc::clone(&turns.in_flight).acquire_owned()).await
     else {
         return refused(
             "Desk is carrying too many calls just now. Try again in a moment.".to_string(),
@@ -986,7 +1004,7 @@ async fn carry_in_turn<E: Ends>(
             Some(t @ (FOLDERS | FOLDER_MAKE | REPOS | CHECKOUT | RUN)) => {
                 carry_machine(ends, call, &machine, t, until).await
             }
-            _ => carry(ends, call, &machine, timing).await,
+            _ => carry(ends, call, &machine, send_by, timing).await,
         }
     };
     tokio::time::timeout_at(until, carried)
@@ -2852,6 +2870,70 @@ mod tests {
         let took = began.elapsed();
         assert!(took >= WORD_WAITS && took < longer().carry_for, "{took:?}");
         assert_eq!(fake.sent().len(), MOST_PER_MACHINE);
+    }
+
+    /// Every word turn taken by takes lost with a link: once it is back, a
+    /// new take gets through within [`WORD_FOR`], however long the hub waits
+    /// for the lost ones.
+    #[tokio::test]
+    async fn takes_lost_with_a_link_give_their_turns_back_soon() {
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({"full": true})));
+        let (fake, _rx) = Fake::with(&[("devbox", does)]);
+        let turns = Arc::new(Turns::new());
+        let hubs_wait = Duration::from_secs(25);
+        let take = || {
+            let (fake, turns) = (Arc::clone(&fake), Arc::clone(&turns));
+            async move {
+                let c: Call = serde_json::from_value(worded(A, WORD_TAKE)).unwrap();
+                carry_in_turn(&*fake, &c, hubs_wait, &turns, Timing::default()).await
+            }
+        };
+        let began = Instant::now();
+        let lost: Vec<_> = (0..MOST_PER_MACHINE)
+            .map(|_| tokio::spawn(take()))
+            .collect();
+        while fake.sent().len() < MOST_PER_MACHINE {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The link is back: takes go on coming, as the hub makes them.
+        let through = async {
+            loop {
+                match take().await {
+                    Outcome::Answer(a) if a["status"] == "ok" => return,
+                    _ => tokio::time::sleep(Duration::from_millis(50)).await,
+                }
+            }
+        };
+        let within = WORD_FOR + Duration::from_secs(1);
+        tokio::time::timeout_at(began + within, through)
+            .await
+            .expect("a new take through once the lost ones' time is up");
+        for l in lost {
+            assert_eq!(
+                l.await.unwrap(),
+                Outcome::Unknown("no answer in time".into())
+            );
+        }
+    }
+
+    /// A take no machine would heed by then isn't sent again; a decision is,
+    /// as every other call.
+    #[tokio::test]
+    async fn only_a_take_too_old_to_be_heeded_isnt_sent_again() {
+        let timing = Timing {
+            again_after: [Duration::from_millis(50), WORD_WAITS],
+            ..Timing::default()
+        };
+        for (tool, sends) in [(WORDS[0], 2), (WORDS[1], 3)] {
+            let lost = Does::Fails(Unanswered::MaybeSent("cut off".into()));
+            let (fake, _rx) = Fake::with(&[("devbox", vec![lost])]);
+            let c: Call = serde_json::from_value(worded(A, tool)).unwrap();
+            let time = Duration::from_secs(25);
+            let got = carry_in_turn(&*fake, &c, time, &Turns::new(), timing).await;
+            assert_eq!(got, Outcome::Unknown("cut off".into()));
+            assert_eq!(fake.sent().len(), sends, "{tool}");
+        }
     }
 
     /// Past all the calls Desk carries at once, one waits its turn and,
