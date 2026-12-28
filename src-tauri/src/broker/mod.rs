@@ -1439,6 +1439,7 @@ mod tests {
             reads: Default::default(),
             socket: Some(path),
             up_in: Duration::ZERO,
+            waits: Default::default(),
         });
         let broker = Broker::machine_with("devbox", machine, Arc::default(), 7, false).unwrap();
         let answer = broker
