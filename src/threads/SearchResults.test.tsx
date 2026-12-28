@@ -27,11 +27,14 @@ vi.mock("../chat/history", async (orig) => ({
   ...(await orig<typeof import("../chat/history")>()),
   fetchHistory: async () => ({ messages: [], more: false }),
 }));
-const answers = vi.hoisted(() => ({ threads: {} as unknown, dm: [] as unknown[], status: 200 }));
+const answers = vi.hoisted(() => ({ threads: {} as unknown, dm: [] as unknown[], status: 200, urls: [] as string[] }));
 vi.mock("../hub/net", async (orig) => ({
   ...(await orig<typeof import("../hub/net")>()),
   pairedHub: () => ({
-    fetch: async () => new Response(JSON.stringify(answers.threads), { status: answers.status }),
+    fetch: async (_method: string, url: string) => {
+      answers.urls.push(url);
+      return new Response(JSON.stringify(answers.threads), { status: answers.status });
+    },
     socket: () => {
       throw new Error("no sockets here");
     },
@@ -69,7 +72,8 @@ Element.prototype.scrollIntoView = () => {};
 const fresh = useThreads.getState();
 beforeEach(() => {
   useThreads.setState({ ...fresh, open: true }, true);
-  useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, sources: {}, older: [], asked: 0 });
+  useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, scope: null, sources: {}, older: [], asked: 0 });
+  answers.urls = [];
   useDesk.setState({ hub: null });
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
 });
@@ -155,6 +159,30 @@ describe("searching threads", () => {
     answers.status = 200;
   });
 
+
+  it("shows another agent's chat none of the last agent's results, and asks its hub for that agent's alone", async () => {
+    hub([FEATURES.threads, FEATURES.threadsSearch]);
+    useChat.setState({
+      roster: [
+        { hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false },
+        { hubId: "h", id: "wren", name: "Wren", model: null, provider: null, isDefault: false },
+      ] as never,
+    });
+    const said = (agent: string, name: string) => ({
+      threads: [{ agent, parent: `${agent}-p`, name, rank: 0.5, matches: [{ id: `${agent}-r`, who: { kind: "agent", id: agent, name: agent }, at: new Date().toISOString(), kind: "reply", excerpt: "the rate limit" }] }],
+      more: false,
+    });
+    answers.threads = said("kestrel", "Kestrel's rate limit");
+    render(<Dock />);
+    type("rate");
+    expect(await screen.findByRole("group", { name: "Kestrel's rate limit" })).toBeTruthy();
+    answers.threads = said("wren", "Wren's rate limit");
+    act(() => useChat.setState({ activeAgent: "h/wren" }));
+    expect(screen.queryByRole("group", { name: "Kestrel's rate limit" })).toBeNull();
+    expect(screen.getByText("Searching…")).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Wren's rate limit" })).toBeTruthy();
+    expect(answers.urls.map((u) => new URL(u, "http://x").searchParams.get("agent"))).toEqual(["kestrel", "wren"]);
+  });
 
   it("goes back to the list when the field is cleared with Escape", async () => {
     hub([FEATURES.threads, FEATURES.threadsSearch]);

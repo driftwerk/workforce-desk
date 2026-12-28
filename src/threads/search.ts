@@ -25,7 +25,7 @@ export const useThreadFind = threadFinder.use;
 export const { setText: setFindText, setFilters: setFindFilters, clear: clearFind, more: findMore } = threadFinder;
 
 /** Searches agent `only`'s threads afresh for `ask`. */
-export const runFind = (ask: FindAsk, only: string): void => threadFinder.run(ask.q, planOf(ask, only));
+export const runFind = (ask: FindAsk, only: string): void => threadFinder.run(ask.q, planOf(ask, only), only);
 
 /** The agent a found DM group opens, as the roster has it. */
 export const agentOf = (hub: string, agent: string): string => agentKey({ hubId: hub, id: agent });

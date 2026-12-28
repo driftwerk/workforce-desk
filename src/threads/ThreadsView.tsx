@@ -233,7 +233,7 @@ function ThreadList({ agent, listing, width }: { agent: string; listing: Listing
         </button>
       </header>
       <ThreadSearchField />
-      {q ? <FoundList q={q} rows={listing.rows} /> : <ListBody agent={agent} listing={listing} />}
+      {q ? <FoundList agent={agent} q={q} rows={listing.rows} /> : <ListBody agent={agent} listing={listing} />}
     </section>
   );
 }
