@@ -507,7 +507,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
     m.role === "user" && (!m.author || m.author.kind === "you") && !m.undelivered && !m.command && !m.moved && !relayedOf(m, sentOn);
   // A line pointing to a work channel, or your words moved to one, is no
   // message to start a thread on.
-  const threadsFrom = (m: ChatMessage) => threadable && keptIds.has(m.id) && !m.command && !m.startsThread && !m.moved && !m.pointer;
+  const threadsFrom = (m: ChatMessage) => threadable && keptIds.has(m.id) && !m.command && !(m.startsThread && threadsOf.get(m.id)?.replies) && !m.moved && !m.pointer;
   const startDelete = (m: ChatMessage) => {
     // Its turn may still be reading it; and the hub knows it only once kept.
     if (busy) return setEditNote(`You can delete a message once ${agent.name} has finished replying.`);
@@ -775,7 +775,7 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
                           ) : m.startsThread ? (
                             !overGroup && <StartedChip agent={activeAgent} hub={agent.hubId} name={agent.name} parent={m.id} thread={threadsOf.get(m.id)} inPane={!!inPane} />
                           ) : (
-                            threadsOf.has(m.id) && <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} inPane={!!inPane} />
+                            threadsOf.has(m.id) && <ThreadChip agent={activeAgent} hub={agent.hubId} name={agent.name} thread={threadsOf.get(m.id)!} mine={m.role === "user"} inPane={!!inPane} />
                           ))}
                         {!editing && deleting !== m.id && ((editable && m === mine && !m.startsThread) || (deletable && yours(m)) || threadsFrom(m)) && (
                           <span className="msg-actions" role="toolbar" aria-label="Message actions">

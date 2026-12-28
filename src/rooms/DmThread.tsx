@@ -121,23 +121,27 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 };
 
 /** Under a message with replies: how many, when last, and who is working in
- *  it; opens the thread. */
+ *  it; opens the thread. With none yet, only that `name` is replying there
+ *  under a message of yours (`mine`), and nothing else. */
 export const ThreadChip = memo(function ThreadChip({
   agent,
   hub,
   name,
   thread,
+  mine,
   inPane,
 }: {
   agent: string;
   hub: string;
   name: string;
   thread: ThreadSummary;
+  mine: boolean;
   inPane?: boolean;
 }) {
   const working = useChat(
     (s) => thread.working || isRunning(s.conversations[threadKey(agent, thread.parent)]) || answeringIn(s.conversations[agent]) === thread.parent,
   );
+  if (!thread.replies) return working && mine ? <Replying agent={agent} name={name} parent={thread.parent} inPane={inPane} /> : null;
   return (
     <ThreadOpener agent={agent} parent={thread.parent} inPane={inPane}>
       {thread.authors.length > 0 && (
@@ -164,7 +168,8 @@ export const ThreadChip = memo(function ThreadChip({
 
 /** Under a message that started its own thread: as [`ThreadChip`], from
  *  the moment it's sent, before the hub lists the thread; working while its
- *  turn runs, and said when the message didn't get there. */
+ *  turn runs, said when the message didn't get there, and nothing while it
+ *  has no reply and no one replies. */
 export const StartedChip = memo(function StartedChip({
   agent,
   hub,
@@ -193,19 +198,25 @@ export const StartedChip = memo(function StartedChip({
     if (!running && !starting && !openNow) release(key);
   }, [running, starting, openNow, parent, key, release]);
   if (thread?.replies && !lost)
-    return <ThreadChip agent={agent} hub={hub} name={name} inPane={inPane} thread={working ? { ...thread, working: true } : thread} />;
+    return <ThreadChip agent={agent} hub={hub} name={name} mine inPane={inPane} thread={working ? { ...thread, working: true } : thread} />;
+  if (lost)
+    return (
+      <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
+        <span className="thread-failed">Not sent · open the thread to try again</span>
+      </ThreadOpener>
+    );
+  return working ? <Replying agent={agent} name={name} parent={parent} inPane={inPane} /> : null;
+});
+
+/** Under your message whose thread has no reply yet: that `name` is
+ *  replying there, opening it. */
+function Replying({ agent, name, parent, inPane }: { agent: string; name: string; parent: string; inPane?: boolean }) {
   return (
     <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
-      {lost ? (
-        <span className="thread-failed">Not sent · open the thread to try again</span>
-      ) : working ? (
-        <span className="thread-live thread-answering">{name} is replying</span>
-      ) : (
-        <span className="thread-count">Open thread</span>
-      )}
+      <span className="thread-live thread-answering">{name} is replying</span>
     </ThreadOpener>
   );
-});
+}
 
 /** In the DM, in place of a boss's own turn answering you in thread
  *  `parent`: a pointer to where it works, opening it. */
@@ -283,7 +294,7 @@ export const HelperChip = memo(function HelperChip({
           {f}
         </span>
       ))}
-      <span className="helper-chip-fact">{chip.replies ? plural(chip.replies, "reply", "replies") : "No replies yet"}</span>
+      {chip.replies > 0 && <span className="helper-chip-fact">{plural(chip.replies, "reply", "replies")}</span>}
     </ThreadOpener>
   );
 });
@@ -568,7 +579,7 @@ export function DmThreadBody({
   const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
   const helping = useThreadsAreHelpers(base);
   const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
-  const count = helping ? Math.max(listed ?? 0, said.filter(isReply).length) : Math.max(summary?.replies ?? 0, said.length);
+  const count = Math.max((helping ? listed : summary?.replies) ?? 0, said.filter(isReply).length);
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>

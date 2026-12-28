@@ -10,7 +10,7 @@ import {
   groupByDay,
   mergeLists,
   nextSource,
-  notesOnly,
+  noConversation,
   parseThread,
   READING,
   readRepliesOf,
@@ -299,12 +299,21 @@ describe("a thread's words and working notes", () => {
     expect(readRepliesOf([said({ note: true })], false)).toEqual({ first: null, count: 0, whole: false });
   });
 
-  it("knows a thread of notes alone only once its message is a note and every reply read is one", () => {
+  it("knows a thread holds no conversation only once every reply was read and none is one", () => {
     const note = { text: "x", mine: false, note: true };
-    expect(notesOnly({ anchor: note, replies: { first: null, count: 0, whole: true } })).toBe(true);
-    expect(notesOnly({ anchor: note, replies: { first: null, count: 0, whole: false } })).toBe(false);
-    expect(notesOnly({ anchor: note, replies: { first: "y", count: 1, whole: true } })).toBe(false);
-    expect(notesOnly({ anchor: { ...note, note: false }, replies: { first: null, count: 0, whole: true } })).toBe(false);
-    expect(notesOnly({ anchor: note })).toBe(false);
+    const yours = { text: "Why is CI red?", mine: true, note: false };
+    const none = { first: null, count: 0, whole: true };
+    expect(noConversation({ anchor: note, replies: none }, false)).toBe(true);
+    expect(noConversation({ anchor: yours, replies: none }, false)).toBe(true);
+    expect(noConversation({ replies: none }, false)).toBe(true);
+    expect(noConversation({ anchor: note, replies: { ...none, whole: false } }, false)).toBe(false);
+    expect(noConversation({ anchor: yours, replies: { first: "y", count: 1, whole: true } }, false)).toBe(false);
+    expect(noConversation({ anchor: note }, false)).toBe(false);
+  });
+
+  it("leaves a helper's thread on your message to its answers in main", () => {
+    const none = { first: null, count: 0, whole: true };
+    expect(noConversation({ anchor: { text: "Why is CI red?", mine: true, note: false }, replies: none }, true)).toBe(false);
+    expect(noConversation({ anchor: { text: "x", mine: false, note: true }, replies: none }, true)).toBe(true);
   });
 });

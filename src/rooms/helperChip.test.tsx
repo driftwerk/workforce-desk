@@ -82,6 +82,16 @@ describe("a helper's chip under your message in main", () => {
     expect(chip().textContent).toContain("PR #482");
   });
 
+  it("says no count while it has no reply, its own notes never one", () => {
+    seed([...HELPERS, FEATURES.threads], [helperChild({ running: true, replies: 4, sessions: [], pr: null })], {
+      threads: { [BASE]: [] },
+      histories: { [BASE]: read([MAIN[0]!, MAIN[2]!]) },
+    });
+    render(<DirectMessage />);
+    expect([...chip().children].map((c) => c.textContent!.trim()).join("·")).toBe("Larkspur PRs·running");
+    expect(chip().textContent).not.toMatch(/repl(y|ies)/);
+  });
+
   it("opens its thread in the Threads view, by its name", () => {
     seed(HELPERS, [helperChild({ running: true })]);
     render(<DirectMessage />);
@@ -176,13 +186,13 @@ describe("a thread's count", () => {
     expect(container.querySelector(".thread-count-rule")!.textContent).toContain("No replies yet");
   });
 
-  it("counts as today on an older hub, notes with the rest", () => {
+  it("never counts a note, on an older hub too", () => {
     seed(OLDER, [], {
       threads: { [BASE]: [{ parent: "row-2", replies: 1, lastAt: at(33), authors: ["agent"], working: false }] },
       histories: { [BASE]: read(MAIN), [threadKey(BASE, "row-2")]: read([msg("r-1", 32), msg("n-1", 33, { note: true })]) },
     });
     const { container } = render(<DmThreadBody agent={agent} hub={hub} parent="row-2" />);
-    expect(container.querySelector(".thread-count-rule")!.textContent).toContain("2 replies");
+    expect(container.querySelector(".thread-count-rule")!.textContent).toContain("1 reply");
   });
 
   it("goes by its hub's count while earlier replies are still to read", () => {

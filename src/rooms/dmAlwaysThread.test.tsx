@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
@@ -149,6 +149,20 @@ describe("Always reply in a thread", () => {
     expect(row.classList.contains("thread-start")).toBe(true);
     expect(useUi.getState().dmThreads[KEY]).toBe(parent);
     expect(row.querySelector(".msg-actions")?.textContent ?? "").not.toMatch(/Edit|Reply in thread/);
+  });
+
+  it("shows no chip under a kept one with no reply yet, and offers its thread as a message action", async () => {
+    history.push({ id: "k1", from: "user", text: "is the deploy done?", at: "2026-11-10T09:01:00Z", mark: { starts_thread: true } } as (typeof history)[number]);
+    try {
+      await open();
+      const row = await vi.waitFor(() => screen.getByText("is the deploy done?").closest(".room-msg")!);
+      expect(row.querySelector(".thread-chip")).toBeNull();
+      fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Reply in thread" }));
+      const { useThreads } = await import("../threads/store");
+      expect(useThreads.getState().selected).toMatchObject({ kind: "dm", parent: "k1" });
+    } finally {
+      history.pop();
+    }
   });
 
   it("starts another for the next one, without waiting on the first", async () => {
