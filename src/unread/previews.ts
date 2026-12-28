@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
-import { readConversation, textOf, type HubMessage } from "../chat/history";
+import { fromHub, readConversation } from "../chat/history";
+import { isWorkingNote } from "../chat/notes";
 import { useChat } from "../chat/store";
 import type { ChatMessage } from "../chat/types";
 import { firstLine, plural } from "../ui/glance";
@@ -25,15 +26,12 @@ const asking = new Set<string>();
 
 const lineOf = (text: string, files: number): string => firstLine(text) || (files ? `Sent ${plural(files, "file")}` : "");
 
+/** `last` among `messages`, else the agent's newest: never a boss's
+ *  working note. */
 const fromChat = (messages: readonly ChatMessage[], last: string | null): Preview | null => {
-  const m = (last ? messages.find((x) => x.id === last) : undefined) ?? [...messages].reverse().find((x) => x.role === "assistant");
+  const said = messages.filter((x) => !isWorkingNote(x));
+  const m = (last ? said.find((x) => x.id === last) : undefined) ?? said.findLast((x) => x.role === "assistant");
   const line = m ? lineOf(m.content, m.attachments?.length ?? 0) : "";
-  return m && line ? { line, name: m.author?.name ?? "" } : null;
-};
-
-const fromHub = (messages: readonly HubMessage[], last: string | null): Preview | null => {
-  const m = (last ? messages.find((x) => x.id === last) : undefined) ?? [...messages].reverse().find((x) => x.from !== "user");
-  const line = m ? lineOf(textOf(m), m.attachments?.length ?? 0) : "";
   return m && line ? { line, name: m.author?.name ?? "" } : null;
 };
 
@@ -51,7 +49,7 @@ export function useDmPreview(key: string, last: string | null): Preview | null {
     if (!hub) return;
     asking.add(id);
     readConversation(hub, rest.join("/"), { limit: PREVIEW_PAGE })
-      .then((page) => usePreviews.setState({ [id]: page ? fromHub(page.messages, last) : null }))
+      .then((page) => usePreviews.setState({ [id]: page ? fromChat(page.messages.map(fromHub), last) : null }))
       .catch(() => usePreviews.setState({ [id]: null }))
       .finally(() => asking.delete(id));
   }, [open, kept, id, key, last]);

@@ -18,7 +18,6 @@ import {
   withCadence,
   withPreset,
   wireOf,
-  workingNotesOf,
 } from "./cadence";
 
 describe("the boss's cadence in its config", () => {
@@ -75,9 +74,18 @@ describe("the boss's cadence in its config", () => {
     expect(bad.cadence).toEqual(BALANCED);
     expect(readCadence('[oversight.updates]\nquiet_hours = "22-7"\n').problem).toMatch(/quiet hours must look like/);
     expect(readCadence('[oversight.updates]\nneeds_you = "later"\n').problem).toBe("When you hear of what needs you must be right away, in the roundup, or only if you ask.");
-    expect(readCadence('[oversight.updates]\nworking_notes = "some"\n').problem).toMatch(/Which of its working notes you see must be none/);
     expect(readCadence('[oversight.updates]\nroundup = "never"\n').problem).toMatch(/finished work and progress would never be told/);
     expect(readCadence("").problem).toBeNull();
+  });
+
+  it("ignores a working notes value it is given, and keeps it on the next write", () => {
+    for (const v of ['"off"', '"some"', "3"]) {
+      const source = `[oversight.updates]\nworking_notes = ${v}\nroundup = "2h"\n`;
+      const read = readCadence(source);
+      expect(read.problem).toBeNull();
+      expect(read.cadence).toEqual({ ...BALANCED, roundup: "2h" });
+      expect(withCadence(source, { ...read.cadence, decisions: "all" })).toContain(`working_notes = ${v}`);
+    }
   });
 });
 
@@ -100,30 +108,30 @@ describe("a conversation boss's settings", () => {
       working_notes: "off",
     });
     expect(problem).toBeNull();
-    expect(cadence).toMatchObject({ needs_you: "ask", stopped: "roundup", workingNotes: "off", quiet: null, quietNeedsYou: false });
+    expect(cadence).toMatchObject({ needs_you: "ask", stopped: "roundup", quiet: null, quietNeedsYou: false });
+    expect(cadence).not.toHaveProperty("workingNotes");
     expect(presetOf(cadence)).toBeNull();
     expect(presetOf({ ...cadence, needs_you: "roundup" })).toBe("very_quiet");
   });
 
-  it("keep their preset when saved before the boss stopping and working notes were", () => {
+  it("keep their preset when saved before the boss stopping was", () => {
     for (const p of ["as_it_happens", "balanced", "roundups_only"] as const) expect(presetOf(cadenceOf(withCadence("", withPreset(BALANCED, p))))).toBe(p);
   });
 
-  it("are Very quiet as the hub has it: nothing interrupts, a roundup every 2 hours, no notes", () => {
+  it("are Very quiet as the hub has it: nothing interrupts, a roundup every 2 hours", () => {
     const quiet = withPreset({ ...BALANCED, quiet: null, decisions: "all" }, "very_quiet");
     expect(quiet).toMatchObject({ needs_you: "roundup", problems: "roundup", finished: "roundup", progress: "ask", routine: "ask", stopped: "roundup" });
-    expect(quiet).toMatchObject({ roundup: "2h", workingNotes: "off", quiet: null, decisions: "all" });
+    expect(quiet).toMatchObject({ roundup: "2h", quiet: null, decisions: "all" });
     expect(presetOf(quiet)).toBe("very_quiet");
-    expect(presetOf({ ...quiet, workingNotes: "important" })).toBeNull();
+    expect(presetOf({ ...quiet, roundup: "1h" })).toBeNull();
   });
 
   it("go to the hub as only what changed, or the preset", () => {
     expect(wireOf({ preset: "very_quiet" })).toEqual({ preset: "very_quiet" });
     expect(wireOf({ set: { needs_you: "ask" } })).toEqual({ needs_you: "ask" });
-    expect(wireOf({ set: { quiet: { from: "22:00", until: "07:00" }, quietNeedsYou: false, workingNotes: "all" } })).toEqual({
+    expect(wireOf({ set: { quiet: { from: "22:00", until: "07:00" }, quietNeedsYou: false } })).toEqual({
       quiet_hours: "22:00-07:00",
       quiet_needs_you: false,
-      working_notes: "all",
     });
     expect(wireOf({ set: { quiet: null } })).toEqual({ quiet_hours: "" });
     expect(changed(BALANCED, { set: { stopped: "ask" } }).stopped).toBe("ask");
@@ -195,19 +203,19 @@ describe("a conversation boss's settings", () => {
     const none = offeredBy([]);
     expect(none.rows.map((r) => r.key)).not.toContain("stopped");
     expect(none.presets.map((p) => p.key)).toEqual(["as_it_happens", "balanced", "roundups_only"]);
-    expect([none.needsYouOff, none.workingNotes, none.channels]).toEqual([false, false, false]);
+    expect([none.needsYouOff, none.channels]).toEqual([false, false]);
     expect(offeredBy(["channels"]).channels).toBe(true);
     expect(ALL.rows.map((r) => r.key)).toContain("stopped");
     expect(ALL.presets.map((p) => p.key)).toContain("very_quiet");
-    expect(offeredBy(["stopped"]).workingNotes).toBe(false);
+    expect(offeredBy(["working_notes"])).not.toHaveProperty("workingNotes");
   });
 
-  it("say themselves with the boss stopping and the working notes, where offered", () => {
+  it("say themselves with the boss stopping, where offered, and never their working notes", () => {
     const lines = summaryOf(withPreset(BALANCED, "very_quiet"), ALL).map((l) => `${l.label} ${l.text}`.trim());
     expect(lines).toContain("Every 2 hours: anything that needs you, problems, finished work and the boss stopping");
-    expect(lines).toContain("Working notes: off");
-    expect(reportsOf(withPreset(BALANCED, "very_quiet"), ALL)).toBe("Roundups every 2 h · working notes: off");
-    expect(reportsOf(BALANCED, offeredBy([]))).toBe("Roundups every hour");
+    expect(lines.some((l) => /working notes/i.test(l))).toBe(false);
+    expect(reportsOf(withPreset(BALANCED, "very_quiet"))).toBe("Roundups every 2 h");
+    expect(reportsOf(BALANCED)).toBe("Roundups every hour");
     expect(problemOf({ ...BALANCED, roundup: "never", finished: "ask", progress: "ask", stopped: "roundup" })).toMatch(/the boss stopping would never be told/);
   });
 });
@@ -222,15 +230,6 @@ describe("what a conversation boss's hub answers of its updates", () => {
     quietNow: false,
     store: "config",
     ...over,
-  });
-
-  it("says which working notes show, and none hidden where the hub doesn't offer the choice or isn't known", () => {
-    expect(workingNotesOf(updates({ working_notes: "off" }))).toBe("off");
-    expect(workingNotesOf(updates({ working_notes: "all" }))).toBe("all");
-    expect(workingNotesOf(updates({}))).toBe("important");
-    expect(workingNotesOf(updates({ working_notes: "off" }, { options: [] }))).toBeNull();
-    expect(workingNotesOf(null)).toBeNull();
-    expect(workingNotesOf(undefined)).toBeNull();
   });
 
   it("says channels are on only where the hub offers the switch, says it on, and has work channels", () => {

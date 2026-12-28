@@ -4,6 +4,7 @@ import { currentTurn, type PausedTurn } from "./turnStatus";
 import { cursorIn, fetchHistory, keepingSame, prepend } from "./history";
 import { settle, type Reading } from "./legacy";
 import { keptOf } from "./reconcile";
+import { isWorkingNote } from "./notes";
 import {
   agentKey,
   FEATURES,
@@ -367,12 +368,13 @@ export const isRunning = (c: ConversationState | undefined, now = Date.now()): b
       )));
 
 /** The answer conversation `c` shows as its turn's working row (with the
- *  tools it has run) while it has said nothing yet. In a boss's DM, only
- *  while a turn runs, and a note only if begun since its last turn ended,
- *  so one a dropped or lapsed turn left shows, with its cards. */
+ *  tools it has run) while it has said nothing you see yet: nothing at
+ *  all, or only a boss's working note. In a boss's DM, only while a turn
+ *  runs, and a note only if begun since its last turn ended, so one a
+ *  dropped or lapsed turn left shows, with its cards. */
 export const workingRowOf = (c: ConversationState | undefined): ChatMessage | undefined => {
   const last = c?.messages.at(-1);
-  if (!c || last?.role !== "assistant" || last.status !== "streaming" || last.content) return undefined;
+  if (!c || last?.role !== "assistant" || last.status !== "streaming" || (last.content && !isWorkingNote(last))) return undefined;
   return !c.endsOwn || (isRunning(c) && (!last.note || sinceOwnEnd(c, last))) ? last : undefined;
 };
 
@@ -383,10 +385,11 @@ export const workingRowOf = (c: ConversationState | undefined): ChatMessage | un
 export const answeringIn = (c: ConversationState | undefined): string | undefined =>
   c?.endsOwn && c.ownThread && !c.features?.has(FEATURES.workChannels) && isRunning(c) ? c.ownThread : undefined;
 
-/** Whether conversation `c`'s answer is being said. */
+/** Whether conversation `c`'s answer is being said where you see it: a
+ *  boss's working note never is. */
 export const answeringOf = (c: ConversationState | undefined): boolean => {
   const last = c?.messages.at(-1);
-  return last?.role === "assistant" && last.status === "streaming" && !!last.content;
+  return last?.role === "assistant" && last.status === "streaming" && !!last.content && !isWorkingNote(last);
 };
 
 /** Sends what's queued for `key`'s agent, as one message, once nothing is

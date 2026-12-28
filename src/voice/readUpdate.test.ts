@@ -375,6 +375,15 @@ describe("a test update", () => {
     expect(spoke().map((s) => s.voice)).toEqual([heart, heart]);
   });
 
+  it("never takes a boss's working note for its last words to you", async () => {
+    speaks(allan, { voice: heart });
+    const note = { ...answer("Watching CI."), id: "n1", note: true };
+    useChat.setState({ conversations: { "hub-1/allan": { ...emptyConversation(), messages: [{ ...answer("Merged #631 → main"), told: true }, note] } } });
+    expect((await played(allan)).update).toBe("Merged #631 → main");
+    useChat.setState({ conversations: { "hub-1/allan": { ...emptyConversation(), messages: [note] } } });
+    expect((await played(allan)).update).toBe(SAMPLE_UPDATE);
+  });
+
   it("sounds as a new choice would for an agent that says none yet", async () => {
     expect(await played(bea)).toEqual({ update: SAMPLE_UPDATE, said: "Bea here. Release four is merged." });
   });

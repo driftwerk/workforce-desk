@@ -6,15 +6,7 @@ import { useSettings } from "./store";
 import { useChat } from "../chat/store";
 import { useOverview } from "../overview/store";
 import { useBossUpdatesOf } from "../rooms/bossState";
-import { setUpdatesShown } from "../crew/updatesShown";
-import { openAgent } from "../rooms/AgentPanel";
 
-vi.mock("../rooms/AgentPanel", () => ({ openAgent: vi.fn() }));
-vi.mock("../crew/updatesShown", () => ({ setUpdatesShown: vi.fn() }));
-vi.mock("../rooms/bossState", async (orig) => {
-  const m = await orig<typeof import("../rooms/bossState")>();
-  return { ...m, useBossUpdates: (key: string | null) => m.useBossUpdatesOf((s) => (key ? s[key] : undefined)) };
-});
 vi.mock("../platform", async (orig) => ({ ...(await orig<typeof import("../platform")>()), loadSettings: vi.fn(), saveSettings: vi.fn(() => Promise.resolve()) }));
 
 const older = { theme: "system", voice: false, voiceEngine: "cascade" } as Partial<Settings> as Settings;
@@ -55,11 +47,9 @@ describe("Settings → Chat", () => {
     expect(useSettings.getState().chatActivity).toBe("normal");
   });
 
-  it("points to the boss's own Updates for its working notes, saying what they are, rather than choosing them here", async () => {
+  it("offers no working notes setting, even beside a boss whose hub still keeps one", async () => {
     vi.mocked(loadSettings).mockResolvedValue(older);
     await useSettings.getState().load();
-    const { rerender } = render(<Chat />);
-    expect(screen.queryByRole("button", { name: /Updates/ })).toBeNull();
     act(() => {
       useChat.setState({
         hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }],
@@ -68,10 +58,8 @@ describe("Settings → Chat", () => {
       useOverview.setState({ manager: { agentId: "desk", level: "act" } });
       useBossUpdatesOf.setState({ "local/desk": { settings: { working_notes: "important" }, preset: null, options: ["working_notes"], nextRoundup: null, held: { roundup: 0, kept: 0, needsYou: 0 }, quietNow: false, store: "config" } });
     });
-    rerender(<Chat />);
-    expect(screen.getByText(/Desk: Important only/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Desk’s Updates ›" }));
-    expect(setUpdatesShown).toHaveBeenCalledWith("local/desk", true);
-    expect(openAgent).toHaveBeenCalledWith("local/desk");
+    const { container } = render(<Chat />);
+    expect(container.textContent).not.toMatch(/working notes/i);
+    expect(screen.queryByRole("button", { name: /Updates/ })).toBeNull();
   });
 });

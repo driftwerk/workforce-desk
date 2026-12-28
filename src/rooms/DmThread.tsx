@@ -30,8 +30,8 @@ import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
-import { HiddenNotes, useWorkingNotes } from "./BossConversation";
-import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
+import { shownInConversation } from "./BossConversation";
+import { conversing, useBossStates, useBossUpdatesOf } from "./bossState";
 import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
@@ -542,12 +542,10 @@ export function DmThreadBody({
   // A helper's answers are rows of main, shown here too among the replies.
   const answers = useAnswers(base, first ?? { id: parent }, openedAnswers);
   const fromMain = useMemo(() => new Set(answers.map((m) => m.id)), [answers]);
-  const replies = useMemo(() => withAnswers(own, answers), [own, answers]);
-  // A boss's working notes here follow your setting, as in its DM.
+  const said = useMemo(() => withAnswers(own, answers), [own, answers]);
+  const replies = useMemo(() => said.filter(shownInConversation), [said]);
   const conversation = conversing(useBossStates((s) => s[base]));
-  const updates = useBossUpdates(conversation ? base : null, hub, agent.id, inSight);
-  const kept = new Set([...(history?.messages ?? []).map((m) => m.id), ...fromMain]);
-  const notes = useWorkingNotes(replies, { chat: base, conversation, updates, live: (m) => !kept.has(m.id) });
+  const shownAs = { conversation, bossChat: conversation ? base : undefined };
   // The opening row keeps the window it had; its replies may answer it.
   const cards = cardsAt(first ? [first, ...replies] : replies);
   const drawer = useStepsDrawer();
@@ -570,7 +568,7 @@ export function DmThreadBody({
   const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
   const helping = useThreadsAreHelpers(base);
   const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
-  const count = helping ? Math.max(listed ?? 0, replies.filter(isReply).length) : Math.max(summary?.replies ?? 0, replies.length);
+  const count = helping ? Math.max(listed ?? 0, said.filter(isReply).length) : Math.max(summary?.replies ?? 0, said.length);
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>
@@ -578,9 +576,9 @@ export function DmThreadBody({
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
             <div ref={slot.list} className="dm-list">
-              {first && (
+              {first && shownInConversation(first) && (
                 <div className="room-msg thread-first">
-                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(first)} />
+                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...shownAs} />
                 </div>
               )}
               <div className="thread-count-rule small">
@@ -602,19 +600,15 @@ export function DmThreadBody({
                   </span>
                 </div>
               )}
-              {replies.map((m, i) =>
-                notes.away.has(m.id) ? (
-                  <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={notes.open} />
-                ) : (
-                  <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(m)} {...cards.get(m.id)} />
-                    <Reactions emoji={reactionsOn.get(m.id)} />
-                    {m.role === "assistant" && !fromMain.has(m.id) && (
-                      <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} stepsOpen={drawer.shows === m.id} onSteps={drawer.openMessage} />
-                    )}
-                  </div>
-                ),
-              )}
+              {replies.map((m, i) => (
+                <div key={m.id} className="room-msg">
+                  <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...shownAs} {...cards.get(m.id)} />
+                  <Reactions emoji={reactionsOn.get(m.id)} />
+                  {m.role === "assistant" && !fromMain.has(m.id) && (
+                    <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} stepsOpen={drawer.shows === m.id} onSteps={drawer.openMessage} />
+                  )}
+                </div>
+              ))}
               {turn ? (
                 <AgentTurn chatKey={turn.key} agent={base} name={agent.name} convo={turn.convo} answering={answeringOf(turn.convo)} tools={working?.tools}>
                   <PendingSetups origin={origin} message={working} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />

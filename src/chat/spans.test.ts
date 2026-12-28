@@ -5,7 +5,7 @@ import { cardsAt, lonelySpan } from "./cards";
 import { disconnected, dropped, emptyConversation, ownOver, reduce, resynced, toShow, type ConversationState } from "./conversation";
 import { fromHub, type HubMessage } from "./history";
 import { keptOf, shownWith } from "./reconcile";
-import { workingRowOf } from "./store";
+import { answeringOf, workingRowOf } from "./store";
 import { FEATURES, type ChatMessage, type ServerMessage } from "./types";
 
 
@@ -171,6 +171,22 @@ describe("where a boss's card shows, as its turn runs and once kept", () => {
     // Elsewhere, as it always was.
     const classic = heard({ ...boss(), endsOwn: false }, 1, [{ type: "tool_start", content: "theme.propose: Moss" }]);
     expect(workingRowOf(disconnected(classic))?.id).toBe(ranIt(classic, "theme.propose"));
+  });
+
+  it("holds a boss's working note back as the working row, words and all, while its turn runs: its calls show, never its words", () => {
+    vi.useFakeTimers();
+    const s = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Reading the log." }, { type: "tool_start", content: "crew.work" }]);
+    const working = workingRowOf(s);
+    expect([working?.content, working?.tools.map((t) => t.name)]).toEqual(["Reading the log.", ["crew.work"]]);
+    expect(answeringOf(s)).toBe(false);
+    expect(workingRowOf(ownOver(s, Date.now()))).toBeUndefined();
+    // A note that carries a card shows as said, its card with it.
+    const carded = heard(boss(), 1, [{ type: "turn_alive" }, { type: "stream_start" }, { type: "stream_delta", content: "Here is Moss." }, ...proposing]);
+    expect(workingRowOf(carded)).toBeUndefined();
+    // Elsewhere, words being said are the answer.
+    const classic = heard({ ...boss(), endsOwn: false }, 1, [{ type: "stream_start" }, { type: "stream_delta", content: "Reading the log." }]);
+    expect(workingRowOf(classic)).toBeUndefined();
+    expect(answeringOf(classic)).toBe(true);
   });
 
   it("streams a boss's next turn's words into a note of their own, never into the one a lost turn left", () => {
