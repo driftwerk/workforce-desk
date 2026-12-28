@@ -58,6 +58,9 @@ pub struct Link {
     kept: Mutex<Option<Kept>>,
     /// Held while a read over SSH runs.
     reading: Mutex<Option<LastRead>>,
+    /// Why the last try at a connection failed, until one doesn't: beside
+    /// [`Self::reading`], as that is held for as long as a read takes.
+    failed: Mutex<Option<String>>,
     home: Mutex<Option<String>>,
 }
 
@@ -154,6 +157,7 @@ impl Link {
             gap: READ_GAP,
             kept: Mutex::default(),
             reading: Mutex::default(),
+            failed: Mutex::default(),
             home: Mutex::default(),
         }
     }
@@ -187,6 +191,17 @@ impl Link {
         self.kept.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn failed(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.failed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Why it can't be reached, as last found: the forward's own reason
+    /// while it isn't up, else why reading the tokens last failed. Never
+    /// waits, a read running or not.
+    pub fn problem(&self) -> Option<String> {
+        self.tunnel.problem().or_else(|| self.failed().clone())
+    }
+
     /// The connection as the machine says it now, over SSH, through the
     /// forward (started, or rebuilt to where the gateway is now); none
     /// while Desk Helper there hasn't made its hub. Blocking. One read at a
@@ -208,6 +223,7 @@ impl Link {
             }
         }
         let read = self.read_now();
+        *self.failed() = read.as_ref().err().cloned();
         *reading = Some(LastRead {
             at: Instant::now(),
             failed: read.as_ref().err().cloned(),
@@ -256,6 +272,7 @@ impl Link {
     /// reaches anything with it.
     fn through(&self, kept: &Kept) -> Result<Connection, String> {
         self.tunnel.ensure(kept.box_port, self.wait)?;
+        *self.failed() = None;
         Ok(Connection {
             gateway_url: desk_core::net::machine_base(self.machine.id.as_str(), kept.box_port),
             admin_token: kept.admin_token.clone(),

@@ -72,7 +72,7 @@ pub trait Reached: Send + Sync + 'static {
     fn forget(&self);
     /// [`Self::connection`], when the forward is up already: never waits.
     fn ready(&self) -> Option<Connection>;
-    /// Why the forward last failed to start, while it isn't up.
+    /// Why it can't be reached, as last found: never waits.
     fn problem(&self) -> Option<String>;
     /// The machine's gateway port, as last read.
     fn gateway(&self) -> Option<u16>;
@@ -95,7 +95,7 @@ impl Reached for desk_machine::Link {
         desk_machine::Link::ready(self)
     }
     fn problem(&self) -> Option<String> {
-        self.tunnel().problem()
+        desk_machine::Link::problem(self)
     }
     fn gateway(&self) -> Option<u16> {
         desk_machine::Link::gateway(self)
@@ -284,13 +284,12 @@ impl Broker {
                 None => {
                     let asked = std::time::Instant::now();
                     let mut turn = Arc::clone(&self.coming_up).lock_owned().await;
-                    if let Some((at, why)) = &*turn
+                    if let Some(c) = m.ready() {
+                        Some(c)
+                    } else if let Some((at, why)) = &*turn
                         && *at >= asked
                     {
                         return Err(why.clone());
-                    }
-                    if let Some(c) = m.ready() {
-                        Some(c)
                     } else {
                         let (m, idle) = (Arc::clone(m), Arc::clone(&self.place.idle));
                         tauri::async_runtime::spawn_blocking(move || {
@@ -331,7 +330,6 @@ impl Broker {
 
     fn too_late(&self) -> String {
         let said = format!("{} wasn't reached in time to send it.", self.place.hub);
-        // Already in the log, from the forward itself.
         match self.machine.as_ref().and_then(|m| m.problem()) {
             Some(why) => format!("{said} The last try failed: {why}"),
             None => said,
@@ -1261,6 +1259,8 @@ mod tests {
         up: std::sync::atomic::AtomicBool,
         /// Why its forward doesn't come up, when it doesn't.
         fails: Option<String>,
+        /// It is up all the same, just after it was given up on.
+        up_late: bool,
         /// How long reading again takes.
         read_in: Duration,
         /// Why its forward last failed to start.
@@ -1283,6 +1283,8 @@ mod tests {
             self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::thread::sleep(self.up_in);
             if let Some(why) = &self.fails {
+                self.up
+                    .store(self.up_late, std::sync::atomic::Ordering::SeqCst);
                 return Err(why.clone());
             }
             self.up.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1760,8 +1762,31 @@ mod tests {
         assert_eq!((one.unwrap().status, two.unwrap().status), (200, 200));
         let waits = || machine.waits.load(std::sync::atomic::Ordering::SeqCst);
         assert_eq!(waits(), 1, "the second goes by the first's");
-        assert_eq!(take_by(&broker, LONG).await.unwrap().status, 200);
-        assert_eq!(waits(), 1, "up already");
+        // Up already: not held up by whoever else is waiting for it.
+        let _waiting = Arc::clone(&broker.coming_up).lock_owned().await;
+        let third = take_by(&broker, Duration::from_secs(5)).await;
+        assert_eq!((third.unwrap().status, waits()), (200, 1));
+    }
+
+    /// One that waited for a forward that was given up on, and came up just
+    /// after, is sent.
+    #[tokio::test]
+    async fn a_call_is_sent_through_a_forward_that_came_up_after_all() {
+        let (url, _seen) = hub(vec![OK_JSON]).await;
+        let machine = Arc::new(FakeMachine {
+            at: Mutex::new(url),
+            up_in: Duration::from_millis(400),
+            fails: Some("not up in time".into()),
+            up_late: true,
+            ..Default::default()
+        });
+        let broker = machine_broker(&machine);
+        let (one, two) = tokio::join!(take_by(&broker, LONG), take_by(&broker, LONG));
+        assert_eq!(
+            one.unwrap_err(),
+            Unanswered::NotSent("not up in time".into())
+        );
+        assert_eq!(two.unwrap().status, 200);
     }
 
     /// A forward that fails to come up fails for every call that waited for

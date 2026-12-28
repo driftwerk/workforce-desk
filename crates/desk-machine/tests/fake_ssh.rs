@@ -523,6 +523,25 @@ fn a_locked_key_or_a_helper_not_running_is_said_plainly() {
     assert!(e.contains("isn't installed on devbox"), "{e}");
 }
 
+/// Why reading the tokens failed is kept, though the forward itself has
+/// nothing to say, until they are read.
+#[test]
+fn why_the_tokens_werent_read_is_kept_until_they_are() {
+    let (box_port, _) = hub(ADMIN);
+    let mut locked = host("devbox", box_port, ADMIN, DEVICE);
+    locked["refuse"] =
+        json!({"stderr": "dev@203.0.113.7: Permission denied (publickey).", "code": 255});
+    let f = fake(json!([locked]));
+    let link = link(&f, "devbox");
+    assert_eq!(link.problem(), None, "not tried yet");
+    let e = link.connection().unwrap_err();
+    assert_eq!(link.tunnel().problem(), None);
+    assert_eq!(link.problem(), Some(e));
+    f.say(json!([host("devbox", box_port, ADMIN, DEVICE)]));
+    link.connection().unwrap().unwrap();
+    assert_eq!(link.problem(), None);
+}
+
 /// What Desk Helper on the machine says when it fails is the machine's
 /// words, cleaned, and said to be its own.
 #[test]

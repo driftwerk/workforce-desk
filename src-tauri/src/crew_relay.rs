@@ -3103,13 +3103,28 @@ mod tests {
                 "{got:?}"
             );
         }
-        // One that says it isn't on, at the end of its own time.
-        let (fake, _rx) = Fake::with(&[("devbox", vec![says(json!({}))])]);
-        *fake.connects_in.lock().unwrap() = Duration::from_secs(3);
-        let (c, time) = (read(off(A)), Duration::from_secs(1));
-        let got = carry_in_turn(&*fake, &c, time, &Turns::new(), Timing::default()).await;
-        assert!(matches!(got, Outcome::Dropped { .. }), "{got:?}");
-        assert!(fake.sent().is_empty());
+        // One that says it isn't on, at the end of its own time, and a
+        // little before it: that it wasn't sent is still said in time.
+        for reached_in in [Duration::from_secs(3), Duration::from_millis(1_750)] {
+            let (fake, _rx) = Fake::with(&[("devbox", vec![says(json!({}))])]);
+            *fake.connects_in.lock().unwrap() = reached_in;
+            let (c, time) = (read(off(A)), Duration::from_secs(2));
+            let got = carry_in_turn(&*fake, &c, time, &Turns::new(), Timing::default()).await;
+            assert!(matches!(got, Outcome::Dropped { .. }), "{got:?}");
+            assert!(fake.sent().is_empty(), "{reached_in:?}");
+        }
+    }
+
+    /// Takes still not getting through are warned of again once
+    /// [`WARN_EVERY`] has passed, with how many weren't meanwhile.
+    #[test]
+    fn takes_still_not_getting_through_are_warned_of_again_after_a_while() {
+        let (warned, c) = (Warned::default(), read(off(A)));
+        assert_eq!([(); 3].map(|()| warned.now(&c)), [Some(0), None, None]);
+        for (at, _) in warned.0.lock().unwrap().values_mut() {
+            *at = at.checked_sub(WARN_EVERY).unwrap();
+        }
+        assert_eq!([(); 2].map(|()| warned.now(&c)), [Some(2), None]);
     }
 
     /// Machines that never answer hold up no other's takes, however many.
