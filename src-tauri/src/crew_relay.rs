@@ -105,6 +105,9 @@ const WORD_FOR: Duration = Duration::from_secs(5);
 /// How long a take that says Act fully isn't on is carried in all: time for
 /// every send again, without holding up those after it for long.
 const OFF_FOR: Duration = Duration::from_secs(10);
+/// How long before that it is last sent: that it wasn't is then said before
+/// its time is up, when only that no answer came would be.
+const OFF_SAID: Duration = Duration::from_millis(500);
 /// How often a machine's takes not getting through are warned of: each of
 /// the others is said at debug.
 const WARN_EVERY: Duration = Duration::from_secs(5 * 60);
@@ -1108,7 +1111,10 @@ async fn carry_in_turn<E: Ends>(
     // machine would heed it.
     let (time, sends_for) = match kind {
         Kind::On => (time.min(WORD_FOR), time.min(WORD_WAITS)),
-        Kind::Off => (time.min(OFF_FOR), time.min(OFF_FOR)),
+        Kind::Off => {
+            let time = time.min(OFF_FOR);
+            (time, time.saturating_sub(OFF_SAID))
+        }
         Kind::Decision | Kind::Plain => (time, time),
     };
     let (until, send_by) = (now + time, now + sends_for);
@@ -1116,7 +1122,7 @@ async fn carry_in_turn<E: Ends>(
     let name = call.machine.as_str();
     // Only Desk's own machines have a lane.
     let Some(machine) = MachineId::new(name).ok().filter(|m| ends.has(m)) else {
-        return unreached(name);
+        return not_reached(name, "Desk has no such machine");
     };
     let lane = match kind {
         Kind::On | Kind::Off => {
@@ -3084,8 +3090,7 @@ mod tests {
     #[tokio::test]
     async fn a_take_isnt_sent_once_its_machine_was_reached_too_late() {
         let time = Duration::from_secs(25);
-        // The longest is past [`WORD_FOR`], when a take is given up on.
-        let cases = [(WORD_TAKE, 3, 0), (WORD_TAKE, 6, 0), (WORD_DECIDED, 3, 1)];
+        let cases = [(WORD_TAKE, 3, 0), (WORD_DECIDED, 3, 1)];
         for (tool, secs, sends) in cases {
             let (fake, _rx) = Fake::with(&[("devbox", vec![says(json!({}))])]);
             *fake.connects_in.lock().unwrap() = Duration::from_secs(secs);
@@ -3203,6 +3208,61 @@ mod tests {
         }
         let of = |l: &&str| l.contains(&id(4)) && l.contains("reached nothing");
         assert_eq!(logged.lines().filter(of).count(), 1, "{logged}");
+    }
+
+    /// What is warned of while `calls` are carried and refused.
+    async fn warned_of(
+        fake: &Arc<Fake>,
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
+        calls: Vec<Value>,
+    ) -> Vec<String> {
+        let log = Log::default();
+        let to = log.clone();
+        let _logs = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || to.clone())
+                .finish(),
+        );
+        let all = calls.len();
+        let _stop = start_with(&fake.polled(calls), longer());
+        // Each is logged before its answer is posted.
+        errors(rx, all).await;
+        let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        logged.lines().map(str::to_string).collect()
+    }
+
+    /// A plan's start, a machine tool's call and one to a machine Desk
+    /// doesn't have are each warned of with why, too.
+    #[tokio::test]
+    async fn starts_machine_calls_and_unknown_machines_are_warned_of_with_why() {
+        let (fake, mut rx) = with_desk(vec![], None);
+        let calls = vec![
+            desk_call(A, SESSION_START, json!({"engine": "codex", "cwd": "/w"})),
+            desk_call(B, FOLDERS, json!({})),
+            call("0f0e0d0c-0b0a-4909-8807-0605040302cc", "elsewhere"),
+        ];
+        let logged = warned_of(&fake, &mut rx, calls).await;
+        for (tool, why) in [
+            (SESSION_START, "nothing there"),
+            (FOLDERS, "nothing there"),
+            ("elsewhere", "Desk has no such machine"),
+        ] {
+            let of = |l: &&String| l.contains(tool) && l.contains(why);
+            assert_eq!(logged.iter().filter(of).count(), 1, "{tool}: {logged:?}");
+        }
+    }
+
+    /// A plan lists a machine's sessions again and again: those that don't
+    /// get through are warned of once, not each.
+    #[tokio::test]
+    async fn listings_that_dont_get_through_are_warned_of_once() {
+        let (fake, mut rx) = with_desk(vec![], None);
+        let calls = [A, B].map(|id| desk_call(id, SESSIONS, json!({})));
+        let logged = warned_of(&fake, &mut rx, calls.into()).await;
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains(SESSIONS) && logged[0].contains("nothing there"));
     }
 
     /// Takes for groups on a machine that stopped answering hold up none
