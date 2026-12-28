@@ -27,6 +27,11 @@
 //!   others. A call waits for its turn within its time: until the hub's
 //!   time left for it (`leftMs`, as it was taken), less a margin, or
 //!   [`Timing::carry_for`].
+//! - **The home's word goes in turns of its own** ([`WORDS`]): a machine
+//!   counts Act fully as on only while this computer said so in the last
+//!   seconds, so what says it, and its boss's decisions, never wait behind
+//!   the other calls. One that waited longer than a machine would heed
+//!   ([`WORD_WAITS`]) isn't sent.
 //! - **Capped:** a call or an answer over [`MOST_BODY`] is never carried.
 //!
 //! - **A plan's sessions on a machine** (`desk.sessions`,
@@ -73,6 +78,14 @@ use crate::broker::{Answer, Unanswered};
 pub const MOST_IN_FLIGHT: usize = 8;
 /// The most calls carried to one machine at once.
 pub const MOST_PER_MACHINE: usize = 3;
+/// What says to a machine that Act fully is on for its boss here and takes
+/// what the boss is to decide, and what answers it (the hub's `TAKE` and
+/// `DECIDED`).
+const WORD_TAKE: &str = "crew.decisions_take";
+const WORDS: [&str; 2] = [WORD_TAKE, "crew.decided"];
+/// How long a take waits for its turn: a machine heeds none older than this
+/// (the hub's `TAKE_AGE`), so a later one says it better.
+const WORD_WAITS: Duration = Duration::from_millis(2_500);
 /// The largest call sent to a machine, and the largest answer read from
 /// one or posted back: the hub's own cap on answers.
 pub const MOST_BODY: usize = 256 * 1024;
@@ -918,6 +931,22 @@ impl Lanes {
     }
 }
 
+/// The turns calls wait for: each machine's, and among all calls. Those of
+/// [`WORDS`] are apart from every other call's.
+struct Turns {
+    lanes: Lanes,
+    in_flight: Arc<Semaphore>,
+}
+
+impl Turns {
+    fn new() -> Self {
+        Self {
+            lanes: Lanes::default(),
+            in_flight: Arc::new(Semaphore::new(MOST_IN_FLIGHT)),
+        }
+    }
+}
+
 /// Call `call` carried within `time`: its turn on its machine and among
 /// all calls waited for, then sent. Its turns are given back as it ends,
 /// before its answer is posted.
@@ -925,24 +954,27 @@ async fn carry_in_turn<E: Ends>(
     ends: &E,
     call: &Call,
     time: Duration,
-    lanes: &Lanes,
-    in_flight: &Arc<Semaphore>,
+    turns: &Turns,
     timing: Timing,
 ) -> Outcome {
     let until = Instant::now() + time;
+    let turn_by = match call.tool.as_str() {
+        Some(WORD_TAKE) => until.min(Instant::now() + WORD_WAITS),
+        _ => until,
+    };
     let name = call.machine.as_str();
     // Only Desk's own machines have a lane.
     let Some(machine) = MachineId::new(name).ok().filter(|m| ends.has(m)) else {
         return unreached(name);
     };
-    let lane = lanes.of(&machine);
-    let Ok(Ok(_turn)) = tokio::time::timeout_at(until, lane.acquire_owned()).await else {
+    let lane = turns.lanes.of(&machine);
+    let Ok(Ok(_turn)) = tokio::time::timeout_at(turn_by, lane.acquire_owned()).await else {
         return refused(format!(
             "Desk is already sending {name} as much as it can. Try again in a moment."
         ));
     };
     let Ok(Ok(_carrying)) =
-        tokio::time::timeout_at(until, Arc::clone(in_flight).acquire_owned()).await
+        tokio::time::timeout_at(turn_by, Arc::clone(&turns.in_flight).acquire_owned()).await
     else {
         return refused(
             "Desk is carrying too many calls just now. Try again in a moment.".to_string(),
@@ -964,8 +996,8 @@ async fn carry_in_turn<E: Ends>(
 
 /// Carries calls until `stop` says Desk is quitting.
 pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing: Timing) {
-    let in_flight = Arc::new(Semaphore::new(MOST_IN_FLIGHT));
-    let lanes = Arc::new(Lanes::default());
+    let turns = Arc::new(Turns::new());
+    let words = Arc::new(Turns::new());
     let mut backoff = timing.backoff;
     loop {
         if *stop.borrow() {
@@ -1001,7 +1033,7 @@ pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing:
         }
         for call in listed {
             let ends = Arc::clone(&ends);
-            let (lanes, in_flight) = (Arc::clone(&lanes), Arc::clone(&in_flight));
+            let (turns, words) = (Arc::clone(&turns), Arc::clone(&words));
             tokio::spawn(async move {
                 let call = match call {
                     Ok(c) => c,
@@ -1023,7 +1055,11 @@ pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing:
                         call.machine
                     )),
                     Some(time) => {
-                        carry_in_turn(&*ends, &call, time, &lanes, &in_flight, timing).await
+                        let turns = match call.tool.as_str() {
+                            Some(t) if WORDS.contains(&t) => &words,
+                            _ => &turns,
+                        };
+                        carry_in_turn(&*ends, &call, time, turns, timing).await
                     }
                 };
                 match outcome {
@@ -2767,6 +2803,55 @@ mod tests {
             fake.sent().iter().filter(|(m, _)| m == "slow").count(),
             MOST_PER_MACHINE
         );
+    }
+
+    fn worded(id: &str, tool: &str) -> Value {
+        let mut c = call(id, "devbox");
+        c["tool"] = json!(tool);
+        c
+    }
+
+    /// A machine whose turns are all taken by slow calls still hears that
+    /// Act fully is on, and its boss's decisions, at once.
+    #[tokio::test]
+    async fn the_homes_word_never_waits_behind_other_calls() {
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({})));
+        let (fake, mut rx) = Fake::with(&[("devbox", does)]);
+        let slow = (0..=MOST_PER_MACHINE)
+            .map(|i| call(&format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"), "devbox"))
+            .collect();
+        let words = vec![worded(A, WORDS[0]), worded(B, WORDS[1])];
+        let began = Instant::now();
+        let _stop = start_with(&fake.polled(slow).polled(words), longer());
+        let mut heard = [next(&mut rx).await, next(&mut rx).await];
+        assert!(began.elapsed() < Duration::from_secs(1), "at once");
+        heard.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!((heard[0].0.as_str(), heard[1].0.as_str()), (A, B));
+        assert!(heard.iter().all(|(_, a)| a["status"] == "ok"));
+        assert_eq!(fake.sent().len(), MOST_PER_MACHINE + 2);
+    }
+
+    /// A take still waiting for its turn once no machine would heed it isn't
+    /// sent, long before its time runs out.
+    #[tokio::test]
+    async fn a_take_too_old_to_be_heeded_is_never_sent() {
+        let (fake, mut rx) = Fake::with(&[("devbox", vec![Does::Hangs])]);
+        let takes = (0..=MOST_PER_MACHINE)
+            .map(|i| {
+                worded(
+                    &format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"),
+                    WORD_TAKE,
+                )
+            })
+            .collect();
+        let began = Instant::now();
+        let _stop = start_with(&fake.polled(takes), longer());
+        let (_, a) = next(&mut rx).await;
+        assert_eq!(a["status"], "refused", "{a}");
+        let took = began.elapsed();
+        assert!(took >= WORD_WAITS && took < longer().carry_for, "{took:?}");
+        assert_eq!(fake.sent().len(), MOST_PER_MACHINE);
     }
 
     /// Past all the calls Desk carries at once, one waits its turn and,
