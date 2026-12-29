@@ -1,7 +1,4 @@
-/* The Threads view (DW-1231): on the far right of an Agent's chat, a list
-   of its threads, a short line each; closed, a slim bar of its own with the
-   Threads icon on the window's right edge. The thread open is the stage's
-   far right column, beside the list or in its place. */
+/* The Threads view (DW-1231): an Agent's threads, on the far right of its chat. */
 
 .threads {
   flex: none;
@@ -156,6 +153,12 @@
   .threads-total {
     display: none;
   }
+  .threads-tabs {
+    gap: 9px;
+    padding-right: 0;
+    mask-image: none;
+  }
+  .threads-tab-all .threads-tab-count,
   .threads-tab-mine .threads-tab-count {
     display: none;
   }

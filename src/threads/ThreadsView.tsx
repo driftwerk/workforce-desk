@@ -74,11 +74,6 @@ import { cursorIn } from "../chat/history";
 import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Unloaded } from "./SearchResults";
 import "../styles/threads.css";
 
-// The Threads view (DW-1231): an Agent's threads in one list on the far
-// right of its chat, folded to a slim bar of its own on the window's right
-// edge when closed; the thread open, from the list or anywhere else, is
-// one column on the stage's far right, beside the list or in its place.
-
 /** Where the view sits now, from the window, the sidebar, whether it is
  *  open over an agent's chat, and the `columns` open on the stage's right,
  *  a thread among them where `thread`. */
@@ -146,7 +141,7 @@ const WHERES: readonly { where: Where; label: string }[] = [
 ];
 
 const SORTS: readonly { sort: Sort; label: string }[] = [
-  { sort: "newest", label: "Newest activity" },
+  { sort: "newest", label: "Newest" },
   { sort: "oldest", label: "Oldest" },
   { sort: "replies", label: "Most replies" },
 ];
@@ -508,12 +503,7 @@ function ThreadsBar({ listing }: { listing: Listing }) {
  *  shows (its grid, dashboard, app or DM), not something else picked. */
 const loading = (was: string, now: string): boolean => was.endsWith(":") && now.startsWith(was);
 
-/** The view on the far right of Desk's window, as `layout` places it. In
- *  main's place, picking something for main, even what it shows, opening
- *  a column on its right (the thread picked among them), or coming over the
- *  thread open as the window narrows, folds it. Opened
- *  where it can only show in place of the thread open, it shows, and the
- *  thread closes. */
+/** The view on the far right of Desk's window, as `layout` places it. */
 export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
   const agent = useChatAgent();
   return agent ? <AgentThreads agent={agent} layout={layout} /> : null;
@@ -533,8 +523,9 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
     was.current = { mainKey, columns, asks, kind };
     const picked = mainKey !== before.mainKey && !loading(before.mainKey, mainKey);
     const had = new Set(before.columns.split("\n"));
-    const opened = columns.split("\n").some((c) => c && !had.has(c));
-    const reading = (before.kind === "swapped" || before.kind === "beside") && columns.split("\n").some((c) => c.startsWith("thread:"));
+    const now = columns.split("\n");
+    const opened = now.some((c) => c && !had.has(c));
+    const reading = (before.kind === "swapped" || before.kind === "beside") && now.some((c) => c.startsWith("thread:"));
     if (covered && (picked || opened || asks !== before.asks || reading)) setThreadsOpen(false);
     if (kind === "swapped" && before.kind === "closed" && !opened) putThreadAway();
   }, [mainKey, columns, asks, covered, kind]);
@@ -574,7 +565,8 @@ export function useThreadPanel(): OpenPanel | null {
   const opened = shown && !gone ? refKey(shown) : room ? `room:${room.room.id}/${room.thread}` : dm ? `${agentKey(dm.agent)}#${dm.parent}` : null;
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
-  const narrow = crowded(window, side);
+  const columns = useColumnsOpen().split("\n").filter(Boolean).length;
+  const narrow = crowded({ window, side, columns, bar: chat !== null });
   useEffect(() => {
     if (opened && narrow) useUi.getState().focusPanel("thread");
     // Only a thread opening fills the stage, not the window narrowing.

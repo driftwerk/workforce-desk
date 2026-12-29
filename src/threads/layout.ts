@@ -9,6 +9,8 @@ import { refKey, type ThreadRef } from "./list";
 // list shows in place of them all.
 
 export const LIST_MAX = 440;
+/** The folded view's bar, on the window's right edge. */
+export const BAR_PX = 64;
 export const LIST_MIN = 340;
 /** The least main is narrowed to beside the list. */
 export const MAIN_MIN = 360;
@@ -30,21 +32,25 @@ const clamp = (px: number): number => Math.max(LIST_MIN, Math.min(LIST_MAX, px))
  *  `columns` open on the right, each at its least width. */
 export const stageMin = (columns: number): number => (columns ? COLUMNS_MAIN_MIN + columns * (MIN_WIDTH + HANDLE) + GUTTER : MAIN_MIN);
 
-/** Whether one column open on the stage would leave main less than its
- *  least, in a `window` px wide window whose sidebar takes `side`: a thread
- *  opening there fills the stage instead. */
-export const crowded = (window: number, side: number): boolean => window - side < stageMin(1);
+/** Whether `columns` open on the stage would leave main less than its
+ *  least, in a `window` px wide window whose sidebar takes `side`, beside
+ *  the folded view's bar where `bar`: a thread opening there fills the
+ *  stage instead. */
+export const crowded = ({ window, side, columns, bar }: { window: number; side: number; columns: number; bar: boolean }): boolean =>
+  window - side - (bar ? BAR_PX : 0) < stageMin(Math.max(1, columns));
 
 /** The view's layout in a `window` px wide window whose sidebar takes
  *  `side`, with `columns` open on the stage's right, a thread among them
  *  where `thread`: the list at its narrowest beside them, so they keep what
- *  room there is; where it doesn't fit, put by for the thread while it
- *  would fit without it. */
+ *  room there is; where it doesn't fit, put by for the thread while the
+ *  list would fit without it and the stage holds the thread beside the
+ *  bar it folds to. */
 export const layoutOf = ({ open, window, side, columns = 0, thread = false }: { open: boolean; window: number; side: number; columns?: number; thread?: boolean }): ThreadsLayout => {
   if (!open) return { kind: "closed" };
   if (window < NARROW_PX) return { kind: "alone" };
   const fits = (n: number): boolean => window - side - stageMin(n) >= LIST_MIN;
-  return fits(columns) ? { kind: "beside", list: columns ? LIST_MIN : clamp(window - side - MAIN_MIN) } : thread && fits(columns - 1) ? { kind: "swapped" } : { kind: "alone" };
+  if (fits(columns)) return { kind: "beside", list: columns ? LIST_MIN : clamp(window - side - MAIN_MIN) };
+  return thread && fits(columns - 1) && !crowded({ window, side, columns, bar: true }) ? { kind: "swapped" } : { kind: "alone" };
 };
 
 /** What's open in the columns on the stage's right, a name each, from the

@@ -4,7 +4,7 @@ import { putThreadAway } from "./store";
 
 /** The row of thread `key` in the list, else the list's search field. */
 const listPlaceOf = (key: string): HTMLElement | null =>
-  [...document.querySelectorAll<HTMLElement>(".threads-row")].find((r) => r.dataset.thread === key) ?? document.querySelector<HTMLElement>(".threads-search input");
+  document.querySelector<HTMLElement>(`.threads-list .threads-row[data-thread="${CSS.escape(key)}"]`) ?? document.querySelector<HTMLElement>(".threads-list .threads-search input");
 
 /** The way back from thread `thread` (its key) to the list while it shows
  *  in the list's place: focus left in the list comes to it, and goes back

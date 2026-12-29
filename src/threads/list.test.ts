@@ -9,6 +9,7 @@ import {
   frontier,
   groupByDay,
   mergeLists,
+  needsWords,
   nextSource,
   noConversation,
   parseThread,
@@ -107,6 +108,16 @@ describe("parseThread", () => {
     expect(parseThread({ parent: "p", replies: 1, mark: "lost", origin: "fax" })).toMatchObject({ mark: null, origin: null });
     expect(parseThread({ parent: "p", replies: 1, summary: null, line: 7 })).toMatchObject({ summary: null, line: null });
     expect(parseThread({ parent: "p", replies: 1, summary: "", line: "" })).toMatchObject({ summary: null, line: null });
+    expect(parseThread({ parent: "p", replies: 1, summary: "  \n ", line: "\t", name: " " })).toMatchObject({ summary: null, line: null, name: null });
+  });
+});
+
+describe("needsWords", () => {
+  it("reads the words of a thread only where nothing listed names it", () => {
+    const at = "2026-12-26T12:00:00Z";
+    expect(needsWords(listed("p"))).toBe(true);
+    expect(needsWords(listed("p", { anchor: { who: "agent", text: "Working note", at } }))).toBe(true);
+    expect([{ name: "Quarry deploy" }, { summary: "Quarry deploy" }, { line: "ship the quarry release" }, { anchor: { who: "user", text: "ship it", at } }].map((o) => needsWords(listed("p", o)))).toEqual([false, false, false, false]);
   });
 });
 
@@ -127,6 +138,14 @@ describe("dmRow", () => {
     });
     expect(dmRow(listed("p", { summary: "Rotate the signing key" }), owner, undefined, anchor)).toMatchObject({ name: "Rotate the signing key", line: "Rotate the signing key" });
     expect(dmRow(listed("p", { summary: "Signing key" }), owner, undefined)).toMatchObject({ name: "Signing key", line: "Signing key" });
+  });
+
+  it("caps a hub's long or many-line summary as it does a work's name, its whole words still the line", () => {
+    const long = `Rotate the signing key\nand ${"tell every team ".repeat(6)}`;
+    const row = dmRow(listed("p", { summary: long }), owner, undefined);
+    expect(row.name).toHaveLength(48);
+    expect(row.name).not.toContain("\n");
+    expect(row.line).toBe(long.replace(/\s+/g, " ").trim());
   });
 
   it("names a thread by today's rule until its summary comes, its whole line from its hub where it has it", () => {

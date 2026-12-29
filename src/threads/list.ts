@@ -61,7 +61,7 @@ export interface ListedThread {
 const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
 const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack"];
 
-const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 const saidOf = (v: unknown): Said | null => {
@@ -151,8 +151,9 @@ export const summaryFor = (name: string | null, words: readonly (string | null |
 /** What a thread is about as its hub sums it up, its words made into
  *  `own` here where it doesn't: its summary, and its whole first line. */
 export const listedSummary = (t: Pick<ListedThread, "summary" | "line"> | undefined, own: Summary | null): Summary | null => {
-  const short = t?.summary ?? own?.short;
-  return short ? { short, full: t?.line ?? own?.full ?? short } : null;
+  const hub = t?.summary ? namedSummary(t.summary) : null;
+  const short = hub?.short ?? own?.short;
+  return short ? { short, full: t?.line ?? hub?.full ?? own?.full ?? short } : null;
 };
 
 /** What a thread is about from its words loaded: the name its work was
@@ -266,6 +267,10 @@ export interface DmOwner {
 /** What the listing says was said, where the person said it: an agent's
  *  words there may be a working note the listing doesn't mark. */
 export const yours = (s: Said | null): string | null => (s && (s.who === "user" || s.who === "you") ? s.text : null);
+
+/** Whether nothing listed of thread `t` names it, so its words are read:
+ *  no name, summary or first line from its hub, nor a start of yours. */
+export const needsWords = (t: ListedThread): boolean => !t.name && !t.summary && !t.line && !yours(t.anchor);
 
 /** The person's name for who said something in a DM thread. */
 const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);

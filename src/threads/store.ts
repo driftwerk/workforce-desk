@@ -22,6 +22,7 @@ import {
   dmRow,
   frontier,
   mergeLists,
+  needsWords,
   nextSource,
   knownReplies,
   noConversation,
@@ -32,7 +33,6 @@ import {
   refOf,
   sameRef,
   wholeRows,
-  yours,
   type Anchor,
   type Filters,
   type ListedThread,
@@ -302,7 +302,7 @@ export const readWords = async (key: string, threads: readonly ListedThread[]): 
   if (!at) return;
   const keyOf = (parent: string) => `${key}#${parent}`;
   const loaded = loadedOf(key);
-  const unnamed = threads.filter((t) => !t.name && !t.summary && !t.line && !yours(t.anchor)).map((t) => t.parent);
+  const unnamed = threads.filter(needsWords).map((t) => t.parent);
   const lastAt = new Map(threads.map((t) => [t.parent, t.lastAt]));
   const anchorOfThread = (parent: string): Anchor | null | undefined => {
     const m = loaded.get(parent);

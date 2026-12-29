@@ -356,6 +356,25 @@ describe("the one thread open, on the far right", () => {
     expect(useUi.getState().panelFocus).toBeNull();
   });
 
+  it("fills the stage where the thread would crowd main beside the folded bar or the other columns", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useUi.setState({ panelFocus: null });
+    useDesk.setState({ openId: null });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 288 + 780 });
+    render(<Dock />);
+    await screen.findByRole("complementary", { name: "Threads, closed" });
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => useDesk.setState({ openId: "s1" }));
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useDesk.setState({ openId: null }));
+  });
+
   it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];

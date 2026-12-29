@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
+import { BAR_PX, columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
 
 // Where the list sits: folded, on the right of main and the columns beside
 // it (the thread open among them), put by for the thread, or in their place.
@@ -29,6 +29,13 @@ describe("layoutOf", () => {
     expect(at(280 + LIST_MIN + stageMin(1) - 1, 1, true, true)).toEqual({ kind: "swapped" });
     expect(at(1440, 2, true, true)).toEqual({ kind: "swapped" });
     expect(at(1100, 1, true, true)).toEqual({ kind: "swapped" });
+  });
+
+  it("puts the list by only where the stage holds main and the thread beside the bar it folds to", () => {
+    const side = 400;
+    const swaps = (window: number) => layoutOf({ open: true, window, side, columns: 1, thread: true }).kind;
+    expect(swaps(side + stageMin(1) + BAR_PX)).toBe("swapped");
+    expect(swaps(side + stageMin(1) + BAR_PX - 1)).toBe("alone");
   });
 
   it("takes the place of main and its columns where it wouldn't fit even without the thread", () => {
@@ -63,11 +70,24 @@ describe("layoutOf", () => {
 });
 
 describe("crowded", () => {
-  it("is a window where one column would leave main less than its least", () => {
-    expect(crowded(800, 260)).toBe(true);
-    expect(crowded(260 + stageMin(1) - 1, 260)).toBe(true);
-    expect(crowded(260 + stageMin(1), 260)).toBe(false);
-    expect(crowded(1100, 260)).toBe(false);
+  const at = (window: number, columns = 1, bar = false) => crowded({ window, side: 260, columns, bar });
+  it("is a window where the columns open would leave main less than its least", () => {
+    expect(at(800)).toBe(true);
+    expect(at(260 + stageMin(1) - 1)).toBe(true);
+    expect(at(260 + stageMin(1))).toBe(false);
+    expect(at(1100)).toBe(false);
+    expect(at(1200, 2)).toBe(true);
+    expect(at(260 + stageMin(2), 2)).toBe(false);
+  });
+
+  it("counts the folded view's bar, so main keeps its least beside it", () => {
+    expect(at(260 + stageMin(1), 1, true)).toBe(true);
+    expect(at(260 + stageMin(1) + BAR_PX, 1, true)).toBe(false);
+    expect(at(260 + stageMin(2) + BAR_PX - 1, 2, true)).toBe(true);
+  });
+
+  it("weighs a thread about to open as one column", () => {
+    expect(at(260 + stageMin(1) - 1, 0)).toBe(true);
   });
 });
 
