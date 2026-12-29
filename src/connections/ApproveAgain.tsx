@@ -60,7 +60,7 @@ export function ApproveAgain({
 
   const note = checkTheWorkspace(c, x.name);
   const leave = onCancel && (
-    <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>
+    <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onCancel}>
       Cancel
     </button>
   );

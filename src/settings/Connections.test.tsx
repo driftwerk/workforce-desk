@@ -555,6 +555,46 @@ describe("signing in on the person's own app", () => {
     expect(a.start).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["ready", "Approve again"],
+    ["missing", "Sign in with Slack"],
+  ] as const)("leaves no Slack sign-in unwatched: Cancel waits while one on a %s app starts", async (app, go) => {
+    let answer: (s: typeof BROWSER) => void = () => {};
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app })] })], {
+      approveAgain: vi.fn(() => new Promise<typeof BROWSER>((resolve) => (answer = resolve))),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    if (app === "missing") typeApp("4.4", "s-4");
+    const cancel = () => screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel().disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: go }));
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeTruthy();
+    expect(cancel().disabled).toBe(true);
+    await act(async () => answer(BROWSER));
+    expect(cancel().disabled).toBe(false);
+  });
+
+  it("says why a sign-in failed with one full stop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "ready" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "failed" as const, error: "Choose the Acme workspace, then allow." })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve again" }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("Choose the Acme workspace, then allow. Nothing was saved.")).toBeTruthy();
+  });
+
   it.each(["Google", "FreeAgent"])("sends no typed name along when the agent is asked to set %s up", async (name) => {
     withDeskAgent();
     const make = name === "Google" ? google : freeagent;

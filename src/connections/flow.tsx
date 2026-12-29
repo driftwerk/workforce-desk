@@ -14,6 +14,9 @@ const FLOW_POLL_MS = 1500;
 
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** `text` ending as a sentence does. */
+export const sentence = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+
 /** The agent on this computer that sets services up for the person: Desk's
  *  own, as the roster names it. */
 export const useSetUpAgent = (): { id: string; name: string } | null => {
@@ -57,7 +60,7 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
             return;
           case "failed":
             setStarted(null);
-            setSaid(`${at.error}. Nothing was saved.`);
+            setSaid(`${sentence(at.error)} Nothing was saved.`);
             return;
         }
       } catch {
@@ -180,7 +183,7 @@ export function AppForm({
       <div className="connect-actions">
         <span className="small faint conn-where">{SAVED_WHERE}</span>
         {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         )}

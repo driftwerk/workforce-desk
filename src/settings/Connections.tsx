@@ -26,16 +26,13 @@ import { useUi } from "../shell/ui";
 import "../styles/connections.css";
 import { askAgent, askDeskTo } from "../ui/askDesk";
 import { ApproveAgain } from "../connections/ApproveAgain";
-import { AppForm, message, SAVED_WHERE, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
+import { AppForm, message, SAVED_WHERE, sentence, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
 import { slackOf, type SlackApi } from "../hub/slack";
 import { BankSkills } from "./BankSkills";
 import { CopyOffers } from "./CopyOffers";
 import { SlackReading } from "./SlackReading";
 import { SlackBots } from "./SlackSending";
 
-
-/** `text` ending as a sentence does. */
-const sentence = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 /** What a name the person gives a connection of `c` clashes with: another
  *  of its connections by that name (`but` aside), or none. */
@@ -587,7 +584,7 @@ function ConnectionCard({
             setReconnecting(false);
             await reload();
           }}
-          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? x.name : undefined))}
+          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", x.name))}
           onCancel={() => setReconnecting(false)}
         />
       </div>
