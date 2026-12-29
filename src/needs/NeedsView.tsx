@@ -19,6 +19,7 @@ import { actOnNeed, needsHubs, openNeedsPage, pickedNeed, useNeedsYou, type Held
 import { choicesOffCard } from "./waiting";
 import { backAt, KIND_LABEL, SNOOZES } from "./words";
 import { TalkCard } from "../talks/TalkCard";
+import { FormCard } from "./FormCard";
 import { SlackDraftCard } from "../rooms/SlackDraft";
 import "../styles/needs.css";
 
@@ -97,6 +98,7 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
   const suggested = need.choices.some((c) => c.suggested);
   const menu: MenuEntry[] = SNOOZES.map(({ until, label }) => ({ kind: "item", label, disabled: busy, onSelect: () => void run({ act: "snooze", until }) }));
   const decision = decisionOf(hub, need);
+  const form = need.questions?.length ? need.questions : null;
   const decidedOnly = !!(need.approval || need.plan || need.talk || need.draft);
   return (
     <section className="need-card" aria-label={need.title}>
@@ -134,7 +136,12 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
       ) : (
         <>
           {decision && <div className="need-decision">{decision}</div>}
-          {!decision && (choices.length > 0 || !need.forYou) && (
+          {form && !decision && (
+            <div className="need-form">
+              <FormCard id={need.id} questions={form} connected={!!hub} send={(questions) => actOnNeed(hubId, need.id, { act: "answer", questions })} />
+            </div>
+          )}
+          {!form && !decision && (choices.length > 0 || !need.forYou) && (
             <div className="need-form">
               {need.plan && <p className="small muted">Desk shows a plan whole only from this computer's hub, and this one is on {hub?.label ?? "another hub"}: decide it here.</p>}
               {choices.length > 0 && (
@@ -194,12 +201,12 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
                 Not needed any more
               </button>
             )}
-            {!decidedOnly && suggested && !need.forYou && (
+            {!decidedOnly && suggested && !need.forYou && !form && (
               <button type="button" className="btn" disabled={busy} onClick={() => void run({ act: "delegate" })}>
                 You decide, Desk
               </button>
             )}
-            {decision ? null : need.forYou ? (
+            {decision || form ? null : need.forYou ? (
               <button type="button" className="btn btn-signal need-answer" disabled={busy} onClick={() => void run({ act: "done" })}>
                 Done
               </button>

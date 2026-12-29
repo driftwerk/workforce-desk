@@ -117,7 +117,7 @@ describe("a snoozed alarm", () => {
 });
 
 describe("a notification", () => {
-  it("stacks with reminders in the same window, newest first", async () => {
+  it("waits behind a reminder, which says how many more there are, in one window with one card", async () => {
     const notice = notifying({}, { id: "n", hubId: "dw", agentId: "ada", agent: "Ada", agentKey: "dw/ada", messageId: "m1", notification: { id: "n-1", title: "Merged" }, sentAt: NOW }, NOW)!;
     act(() => {
       raise(alarm("a", "Stand-up"));
@@ -125,7 +125,10 @@ describe("a notification", () => {
     });
     await settled();
     expect(lastShown().map((s) => s.label)).toEqual(["alarm-top_right-0"]);
-    expect(lastTold("alarm-top_right-0").map((r) => r.id)).toEqual(["n", "a"]);
+    expect(lastTold("alarm-top_right-0").map((r) => [r.id, r.more])).toEqual([["a", 1]]);
+    act(() => action.ask!({ id: "a", act: "dismiss" }));
+    await settled();
+    expect(lastTold("alarm-top_right-0").map((r) => [r.id, r.more])).toEqual([["n", undefined]]);
   });
 });
 

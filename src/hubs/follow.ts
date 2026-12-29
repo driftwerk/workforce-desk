@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { textOf, type HubMessage } from "../chat/history";
+import { fromHub, textOf, type HubMessage } from "../chat/history";
+import { isWorkingNote } from "../chat/notes";
 import { heardLive, ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, splitKey, threadKey } from "../chat/thread";
@@ -7,6 +8,7 @@ import { agentKey, DESK_DM, FEATURES, hubShown, sender, threadParent, type Agent
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { NOTICES_FEATURE } from "../notices/api";
+import { agentOff, followMutes, mutesKnown } from "../notices/mutes";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
@@ -153,11 +155,11 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
  *  kind deserves but a boss's reaction, which shows on your message; in a
  *  thread of it or a group's boss conversation, only the boss's own words
  *  to you and the cards it puts before you, as in its DM. Nothing your
- *  update settings say not to notify of. A room's is told of once it's
- *  kept in the room. */
+ *  update settings say not to notify of, nor a boss's working note. A
+ *  room's is told of once it's kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
   const notify = said?.mark?.notify;
-  if (notify === false) return null;
+  if (notify === false || (said && isWorkingNote(fromHub(said)))) return null;
   const forYou = notify ?? (!!said?.mark?.told || !!said?.desk?.suggestions?.length);
   const told =
     (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
@@ -168,14 +170,17 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
  *  words to you in its DM, or a thread of it, as its answer to what you
  *  said to it aloud there, and a quick reply as said ahead of it; announced, while you talk with the boss in
  *  another of its conversations; else what the hub says is to be heard,
- *  else as an update, when you hear `agent`'s. */
+ *  else as an update, when you hear `agent`'s. A boss's working note is
+ *  never read. */
 export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
   const text = said ? textOf(said) : "";
-  if (!said || !text) return;
+  if (!said || !text || isWorkingNote(fromHub(said))) return;
   const parent = threadParent(d.channel);
   const key = d.channel === DESK_DM ? agentKey(agent) : parent ? threadKey(agentKey(agent), parent) : null;
   if (key && said.mark?.told && bossTold(key, d.messageId, text)) return;
   if (key && d.kind === "quick_reply" && quickTold(key, d.messageId, text)) return;
+  // Off, it answers what you say to it aloud, and says nothing else.
+  if (agentOff(agentKey(agent))) return;
   if (key && announceElsewhere(agent, key, d.kind, said, text)) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);
@@ -194,7 +199,10 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
-  if (notice && d.kind !== "notification") notifyPlace(notice);
+  // What you asked aloud is answered at once, by what its hub last said.
+  if (!d.spoken) await mutesKnown([{ hubId: hub.id, agentId: d.agentId }]);
+  // What rings, or notifies, on its own has its pop-up from `alarmsFrom`.
+  if (notice && !said?.mark?.alarm && !said?.mark?.notification && d.kind !== "notification") notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
@@ -347,4 +355,5 @@ export function useHubLinks() {
   const hubs = useChat((s) => s.hubs);
   useEffect(() => followHubs(hubs), [hubs]);
   useEffect(() => () => followHubs([]), []);
+  useEffect(() => followMutes(), []);
 }

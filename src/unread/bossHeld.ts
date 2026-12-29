@@ -24,19 +24,34 @@ export const readChargesBy = (of: (key: string) => ChargeView | undefined): void
   chargeOf = of;
 };
 
+/** The hub a charge's boss, `boss`, is on, and its agent id there; none
+ *  Desk doesn't know. */
+const bossAt = (boss: string): { hub: HubAccount; agent: string; home: boolean } | null => {
+  const at = boss.indexOf("/");
+  const [on, agent] = at < 0 ? [HOME, boss] : [boss.slice(0, at), boss.slice(at + 1)];
+  const hub = useChat.getState().hubs.find((h) => (on === HOME ? h.local : h.id === on));
+  return hub ? { hub, agent, home: on === HOME } : null;
+};
+
+/** The key of the agent that drives session `key` as its boss; none while
+ *  you drive it, or no boss Desk knows runs it. */
+export const bossDriving = (key: string): string | null => {
+  const charge = chargeOf(key);
+  const at = charge?.wheel === "boss" ? bossAt(charge.boss) : null;
+  return at && agentKey({ hubId: at.hub.id, id: at.agent });
+};
+
 /** Where you talk with the boss a charge names, `boss` over `group`: this
  *  computer's own (`<agent>`, or `home/<agent>` from a machine) in its DM,
  *  or one a grant serves from another hub (`<hub>/<agent>`) in its group's
  *  conversation there; none where Desk doesn't know it. */
 const conversationOf = async (boss: string, group: string | null): Promise<{ key: string; hub: HubAccount; agent: string } | null> => {
-  const { hubs } = useChat.getState();
-  const at = boss.indexOf("/");
-  const [on, agent] = at < 0 ? [HOME, boss] : [boss.slice(0, at), boss.slice(at + 1)];
-  const hub = hubs.find((h) => (on === HOME ? h.local : h.id === on));
-  if (!hub) return null;
+  const found = bossAt(boss);
+  if (!found) return null;
+  const { hub, agent, home } = found;
   const dm = agentKey({ hubId: hub.id, id: agent });
-  if (on === HOME) return { key: dm, hub, agent };
-  const key = group ? await talkKey(group, hubs).catch(() => null) : null;
+  if (home) return { key: dm, hub, agent };
+  const key = group ? await talkKey(group, useChat.getState().hubs).catch(() => null) : null;
   return key && splitChatKey(key).agent === dm ? { key, hub, agent } : null;
 };
 

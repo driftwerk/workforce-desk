@@ -16,12 +16,13 @@ import type { Session } from "../hub/types";
 import { useLinePanel } from "../line/panel";
 import { machineSaid } from "../machines/words";
 import type { MenuEntry } from "../ui/Menu";
+import { sessionNotifications } from "./notifications";
 import { approvalsSwitchable, lifecycleActions, sessionActions, setApprovalsInDesk } from "./actions";
 
 /** A session's menu in its parts, each in the order it shows. */
 export interface SessionMenu {
   /** Continue in…, Account, Move to group…, Edit goal…, Messages with
-   *  Desk…, Answer approvals in Desk. */
+   *  Desk…, Answer approvals in Desk, Notifications. */
   session: MenuEntry[];
   /** Who runs it: I'll drive, Hand back, Release, Hand to … */
   driver: MenuEntry[];
@@ -87,6 +88,7 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
             },
           ]
         : []),
+      sessionNotifications([sessionKey(session)]),
     ],
     driver: charge.map((a): MenuEntry => ({ kind: "item", label: a.label, disabled: a.busy, onSelect: a.run })),
     lifecycle: [...stop, ...lifecycleActions(session)].map((a): MenuEntry => ({ kind: "item", label: a.label, onSelect: a.run })),

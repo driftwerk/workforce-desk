@@ -4,6 +4,7 @@ import { useFocusRequest } from "../shell/focus";
 import { plainError } from "../ui/plainError";
 import { useLine } from "./store";
 import { splitKey } from "../hub/machines";
+import { wroteTo } from "../unread/wrote";
 
 /** What a question on a session's line offers you to answer with. */
 export interface Asking {
@@ -38,6 +39,7 @@ export function LineAnswer({ asking, focusKey, compact = false }: { asking: Aski
     setBusy(true);
     setProblem(null);
     try {
+      wroteTo(asking.sessionId);
       const m = await hub.answerLine(asking.id, answer.trim());
       useLine.getState().heard(m, false, machine);
       setSent(answer.trim());

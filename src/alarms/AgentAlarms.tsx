@@ -6,6 +6,7 @@ import "../styles/alarms.css";
 import "../styles/settings.css";
 import { Segmented } from "../ui/Segmented";
 import { SwitchRow } from "../ui/SwitchRow";
+import { dmOf, useLevel } from "../unread/prefs";
 import {
   BUILT_IN,
   minutesLabel,
@@ -161,6 +162,7 @@ export function Check({ label, hint, on, onChange }: { label: string; hint?: str
 export function AgentAlarms({ agent }: { agent: Agent }) {
   const key = agentKey(agent);
   const own = useSettings((s) => s.agentAlarms[key]) ?? {};
+  const off = useLevel(dmOf(key)) === "off";
   const detached = useDesk((s) => s.detached);
   const head = useRef<HTMLHeadingElement>(null);
   if (detached) return null;
@@ -177,7 +179,7 @@ export function AgentAlarms({ agent }: { agent: Agent }) {
       <p className="small faint">How {name}’s reminders and scheduled jobs get your attention. A single reminder can still change any of this for itself.</p>
       <SwitchRow
         label={`Pop up ${name}’s reminders`}
-        sub={now.ring ? "On. They pop up on screen with the sound below." : `Off. ${name}’s reminders and job results arrive in their conversation, with no popup or sound.`}
+        sub={now.ring ? (off ? `On for reminders. ${name}’s notifications are off, so its job results don’t pop up.` : "On. They pop up on screen with the sound below.") : `Off. ${name}’s reminders and job results arrive in their conversation, with no popup or sound.`}
         on={now.ring}
         onChange={(ring) => change({ ring })}
       />

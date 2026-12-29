@@ -205,6 +205,15 @@ export const readRepliesOf = (messages: readonly ChatMessage[], whole: boolean):
   return { first: said.find((m) => m.content.trim())?.content ?? null, count: said.length, whole };
 };
 
+/** A thread's replies as far as they are known here, its listing's newest
+ *  at `lastAt`: from its own history once read, else from what was read of
+ *  it for that same newest reply; none when neither is. */
+export const knownReplies = (
+  history: { state: string; messages: readonly ChatMessage[]; more: boolean } | undefined,
+  cached: { lastAt: string; read: ReadReplies } | undefined,
+  lastAt: string,
+): ReadReplies | undefined => (history?.state === "ready" ? readRepliesOf(history.messages, !history.more) : cached?.lastAt === lastAt ? cached.read : undefined);
+
 /** What a DM thread's row knows of its words beyond its listing: the
  *  message it hangs on, its replies, its helper's title, and whether more is
  *  being read. */
@@ -215,9 +224,10 @@ export interface Words {
   reading?: boolean;
 }
 
-/** Whether a thread holds only working notes, as far as is known: its
- *  message is a note and every reply read is one too. */
-export const notesOnly = (w: Words): boolean => !!w.anchor?.note && !!w.replies?.whole && w.replies.count === 0;
+/** Whether a thread holds no conversation, as far as is known: every reply
+ *  was read and none is one, and none of its helper's answers in main can be
+ *  (`helped`) unless it hangs on a working note. */
+export const noConversation = (w: Words, helped: boolean): boolean => !!w.replies?.whole && w.replies.count === 0 && (!helped || !!w.anchor?.note);
 
 /** What `messages` of DM `key` hold of the messages threads `wanted` hang
  *  on, by thread key; null for one they don't hold. */

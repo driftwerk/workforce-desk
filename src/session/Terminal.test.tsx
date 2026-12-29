@@ -9,6 +9,7 @@ import { NIGHT } from "../theme/builtin";
 import { useThemeStore } from "../theme/store";
 import { EMOJI_STACK } from "../theme/tokens";
 import { openTerminalLink, openUrl } from "../platform";
+import { resetWrote, wroteLately } from "../unread/wrote";
 import { Terminal, reattachPrefix } from "./Terminal";
 import type { ILinkHandler } from "@xterm/xterm";
 
@@ -101,6 +102,25 @@ describe("a terminal", () => {
     expect(typed()).toEqual([0x0e]);
     expect(newSession).toHaveBeenCalledTimes(1);
     useHost.setState(DEFAULT_HOST);
+    vi.unstubAllGlobals();
+  });
+
+  it("notes that you write to its session when you type or paste, not when a chord or a bare modifier is pressed", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    resetWrote();
+    const socket = { readyState: WebSocket.OPEN, send: vi.fn(), close: vi.fn() };
+    useDesk.setState({ hub: { ptySocket: () => socket } as never });
+    render(<Terminal sessionId="s1" />);
+    const field = terms.at(-1)!.field!;
+    const key = (init: KeyboardEventInit) => act(() => void field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
+    key({ key: "Shift", shiftKey: true });
+    key({ key: "c", metaKey: true });
+    expect(wroteLately("s1")).toBe(false);
+    key({ key: "y" });
+    expect(wroteLately("s1")).toBe(true);
+    resetWrote();
+    act(() => void field.dispatchEvent(new Event("paste", { bubbles: true })));
+    expect(wroteLately("s1")).toBe(true);
     vi.unstubAllGlobals();
   });
 

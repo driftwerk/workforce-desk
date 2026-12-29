@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type DeskHub, HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { DirectiveQuestion, Directives, DirectivesOpen } from "../hub/types";
 import { plainError } from "../ui/plainError";
+import { Chips, QuestionRow } from "../ui/Questions";
 
 // Act fully's directives: a few standing answers the boss asks for when Act
 // fully goes on ("May sessions merge pull requests Desk approves?"), kept as
@@ -182,58 +183,10 @@ type Use = ReturnType<typeof useDirectives>;
 /** How long "Kept." shows on a question once its answer is kept. */
 export const KEPT_MS = 2500;
 
-/** Answers as chips, one radio group: a tap or Space or Enter chooses one;
- *  the arrow keys (and Home and End) move to the next and choose it, as
- *  radios do. Only the chosen one is a tab stop. The chips stay focusable
- *  while a choice is saved, so the keyboard never loses its place. */
-function Chips({
-  options,
-  value,
-  onPick,
-  offline,
-  ...label
-}: {
-  options: readonly { key: string; label: string }[];
-  value: string | null;
-  onPick: (key: string) => void;
-  offline: boolean;
-} & ({ "aria-labelledby": string } | { "aria-label": string })) {
-  const on = options.findIndex((o) => o.key === value);
-  const keys = (e: React.KeyboardEvent<HTMLButtonElement>, at: number) => {
-    const n = options.length;
-    const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: n - 1 }[e.key];
-    if (to === undefined || offline) return;
-    e.preventDefault();
-    const next = (to + n) % n;
-    e.currentTarget.closest('[role="radiogroup"]')?.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
-    onPick(options[next]!.key);
-  };
-  return (
-    <span className="chip-row" role="radiogroup" {...label}>
-      {options.map((o, i) => (
-        <button
-          key={o.key}
-          type="button"
-          role="radio"
-          className={o.key === value ? "chip-btn on" : "chip-btn"}
-          aria-checked={o.key === value}
-          tabIndex={(on < 0 ? i === 0 : i === on) ? 0 : -1}
-          disabled={offline}
-          onClick={() => onPick(o.key)}
-          onKeyDown={(e) => keys(e, i)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </span>
-  );
-}
-
 /** One question: its answers as chips, one tap each. The chip shows chosen
  *  at once; the latest choice is saved after any still saving, then
  *  "Kept." shows a moment. */
 function Row({ q, d, sheet }: { q: DirectiveQuestion; d: Use; sheet: boolean }) {
-  const ids = useId();
   const connected = useDesk((s) => !!s.hub);
   const [chosen, setChosen] = useState<string | null>(null);
   const want = useRef<string | null>(null);
@@ -279,11 +232,7 @@ function Row({ q, d, sheet }: { q: DirectiveQuestion; d: Use; sheet: boolean }) 
             : `Used ${q.applied} times`
         : null;
   return (
-    <li className="dir-row">
-      <span className="dir-q" id={`${ids}-q`}>
-        {q.question}
-      </span>
-      <Chips options={q.answers} value={value} onPick={pick} offline={!connected} aria-labelledby={`${ids}-q`} />
+    <QuestionRow question={q.question} answer={(by) => <Chips options={q.answers} value={value} onPick={pick} offline={!connected} aria-labelledby={by} />}>
       {kept ? (
         <span className="dir-note state-done">Kept.</span>
       ) : (
@@ -311,7 +260,7 @@ function Row({ q, d, sheet }: { q: DirectiveQuestion; d: Use; sheet: boolean }) 
       <span className="sr-only" role="status">
         {kept ? "Kept." : ""}
       </span>
-    </li>
+    </QuestionRow>
   );
 }
 

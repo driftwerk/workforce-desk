@@ -55,6 +55,11 @@ const shown = async (alarms: Ringing[]) => {
   act(() => told.state!({ alarms, theme }));
 };
 
+it("says how many more wait behind what it shows", async () => {
+  await shown([alarm("a", "reminder", { more: 3 })]);
+  expect(screen.getByText("3 more for you. Answer this to see them.")).toBeTruthy();
+});
+
 it("says it is listening, and shows once it is first told, in the theme it is told", async () => {
   render(<AlarmWindow />);
   await act(async () => undefined);

@@ -55,6 +55,7 @@ on:
       - scripts/backend-tarball.sh
       - scripts/backend-smoke.sh
       - .cargo/config.toml
+      - .github/scripts/log-memory.sh
       - .github/workflows/backend-build.yml
 
 permissions:
@@ -265,7 +266,12 @@ jobs:
           ORT_SHARED: "1"
           ORT_DIR: ${{ github.workspace }}/onnxruntime
           POSTGRES_ARCHIVE: ${{ steps.pg-build.outputs.archive }}
-        run: OPENSSL_DIR="$RUNNER_TEMP/openssl" scripts/build-sidecars.sh
+        # With its memory in the log (DW-1313). A Desk commit from before
+        # log-memory.sh builds without it.
+        run: |
+          log=.github/scripts/log-memory.sh
+          [ -x "$log" ] || { log=; echo "::warning::No memory log at this Desk commit (${{ matrix.arch }})."; }
+          OPENSSL_DIR="$RUNNER_TEMP/openssl" $log scripts/build-sidecars.sh
 
       - name: Collect
         working-directory: desk

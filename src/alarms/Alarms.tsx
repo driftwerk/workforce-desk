@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDesk } from "../hub/store";
 import { invoke, subscribe } from "../platform";
 import { useTheme } from "../theme/store";
-import { partsOf, type Ringing } from "./alarm";
+import { frontOf, partsOf, type Ringing } from "./alarm";
 import { answer, told } from "../notices/sync";
 import { actOnNeed } from "../needs/store";
 import { openRinging } from "./open";
@@ -35,8 +35,8 @@ const asked = ({ id, act, part }: AlarmAction): void => {
 };
 
 /** Alarms, from the main window: what rang and was snoozed taken up again,
- *  the one that should be sounding sounding, and each popup shown where
- *  its alarms say, told what it shows and answered. */
+ *  the one that should be sounding sounding, and one popup shown of all that
+ *  is up, where it says, told what it shows and answered. */
 export function Alarms() {
   const ringing = useAlarms((s) => s.ringing);
   const theme = useTheme();
@@ -52,9 +52,10 @@ export function Alarms() {
   useEffect(() => {
     placing.current = placing.current
       .then(async () => {
-        const screens = ringing.length ? await invoke<Screens>("alarm_screens") : { screens: [], desk: null, active: null };
-        chosen.current = chooseScreens(ringing, screens, chosen.current);
-        const { shown, told: now } = plan(ringing, screens, chosen.current, fitted);
+        const front = frontOf(ringing);
+        const screens = front.length ? await invoke<Screens>("alarm_screens") : { screens: [], desk: null, active: null };
+        chosen.current = chooseScreens(front, screens, chosen.current);
+        const { shown, told: now } = plan(front, screens, chosen.current, fitted);
         told.current = now;
         await invoke<void>("alarm_windows_show", { shown });
         await Promise.all([...now].map(([label, alarms]) => sendAlarmState(label, { alarms, theme: themed.current })));

@@ -34,7 +34,6 @@ import {
   setAgentCadence,
   summaryOf,
   wireOf,
-  WORKING_NOTES,
 } from "./cadence";
 
 // How and when the boss tells you what happened: the card beside its chat
@@ -402,8 +401,8 @@ function Card({ agent, updates, onHide, hideRef }: { agent: Agent; updates: Upda
       {updates.held && <Held held={updates.held} />}
       <Failed status={updates.status} />
       <p className="faint small">
-        You can also just say it in the chat: “only tell me when something’s finished”, “nothing overnight”
-        {updates.offered.workingNotes ? ", “stop the working notes”" : ""}. {agent.name} changes this and says what it changed.
+        You can also just say it in the chat: “only tell me when something’s finished”, “nothing overnight”. {agent.name} changes this and says
+        what it changed.
       </p>
     </aside>
   );
@@ -594,20 +593,6 @@ function Settings({ agent, updates, place }: { agent: Agent; updates: Updates; p
         <span className="oversee-sub">Needs you Off: cards wait in Needs you and are counted in the roundup; nothing pings you. A reply to what you just said always comes.</span>
       )}
 
-      {offered.workingNotes && (
-        <fieldset className="upd-field upd-choices">
-          <legend>Working notes</legend>
-          <span className="oversee-sub">The short notes {agent.name} writes while sessions work: what it looked at, what it started, what it’s waiting on.</span>
-          <Choices
-            label="Which working notes show"
-            choices={WORKING_NOTES}
-            chosen={cadence.workingNotes}
-            onPick={(workingNotes) => save({ set: { workingNotes } })}
-            className="upd-presets upd-presets-wide"
-          />
-          <span className="oversee-sub">Hidden notes stay searchable, and the roundup sums them up.</span>
-        </fieldset>
-      )}
       {offered.channels && <WorkChannels agent={agent} updates={updates} />}
 
       <fieldset className="upd-field upd-choices">

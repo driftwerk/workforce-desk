@@ -23,7 +23,8 @@ import {
   frontier,
   mergeLists,
   nextSource,
-  notesOnly,
+  knownReplies,
+  noConversation,
   oldestOf,
   readDown,
   readInto,
@@ -480,10 +481,10 @@ export const useListing = (only?: string): Listing => {
         const m = loaded.get(t.parent);
         const anchor = m ? anchorOf(m) : (anchors[k] ?? undefined);
         const thread = histories[threadKey(key, t.parent)];
-        const replies = thread?.state === "ready" ? readRepliesOf(thread.messages, !thread.more) : readReplies[k]?.lastAt === t.lastAt ? readReplies[k].read : undefined;
+        const replies = knownReplies(thread, readReplies[k], t.lastAt);
         const helper = helpers?.get(t.parent);
         const words = { anchor, replies, title: helper?.title ?? null, reading: !!reading[k] };
-        return notesOnly(words) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
+        return noConversation(words, !!helper) ? [] : [dmRow(helper ? withHelper(t, helper) : t, owner, reads[k], anchor, words)];
       });
     });
     const rows = mergeLists(feedRows);

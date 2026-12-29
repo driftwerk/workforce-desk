@@ -1345,6 +1345,26 @@ export interface MentionedItem {
   /** Set aside after it was said three times: still answered or dropped
    *  from here. */
   parked?: boolean;
+  /** A form: the questions it asks on this one card, answered together. */
+  questions?: FormQuestion[];
+}
+
+/** One question of a form the boss asks on one card, each answered by its
+ *  key: its options, none for your own words, and `multi` where several of
+ *  them may be picked; its answer once the form was answered. */
+export interface FormQuestion {
+  key: string;
+  question: string;
+  options?: string[];
+  multi?: boolean;
+  answer?: string | null;
+}
+
+/** Your answer to one question of a form, by its key: every option picked
+ *  where it takes several. */
+export interface FormGiven {
+  key: string;
+  answer: string | string[];
 }
 
 /** An answer to what the boss asks: its words, or (from a newer hub)

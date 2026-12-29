@@ -88,7 +88,11 @@ describe("a helper's chip", () => {
   it("counts the hub's replies alone where it counts them so, else the helper's with its answers in main", () => {
     expect(helperReplies(helper({ replies: 2 }), thread, 1, true)).toBe(9);
     expect(helperReplies(helper({ replies: 2 }), thread, 1, false)).toBe(3);
-    expect(helperReplies(helper({ replies: 2 }), undefined, 1, true)).toBe(3);
+  });
+
+  it("counts only its answers in main, never its own notes, where that hub lists no thread for it", () => {
+    expect(helperReplies(helper({ replies: 2 }), undefined, 1, true)).toBe(1);
+    expect(helperReplies(helper({ replies: 2 }), undefined, 0, true)).toBe(0);
   });
 });
 
