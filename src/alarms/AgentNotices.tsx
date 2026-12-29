@@ -272,7 +272,7 @@ export function AgentNotices({ agent }: { agent: Agent }) {
             label={`Let ${name} notify me`}
             sub={
               off
-                ? `Off. Nothing ${name} sends pops up, makes a sound or is read out: it waits, unread, in the conversation. Reminders you set still ring, as Reminders says; job results don’t. A session that needs you has its own switch: right-click it, Notifications.`
+                ? `Off. Nothing ${name} sends pops up, makes a sound or is read out: it waits, unread, in the conversation. Reminders you set still ring, as Reminders says; job results don’t. Sessions ${name} runs go quiet too; one you run yourself has its own switch: right-click it, Notifications.`
                 : `On. Turn it off and nothing ${name} sends pops up, makes a sound or is read out: it waits, unread, in the conversation. Reminders you set still ring.`
             }
             on={!off}

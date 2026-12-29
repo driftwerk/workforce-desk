@@ -2,6 +2,7 @@ import { heldKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import { useNeedsYou } from "../needs/store";
 import { useSettings } from "../settings/store";
+import { bossDriving } from "../unread/bossHeld";
 import { dmOf, levelOf } from "../unread/prefs";
 import { wroteLately } from "../unread/wrote";
 import type { Ringing } from "./alarm";
@@ -12,7 +13,7 @@ import type { Ringing } from "./alarm";
 //
 // - An agent's Off ("Let X notify me", or its Notifications in the sidebar):
 //   its notifications, messages, cards and roundups, wherever it says them,
-//   and its scheduled jobs' results.
+//   the sessions it drives as their boss, and its scheduled jobs' results.
 // - "Pop up in Desk" of an agent's, unticked: the same, but for its jobs,
 //   which "Pop up X's reminders" says.
 // - A room's Off: what is said there.
@@ -26,6 +27,8 @@ import type { Ringing } from "./alarm";
 const agentOf = (r: Ringing): string | null => {
   if (r.notice) return `${r.notice.hubId}/${r.notice.agentId}`;
   if (r.place?.kind === "dm" || r.place?.kind === "dm-thread") return `${r.place.hub}/${r.place.agent}`;
+  // A session it runs says it needs you as one of its own ways to reach you.
+  if (r.place?.kind === "session") return bossDriving(r.place.session);
   return r.by ?? (r.kind === "job" ? r.agentKey : null);
 };
 

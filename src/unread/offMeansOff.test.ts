@@ -49,6 +49,7 @@ const { handled } = await import("../hubs/follow");
 const { noticesMoved, resetNotices } = await import("../notices/sync");
 const { noticesFrom, resetSent } = await import("./notices");
 const { resetWrote, wroteTo, WROTE_MS } = await import("./wrote");
+const { useCharges } = await import("../crew/chargeStore");
 const { useNeedsYou } = await import("../needs/store");
 const { levelOf, resetLevels, setLevel } = await import("./prefs");
 const { mutesKnown, resetMutes, setAgentLevel, turnedOn } = await import("../notices/mutes");
@@ -288,6 +289,24 @@ describe("a session", () => {
     await says("desk", "b", "notification", { notification: { id: "n2", title: "s2 needs you", needs: "i2" } });
     await settled();
     expect(about()).toEqual(["n2"]);
+  });
+
+  it("a boss that is off drives pops up nothing, and one you drive still does", async () => {
+    const charge = (session: string, wheel: string, boss = "desk") => ({ session, boss, group: null, wheel });
+    useCharges.setState({ bySession: { s1: charge("s1", "boss"), s2: charge("s2", "person"), s3: charge("s3", "boss", "home/desk") } as never });
+    const stop = restoreAlarms();
+    start(s("s1", "working"), s("s2", "working"), s("s3", "working"));
+    waits("s1");
+    waits("s2");
+    await vi.waitFor(() => expect(about().sort()).toEqual(["s1", "s2"]));
+    await setAgentLevel("local", "desk", "off");
+    expect(about()).toEqual(["s2"]);
+    // The CLI's own dialog, which its boss's settings never hold.
+    waits("s3", { pending: { id: "p", tool: "Trust", kind: "trust" } } as never);
+    await settled();
+    expect(about()).toEqual(["s2"]);
+    useCharges.setState({ bySession: {} });
+    stop();
   });
 
   it("you wrote to in the last few minutes pops up nothing, and does again after", async () => {

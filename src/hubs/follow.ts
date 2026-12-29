@@ -197,7 +197,8 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
-  await mutesKnown([{ hubId: hub.id, agentId: d.agentId }]);
+  // What you asked aloud is answered at once, by what its hub last said.
+  if (!d.spoken) await mutesKnown([{ hubId: hub.id, agentId: d.agentId }]);
   // What rings, or notifies, on its own has its pop-up from `alarmsFrom`.
   if (notice && !said?.mark?.alarm && !said?.mark?.notification && d.kind !== "notification") notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;

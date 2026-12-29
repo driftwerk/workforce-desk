@@ -13,7 +13,7 @@ import type { MessageAt, Place } from "./places";
 import { levelOf, type NotifyLevel } from "./prefs";
 import { laterPoint, pointOf } from "./reads";
 import { keyOf, LOCAL, machineOf } from "../hub/machines";
-import { bossHolds } from "./bossHeld";
+import { bossDriving, bossHolds } from "./bossHeld";
 import { wroteTo } from "./wrote";
 
 // One gate for every heads-up Desk pops up of its own: a session, a DM, a
@@ -60,7 +60,7 @@ const sent = new Set<string>();
 /** Pops up `n` if it may interrupt you, from the main window, once, while
  *  Desk isn't in front, and once Desk knows whether its agent is muted. */
 export function notifyPlace(n: Notice): void {
-  const of = n.place.kind === "dm" ? `${n.place.hub}/${n.place.agent}` : n.by;
+  const of = n.place.kind === "dm" ? `${n.place.hub}/${n.place.agent}` : n.place.kind === "session" ? bossDriving(n.place.session) : n.by;
   if (!of) return pop(n);
   const at = of.indexOf("/");
   onceMuteKnown(of.slice(0, at), of.slice(at + 1), () => pop(n));
