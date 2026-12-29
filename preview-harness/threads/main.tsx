@@ -36,8 +36,7 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } f
 // chat open is the agent's boss conversation over that group), view=<view>
 // (another screen than Rooms; needs: Needs you in main's place), settings=1
 // (Settings open, as Desk's window shows it in place of the sidebar,
-// Threads and the stage), summaries=1 (the hub sums its threads up, but for
-// every third).
+// Threads and the stage).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -223,7 +222,6 @@ useDesk.setState({
   rooms: Object.fromEntries(ROOMS.map((r) => [r.id, { id: r.id, name: r.name, members: [], createdAt: ago(9000), updatedAt: ago(10) }])) as never,
 } as never);
 useUi.setState({ dmThreads: {} });
-if (q.get("panel") === "1") useDesk.setState({ openId: "s-acme-web" });
 if (q.get("settings") === "1") useUi.getState().openSettings();
 useChat.getState().openDm(GROUP ? bossKey(`${HUB}/${SHOWN}`, { group: "g-1", scope: "g-1" }) : `${HUB}/${SHOWN}`);
 const pick = q.get("pick");
@@ -252,7 +250,7 @@ const panels =
       ]
     : [];
 function Shell() {
-  const thread = useThreadPanel();
+  const thread = useThreadPanel(panels.length);
   const shown = thread ? [...panels, thread] : panels;
   const layout = useThreadsLayout(shown.length, !!thread);
   const mainKey = useMainKey();

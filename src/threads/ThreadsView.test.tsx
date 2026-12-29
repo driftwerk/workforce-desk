@@ -11,7 +11,8 @@ import { useUi } from "../shell/ui";
 import { selectThread, setThreadsOpen, stageWanted, useThreads } from "./store";
 import { helperChild } from "./testing";
 import { ThreadsDock, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
-import { ThreadsPlace } from "./layout";
+import { BAR_PX, stageMin, ThreadsPlace } from "./layout";
+import { SIDE_WIDTH } from "../shell/sideWidth";
 
 // The view on the far right of an agent's chat: folded to its slim bar,
 // open as a list, and back, on whichever hub it lists from.
@@ -81,7 +82,7 @@ const hub = (features: string[]) => {
 /** The thread open on the stage's far right, with `columns` more open
  *  there, and the dock beyond them, as Desk's window places them. */
 function Dock({ columns = 0 }: { columns?: number }) {
-  const thread = useThreadPanel();
+  const thread = useThreadPanel(columns);
   const layout = useThreadsLayout(columns + (thread ? 1 : 0), !!thread);
   return (
     <ThreadsPlace.Provider value={layout}>
@@ -360,19 +361,20 @@ describe("the one thread open, on the far right", () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a"), thread("b")];
     useUi.setState({ panelFocus: null });
-    useDesk.setState({ openId: null });
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 288 + 780 });
-    render(<Dock />);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: SIDE_WIDTH + stageMin(1) + BAR_PX - 1 });
+    const { rerender } = render(<Dock />);
     await screen.findByRole("complementary", { name: "Threads, closed" });
     act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
     expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
     act(() => useUi.getState().unfocusPanel());
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: SIDE_WIDTH + stageMin(1) + BAR_PX });
     act(() => window.dispatchEvent(new Event("resize")));
-    act(() => useDesk.setState({ openId: "s1" }));
     act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));
+    expect(useUi.getState().panelFocus).toBeNull();
+    act(() => selectThread(null));
+    rerender(<Dock columns={1} />);
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
     expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
-    act(() => useDesk.setState({ openId: null }));
   });
 
   it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {

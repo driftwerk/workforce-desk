@@ -383,7 +383,6 @@ export function App() {
   }, true, { fromFields: false });
 
   const sessionName = useSessionName(open?.id, open?.name ?? "");
-  const thread = useThreadPanel();
   const beside = useAgentPanel();
   const mainName = useMainName();
   const mainKey = useMainKey();
@@ -458,6 +457,7 @@ export function App() {
       ),
     });
   }
+  const thread = useThreadPanel(panels.length);
   if (thread) panels.push(thread);
   const threadsLayout = useThreadsLayout(panels.length, thread !== null);
   return (

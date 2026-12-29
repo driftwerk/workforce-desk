@@ -538,11 +538,11 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
 }
 
 /** The one thread open in Desk's main window, as the stage's far right
- *  column: the one the view or a search opened, while its agent's chat
- *  shows, forgotten once it is gone for good or another agent's chat
- *  shows; else one opened beside a room or a DM. Keeps every thread read
- *  meanwhile, for the view and the Unread page. */
-export function useThreadPanel(): OpenPanel | null {
+ *  column beside the `others` open there: the one the view or a search
+ *  opened, while its agent's chat shows, forgotten once it is gone for good
+ *  or another agent's chat shows; else one opened beside a room or a DM.
+ *  Keeps every thread read meanwhile, for the view and the Unread page. */
+export function useThreadPanel(others = 0): OpenPanel | null {
   const chat = useChatAgent();
   useThreadsFeed(chat !== null);
   useEffect(oneThreadOpen, []);
@@ -565,8 +565,7 @@ export function useThreadPanel(): OpenPanel | null {
   const opened = shown && !gone ? refKey(shown) : room ? `room:${room.room.id}/${room.thread}` : dm ? `${agentKey(dm.agent)}#${dm.parent}` : null;
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
-  const columns = useColumnsOpen().split("\n").filter(Boolean).length;
-  const narrow = crowded({ window, side, columns, bar: chat !== null });
+  const narrow = crowded({ window, side, columns: others + 1, bar: chat !== null });
   useEffect(() => {
     if (opened && narrow) useUi.getState().focusPanel("thread");
     // Only a thread opening fills the stage, not the window narrowing.

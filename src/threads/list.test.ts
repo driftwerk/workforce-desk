@@ -109,6 +109,7 @@ describe("parseThread", () => {
     expect(parseThread({ parent: "p", replies: 1, summary: null, line: 7 })).toMatchObject({ summary: null, line: null });
     expect(parseThread({ parent: "p", replies: 1, summary: "", line: "" })).toMatchObject({ summary: null, line: null });
     expect(parseThread({ parent: "p", replies: 1, summary: "  \n ", line: "\t", name: " " })).toMatchObject({ summary: null, line: null, name: null });
+    expect(parseThread({ parent: "p", replies: 1, summary: " Signing key\n", line: "  rotate the signing key tonight " })).toMatchObject({ summary: "Signing key", line: "rotate the signing key tonight" });
   });
 });
 

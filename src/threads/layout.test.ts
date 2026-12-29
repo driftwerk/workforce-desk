@@ -85,10 +85,6 @@ describe("crowded", () => {
     expect(at(260 + stageMin(1) + BAR_PX, 1, true)).toBe(false);
     expect(at(260 + stageMin(2) + BAR_PX - 1, 2, true)).toBe(true);
   });
-
-  it("weighs a thread about to open as one column", () => {
-    expect(at(260 + stageMin(1) - 1, 0)).toBe(true);
-  });
 });
 
 describe("columnsOpen", () => {

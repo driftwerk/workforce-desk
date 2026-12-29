@@ -37,7 +37,7 @@ export const stageMin = (columns: number): number => (columns ? COLUMNS_MAIN_MIN
  *  the folded view's bar where `bar`: a thread opening there fills the
  *  stage instead. */
 export const crowded = ({ window, side, columns, bar }: { window: number; side: number; columns: number; bar: boolean }): boolean =>
-  window - side - (bar ? BAR_PX : 0) < stageMin(Math.max(1, columns));
+  window - side - (bar ? BAR_PX : 0) < stageMin(columns);
 
 /** The view's layout in a `window` px wide window whose sidebar takes
  *  `side`, with `columns` open on the stage's right, a thread among them
