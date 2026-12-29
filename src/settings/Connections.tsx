@@ -573,6 +573,27 @@ function ConnectionCard({
     );
   }
 
+  // On an app of its own, it is approved again on the one it keeps, in
+  // place: no app is asked for, and its agents keep it.
+  if (reconnecting && c.appPerConnection) {
+    return (
+      <div className="conn-card" aria-label={`Reconnect ${x.name}`}>
+        <b>Reconnect {x.name}</b>
+        <ApproveAgain
+          api={api}
+          connector={c}
+          connection={x}
+          onDone={async () => {
+            setReconnecting(false);
+            await reload();
+          }}
+          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? x.name : undefined))}
+          onCancel={() => setReconnecting(false)}
+        />
+      </div>
+    );
+  }
+
   if (reconnecting) {
     return (
       <div className="conn-card">
@@ -1103,7 +1124,7 @@ export function AppSignIn({
 
   const askToSetUp = () => {
     if (!agent) return;
-    if (askAgent(agent.id, setUpRequest(c.name, "me", name?.trim() || undefined))) useUi.getState().closeSettings();
+    if (askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? name?.trim() || undefined : undefined))) useUi.getState().closeSettings();
     else setProblem(`${agent.name} isn’t on this computer to ask. Use an app you have already.`);
   };
 

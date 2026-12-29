@@ -15,6 +15,7 @@ export function ApproveAgain({
   onDone,
   agent: given,
   onAsk,
+  onCancel,
 }: {
   api: ConnectionsApi;
   connector: Connector;
@@ -24,6 +25,8 @@ export function ApproveAgain({
   agent?: { id: string; name: string };
   /** Asks `agent` to set the app up; whether it could be asked. */
   onAsk: (agent: { id: string; name: string }) => boolean;
+  /** Leaves it, where the person asked for it (Reconnect). */
+  onCancel?: () => void;
 }) {
   const manager = useSetUpAgent();
   const agent = given ?? manager;
@@ -56,6 +59,11 @@ export function ApproveAgain({
   };
 
   const note = checkTheWorkspace(c, x.name);
+  const leave = onCancel && (
+    <button type="button" className="btn btn-sm btn-ghost" onClick={onCancel}>
+      Cancel
+    </button>
+  );
   const state = appOfConnection(c, x.id);
 
   if (started) return <WaitingFor service={c.name} started={started} note={note} onCancel={() => void cancel()} />;
@@ -74,7 +82,7 @@ export function ApproveAgain({
             connector={c}
             note={note}
             {...(c.appPerConnection ? { keep: beginOn } : { onKept: onDone })}
-            onCancel={agent ? () => setOwn(false) : undefined}
+            onCancel={agent ? () => setOwn(false) : onCancel}
           />
         </>
       );
@@ -91,6 +99,7 @@ export function ApproveAgain({
               ? `Desk’s address changed, so ${x.name} can’t be approved again yet.`
               : `Your ${c.name} app isn’t kept, so ${x.name} can’t be approved again yet.`}
           </span>
+          {leave}
           <button type="button" className="link small" onClick={() => setOwn(true)}>
             I have an app already
           </button>
@@ -121,6 +130,7 @@ export function ApproveAgain({
         <span className="small">
           Approve Desk on {c.name} again to carry on with {x.name}.
         </span>
+        {leave}
         <button type="button" className="btn btn-sm btn-signal" disabled={busy} onClick={() => void begin()}>
           {busy ? "Starting…" : "Approve again"}
         </button>

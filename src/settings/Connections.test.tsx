@@ -509,6 +509,62 @@ describe("signing in on the person's own app", () => {
     expect(screen.getByText("Slack’s page should name Harbor. If it names another, cancel.")).toBeTruthy();
   });
 
+  it("reconnects a Slack workspace in place on the app Desk keeps for it, asking for none", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    withDeskAgent();
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "ready" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "connected" as const, account: "Acme" })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    const reconnect = () => fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    reconnect();
+    expect(screen.queryByRole("button", { name: "I have an app already" })).toBeNull();
+    expect(screen.queryByLabelText("Client ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    reconnect();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve again" }));
+    });
+    expect(a.approveAgain).toHaveBeenCalledWith("slack", "all~~default");
+    expect(screen.getByText("Slack’s page should name Acme. If it names another, cancel.")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(within(service("Slack")).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(a.list).toHaveBeenCalledTimes(2);
+    expect(a.start).not.toHaveBeenCalled();
+    expect(a.setPicks).not.toHaveBeenCalled();
+    expect(a.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("asks for a workspace's app on Reconnect only where Desk hasn't kept it", async () => {
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "missing" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    typeApp("4.4", "s-4");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
+    });
+    expect(a.approveAgain).toHaveBeenCalledWith("slack", "all~~default", { id: "4.4", secret: "s-4" });
+    expect(a.start).not.toHaveBeenCalled();
+  });
+
+  it.each(["Google", "FreeAgent"])("sends no typed name along when the agent is asked to set %s up", async (name) => {
+    withDeskAgent();
+    const make = name === "Google" ? google : freeagent;
+    await show(api([make({ app: "missing", signInReady: false })]));
+    fireEvent.click(within(service(name)).getByRole("button", { name: "Connect" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Work" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked).toEqual([{ agent: "desk", text: expect.stringContaining(`Set up ${name} for yourself:`) }]);
+  });
+
   it("offers no approving again to a connection that doesn't need it", async () => {
     await show(api([freeagent({ connections: [connection({ id: "all~~acme", name: "Acme Ltd" })] })]));
     fireEvent.click(within(service("FreeAgent")).getByRole("button", { name: "Manage" }));
