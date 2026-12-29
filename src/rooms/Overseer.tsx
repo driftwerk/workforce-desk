@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
-import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
+import { readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
 import type {
   DirectivesOpen,
@@ -9,6 +9,7 @@ import type {
   BriefGroup,
   DecisionLine,
   DeskExtras,
+  FormQuestion,
   MentionedAway,
   MentionedItem,
   MentionedUpdate,
@@ -34,6 +35,7 @@ import { useSettled, useSettledBy } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Answers, settledHere } from "./Answers";
 import { settledAlready, useCards } from "./cards";
+import { FormCard } from "../needs/FormCard";
 
 // What the boss says in your chat with it, laid out as the agreed "Update"
 // board has it, in Desk's own tokens and never boxed:
@@ -446,7 +448,7 @@ function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   if (!updates) return null;
   return (
     <>
-      <span>{reportsOf(readUpdates(updates.settings).cadence, offeredBy(updates.options))}</span>
+      <span>{reportsOf(readUpdates(updates.settings).cadence)}</span>
       <button type="button" className="btn btn-sm rnd-foot-change" onClick={() => openAgentSettings(agent)}>
         Change how {boss ?? "it"} reports
       </button>
@@ -560,6 +562,7 @@ function Needs({
   notes,
   generalizes,
   told,
+  questions,
 }: {
   id: string;
   age?: string | null;
@@ -574,6 +577,9 @@ function Needs({
   /** Faint lines last: what isn't held up, what it holds up, the boss's
    *  notes. */
   notes: readonly (string | null | undefined)[];
+  /** A form's questions, answered together on this card in place of its
+   *  answers. */
+  questions?: readonly FormQuestion[];
 }) {
   return (
     <section className="needs" aria-label="Needs you">
@@ -588,15 +594,19 @@ function Needs({
           <span className="needs-rec">I'd say:</span> {recommendation}
         </p>
       )}
-      <Answers
-        id={id}
-        label={question}
-        options={options}
-        recommendation={recommendation}
-        parked={parked}
-        generalizes={generalizes}
-        told={told}
-      />
+      {questions?.length ? (
+        <DmForm id={id} questions={questions} parked={parked} />
+      ) : (
+        <Answers
+          id={id}
+          label={question}
+          options={options}
+          recommendation={recommendation}
+          parked={parked}
+          generalizes={generalizes}
+          told={told}
+        />
+      )}
       {notes
         .filter((n): n is string => !!n?.trim())
         .map((n, i) => (
@@ -606,6 +616,14 @@ function Needs({
         ))}
     </section>
   );
+}
+
+/** A form in the chat, answered on the hub keeping its card; one set
+ *  aside, dropped there too. A form never generalizes: its questions carry
+ *  their own answers. */
+function DmForm({ id, questions, parked }: { id: string; questions: readonly FormQuestion[]; parked?: boolean }) {
+  const { cards, connected } = useCards();
+  return <FormCard id={id} questions={questions} connected={connected} send={(given) => cards().answerForm(id, given)} drop={parked ? () => cards().dropItem(id) : undefined} />;
 }
 
 /** What still waits on you: as the hub lays each out when it does, else
@@ -689,23 +707,40 @@ function ForYouPost({ item, content }: { item: MentionedItem; content: string })
   );
 }
 
-/** A needs-you or still-waiting message of its own. */
+/** What ends a form's listing its hub cut short: how many more questions
+ *  Desk shows. */
+const MORE_IN_DESK = /^…and (\d+) more questions? in Desk$/;
+
+/** Whether `p` is a form's `questions` in words, one to a line, as its
+ *  hub lists them where no form is drawn: all of them, or the first that
+ *  fit and how many more Desk shows. */
+export const listsForm = (p: string, questions: readonly FormQuestion[]): boolean => {
+  const lines = p.split("\n").map((l) => l.trim());
+  const more = Number(MORE_IN_DESK.exec(lines.at(-1) ?? "")?.[1] ?? 0);
+  const listed = more ? lines.slice(0, -1) : lines;
+  return lines.length > 0 && listed.length + more === questions.length && listed.every((l, i) => l.startsWith(`${i + 1}. ${questions[i]!.question}`));
+};
+
+/** A needs-you or still-waiting message of its own; a form's questions
+ *  drawn on it, never also read out of its words. */
 function NeedsYouPost({ item, content }: { item: MentionedItem; content: string }) {
   const post = readNeedsPost(content);
   const read = readNeed(post.text);
+  const form = !!item.questions?.length;
   return (
     <div className="msg-text overseer">
       <Needs
         id={item.itemId}
         age={post.age}
         question={item.question?.trim() || read.question}
-        items={item.items ?? read.items}
-        rest={item.question ? undefined : read.rest}
+        items={item.items ?? (form ? [] : read.items)}
+        rest={item.question || form ? undefined : read.rest}
+        questions={item.questions}
         recommendation={item.recommendation || post.recommendation}
         options={item.options ?? []}
         parked={item.parked}
         generalizes={item.generalizes}
-        notes={[item.notBlocking, post.holdingUp, ...post.notes]}
+        notes={[item.notBlocking, post.holdingUp, ...post.notes.filter((p) => !item.questions || !listsForm(p, item.questions))]}
       />
     </div>
   );

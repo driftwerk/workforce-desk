@@ -155,13 +155,14 @@ const FoundGroup = ({ t, terms, q, now, on }: { t: FoundThread; terms: string[];
   </div>
 );
 
-/** The results in the list's place: the filters, what was found, grouped by
- *  thread, best match first, and the hubs it couldn't search fully. */
-export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }) {
+/** The results in the list's place, for agent `agent`'s search alone: the
+ *  filters, what was found, grouped by thread, best match first, and the
+ *  hubs it couldn't search fully. */
+export function FoundList({ agent, q, rows }: { agent: string; q: string; rows: readonly ThreadRow[] }) {
   const filters = useThreadFind((s) => s.filters);
   const sources = useThreadFind((s) => s.sources);
   const older = useThreadFind((s) => s.older);
-  const ran = useThreadFind((s) => s.ran);
+  const searched = useThreadFind((s) => s.ran === q && s.scope === agent);
   const open = useThreads((s) => s.selected);
   const find = useThreads((s) => s.find);
   const now = useMinute();
@@ -169,7 +170,6 @@ export function FoundList({ q, rows }: { q: string; rows: readonly ThreadRow[] }
   const found = useMemo(() => foundOf(sources, byKey, filters), [sources, byKey, filters]);
   const terms = useMemo(() => findTerms(q), [q]);
   const on = open && find?.at ? `${refKey(open)}@${find.at}` : null;
-  const searched = ran === q;
   useEffect(() => {
     if (!open && filters.within === "open") setFindFilters({ within: "all" });
   }, [open, filters.within]);

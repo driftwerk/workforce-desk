@@ -11,6 +11,7 @@ import {
   findMore,
   findTerms,
   foundOf,
+  hubPlan,
   kept,
   mergeFound,
   NO_FILTERS,
@@ -266,7 +267,7 @@ describe("a search", () => {
     asked.dm = [];
     asked.dmPages = null;
     asked.hang = false;
-    useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, sources: {}, older: [], asked: 0 });
+    useThreadFind.setState({ text: "", filters: NO_FILTERS, ran: null, scope: null, sources: {}, older: [], asked: 0 });
   });
   afterEach(() => {
     useDesk.setState({ hub: null });
@@ -295,8 +296,8 @@ describe("a search", () => {
     await settle();
     expect(asked.urls).toHaveLength(1);
     const params = new URL(asked.urls[0]!, "http://x").searchParams;
-    expect(Object.fromEntries(params)).toEqual({ q: "rate limit", limit: "50", from: "you", after: "2026-12-19T00:00:00.000Z", finished: "false" });
-    expect(useThreadFind.getState()).toMatchObject({ older: [] });
+    expect(Object.fromEntries(params)).toEqual({ q: "rate limit", limit: "50", agent: "main", from: "you", after: "2026-12-19T00:00:00.000Z", finished: "false" });
+    expect(useThreadFind.getState()).toMatchObject({ older: [], scope: "new/main" });
     expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/main#m1"]);
     asked.urls = [];
     runFind(ask, "old/finch");
@@ -322,12 +323,13 @@ describe("a search", () => {
     asked.body = { threads: [hubThread("main", "m1", 0.5, [{ id: "r1", at: "2026-12-03T11:48:00Z" }]), hubThread("kestrel", "k1", 0.4, [{ id: "r2", at: "2026-12-03T11:48:00Z" }])], more: false };
     runFind({ q: "rate", filters: { ...NO_FILTERS, within: "open" }, open: { kind: "dm", hub: "new", agent: "main", parent: "m1" }, now: 0 }, "new/main");
     await settle();
-    expect(new URL(asked.urls[0]!, "http://x").searchParams.get("in")).toBe("m1");
+    const params = new URL(asked.urls[0]!, "http://x").searchParams;
+    expect([params.get("agent"), params.get("in")]).toEqual(["main", "m1"]);
     expect(search).not.toHaveBeenCalled();
     expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/main#m1"]);
   });
 
-  it("keeps to that agent's threads: another agent's on its hub left out, this computer's rooms never asked", async () => {
+  it("keeps to that agent's threads, asking its hub for them alone: another agent's an older hub still sends left out, this computer's rooms never asked", async () => {
     useChat.setState({
       hubs: [{ id: "new", label: "Team hub", url: "http://new.test", local: false }] as never,
       roster: [
@@ -341,9 +343,18 @@ describe("a search", () => {
     asked.body = { threads: [hubThread("main", "m1", 0.5, [{ id: "r1", at: "2026-12-03T11:48:00Z" }]), hubThread("kestrel", "k1", 0.4, [{ id: "r2", at: "2026-12-03T11:48:00Z" }])], more: false };
     runFind({ q: "rate", filters: NO_FILTERS, open: null, now: 0 }, "new/kestrel");
     await settle();
+    expect(new URL(asked.urls[0]!, "http://x").searchParams.get("agent")).toBe("kestrel");
     expect(search).not.toHaveBeenCalled();
     expect(Object.keys(useThreadFind.getState().sources)).toEqual(["threads:new"]);
     expect(useThreadFind.getState().sources["threads:new"]!.threads.map((t) => t.key)).toEqual(["new/kestrel#k1"]);
+  });
+
+  it("asks for every agent's threads where it searches more than one", async () => {
+    const hub = { id: "new", label: "Team hub", url: "http://new.test", local: false } as never;
+    asked.body = { threads: [], more: false };
+    const plan = hubPlan(hub, new Set([FEATURES.threadsSearch]), owners, false, { q: "rate", filters: NO_FILTERS, open: null, now: 0 });
+    await plan.reads[0]!.read(null);
+    expect(new URL(asked.urls[0]!, "http://x").searchParams.has("agent")).toBe(false);
   });
 
   it("reads an older hub's DM a page further, its matches added to the DM's group", async () => {
@@ -411,9 +422,9 @@ describe("a search", () => {
   });
 
   it("forgets what it found once the words are cleared by hand", () => {
-    useThreadFind.setState({ text: "rate", ran: "rate", sources: { rooms: source("rooms", "Laptop", "ready", []) }, older: ["Old hub"], asked: 4 });
+    useThreadFind.setState({ text: "rate", ran: "rate", scope: "new/main", sources: { rooms: source("rooms", "Laptop", "ready", []) }, older: ["Old hub"], asked: 4 });
     setFindText("");
-    expect(useThreadFind.getState()).toMatchObject({ text: "", ran: null, sources: {}, older: [], asked: 5 });
+    expect(useThreadFind.getState()).toMatchObject({ text: "", ran: null, scope: null, sources: {}, older: [], asked: 5 });
     setFindText("r");
     expect(useThreadFind.getState()).toMatchObject({ text: "r", asked: 5 });
   });

@@ -344,9 +344,12 @@ export interface FindAsk {
   now: number;
 }
 
-/** Hub `hub`'s threads searched for `ask`, from `cursor`. */
+/** Hub `hub`'s threads searched for `ask`, from `cursor`: where `owners` is
+ *  one agent, that agent's alone, which an older hub that doesn't know
+ *  `agent` leaves to `parseFound`. */
 export const searchHubThreads = async (hub: HubAccount, ask: FindAsk, owners: ReadonlyMap<string, FoundOwner>, cursor: string | null): Promise<FoundPage> => {
   const params = new URLSearchParams({ q: ask.q, limit: String(FOUND_PAGE) });
+  if (owners.size === 1) params.set("agent", [...owners.keys()][0]!);
   if (ask.filters.from !== "anyone") params.set("from", ask.filters.from);
   if (ask.open?.kind === "dm" && ask.filters.within === "open") params.set("in", ask.open.parent);
   const after = afterOf(ask.filters.when, ask.now);
@@ -418,6 +421,9 @@ export interface FindState {
   filters: FindFilters;
   /** The words the sources were last asked for; null before any ask. */
   ran: string | null;
+  /** The agent whose threads alone the sources were last asked for; null
+   *  where a search keeps to none. */
+  scope: string | null;
   sources: Record<string, FoundSource>;
   /** Hubs searched as older hubs are: each DM's own messages only. */
   older: string[];
@@ -431,13 +437,14 @@ export interface Finder {
   setText: (text: string) => void;
   setFilters: (f: Partial<FindFilters>) => void;
   clear: () => void;
-  /** Searches every source of `plan` for `q` afresh. */
-  run: (q: string, plan: FindPlan) => void;
+  /** Searches every source of `plan` for `q` afresh, for agent `scope`'s
+   *  threads alone where it names one. */
+  run: (q: string, plan: FindPlan, scope?: string) => void;
   /** Reads the next page of each source that has more. */
   more: () => void;
 }
 
-const NOTHING_ASKED = { ran: null, sources: {}, older: [] } satisfies Partial<FindState>;
+const NOTHING_ASKED = { ran: null, scope: null, sources: {}, older: [] } satisfies Partial<FindState>;
 
 export const finder = (): Finder => {
   const use = create<FindState>(() => ({ text: "", filters: NO_FILTERS, ...NOTHING_ASKED, asked: 0 }));
@@ -464,12 +471,13 @@ export const finder = (): Finder => {
     setText: (text) => use.setState((s) => (text.trim() ? { text } : { text, ...NOTHING_ASKED, asked: s.asked + 1 })),
     setFilters: (f) => use.setState((s) => ({ filters: { ...s.filters, ...f } })),
     clear: () => use.setState((s) => ({ text: "", filters: NO_FILTERS, ...NOTHING_ASKED, asked: s.asked + 1 })),
-    run: (q, plan) => {
+    run: (q, plan, scope) => {
       const asked = use.getState().asked + 1;
       reads = new Map(plan.reads.map((r) => [r.key, r]));
       use.setState({
         asked,
         ran: q,
+        scope: scope ?? null,
         older: plan.older,
         sources: Object.fromEntries(plan.reads.map((r) => [r.key, { kind: r.kind, label: r.label, state: "loading", threads: [], next: null, capped: false } satisfies FoundSource])),
       });

@@ -155,3 +155,29 @@ describe("telling you of a quick reply", () => {
     }
   });
 });
+
+describe("a boss's working note", () => {
+  const note: HubMessage = { id: "m1", from: "agent", text: "| PR | Checks |\n| --- | --- |\n| #4 | 9/12 |", mark: { note: true } };
+  const card: HubMessage = { id: "m1", from: "agent", text: "Which branch?\n\n```wf-form\n{}\n```", mark: { note: true } };
+  const yours: HubMessage = { id: "m1", from: "user", text: "ship it", mark: { note: true } };
+
+  it("never tells you of it, in its DM or a thread of it, whatever its hub says of notifying", () => {
+    for (const channel of [DESK_DM, threadChannel("p1")])
+      for (const n of [note, { ...note, mark: { note: true, notify: true } }]) expect(deliveryNotice(hub, delivered({ kind: "notice", channel }), n, "Allan")).toBeNull();
+  });
+
+  it("tells you of its words to you, a card it carries, and your own words, as before", () => {
+    expect(deliveryNotice(hub, delivered(), told, "Allan")).toMatchObject({ title: "Allan · Message", body: "The export is merged." });
+    expect(deliveryNotice(hub, delivered({ kind: "question" }), card, "Allan")).toMatchObject({ body: "Which branch?" });
+    expect(deliveryNotice(hub, delivered(), yours, "Allan")).not.toBeNull();
+  });
+
+  it("is never read aloud, said aloud or as an update", () => {
+    readDelivered(hub, allan, delivered({ spoken: true }), note);
+    readDelivered(hub, allan, delivered({ kind: "notice" }), note);
+    readDelivered(hub, allan, delivered({ spoken: true, channel: threadChannel("p1") }), note);
+    expect([bossTold, quickTold, announceElsewhere, readAloud, readUpdate].map((f) => vi.mocked(f).mock.calls.length)).toEqual([0, 0, 0, 0, 0]);
+    readDelivered(hub, allan, delivered({ spoken: true }), card);
+    expect(readAloud).toHaveBeenCalledWith(allan, card.text);
+  });
+});

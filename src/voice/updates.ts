@@ -1,4 +1,5 @@
-import type { HubMessage } from "../chat/history";
+import { fromHub, type HubMessage } from "../chat/history";
+import { isWorkingNote } from "../chat/notes";
 import type { DeliveryKind } from "../chat/types";
 import type { EventKind, MentionedUpdate } from "../hub/types";
 import type { VoiceSpec } from "../platform";
@@ -113,7 +114,7 @@ const linesOf = (u: MentionedUpdate): EventKind[] => [
  *  beside them (a working note, a notice, a reaction), or anything else. */
 export const newsOf = (kind: DeliveryKind, said: HubMessage): readonly News[] | null => {
   const { mark, desk } = said;
-  if (mark?.note || mark?.noticed || mark?.notice || mark?.reacts_to) return null;
+  if (isWorkingNote(fromHub(said)) || mark?.noticed || mark?.notice || mark?.reacts_to) return null;
   if (ASKS.has(kind) || desk?.item || desk?.directives || desk?.needsList?.length) return ["needs_you"];
   if (mark?.told) return mark.said ? [reportOf(mark.said)] : null;
   if (desk?.update?.roundup) return ["roundup"];

@@ -19,6 +19,7 @@ import { backoff, detach, keepAlive, OPEN } from "../hub/socket";
 import type { DeskSocket } from "../hub/transport";
 import { clip } from "../ui/graphemes";
 import { sameCall } from "./toolLine";
+import { isWorkingNote } from "./notes";
 
 /** What a turn is doing: sending, waiting on the model, writing, running a
  *  tool, tidying its context, or held by a rate limit or a model switch. */
@@ -469,6 +470,9 @@ const withNew = (before: ChatMessage[], after: ChatMessage[], f: (m: ChatMessage
   return after.map((m) => (had.has(m.id) ? m : f(m)));
 };
 
+/** `m`, told you: no working note. */
+const unnoted = ({ note: _note, ...m }: ChatMessage): ChatMessage => m;
+
 /** `after`'s messages with the answers new since `before` marked as working
  *  notes. */
 const noted = (before: ChatMessage[], after: ChatMessage[]): ChatMessage[] =>
@@ -792,7 +796,14 @@ const fold = (s: ConversationState, msg: ServerMessage, now: number): Conversati
       const content = msg.content ?? "";
       const desk = { ...(msg.desk ? { desk: msg.desk } : {}), ...(msg.speech ? { speech: msg.speech } : {}) };
       if (msg.id && s.messages.some((m) => m.id === msg.id)) {
-        const merged = update(s.messages, msg.id, (m) => ({ ...m, content: content || m.content, status: "complete", ...desk }));
+        // One pushed outside a turn is delivered to you: the closing words a
+        // boss's turn's end kept under its id first are told, no note.
+        const merged = update(s.messages, msg.id, (m) => ({
+          ...(outOfBand ? unnoted(m) : m),
+          content: content || m.content,
+          status: "complete",
+          ...desk,
+        }));
         return outOfBand ? { ...s, messages: merged } : { ...s, typing: false, streaming: false, working: null, messages: merged };
       }
       if (outOfBand) return { ...s, pushed: (s.pushed ?? 0) + 1, messages: [...s.messages, { ...message("assistant", content), ...(msg.id ? { id: msg.id } : {}), ...desk }] };
@@ -960,9 +971,10 @@ export const finishedAnswers = (before: ConversationState, after: ConversationSt
   finished(before, after).filter((m) => m.content.trim() !== "");
 
 /** Answers that finished in this step with something to say out loud, which may
- *  be nothing to read: a reply that was only `(laughing)`. */
+ *  be nothing to read: a reply that was only `(laughing)`. A boss's working
+ *  note is never said. */
 export const finishedSpeech = (before: ConversationState, after: ConversationState): ChatMessage[] =>
-  finished(before, after).filter((m) => (m.speech ?? m.content).trim() !== "");
+  finished(before, after).filter((m) => !isWorkingNote(m) && (m.speech ?? m.content).trim() !== "");
 
 const finished = (before: ConversationState, after: ConversationState): ChatMessage[] => {
   const was = new Map(before.messages.map((m) => [m.id, m.status]));

@@ -30,13 +30,13 @@ import { dayClock } from "../floor/time";
 import { AgentMark, YouMark } from "../ui/Mark";
 import { CopyOnSelect } from "../ui/CopiedHint";
 import { Reactions, withReactions } from "./Reactions";
-import { HiddenNotes, useWorkingNotes } from "./BossConversation";
-import { conversing, useBossStates, useBossUpdates, useBossUpdatesOf } from "./bossState";
+import { shownInConversation } from "./BossConversation";
+import { conversing, useBossStates, useBossUpdatesOf } from "./bossState";
 import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { loadedSummary, READING } from "../threads/list";
+import { knownReplies, loadedSummary, READING } from "../threads/list";
 import type { Summary } from "../threads/summary";
 import { parentOpenIn, useThreads } from "../threads/store";
 import { openDmThread } from "./openThread";
@@ -121,23 +121,31 @@ export const useThreadOpen = (agent: string, parent: string): boolean => {
 };
 
 /** Under a message with replies: how many, when last, and who is working in
- *  it; opens the thread. */
+ *  it; opens the thread. With none yet, as its hub lists it or as read here
+ *  (an older hub's listing counts notes too), only that `name` is replying
+ *  there under a message of yours (`mine`), and nothing else. */
 export const ThreadChip = memo(function ThreadChip({
   agent,
   hub,
   name,
   thread,
+  mine,
   inPane,
 }: {
   agent: string;
   hub: string;
   name: string;
   thread: ThreadSummary;
+  mine: boolean;
   inPane?: boolean;
 }) {
   const working = useChat(
     (s) => thread.working || isRunning(s.conversations[threadKey(agent, thread.parent)]) || answeringIn(s.conversations[agent]) === thread.parent,
   );
+  const history = useChat((s) => s.histories[threadKey(agent, thread.parent)]);
+  const cached = useThreads((s) => s.replies[threadKey(agent, thread.parent)]);
+  const known = knownReplies(history, cached, thread.lastAt);
+  if (!thread.replies || (known?.whole && known.count === 0)) return working && mine ? <Replying agent={agent} name={name} parent={thread.parent} inPane={inPane} /> : null;
   return (
     <ThreadOpener agent={agent} parent={thread.parent} inPane={inPane}>
       {thread.authors.length > 0 && (
@@ -164,7 +172,8 @@ export const ThreadChip = memo(function ThreadChip({
 
 /** Under a message that started its own thread: as [`ThreadChip`], from
  *  the moment it's sent, before the hub lists the thread; working while its
- *  turn runs, and said when the message didn't get there. */
+ *  turn runs, said when the message didn't get there, and nothing while it
+ *  has no reply and no one replies. */
 export const StartedChip = memo(function StartedChip({
   agent,
   hub,
@@ -193,19 +202,25 @@ export const StartedChip = memo(function StartedChip({
     if (!running && !starting && !openNow) release(key);
   }, [running, starting, openNow, parent, key, release]);
   if (thread?.replies && !lost)
-    return <ThreadChip agent={agent} hub={hub} name={name} inPane={inPane} thread={working ? { ...thread, working: true } : thread} />;
+    return <ThreadChip agent={agent} hub={hub} name={name} mine inPane={inPane} thread={working ? { ...thread, working: true } : thread} />;
+  if (lost)
+    return (
+      <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
+        <span className="thread-failed">Not sent · open the thread to try again</span>
+      </ThreadOpener>
+    );
+  return working ? <Replying agent={agent} name={name} parent={parent} inPane={inPane} /> : null;
+});
+
+/** Under your message whose thread has no reply yet: that `name` is
+ *  replying there, opening it. */
+function Replying({ agent, name, parent, inPane }: { agent: string; name: string; parent: string; inPane?: boolean }) {
   return (
     <ThreadOpener agent={agent} parent={parent} inPane={inPane}>
-      {lost ? (
-        <span className="thread-failed">Not sent · open the thread to try again</span>
-      ) : working ? (
-        <span className="thread-live thread-answering">{name} is replying</span>
-      ) : (
-        <span className="thread-count">Open thread</span>
-      )}
+      <span className="thread-live thread-answering">{name} is replying</span>
     </ThreadOpener>
   );
-});
+}
 
 /** In the DM, in place of a boss's own turn answering you in thread
  *  `parent`: a pointer to where it works, opening it. */
@@ -283,7 +298,7 @@ export const HelperChip = memo(function HelperChip({
           {f}
         </span>
       ))}
-      <span className="helper-chip-fact">{chip.replies ? plural(chip.replies, "reply", "replies") : "No replies yet"}</span>
+      {chip.replies > 0 && <span className="helper-chip-fact">{plural(chip.replies, "reply", "replies")}</span>}
     </ThreadOpener>
   );
 });
@@ -542,12 +557,10 @@ export function DmThreadBody({
   // A helper's answers are rows of main, shown here too among the replies.
   const answers = useAnswers(base, first ?? { id: parent }, openedAnswers);
   const fromMain = useMemo(() => new Set(answers.map((m) => m.id)), [answers]);
-  const replies = useMemo(() => withAnswers(own, answers), [own, answers]);
-  // A boss's working notes here follow your setting, as in its DM.
+  const said = useMemo(() => withAnswers(own, answers), [own, answers]);
+  const replies = useMemo(() => said.filter(shownInConversation), [said]);
   const conversation = conversing(useBossStates((s) => s[base]));
-  const updates = useBossUpdates(conversation ? base : null, hub, agent.id, inSight);
-  const kept = new Set([...(history?.messages ?? []).map((m) => m.id), ...fromMain]);
-  const notes = useWorkingNotes(replies, { chat: base, conversation, updates, live: (m) => !kept.has(m.id) });
+  const shownAs = { conversation, bossChat: conversation ? base : undefined };
   // The opening row keeps the window it had; its replies may answer it.
   const cards = cardsAt(first ? [first, ...replies] : replies);
   const drawer = useStepsDrawer();
@@ -568,9 +581,8 @@ export function DmThreadBody({
   const origin = useMemo(() => ({ hub: agent.hubId, agent: agent.id }), [agent.hubId, agent.id]);
   const helper = useHelperOn(base, parent);
   const repliesOnly = useChat((s) => !!s.conversations[base]?.features?.has(FEATURES.threads));
-  const helping = useThreadsAreHelpers(base);
   const listed = helper ? helperReplies(helper, summary, answers.length, repliesOnly) : repliesOnly || history?.more ? summary?.replies : undefined;
-  const count = helping ? Math.max(listed ?? 0, replies.filter(isReply).length) : Math.max(summary?.replies ?? 0, replies.length);
+  const count = Math.max(listed ?? 0, said.filter(isReply).length);
   return (
     <>
       <div className="thread-body drop-target" {...drop.handlers}>
@@ -578,9 +590,9 @@ export function DmThreadBody({
         <div className="timeline">
           <div ref={paneRef} className="room-scroll dm-scroll">
             <div ref={slot.list} className="dm-list">
-              {first && (
+              {first && shownInConversation(first) && (
                 <div className="room-msg thread-first">
-                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(first)} />
+                  <DmMessage message={first} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...shownAs} />
                 </div>
               )}
               <div className="thread-count-rule small">
@@ -602,19 +614,15 @@ export function DmThreadBody({
                   </span>
                 </div>
               )}
-              {replies.map((m, i) =>
-                notes.away.has(m.id) ? (
-                  <HiddenNotes key={m.id} run={notes.runs.get(m.id)} onShow={notes.open} />
-                ) : (
-                  <div key={m.id} className="room-msg">
-                    <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...notes.shownWith(m)} {...cards.get(m.id)} />
-                    <Reactions emoji={reactionsOn.get(m.id)} />
-                    {m.role === "assistant" && !fromMain.has(m.id) && (
-                      <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} stepsOpen={drawer.shows === m.id} onSteps={drawer.openMessage} />
-                    )}
-                  </div>
-                ),
-              )}
+              {replies.map((m, i) => (
+                <div key={m.id} className="room-msg">
+                  <DmMessage message={m} author={agent.name} authorKey={base} youOn={agent.hubId} home={hub.label} sentOn={sentOn} origin={origin} onSubmitForm={submitForm} onRetry={onRetry} onRemove={onRemove} {...shownAs} {...cards.get(m.id)} />
+                  <Reactions emoji={reactionsOn.get(m.id)} />
+                  {m.role === "assistant" && !fromMain.has(m.id) && (
+                    <TurnOutcome chatKey={key} message={m} asked={askedBy(replies, m, i)} done={turn?.convo.done?.[m.id]} latest={i === replies.length - 1 && !turn?.convo.working} stepsOpen={drawer.shows === m.id} onSteps={drawer.openMessage} />
+                  )}
+                </div>
+              ))}
               {turn ? (
                 <AgentTurn chatKey={turn.key} agent={base} name={agent.name} convo={turn.convo} answering={answeringOf(turn.convo)} tools={working?.tools}>
                   <PendingSetups origin={origin} message={working} before={replies.findLast((m) => m.role === "user")?.at ?? first?.at} />

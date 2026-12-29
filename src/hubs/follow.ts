@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { textOf, type HubMessage } from "../chat/history";
+import { fromHub, textOf, type HubMessage } from "../chat/history";
+import { isWorkingNote } from "../chat/notes";
 import { heardLive, ringsAloud } from "../alarms/store";
 import { useChat } from "../chat/store";
 import { BOSS_CHANNEL, splitKey, threadKey } from "../chat/thread";
@@ -154,11 +155,11 @@ export function dmNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined
  *  kind deserves but a boss's reaction, which shows on your message; in a
  *  thread of it or a group's boss conversation, only the boss's own words
  *  to you and the cards it puts before you, as in its DM. Nothing your
- *  update settings say not to notify of. A room's is told of once it's
- *  kept in the room. */
+ *  update settings say not to notify of, nor a boss's working note. A
+ *  room's is told of once it's kept in the room. */
 export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | undefined, name: string): Notice | null {
   const notify = said?.mark?.notify;
-  if (notify === false) return null;
+  if (notify === false || (said && isWorkingNote(fromHub(said)))) return null;
   const forYou = notify ?? (!!said?.mark?.told || !!said?.desk?.suggestions?.length);
   const told =
     (d.channel === DESK_DM && !said?.mark?.reacts_to) || ((d.channel.startsWith(BOSS_CHANNEL) || !!threadParent(d.channel)) && forYou);
@@ -169,10 +170,11 @@ export function deliveryNotice(hub: HubRef, d: Delivered, said: HubMessage | und
  *  words to you in its DM, or a thread of it, as its answer to what you
  *  said to it aloud there, and a quick reply as said ahead of it; announced, while you talk with the boss in
  *  another of its conversations; else what the hub says is to be heard,
- *  else as an update, when you hear `agent`'s. */
+ *  else as an update, when you hear `agent`'s. A boss's working note is
+ *  never read. */
 export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: HubMessage | undefined) {
   const text = said ? textOf(said) : "";
-  if (!said || !text) return;
+  if (!said || !text || isWorkingNote(fromHub(said))) return;
   const parent = threadParent(d.channel);
   const key = d.channel === DESK_DM ? agentKey(agent) : parent ? threadKey(agentKey(agent), parent) : null;
   if (key && said.mark?.told && bossTold(key, d.messageId, text)) return;

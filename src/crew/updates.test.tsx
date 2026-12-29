@@ -199,7 +199,7 @@ describe("a boss that runs as one conversation", () => {
     expect(held.textContent).toMatch(/3 held for it/);
     expect(held.textContent).toMatch(/2 kept for asking/);
     expect(held.textContent).toMatch(/1 needs you/);
-    expect(screen.getByText("Working notes:")).toBeTruthy();
+    expect(screen.queryByText(/working notes/i)).toBeNull();
   });
 
   it("changes them through the hub, sending only the preset chosen", async () => {
@@ -220,32 +220,25 @@ describe("a boss that runs as one conversation", () => {
     expect(await screen.findByText("Nothing new since 12:00.")).toBeTruthy();
   });
 
-  it("offers the boss stopping, needs-you Off and the working notes, sending each change alone", async () => {
+  it("offers the boss stopping and needs-you Off, sending each change alone, and never the working notes its hub still keeps", async () => {
     settings();
     const first = await screen.findByRole("radio", { name: "Needs you: Off" });
     await act(async () => fireEvent.click(first));
     await act(async () => fireEvent.click(screen.getByRole("radio", { name: "Boss stopped: In the roundup" })));
-    await act(async () => fireEvent.click(screen.getByRole("radio", { name: /^Off/ })));
-    await vi.waitFor(() => expect(changes).toEqual([{ needs_you: "ask" }, { stopped: "roundup" }, { working_notes: "off" }]));
+    await vi.waitFor(() => expect(changes).toEqual([{ needs_you: "ask" }, { stopped: "roundup" }]));
     expect((screen.getByRole("radio", { name: "Needs you: Off" }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText(/cards wait in Needs you/)).toBeTruthy();
-    expect(screen.getByRole("group", { name: "Working notes" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Working notes" })).toBeNull();
+    expect(screen.queryByText(/working notes/i)).toBeNull();
   });
 
-  it("offers the working notes as tiles and the roundup as pills, one stop each in the tab order, moved with the arrow keys", async () => {
+  it("offers the roundup as pills, one stop in the tab order, moved with the arrow keys", async () => {
     settings();
-    const notes = await screen.findByRole("radiogroup", { name: "Which working notes show" });
-    const tiles = within(notes).getAllByRole("radio");
-    expect(tiles.map((t) => t.querySelector(".upd-preset-name")?.textContent)).toEqual(["All", "Important only", "Off"]);
-    expect(tiles.map((t) => t.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
-    expect(tiles.filter((t) => t.tabIndex === 0)).toEqual([screen.getByRole("radio", { name: "Important only" })]);
-    await act(async () => fireEvent.keyDown(screen.getByRole("radio", { name: "Important only" }), { key: "ArrowRight" }));
-    const every = screen.getByRole("radiogroup", { name: "Roundup every" });
+    const every = await screen.findByRole("radiogroup", { name: "Roundup every" });
     expect(within(every).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Every 30 min", "Hourly", "Every 2 h", "At 9:00, 12:30 and 17:30", "Never"]);
     expect(within(every).getAllByRole("radio").filter((r) => r.tabIndex === 0)).toEqual([screen.getByRole("radio", { name: "Hourly" })]);
     await act(async () => fireEvent.keyDown(screen.getByRole("radio", { name: "Hourly" }), { key: "ArrowLeft" }));
-    await vi.waitFor(() => expect(changes).toEqual([{ working_notes: "off" }, { roundup: "30m" }]));
-    expect(screen.getByRole("radio", { name: "Off" }).getAttribute("aria-checked")).toBe("true");
+    await vi.waitFor(() => expect(changes).toEqual([{ roundup: "30m" }]));
     expect(screen.getByRole("radio", { name: "Every 30 min" }).getAttribute("aria-checked")).toBe("true");
   });
 

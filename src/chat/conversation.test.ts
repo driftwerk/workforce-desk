@@ -13,6 +13,7 @@ import {
   wsPath,
   type ConversationState,
 } from "./conversation";
+import { isWorkingNote } from "./notes";
 import { ALIVE_GRACE_MS, isRunning, STREAM_END_GRACE_MS } from "./store";
 import { FEATURES, type DeskTurn, type HubAccount, type ServerMessage } from "./types";
 
@@ -479,6 +480,19 @@ describe("conversation", () => {
       expect(ended.messages.at(-1)).toMatchObject({ id: "reply-1", content: "Both wait on review.", note: true, status: "complete" });
       const snapshot = run([{ type: "turn_snapshot", id: "live-1", text: "Grouping." }], boss);
       expect(snapshot.messages[0]).toMatchObject({ id: "live-1", note: true });
+    });
+
+    it("shows its closing words told you once, whether the turn's end or the told word comes first", () => {
+      const said = run([...tool, ...answer("Both wait on review.")], boss);
+      const told: ServerMessage = { type: "message", content: "Both wait on review.", id: "reply-1" };
+      const end: ServerMessage = { type: "turn_end", id: "reply-1" };
+      for (const frames of [
+        [told, end],
+        [end, told],
+      ]) {
+        const shown = run(frames, said).messages.filter((m) => !isWorkingNote(m));
+        expect(shown.map((m) => [m.id, m.content])).toEqual([["reply-1", "Both wait on review."]]);
+      }
     });
 
     it("never takes a word it told you for its closing words", () => {
