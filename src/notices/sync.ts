@@ -6,6 +6,7 @@ import type { HubAccount } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { useHost } from "../shell/host";
 import { useUi } from "../shell/ui";
+import { mutesMoved } from "./mutes";
 import { historyOf, NOTICES_FEATURE, type NoticeAction, type Show } from "./api";
 
 // Your notifications across your hubs, as this computer follows them: how
@@ -48,6 +49,7 @@ const readUnseen = async (hub: HubAccount): Promise<void> => {
  *  what was answered elsewhere closes. */
 export function noticesMoved(hub: HubAccount): void {
   useNotices.setState((s) => ({ moved: s.moved + 1 }));
+  mutesMoved(hub.id);
   void readUnseen(hub).catch(warn(`read your notifications on ${hub.label}`));
   void settleNotices(hub.id);
 }

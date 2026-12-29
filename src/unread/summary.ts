@@ -13,6 +13,8 @@ import { useFloor } from "../floor/store";
 import { NEEDS_DISMISSED_KEY, NEEDS_SEEN_KEY, noteDismissed, noteSeen, seenFrom, useNeedsDismissed, useNeedsSeen } from "./needsSeen";
 import { useWatching } from "./watching";
 import { noticesFrom } from "./notices";
+import { shareLevels } from "./prefs";
+import { shareWriting } from "./wrote";
 import { checkInDmRead, dmPointsFrom, flushPending, heard, heardOn, loadLocal, onDmWritten, restoreKeptDms, useReads } from "./reads";
 
 // What's unread, as the hubs that own it count it: this computer's hub's
@@ -254,6 +256,8 @@ export function startUnread(): () => void {
   const unshare = shareFocus();
   const unpresent = sharePresence();
   const unsee = watchNeedsSeen();
+  const unlevel = shareLevels();
+  const unwrite = shareWriting();
   return () => {
     deskListeners.delete(onEvent);
     engineListeners.delete(onMachineEvent);
@@ -262,6 +266,8 @@ export function startUnread(): () => void {
     unshare();
     unpresent();
     unsee();
+    unlevel();
+    unwrite();
     clearTimeout(soon);
     for (const t of machineSoon.values()) clearTimeout(t);
     machineSoon.clear();

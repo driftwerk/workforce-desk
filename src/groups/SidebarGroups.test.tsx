@@ -23,6 +23,7 @@ import { DEFAULT_HOST, useHost } from "../shell/host";
 import type { Closing } from "../hub/types";
 import { plainError } from "../ui/plainError";
 import { useUnread } from "../unread/summary";
+import { levelOf } from "../unread/prefs";
 import { useReads } from "../unread/reads";
 import { instant } from "../rooms/time";
 
@@ -208,7 +209,7 @@ describe("groups in the sidebar", () => {
     groups();
     fireEvent.keyDown(row("web-release"), { key: "F10", shiftKey: true });
     const menu = screen.getByRole("menu", { name: "web-release options" });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["RenameF2", "Move to group▸", "Add to grid▸", "Open", "Continue in…", "End session…", "Remove…⌫"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["RenameF2", "Move to group▸", "Add to grid▸", "Open", "Continue in…", "Notifications▸", "End session…", "Remove…⌫"]);
     expect(document.activeElement?.textContent).toBe("RenameF2");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
@@ -740,6 +741,7 @@ describe("picking rows and acting on them together", () => {
       "Remove 2 from group · 1 can’t",
       "Stop 2 sessions · 1 can’t",
       "Notifications for 1 agent▸",
+      "Notifications for 2 sessions▸",
       "Close 2 sessions… · 1 can’t be closed",
       "Remove 2 sessions… · 1 can’t be removed⌫",
       "Clear selectionEsc",
@@ -752,6 +754,27 @@ describe("picking rows and acting on them together", () => {
     expect(picked()).toEqual(["session:devbox/d1"]);
     expect(screen.getByRole("menu", { name: "acme-web options" })).toBeTruthy();
     expect(bar()).toBeNull();
+  });
+
+  it("turns off the notifications of one session, or of all those picked, and says which are off", () => {
+    const place = (id: string) => ({ kind: "session" as const, session: id });
+    /** Picks `choice` in Notifications of `of`'s right-click menu; answers what was ticked. */
+    const notify = (of: string, entry: string, choice: string) => {
+      fireEvent.contextMenu(row(of));
+      fireEvent.click(screen.getByRole("menuitem", { name: entry }));
+      const sub = screen.getByRole("menu", { name: entry });
+      const was = within(sub).getAllByRole("menuitem").map((m) => m.textContent);
+      fireEvent.click(within(sub).getByRole("menuitem", { name: new RegExp(`${choice}$`) }));
+      return was;
+    };
+    groups();
+    expect(notify("api-e7", "Notifications", "Off")).toEqual(["✓ On", "Off"]);
+    expect([levelOf(place("s1")), levelOf(place("s2"))]).toEqual(["off", "mine"]);
+    cmd("web-release");
+    expect(notify("web-release", "Notifications for 2 sessions", "Off")).toEqual(["On", "Off"]);
+    expect([levelOf(place("s1")), levelOf(place("s2"))]).toEqual(["off", "off"]);
+    expect(notify("web-release", "Notifications for 2 sessions", "On")).toEqual(["On", "✓ Off"]);
+    expect([levelOf(place("s1")), levelOf(place("s2"))]).toEqual(["mine", "mine"]);
   });
 
   it("moves them all to a group, and back out of theirs", async () => {

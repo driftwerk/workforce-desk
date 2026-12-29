@@ -44,6 +44,14 @@ export const addressOf = (url: string): string => url.trim().replace(/^https:\/\
 export const soundOnce = (r: Ringing): string =>
   r.sound === "silent" ? "Silent" : `${r.sound === "voice" ? `${r.agent} says it` : TONE_LABEL[r.tone].name} · once`;
 
+/** What `r`'s card says of the rest that waits behind it. */
+export const moreSaid = (r: Ringing): string => `${r.more} more for you. Answer this to see ${r.more === 1 ? "it" : "them"}.`;
+
+const More = ({ r }: { r: Ringing }) => (r.more ? <div className="pop-more small muted">{moreSaid(r)}</div> : null);
+
+/** The same, on a compact card's one line. */
+const plusMore = (r: Ringing): string => (r.more ? ` · +${r.more} more` : "");
+
 /** An agent's notification: Open (where it says) and Dismiss, no snooze;
  *  for an item of your Needs you list, Answer, Snooze 1 hr (the item) and
  *  Dismiss (the popup), with its kind. It sounds once, then waits silent. */
@@ -85,7 +93,8 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
         <div className="pop-body">
           <b className="pop-line">{title}</b>
           <span className="tiny faint">
-            {said} {important}
+            {said}
+            {plusMore(r)} {important}
           </span>
         </div>
         {open}
@@ -115,6 +124,7 @@ function NotificationCard({ r, notice, now }: { r: Ringing; notice: RingingNotic
           <span className="tiny">{soundOnce(r)}</span>
         </div>
       )}
+      <More r={r} />
       <div className="pop-actions">
         {open}
         {later}
@@ -145,6 +155,7 @@ function HeadsUpCard({ r, now }: { r: Ringing; now: number }) {
           {note && <div className="muted pop-note">{note}</div>}
         </div>
       </div>
+      <More r={r} />
       <div className="pop-actions">
         <button type="button" className="btn btn-signal" onClick={act(r.id, "open")}>
           Open
@@ -158,7 +169,8 @@ function HeadsUpCard({ r, now }: { r: Ringing; now: number }) {
 }
 
 /** What pops up as one: what came close together, or what came while Desk
- *  was away, each by its title, which opens it; Dismiss takes down all. */
+ *  was away, newest first, each by its title, which opens it; Dismiss takes
+ *  down all. It stands as tall however many there are, and scrolls. */
 function TogetherCard({ r, parts, now }: { r: Ringing; parts: readonly Ringing[]; now: number }) {
   const sounding = now < soundsUntil(r) + MISSED_AFTER_MS;
   return (
@@ -184,6 +196,7 @@ function TogetherCard({ r, parts, now }: { r: Ringing; parts: readonly Ringing[]
           </li>
         ))}
       </ul>
+      <More r={r} />
       <div className="pop-actions">
         <button type="button" className="btn" onClick={act(r.id, "dismiss")}>
           Dismiss
@@ -230,6 +243,7 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
           <b className="pop-line">{title}</b>
           <span className="tiny faint">
             {from} · {state === "missed" ? `missed · ${clock(r.at)}` : r.snoozes === 0 ? kind : snoozes ? `${snoozes} snooze${snoozes === 1 ? "" : "s"} left` : "no snoozes left"}
+            {plusMore(r)}
           </span>
         </div>
         {snooze}
@@ -268,6 +282,7 @@ function RingingCard({ r, now }: { r: Ringing; now: number }) {
           <span className="time">{r.repeatMinutes === 0 ? "once" : `${left(soundsUntil(r) - now)} left`}</span>
         </div>
       )}
+      <More r={r} />
       <div className="pop-actions">
         {state === "last" ? (
           <button type="button" className="btn" disabled>

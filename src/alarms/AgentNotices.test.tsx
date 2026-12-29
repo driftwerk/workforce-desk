@@ -51,6 +51,8 @@ const { useOverview } = await import("../overview/store");
 const { AgentNotices, withPatch } = await import("./AgentNotices");
 const { resetAlarms, useAlarms } = await import("./store");
 const { useUi } = await import("../shell/ui");
+const { dmOf, levelOf, resetLevels } = await import("../unread/prefs");
+const { resetMutes, setAgentLevel } = await import("../notices/mutes");
 
 const ada = { hubId: "dw", id: "ada", name: "Ada" } as Agent;
 const dw = { id: "dw", url: "http://dw", label: "DW", local: true } as HubAccount;
@@ -65,6 +67,8 @@ const shown = async () => {
 beforeEach(async () => {
   Object.assign(hub, { kept: null, refuse: false, puts: [], updates: null, waiting: [] });
   resetAlarms();
+  resetLevels();
+  resetMutes();
   useDesk.setState({ detached: false });
   useChat.setState({ hubs: [dw], roster: [ada], hubFeatures: { dw: new Set(["desk.notices"]) } });
   useOverview.setState({ manager: null });
@@ -116,6 +120,23 @@ describe("an agent's Notifications settings", () => {
     expect(hub.puts).toEqual([{ ...DEFAULTS, muted: true, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }]);
     expect(screen.queryByRole("checkbox", { name: /Pop up in Desk/ })).toBeNull();
     expect(screen.getByRole("button", { name: /See history/ })).toBeTruthy();
+  });
+
+  it("is one switch with the sidebar's Notifications choice, and says what still rings", async () => {
+    await shown();
+    const it = () => screen.getByRole("switch", { name: /Let Ada notify me/ });
+    fireEvent.click(it());
+    expect(levelOf(dmOf("dw/ada"))).toBe("off");
+    await settled();
+    expect(it().textContent! + it().parentElement!.textContent!).toContain("Reminders you set still ring");
+    await act(() => setAgentLevel("dw", "ada", "mine"));
+    expect(it().getAttribute("aria-checked")).toBe("true");
+    hub.refuse = true;
+    await act(() => setAgentLevel("dw", "ada", "off"));
+    expect(it().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(it());
+    expect(it().getAttribute("aria-checked")).toBe("true");
+    expect(levelOf(dmOf("dw/ada"))).toBe("mine");
   });
 
   it("sends changes one at a time, each with those before it", async () => {
