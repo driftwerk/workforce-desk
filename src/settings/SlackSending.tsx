@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { useDraftsMoved } from "../rooms/SlackDraft";
-import { setUpAgainRequest, type ConnectionsApi, type Connector } from "../hub/connections";
+import { calledThere, setUpAgainRequest, type ConnectionsApi, type Connector } from "../hub/connections";
 import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SendRuleKind, SlackApi, SlackWorkspace } from "../hub/slack";
 import { ApproveAgain } from "../connections/ApproveAgain";
@@ -78,7 +78,8 @@ export function SlackSending({
               type="button"
               className="link small"
               onClick={() => {
-                if (!ask(manager.id, updateRequest(w.name))) setProblem(`${manager.name} isn’t on this computer to ask.`);
+                const there = connections ? calledThere(connections.connector, { id: w.connection, name: w.name }) : w.name;
+                if (!ask(manager.id, updateRequest(there))) setProblem(`${manager.name} isn’t on this computer to ask.`);
               }}
             >
               Approved and still can’t? Ask {manager.name} to update the Slack app

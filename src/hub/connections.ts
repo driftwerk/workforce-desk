@@ -406,7 +406,7 @@ export const appOfConnection = (c: Connector, id: string): AppState => c.connect
 
 /** What the service itself calls connection `x` of `c`: whose account it
  *  is (at Slack, the workspace). The person may have renamed it in Desk. */
-const calledThere = (c: Connector, x: { id: string; name: string }): string =>
+export const calledThere = (c: Connector, x: { id: string; name: string }): string =>
   c.connections.find((k) => k.id === x.id)?.account?.trim() || x.name;
 
 /** What Slack's page should name, where each workspace has its own app:

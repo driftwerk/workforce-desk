@@ -236,6 +236,30 @@ it("asks for a lost app for the agent whose own workspace it is, to post there a
   }
 });
 
+it("asks for the Slack app to be updated in the workspace as Slack names it, or as Desk does where that isn't known", async () => {
+  useOverview.setState({ manager: { agentId: "desk", level: null } });
+  useChat.setState({
+    hubs: [{ id: "local", url: "http://local", label: "This computer", local: true, revision: "a" } as HubAccount],
+    roster: [{ hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true }],
+  });
+  const kept = { id: "all~~default", name: "Day job", account: "Acme", level: "all", app: "ready" };
+  const connector = { id: "slack", name: "Slack", signIn: "app", app: "missing", appPerConnection: true, fields: [], connections: [kept] } as unknown as Connector;
+  const asked: string[] = [];
+  const ask = (id: string, text: string) => asked.push(`${id}: ${text.split(" so Desk")[0]}`) > 0;
+  try {
+    for (const connections of [{ api: {} as ConnectionsApi, connector }, null]) {
+      render(<SlackReading api={new FakeSlack([workspace({ name: "Day job", sends: false })])} signedIn={1} sending={{ connections, ask }} />);
+      await settled();
+      fireEvent.click(screen.getByRole("button", { name: "Approved and still can’t? Ask Robin to update the Slack app" }));
+      cleanup();
+    }
+    expect(asked).toEqual(["desk: Update my Slack app in Acme", "desk: Update my Slack app in Day job"]);
+  } finally {
+    useOverview.setState({ manager: null });
+    useChat.setState({ hubs: [], roster: [] });
+  }
+});
+
 describe("the agents' own Slack bots", () => {
   const bot = (b: Partial<AgentBot> = {}): AgentBot => ({ agent: "lattice", name: "Lattice", workspaces: [], pasted: false, ...b });
 
