@@ -10,7 +10,7 @@ import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { selectThread, setThreadsOpen, stageWanted, useThreads } from "./store";
 import { helperChild } from "./testing";
-import { ThreadsDock, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
+import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 import { BAR_PX, stageMin, ThreadsPlace } from "./layout";
 import { SIDE_WIDTH } from "../shell/sideWidth";
 
@@ -375,6 +375,33 @@ describe("the one thread open, on the far right", () => {
     rerender(<Dock columns={1} />);
     act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
     expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+  });
+
+  it("fills the stage with a thread put back before the session beside it shows, counting the session from its id", async () => {
+    function Restored() {
+      const others = useOtherColumns();
+      const thread = useThreadPanel(others);
+      const layout = useThreadsLayout(others + (thread ? 1 : 0), !!thread);
+      return (
+        <ThreadsPlace.Provider value={layout}>
+          {thread?.element}
+          <ThreadsDock layout={layout} />
+        </ThreadsPlace.Provider>
+      );
+    }
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useUi.setState({ panelFocus: null });
+    useDesk.setState({ openId: "s1" });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    useThreads.setState({ selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    try {
+      render(<Restored />);
+      await screen.findByPlaceholderText("Reply in thread");
+      expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    } finally {
+      useDesk.setState({ openId: null });
+    }
   });
 
   it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {

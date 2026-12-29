@@ -62,7 +62,6 @@ const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
 const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack"];
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
-/** Words to show, without the space around them. */
 const words = (v: unknown): string | null => text(v)?.trim() ?? null;
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 

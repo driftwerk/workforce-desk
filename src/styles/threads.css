@@ -98,14 +98,15 @@
 }
 
 .threads-tabs {
+  --fade: 20px;
   display: flex;
   gap: 11px;
   margin: 12px 14px 0 18px;
   border-bottom: 1px solid var(--border);
-  padding-right: 20px;
+  padding-right: var(--fade);
   overflow-x: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, var(--text) calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, var(--text) calc(100% - var(--fade)), transparent);
 }
 .threads-tabs button {
   flex: none;
@@ -154,9 +155,8 @@
     display: none;
   }
   .threads-tabs {
+    --fade: 12px;
     gap: 8px;
-    padding-right: 12px;
-    mask-image: linear-gradient(to right, var(--text) calc(100% - 12px), transparent);
   }
   .threads-tabs button {
     font-size: 13px;

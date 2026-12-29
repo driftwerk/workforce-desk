@@ -113,6 +113,13 @@ export const useColumnsOpen = (): string => {
   }).join("\n");
 };
 
+/** How many columns besides a thread are open on the stage's right, from
+ *  the ids Desk restores before it shows them. */
+export const useOtherColumns = (): number =>
+  useColumnsOpen()
+    .split("\n")
+    .filter((c) => c && !c.startsWith("thread:")).length;
+
 /** Keeps every agent's threads read: on start and as agents come and go,
  *  those nothing tells Desk of again as the roster is read again, and ⌘\
  *  opening and closing the view while it shows (`shows`). */

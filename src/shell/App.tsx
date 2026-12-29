@@ -76,7 +76,7 @@ import { useProposals } from "../theme/proposals";
 import { useThemeJobs } from "../theme/themeJobs";
 import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
-import { ThreadsDock, useThreadPanel, useThreadsLayout } from "../threads/ThreadsView";
+import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout } from "../threads/ThreadsView";
 import { coversMain, ThreadsPlace } from "../threads/layout";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
@@ -457,9 +457,10 @@ export function App() {
       ),
     });
   }
-  const thread = useThreadPanel(panels.length);
+  const others = useOtherColumns();
+  const thread = useThreadPanel(others);
   if (thread) panels.push(thread);
-  const threadsLayout = useThreadsLayout(panels.length, thread !== null);
+  const threadsLayout = useThreadsLayout(others + (thread ? 1 : 0), thread !== null);
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>
