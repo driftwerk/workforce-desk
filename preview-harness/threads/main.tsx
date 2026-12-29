@@ -14,7 +14,7 @@ import "../../src/styles/memory.css";
 import "../../src/styles/session-chrome.css";
 import "../../src/styles/notices.css";
 import "../../src/styles/needs.css";
-import { AGENTS, ago, HISTORY, historyOf, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, threadsOf } from "./data";
+import { AGENTS, ago, HISTORY, historyOf, LONG, older, repliesOf, ROOMS, roomThreads, saidIn, searchDms, searchThreads, summed, threadsOf } from "./data";
 import { CHIP_CHANNELS, CHIP_HISTORY, CHIP_IDS, chipAround, chipThread, chipThreads } from "./chips";
 import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } from "./channels";
 
@@ -35,8 +35,9 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } f
 // reached with this computer's key, not this computer's), group=<name> (the
 // chat open is the agent's boss conversation over that group), view=<view>
 // (another screen than Rooms; needs: Needs you in main's place), settings=1
-// (Settings open, as Desk's window shows it in place of the sidebar,
-// Threads and the stage).
+// (Settings open, as Desk's window shows it in place of the sidebar, the
+// stage and Threads), summaries=1 (the hub sums its threads up, but for
+// every third).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
@@ -74,7 +75,8 @@ const HUB = "dw";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const real = globalThis.fetch.bind(globalThis);
-const lists = Object.fromEntries(AGENTS.map((a) => [a.id, threadsOf(a.id, N)]));
+const SUMMED = q.get("summaries") === "1";
+const lists = Object.fromEntries(AGENTS.map((a) => [a.id, SUMMED ? threadsOf(a.id, N).map(summed) : threadsOf(a.id, N)]));
 const chipListed = chipThreads(PAGED).map((t) => ({ ...t, name: null, snippet: null, mark: t.working ? "running" : null, helper: null, origin: "main", unread: null, anchor: null }));
 const later = (t: { last_at: string }) => ({ ...t, last_at: ago(400 + (Date.now() - Date.parse(t.last_at)) / 60_000) });
 if (CHIPS) {
@@ -181,7 +183,7 @@ const { readAllNeeds } = await import("../../src/needs/store");
 const { SidePanel, Stage } = await import("../../src/panels/Stage");
 const { useMainKey, useMainName } = await import("../../src/shell/mainName");
 const { ThreadsDock, useThreadPanel, useThreadsLayout } = await import("../../src/threads/ThreadsView");
-const { coversMain } = await import("../../src/threads/layout");
+const { coversMain, ThreadsPlace } = await import("../../src/threads/layout");
 const { useThreads } = await import("../../src/threads/store");
 
 applyTheme(resolveTheme(q.get("theme") ?? "night", [], true));
@@ -251,7 +253,7 @@ const panels =
 function Shell() {
   const thread = useThreadPanel();
   const shown = thread ? [...panels, thread] : panels;
-  const layout = useThreadsLayout(shown.length);
+  const layout = useThreadsLayout(shown.length, !!thread);
   const mainKey = useMainKey();
   const mainName = useMainName();
   const view = useDesk((s) => s.view);
@@ -262,9 +264,8 @@ function Shell() {
       {settings ? (
         <Settings onClose={() => useUi.getState().closeSettings()} />
       ) : (
-        <>
+        <ThreadsPlace.Provider value={layout}>
           <Sidebar onAsk={noop} onNewSession={noop} onNewRoom={noop} onNewCrew={noop} onSettings={() => useUi.getState().openSettings()} />
-          <ThreadsDock layout={layout} />
           <Stage
             away={coversMain(layout)}
             mainKey={mainKey}
@@ -272,7 +273,8 @@ function Shell() {
             panels={shown}
             main={view === "rooms" ? <Rooms /> : view === "needs" ? <NeedsView /> : <h1 style={{ padding: 32, textTransform: "capitalize" }}>{view}</h1>}
           />
-        </>
+          <ThreadsDock layout={layout} />
+        </ThreadsPlace.Provider>
       )}
     </div>
   );

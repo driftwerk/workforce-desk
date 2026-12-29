@@ -77,7 +77,7 @@ import { useThemeJobs } from "../theme/themeJobs";
 import { useVoiceJobs } from "../voice/speedJobs";
 import { QuickAsk } from "./QuickAsk";
 import { ThreadsDock, useThreadPanel, useThreadsLayout } from "../threads/ThreadsView";
-import { coversMain } from "../threads/layout";
+import { coversMain, ThreadsPlace } from "../threads/layout";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
 import { Sidebar } from "./Sidebar";
@@ -459,7 +459,7 @@ export function App() {
     });
   }
   if (thread) panels.push(thread);
-  const threadsLayout = useThreadsLayout(panels.length);
+  const threadsLayout = useThreadsLayout(panels.length, thread !== null);
   return (
     <MainWindowParts.Provider value={MAIN_WINDOW_PARTS}>
       <div className="app" data-hub-down={hubDown || undefined}>
@@ -483,7 +483,7 @@ export function App() {
             <Settings onClose={closeSettings} />
           </ErrorBoundary>
         ) : (
-          <>
+          <ThreadsPlace.Provider value={threadsLayout}>
             <ErrorBoundary name="sidebar">
               <Sidebar
                 onAsk={() => setAsking(true)}
@@ -492,9 +492,6 @@ export function App() {
                 onNewCrew={() => setNewCrew(true)}
                 onSettings={() => openSettings()}
               />
-            </ErrorBoundary>
-            <ErrorBoundary name="threads">
-              <ThreadsDock layout={threadsLayout} />
             </ErrorBoundary>
             <Stage
               away={coversMain(threadsLayout)}
@@ -536,7 +533,10 @@ export function App() {
                 </ErrorBoundary>
               }
             />
-          </>
+            <ErrorBoundary name="threads">
+              <ThreadsDock layout={threadsLayout} />
+            </ErrorBoundary>
+          </ThreadsPlace.Provider>
         )}
         {newSession && <NewSession group={newSession.group} onClose={() => setNewSession(null)} />}
         {asking && <QuickAsk onClose={() => setAsking(false)} />}

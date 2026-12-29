@@ -36,9 +36,10 @@ import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { knownReplies, loadedSummary, READING } from "../threads/list";
+import { knownReplies, listedSummary, loadedSummary, READING } from "../threads/list";
 import type { Summary } from "../threads/summary";
 import { parentOpenIn, useThreads } from "../threads/store";
+import { BackToThreads } from "../threads/BackToThreads";
 import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
 import { helperChip, helperOn, helperReplies, isReply, STATE_TONES, STATE_WORDS, type HelperChip as Chip } from "../threads/helpers";
@@ -439,8 +440,8 @@ const ThreadComposer = memo(function ThreadComposer({
 const useThreadSummary = (key: string, parent: string): Summary | null => {
   const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
   const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
-  const name = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent)?.name ?? null);
-  return useMemo(() => loadedSummary(name, first, replies), [name, first, replies]);
+  const listed = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent));
+  return useMemo(() => listedSummary(listed, loadedSummary(listed?.name ?? null, first, replies)), [listed, first, replies]);
 };
 
 /** A thread of the DM: what it is about, its first message, the replies,
@@ -455,13 +456,16 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
       noun="the thread"
       onClose={() => close(agentKey(agent), null)}
       title={
-        <span className="thread-head">
-          <span className="thread-head-row">
-            <b className="display rpanel-name" title={summary?.full}>
-              {summary?.short ?? READING}
-            </b>
+        <>
+          <BackToThreads thread={`${agentKey(agent)}#${parent}`} />
+          <span className="thread-head">
+            <span className="thread-head-row">
+              <b className="display rpanel-name" title={summary?.full}>
+                {summary?.short ?? READING}
+              </b>
+            </span>
           </span>
-        </span>
+        </>
       }
     >
       <DmThreadBody agent={agent} hub={hub} parent={parent} />

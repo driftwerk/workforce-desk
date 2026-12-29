@@ -1,5 +1,5 @@
 import { useShallow } from "zustand/react/shallow";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { threadKey } from "../chat/thread";
@@ -47,12 +47,14 @@ import {
 import { plural } from "../ui/glance";
 import type { OpenPanel } from "../panels/Stage";
 import { columnsOpen, coversMain, crowded, layoutOf, useWindowWidth, type ThreadsLayout } from "./layout";
+import { BackToThreads } from "./BackToThreads";
 import {
   forgetThread,
   goneFrom,
   listedSignature,
   oneThreadOpen,
   PAGE,
+  putThreadAway,
   readOlder,
   readOpened,
   readThreads,
@@ -72,18 +74,20 @@ import { cursorIn } from "../chat/history";
 import { FoundList, ThreadFindBar, ThreadSearchField, useFindFeed, type Unloaded } from "./SearchResults";
 import "../styles/threads.css";
 
-// The Threads view (DW-1231): an Agent's threads in one list beside its
-// chat, folded to a slim bar of its own when closed; the thread open, from the list or
-// anywhere else, is one column on the stage's far right.
+// The Threads view (DW-1231): an Agent's threads in one list on the far
+// right of its chat, folded to a slim bar of its own on the window's right
+// edge when closed; the thread open, from the list or anywhere else, is
+// one column on the stage's far right, beside the list or in its place.
 
 /** Where the view sits now, from the window, the sidebar, whether it is
- *  open over an agent's chat, and the `columns` open on the stage's right. */
-export const useThreadsLayout = (columns = 0): ThreadsLayout => {
+ *  open over an agent's chat, and the `columns` open on the stage's right,
+ *  a thread among them where `thread`. */
+export const useThreadsLayout = (columns = 0, thread = false): ThreadsLayout => {
   const agent = useChatAgent();
   const open = useThreads((s) => s.open) && agent !== null;
   const window = useWindowWidth();
   const side = useSideWidth((s) => s.width);
-  return layoutOf({ open, window, side, columns });
+  return layoutOf({ open, window, side, columns, thread });
 };
 
 /** What's open in the columns on the stage's right, a name a line, from the
@@ -183,6 +187,7 @@ const ThreadLine = memo(function ThreadLine({ row, on }: { row: ThreadRow; on: b
     <button
       type="button"
       className={`threads-row${on ? " on" : ""}${row.unread ? " unread" : ""}${row.reading ? " reading" : ""}`}
+      data-thread={row.key}
       aria-current={on ? "true" : undefined}
       aria-label={`${row.name}${row.unread ? `, ${row.unread} unread` : ""}${row.mark ? `, ${MARK_WORDS[row.mark]}` : ""}, ${row.where}`}
       onClick={() => selectThread(row.ref)}
@@ -227,7 +232,7 @@ function ThreadList({ agent, listing, width }: { agent: string; listing: Listing
         <h1 className="display">{q ? `Results for “${q}”` : "Threads"}</h1>
         <button type="button" className="threads-close" aria-label="Close Threads" title="Close Threads" onClick={() => setThreadsOpen(false)}>
           <Icon>
-            <path d="M11 6l-6 6 6 6M19 6l-6 6 6 6" />
+            <path d="M5 6l6 6-6 6M13 6l6 6-6 6" />
           </Icon>
           Close
         </button>
@@ -405,6 +410,7 @@ export function ThreadColumn({ picked, row }: { picked: DmRef; row: ThreadRow | 
       onClose={() => selectThread(null)}
       chrome={({ focus, close }) => (
         <header ref={setHeadEl} className="rpanel-head threads-pane-head">
+          <BackToThreads thread={refKey(picked)} />
           <div className="threads-pane-title">
             <h2 className="display" title={line}>
               {name}
@@ -492,7 +498,7 @@ function ThreadsBar({ listing }: { listing: Listing }) {
         </span>
       )}
       <button type="button" className="threads-bar-foot" aria-label="Open Threads" title={title} onClick={() => setThreadsOpen(true)}>
-        »
+        «
       </button>
     </aside>
   );
@@ -502,9 +508,11 @@ function ThreadsBar({ listing }: { listing: Listing }) {
  *  shows (its grid, dashboard, app or DM), not something else picked. */
 const loading = (was: string, now: string): boolean => was.endsWith(":") && now.startsWith(was);
 
-/** The view between Desk's sidebar and main, as `layout` places it. In
+/** The view on the far right of Desk's window, as `layout` places it. In
  *  main's place, picking something for main, even what it shows, or opening
- *  a column on its right (the thread picked among them) folds it. */
+ *  a column on its right (the thread picked among them) folds it. Opened
+ *  where it can only show in place of the thread open, it shows, and the
+ *  thread closes. */
 export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
   const agent = useChatAgent();
   return agent ? <AgentThreads agent={agent} layout={layout} /> : null;
@@ -517,19 +525,21 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
   const columns = useColumnsOpen();
   const asks = useThreads((s) => s.stageAsks);
   const covered = coversMain(layout);
-  const was = useRef({ mainKey, columns, asks });
-  useEffect(() => {
+  const kind = layout.kind;
+  const was = useRef({ mainKey, columns, asks, kind });
+  useLayoutEffect(() => {
     const before = was.current;
-    was.current = { mainKey, columns, asks };
+    was.current = { mainKey, columns, asks, kind };
     const picked = mainKey !== before.mainKey && !loading(before.mainKey, mainKey);
     const had = new Set(before.columns.split("\n"));
     const opened = columns.split("\n").some((c) => c && !had.has(c));
     if (covered && (picked || opened || asks !== before.asks)) setThreadsOpen(false);
-  }, [mainKey, columns, asks, covered]);
+    if (kind === "swapped" && before.kind === "closed" && !opened) putThreadAway();
+  }, [mainKey, columns, asks, covered, kind]);
   if (layout.kind === "closed") return <ThreadsBar listing={listing} />;
   return (
-    <div className={`threads threads-${layout.kind}`}>
-      <ThreadList key={agent} agent={agent} listing={listing} width={layout.kind === "alone" ? null : layout.list} />
+    <div className={`threads threads-${layout.kind}`} hidden={layout.kind === "swapped"}>
+      <ThreadList key={agent} agent={agent} listing={listing} width={layout.kind === "beside" ? layout.list : null} />
     </div>
   );
 }

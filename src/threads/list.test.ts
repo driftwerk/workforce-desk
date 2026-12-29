@@ -38,6 +38,8 @@ const listed = (parent: string, over: Partial<ListedThread> = {}): ListedThread 
   origin: null,
   unread: null,
   anchor: null,
+  summary: null,
+  line: null,
   ...over,
 });
 
@@ -84,9 +86,13 @@ describe("parseThread", () => {
       origin: "main",
       unread: { count: 2, for_you: 1, first: "m1", last: { at: "2026-12-26T14:52:00Z", message_id: "m2" }, capped: false },
       anchor: { who: "user", text: "check the larkspur PRs", at: "2026-12-26T14:01:00Z" },
+      summary: "Larkspur PR checks",
+      line: "check the larkspur PRs and tell me which are stuck on CI",
     });
     expect(t).toMatchObject({
       name: "Larkspur PRs",
+      summary: "Larkspur PR checks",
+      line: "check the larkspur PRs and tell me which are stuck on CI",
       mark: "running",
       origin: "main",
       helper: { conversation: "c1", sessions: 2 },
@@ -99,6 +105,8 @@ describe("parseThread", () => {
     expect(parseThread({ replies: 1 })).toBeNull();
     expect(parseThread(null)).toBeNull();
     expect(parseThread({ parent: "p", replies: 1, mark: "lost", origin: "fax" })).toMatchObject({ mark: null, origin: null });
+    expect(parseThread({ parent: "p", replies: 1, summary: null, line: 7 })).toMatchObject({ summary: null, line: null });
+    expect(parseThread({ parent: "p", replies: 1, summary: "", line: "" })).toMatchObject({ summary: null, line: null });
   });
 });
 
@@ -107,6 +115,24 @@ describe("dmRow", () => {
     expect(dmRow(listed("p", { name: "Quarry deploy" }), owner, undefined)).toMatchObject({ name: "Quarry deploy", line: "Quarry deploy" });
     expect(dmRow(listed("p"), owner, undefined, { text: "check the larkspur PRs\nand more", mine: true, note: false })).toMatchObject({ name: "Check the larkspur PRs", line: "Check the larkspur PRs" });
     expect(dmRow(listed("p"), owner, undefined, { text: "a".repeat(80), mine: true, note: false }).name).toHaveLength(48);
+  });
+
+  it("names a thread by its hub's summary, over its work's name, its whole first line kept unclipped", () => {
+    const line = `rotate the signing key tonight ${"and tell the team ".repeat(20)}`.trim();
+    const anchor = { text: "rotate the signing key", mine: true, note: false };
+    expect(dmRow(listed("p", { summary: "Rotate the signing key", line, name: "Key work" }), owner, undefined, undefined, { reading: true })).toMatchObject({
+      name: "Rotate the signing key",
+      line,
+      reading: false,
+    });
+    expect(dmRow(listed("p", { summary: "Rotate the signing key" }), owner, undefined, anchor)).toMatchObject({ name: "Rotate the signing key", line: "Rotate the signing key" });
+    expect(dmRow(listed("p", { summary: "Signing key" }), owner, undefined)).toMatchObject({ name: "Signing key", line: "Signing key" });
+  });
+
+  it("names a thread by today's rule until its summary comes, its whole line from its hub where it has it", () => {
+    const line = "ok so can you rotate the signing key tonight, before the release goes out to every team that ships on Friday";
+    expect(dmRow(listed("p", { line }), owner, undefined)).toMatchObject({ name: "Rotate the signing key tonight, before…", line });
+    expect(dmRow(listed("p", { name: "Quarry deploy", line }), owner, undefined)).toMatchObject({ name: "Quarry deploy", line });
   });
 
   it("never names a thread by a working note, but by its first reply that says something", () => {

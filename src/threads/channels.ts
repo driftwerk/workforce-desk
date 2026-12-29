@@ -79,6 +79,8 @@ const threadOf = (c: WorkChannel): ListedThread =>
       origin: null,
       unread: null,
       anchor: null,
+      summary: null,
+      line: null,
     },
     c,
   );

@@ -142,6 +142,14 @@ export const selectThread = (ref: ThreadRef | null, find: ThreadFind | null = nu
   );
 };
 
+/** Closes the thread open on an agent's chat, the view's or one opened
+ *  beside its DM, so the list shows again where it stood in for it. */
+export const putThreadAway = (): void => {
+  const dm = useChat.getState().activeAgent;
+  if (useThreads.getState().selected) selectThread(null);
+  if (dm && useUi.getState().dmThreads[dm]) useUi.getState().setDmThread(dm, null);
+};
+
 /** Keeps one thread open in Desk's main window: one opened beside a room
  *  or a DM closes the one the view opened. */
 export const oneThreadOpen = (): (() => void) =>
@@ -294,7 +302,7 @@ export const readWords = async (key: string, threads: readonly ListedThread[]): 
   if (!at) return;
   const keyOf = (parent: string) => `${key}#${parent}`;
   const loaded = loadedOf(key);
-  const unnamed = threads.filter((t) => !t.name && !yours(t.anchor)).map((t) => t.parent);
+  const unnamed = threads.filter((t) => !t.name && !t.summary && !t.line && !yours(t.anchor)).map((t) => t.parent);
   const lastAt = new Map(threads.map((t) => [t.parent, t.lastAt]));
   const anchorOfThread = (parent: string): Anchor | null | undefined => {
     const m = loaded.get(parent);

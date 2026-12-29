@@ -23,6 +23,8 @@ const older = (parent: string, over: Partial<ListedThread> = {}): ListedThread =
   origin: null,
   unread: null,
   anchor: null,
+  summary: null,
+  line: null,
   ...over,
 });
 

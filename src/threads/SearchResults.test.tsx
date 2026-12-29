@@ -61,8 +61,8 @@ function Dock() {
   const thread = useThreadPanel();
   return (
     <>
-      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0)} />
       {thread?.element}
+      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0, !!thread)} />
     </>
   );
 }

@@ -64,6 +64,8 @@ const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread =>
   origin: null,
   unread: null,
   anchor: null,
+  summary: null,
+  line: null,
 });
 
 const hubWith = (features: string[]) =>
@@ -186,6 +188,20 @@ describe("readDm", () => {
     const { anchors } = useThreads.getState();
     expect(["t-0", "t-7", "t-8", "t-9"].map((p) => anchors[`h/kestrel#${p}`]?.text)).toEqual(["check the release notes", ...Object.values(words)]);
     expect(around.calls.sort()).toEqual(["t-7", "t-8", "t-9"]);
+  });
+
+  it("reads no words for a thread its hub sums up or gives the first line of, and takes a summary come on a thread unchanged since", async () => {
+    hubWith([FEATURES.dmThreads, FEATURES.threads]);
+    pages.threads = [thread(0, null), { ...thread(7, null), summary: "Signing key" }, { ...thread(8, null), line: "why is the nightly slow" }];
+    history.calls = 0;
+    around.calls = [];
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(Object.keys(useThreads.getState().reading)).toEqual([]));
+    expect(history.calls).toBe(1);
+    expect(around.calls).toEqual([]);
+    pages.threads = pages.threads.map((t) => (t.parent === "t-0" ? { ...t, summary: "Release notes", line: "check the release notes" } : t));
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]!.threads[0]).toMatchObject({ summary: "Release notes", line: "check the release notes" });
   });
 
   it("looks no more for a start its hub doesn't have, but again for one that couldn't be read", async () => {

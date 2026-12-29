@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
 
-// Where the list sits: folded, beside main and the columns on its right (the
-// thread open among them), or in their place.
+// Where the list sits: folded, on the right of main and the columns beside
+// it (the thread open among them), put by for the thread, or in their place.
 
 describe("layoutOf", () => {
-  const at = (window: number, columns = 0, open = true) => layoutOf({ open, window, side: 280, columns });
+  const at = (window: number, columns = 0, open = true, thread = false) => layoutOf({ open, window, side: 280, columns, thread });
 
   it("folds to the bar while closed, whatever the width", () => {
     expect(at(1440, 1, false)).toEqual({ kind: "closed" });
@@ -17,11 +17,23 @@ describe("layoutOf", () => {
     expect(layoutOf({ open: true, window: 1200, side: 420 })).toEqual({ kind: "beside", list: 1200 - 420 - MAIN_MIN });
   });
 
-  it("lists at its narrowest beside the thread open and main while they fit, else takes their place", () => {
+  it("lists at its narrowest beside the columns and main while they fit, else takes their place", () => {
     expect(at(1440, 1)).toEqual({ kind: "beside", list: LIST_MIN });
     expect(at(280 + LIST_MIN + stageMin(1), 1)).toEqual({ kind: "beside", list: LIST_MIN });
     expect(at(280 + LIST_MIN + stageMin(1) - 1, 1)).toEqual({ kind: "alone" });
     expect(at(1440, 2)).toEqual({ kind: "alone" });
+  });
+
+  it("puts the list by for the thread open where they don't both fit, the thread showing in its place", () => {
+    expect(at(280 + LIST_MIN + stageMin(1), 1, true, true)).toEqual({ kind: "beside", list: LIST_MIN });
+    expect(at(280 + LIST_MIN + stageMin(1) - 1, 1, true, true)).toEqual({ kind: "swapped" });
+    expect(at(1440, 2, true, true)).toEqual({ kind: "swapped" });
+    expect(at(1100, 1, true, true)).toEqual({ kind: "swapped" });
+  });
+
+  it("covers main in a narrow window even with a thread open, and folds whatever is open", () => {
+    expect(at(1099, 1, true, true)).toEqual({ kind: "alone" });
+    expect(at(1200, 1, false, true)).toEqual({ kind: "closed" });
   });
 
   it("takes main's place in a narrow window", () => {
@@ -36,7 +48,7 @@ describe("layoutOf", () => {
   });
 
   it("says when main is out of sight", () => {
-    expect([at(1440), at(1440, 2), at(800), at(1440, 1, false)].map(coversMain)).toEqual([false, true, true, false]);
+    expect([at(1440), at(1440, 2), at(800), at(1440, 1, false), at(1200, 1, true, true)].map(coversMain)).toEqual([false, true, true, false, false]);
   });
 
   it("knows the least room main and its columns take", () => {

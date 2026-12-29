@@ -52,6 +52,10 @@ export interface ListedThread {
   origin: Exclude<Origin, "room"> | null;
   unread: ConversationUnread | null;
   anchor: Said | null;
+  /** What its hub summed it up as, in a few words. */
+  summary: string | null;
+  /** The person's whole first line in it, as its hub has it. */
+  line: string | null;
 }
 
 const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
@@ -91,6 +95,8 @@ export const parseThread = (v: unknown): ListedThread | null => {
     origin: ORIGINS.find((o) => o === t.origin) ?? null,
     unread: conversationUnreadOf(t.unread),
     anchor: saidOf(t.anchor),
+    summary: text(t.summary),
+    line: text(t.line),
   };
 };
 
@@ -141,6 +147,13 @@ export const clip = (s: string, max: number): string => (s.length > max ? `${s.s
 /** What a thread is about: the name its work was given, else the first of
  *  `words` that says something; null when none does. */
 export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));
+
+/** What a thread is about as its hub sums it up, its words made into
+ *  `own` here where it doesn't: its summary, and its whole first line. */
+export const listedSummary = (t: Pick<ListedThread, "summary" | "line"> | undefined, own: Summary | null): Summary | null => {
+  const short = t?.summary ?? own?.short;
+  return short ? { short, full: t?.line ?? own?.full ?? short } : null;
+};
 
 /** What a thread is about from its words loaded: the name its work was
  *  given, else the message it is on unless that is a working note, else its
@@ -268,7 +281,7 @@ export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefin
   return {
     ref,
     key: refKey(ref),
-    ...named(summaryFor(t.name, [yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]), !!words.reading),
+    ...named(listedSummary(t, summaryFor(t.name, [t.line, yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)])), !!words.reading),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
     snippet: t.snippet ? firstLine(t.snippet.text) : plural(replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,
