@@ -425,6 +425,33 @@ describe("the thread in the list's place, where both don't fit", () => {
     expect(useThreads.getState().selected).toMatchObject({ parent: "a" });
   });
 
+  it("folds rather than cover the thread open as the window narrows, keeping the thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true, selected: a });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    resize(1000);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "a" } });
+    expect(document.querySelector(".thread-panel")).not.toBeNull();
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
+  it("folds where it wouldn't fit beside the columns even without the thread, its bar the way back", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true });
+    render(<Dock columns={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "a" } });
+    expect(screen.queryByRole("button", { name: "Back to Threads" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close the thread" }));
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
   it("opens from its bar or its shortcut in the thread's place, closing the thread", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];

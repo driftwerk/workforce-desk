@@ -509,8 +509,9 @@ function ThreadsBar({ listing }: { listing: Listing }) {
 const loading = (was: string, now: string): boolean => was.endsWith(":") && now.startsWith(was);
 
 /** The view on the far right of Desk's window, as `layout` places it. In
- *  main's place, picking something for main, even what it shows, or opening
- *  a column on its right (the thread picked among them) folds it. Opened
+ *  main's place, picking something for main, even what it shows, opening
+ *  a column on its right (the thread picked among them), or coming over the
+ *  thread open as the window narrows, folds it. Opened
  *  where it can only show in place of the thread open, it shows, and the
  *  thread closes. */
 export function ThreadsDock({ layout }: { layout: ThreadsLayout }) {
@@ -533,7 +534,8 @@ function AgentThreads({ agent, layout }: { agent: string; layout: ThreadsLayout 
     const picked = mainKey !== before.mainKey && !loading(before.mainKey, mainKey);
     const had = new Set(before.columns.split("\n"));
     const opened = columns.split("\n").some((c) => c && !had.has(c));
-    if (covered && (picked || opened || asks !== before.asks)) setThreadsOpen(false);
+    const reading = (before.kind === "swapped" || before.kind === "beside") && columns.split("\n").some((c) => c.startsWith("thread:"));
+    if (covered && (picked || opened || asks !== before.asks || reading)) setThreadsOpen(false);
     if (kind === "swapped" && before.kind === "closed" && !opened) putThreadAway();
   }, [mainKey, columns, asks, covered, kind]);
   if (layout.kind === "closed") return <ThreadsBar listing={listing} />;

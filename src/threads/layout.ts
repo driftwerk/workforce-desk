@@ -38,12 +38,13 @@ export const crowded = (window: number, side: number): boolean => window - side 
 /** The view's layout in a `window` px wide window whose sidebar takes
  *  `side`, with `columns` open on the stage's right, a thread among them
  *  where `thread`: the list at its narrowest beside them, so they keep what
- *  room there is; where it doesn't fit, put by for the thread. */
+ *  room there is; where it doesn't fit, put by for the thread while it
+ *  would fit without it. */
 export const layoutOf = ({ open, window, side, columns = 0, thread = false }: { open: boolean; window: number; side: number; columns?: number; thread?: boolean }): ThreadsLayout => {
   if (!open) return { kind: "closed" };
   if (window < NARROW_PX) return { kind: "alone" };
-  const room = window - side - stageMin(columns);
-  return room >= LIST_MIN ? { kind: "beside", list: columns ? LIST_MIN : clamp(room) } : thread ? { kind: "swapped" } : { kind: "alone" };
+  const fits = (n: number): boolean => window - side - stageMin(n) >= LIST_MIN;
+  return fits(columns) ? { kind: "beside", list: columns ? LIST_MIN : clamp(window - side - MAIN_MIN) } : thread && fits(columns - 1) ? { kind: "swapped" } : { kind: "alone" };
 };
 
 /** What's open in the columns on the stage's right, a name each, from the

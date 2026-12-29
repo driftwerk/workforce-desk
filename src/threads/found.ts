@@ -216,8 +216,11 @@ export const appendPage = (was: readonly FoundThread[], page: readonly FoundThre
 export const foundName = (t: Pick<FoundThread, "name" | "matches">): string =>
   t.name ?? firstSummary(t.matches.map((m) => m.excerpt.replace(/[\uE000\uE001]/g, "")))?.short ?? WORDLESS;
 
+/** What the list calls row `row`, where its words are known. */
+const listedName = (row: ThreadRow): string | null => (row.reading || row.name === WORDLESS ? null : row.name);
+
 /** Found threads with what the list knows of them: their mark, where they
- *  live and their name where the search had none. */
+ *  live and their name, as the list has it where it knows its words. */
 export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string, ThreadRow>): FoundThread[] =>
   found.map((f) => {
     const row = rows.get(f.key);
@@ -228,7 +231,7 @@ export const withRows = (found: readonly FoundThread[], rows: ReadonlyMap<string
           listed: true,
           origin: row.origin,
           where: row.where,
-          name: f.name ?? row.name,
+          name: listedName(row) ?? f.name,
         }
       : f;
   });

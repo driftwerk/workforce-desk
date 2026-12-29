@@ -31,6 +31,11 @@ describe("layoutOf", () => {
     expect(at(1100, 1, true, true)).toEqual({ kind: "swapped" });
   });
 
+  it("takes the place of main and its columns where it wouldn't fit even without the thread", () => {
+    expect(at(280 + LIST_MIN + stageMin(1) - 1, 2, true, true)).toEqual({ kind: "alone" });
+    expect(at(1200, 2, true, true)).toEqual({ kind: "alone" });
+  });
+
   it("covers main in a narrow window even with a thread open, and folds whatever is open", () => {
     expect(at(1099, 1, true, true)).toEqual({ kind: "alone" });
     expect(at(1200, 1, false, true)).toEqual({ kind: "closed" });
