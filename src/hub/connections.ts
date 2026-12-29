@@ -66,6 +66,9 @@ export interface Connection {
   /** Its sign-in lapsed, or was made on an earlier app: it is approved
    *  again, without making a new connection. */
   approveAgain?: boolean;
+  /** Where the app it is approved again on is, for one signed in to on an
+   *  app of its own (Slack's); older hubs say only the service's. */
+  app?: AppState | null;
 }
 
 /** About when an approval lapses, as the hub counts it (by the UTC
@@ -106,6 +109,9 @@ export interface Connector {
   signInReady: boolean;
   /** For a sign-in on the person's own app: where that app stands. */
   app?: AppState | null;
+  /** Each connection signs in on an app of its own (Slack's, one a
+   *  workspace), given as it is added. */
+  appPerConnection?: boolean;
   /** It holds more than one connection (Slack holds one). */
   several: boolean;
   /** What a new connection's name should be, as the form says. */
@@ -116,6 +122,12 @@ export interface Connector {
   readsOnly?: boolean;
   connections: Connection[];
   usedBy: UsedBy[];
+}
+
+/** An app's identifier and secret, as the person gave them. */
+export interface AppKeys {
+  id: string;
+  secret: string;
 }
 
 /** Where a new connection is kept. */
@@ -279,9 +291,11 @@ export interface ConnectionsApi {
   disconnect(id: string, connection: string): Promise<Disconnected>;
   /** Keeps the person's own app at a service: its identifier and secret. */
   saveApp(id: string, clientId: string, clientSecret: string): Promise<void>;
-  start(id: string, at: At, name?: string): Promise<Started>;
-  /** Approves Desk again on a connection whose sign-in lapsed. */
-  approveAgain(id: string, connection: string): Promise<Started>;
+  /** Starts a sign-in, on `app` where each connection has its own. */
+  start(id: string, at: At, name?: string, app?: AppKeys): Promise<Started>;
+  /** Approves Desk again on a connection whose sign-in lapsed, on `app`
+   *  where its own isn't kept any more. */
+  approveAgain(id: string, connection: string, app?: AppKeys): Promise<Started>;
   flow(flow: string): Promise<FlowState>;
   cancel(flow: string): Promise<void>;
   picks(agent: string): Promise<ServicePicks[]>;
@@ -296,6 +310,8 @@ export interface ConnectionsApi {
    *  straight to the hub's vault, never through the chat. */
   pasteApp(setup: string, clientId: string, clientSecret: string): Promise<Setup>;
 }
+
+const appBody = (app?: AppKeys) => (app ? { client_id: app.id, client_secret: app.secret } : {});
 
 const path = (id: string, connection?: string) =>
   `/api/desk/connections/${encodeURIComponent(id)}${connection ? `/${encodeURIComponent(connection)}` : ""}`;
@@ -320,8 +336,9 @@ export const connectionsOf = (hub: HubRef): ConnectionsApi => ({
     (await hubCall<Disconnected | undefined>(hub, "DELETE", path(id, connection))) ?? { stillKept: null, note: null },
   saveApp: (id, clientId, clientSecret) =>
     hubCall<void>(hub, "POST", `${path(id)}/app`, { client_id: clientId, client_secret: clientSecret }),
-  start: (id, at, name) => hubCall<Started>(hub, "POST", `${path(id)}/oauth/start`, { ...at, ...(name ? { name } : {}) }),
-  approveAgain: (id, connection) => hubCall<Started>(hub, "POST", `${path(id, connection)}/approve`, {}),
+  start: (id, at, name, app) =>
+    hubCall<Started>(hub, "POST", `${path(id)}/oauth/start`, { ...at, ...(name ? { name } : {}), ...appBody(app) }),
+  approveAgain: (id, connection, app) => hubCall<Started>(hub, "POST", `${path(id, connection)}/approve`, appBody(app)),
   flow: (flow) => hubCall<FlowState>(hub, "GET", `/api/desk/connection-flows/${encodeURIComponent(flow)}`),
   cancel: (flow) => hubCall<void>(hub, "DELETE", `/api/desk/connection-flows/${encodeURIComponent(flow)}`),
   picks: async (agent) =>
@@ -383,6 +400,13 @@ export const another = (c: Connector): string => ANOTHER[c.id] ?? `another ${c.n
 
 /** Where an app stands: older hubs said only whether its sign-in could start. */
 export const appOf = (c: Connector): AppState => c.app ?? (c.signInReady ? "ready" : "missing");
+
+/** Where the app connection `id` of `c` is approved again on stands. */
+export const appOfConnection = (c: Connector, id: string): AppState => c.connections.find((x) => x.id === id)?.app ?? appOf(c);
+
+/** What Slack's page should name, where each workspace has its own app. */
+export const checkTheWorkspace = (c: Connector, name?: string): string | null =>
+  c.appPerConnection ? `${c.name}’s page should name ${name?.trim() || "the workspace you’re adding"}. If it names another, cancel.` : null;
 
 /** What an approval reads as: always "about", as the hub only estimates
  *  it. Its day is the hub's UTC date, shown as that date. */

@@ -78,7 +78,7 @@ export function SlackSending({
               type="button"
               className="link small"
               onClick={() => {
-                if (!ask(manager.id, updateRequest)) setProblem(`${manager.name} isn’t on this computer to ask.`);
+                if (!ask(manager.id, updateRequest(w.name))) setProblem(`${manager.name} isn’t on this computer to ask.`);
               }}
             >
               Approved and still can’t? Ask {manager.name} to update the Slack app
@@ -120,8 +120,8 @@ export function SlackSending({
 }
 
 /** The words Desk's agent is asked to let Slack's app send with. */
-export const updateRequest =
-  "Update my Slack app so Desk can post for me: add the chat:write and im:write user scopes to its manifest in my browser, then I’ll approve it again in Connections.";
+export const updateRequest = (workspace: string) =>
+  `Update my Slack app in ${workspace} so Desk can post for me there: add the chat:write and im:write user scopes to its manifest in my browser, then I’ll approve it again in Connections.`;
 
 /** The words an agent is asked to set its own Slack bot up with. */
 export const botRequest = "Set up your own Slack bot so you can post in Slack as yourself: make the Slack app with slack.app_scaffold, walk me through installing it in my browser, then connect it with slack.connect.";

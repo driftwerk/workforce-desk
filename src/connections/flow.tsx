@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useChat } from "../chat/store";
-import { appWords, type ConnectionsApi, type Connector, type Started } from "../hub/connections";
+import { appWords, type AppKeys, type ConnectionsApi, type Connector, type Started } from "../hub/connections";
 import { useOverview } from "../overview/store";
 import { openUrl } from "../platform";
 import "../styles/connections.css";
@@ -84,10 +84,11 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
 };
 
 /** A sign-in in the browser, being waited on. */
-export function WaitingFor({ service, started, onCancel }: { service: string; started: Started; onCancel: () => void }) {
+export function WaitingFor({ service, started, note, onCancel }: { service: string; started: Started; note?: string | null; onCancel: () => void }) {
   return (
     <div className="conn-flow" role="status">
       <p className="small">Finish signing in to {service} in your browser, then come back.</p>
+      {note && <p className="small">{note}</p>}
       <div className="connect-actions">
         <span className="small faint">Waiting for {service}…</span>
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
@@ -110,11 +111,21 @@ export function AppForm({
   connector: c,
   onKept,
   onCancel,
+  keep,
+  note,
+  blocked = false,
 }: {
   api: ConnectionsApi;
   connector: Connector;
-  onKept: () => void | Promise<void>;
+  onKept?: () => void | Promise<void>;
   onCancel?: () => void;
+  /** Takes the app itself, for a connection with one of its own: its
+   *  sign-in starts on it. */
+  keep?: (app: AppKeys) => Promise<void>;
+  /** What to check on the service's page. */
+  note?: string | null;
+  /** It can't go ahead yet (its name is taken): said beside it. */
+  blocked?: boolean;
 }) {
   const words = appWords(c.id);
   const [app, setApp] = useState({ id: "", secret: "" });
@@ -126,8 +137,10 @@ export function AppForm({
     setBusy(true);
     setProblem(null);
     try {
-      await api.saveApp(c.id, app.id.trim(), app.secret.trim());
-      await onKept();
+      const given = { id: app.id.trim(), secret: app.secret.trim() };
+      if (keep) await keep(given);
+      else await api.saveApp(c.id, given.id, given.secret);
+      await onKept?.();
     } catch (err) {
       setProblem(message(err));
     } finally {
@@ -158,6 +171,7 @@ export function AppForm({
           onChange={(e) => setApp((v) => ({ ...v, secret: e.target.value }))}
         />
       </label>
+      {note && <p className="small muted">{note}</p>}
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}
@@ -170,8 +184,8 @@ export function AppForm({
             Cancel
           </button>
         )}
-        <button type="submit" className="btn btn-signal" disabled={busy || !app.id.trim() || !app.secret.trim()}>
-          {busy ? "Saving…" : "Save app"}
+        <button type="submit" className="btn btn-signal" disabled={busy || blocked || !app.id.trim() || !app.secret.trim()}>
+          {keep ? (busy ? "Starting…" : `Sign in with ${c.name}`) : busy ? "Saving…" : "Save app"}
         </button>
       </div>
     </form>

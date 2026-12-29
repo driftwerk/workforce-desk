@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { appOf, type ConnectionsApi, type Connector } from "../hub/connections";
+import { appOfConnection, checkTheWorkspace, type AppKeys, type ConnectionsApi, type Connector } from "../hub/connections";
 import { openUrl } from "../platform";
 import { useUi } from "../shell/ui";
 import { AppForm, message, useFlow, useSetUpAgent, WaitingFor } from "./flow";
@@ -47,10 +47,37 @@ export function ApproveAgain({
     }
   };
 
-  if (started) return <WaitingFor service={c.name} started={started} onCancel={() => void cancel()} />;
+  /** Approves it on an app given anew, in place of the one not kept. */
+  const beginOn = async (app: AppKeys) => {
+    setSaid(null);
+    const s = await api.approveAgain(c.id, x.id, app);
+    setStarted(s);
+    if (s.url) openUrl(s.url);
+  };
 
-  if (appOf(c) !== "ready") {
-    if (own || !agent) return <AppForm api={api} connector={c} onKept={onDone} onCancel={agent ? () => setOwn(false) : undefined} />;
+  const note = checkTheWorkspace(c, x.name);
+  const state = appOfConnection(c, x.id);
+
+  if (started) return <WaitingFor service={c.name} started={started} note={note} onCancel={() => void cancel()} />;
+
+  if (state !== "ready") {
+    if (own || !agent)
+      return (
+        <>
+          {said && (
+            <p className="small state-blocked" role="status">
+              {said}
+            </p>
+          )}
+          <AppForm
+            api={api}
+            connector={c}
+            note={note}
+            {...(c.appPerConnection ? { keep: beginOn } : { onKept: onDone })}
+            onCancel={agent ? () => setOwn(false) : undefined}
+          />
+        </>
+      );
     return (
       <>
         {problem && (
@@ -60,7 +87,7 @@ export function ApproveAgain({
         )}
         <div className="prov-actions">
           <span className="small">
-            {appOf(c) === "moved"
+            {state === "moved"
               ? `Desk’s address changed, so ${x.name} can’t be approved again yet.`
               : `Your ${c.name} app isn’t kept, so ${x.name} can’t be approved again yet.`}
           </span>

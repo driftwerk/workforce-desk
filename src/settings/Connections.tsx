@@ -7,12 +7,14 @@ import {
   another,
   appOf,
   appWords,
+  checkTheWorkspace,
   connectionsOf,
   forWhom,
   names,
   SET_UP_BY_AGENT,
   setUpRequest,
   statusLine,
+  type AppKeys,
   type At,
   type Connection,
   type ConnectionsApi,
@@ -1042,7 +1044,8 @@ function DeviceSignIn({
 
 /** A sign-in on the person's own app at the service (Google, FreeAgent):
  *  the app first, once (made by the agent, or kept from the person), then
- *  the browser. */
+ *  the browser. Where each connection has an app of its own (Slack's, one a
+ *  workspace), it is asked for every time and goes with the sign-in. */
 export function AppSignIn({
   api,
   connector: c,
@@ -1086,13 +1089,36 @@ export function AppSignIn({
     }
   };
 
+  /** Signs in on the app of this connection's own. */
+  const beginOn = async (app: AppKeys) => {
+    setSaid(null);
+    const s = await api.start(c.id, at, name?.trim() || undefined, app);
+    setStarted(s);
+    if (s.url) openUrl(s.url);
+  };
+  const note = checkTheWorkspace(c, name);
+
   const askToSetUp = () => {
     if (!agent) return;
     if (askAgent(agent.id, setUpRequest(c.name, "me"))) useUi.getState().closeSettings();
     else setProblem(`${agent.name} isn’t on this computer to ask. Use an app you have already.`);
   };
 
+  if (started) return <WaitingFor service={c.name} started={started} note={note} onCancel={() => void cancel()} />;
+
   if (state !== "ready") {
+    if (c.appPerConnection && (own || !agent)) {
+      return (
+        <>
+          {said && (
+            <p className="small state-blocked" role="status">
+              {said}
+            </p>
+          )}
+          <AppForm api={api} connector={c} keep={beginOn} note={note} blocked={blocked} onCancel={agent ? () => setOwn(false) : onCancel} />
+        </>
+      );
+    }
     if (own || !agent) {
       return (
         <AppForm
@@ -1111,7 +1137,9 @@ export function AppSignIn({
         <p className="small muted">
           {state === "moved"
             ? `Desk’s address changed. Ask ${agent.name} to update your ${c.name} app.`
-            : `${c.name} signs in on an app of your own. ${agent.name} can make it for you.`}
+            : c.appPerConnection
+              ? `Each ${c.name} workspace signs in on an app of its own. ${agent.name} can make it for you.`
+              : `${c.name} signs in on an app of your own. ${agent.name} can make it for you.`}
         </p>
         {problem && (
           <p className="small state-blocked" role="alert">
@@ -1134,8 +1162,6 @@ export function AppSignIn({
       </div>
     );
   }
-
-  if (started) return <WaitingFor service={c.name} started={started} onCancel={() => void cancel()} />;
 
   return (
     <div className="connect-form">
