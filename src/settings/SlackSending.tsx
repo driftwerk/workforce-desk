@@ -70,7 +70,7 @@ export function SlackSending({
               connector={connections.connector}
               connection={{ id: w.connection, name: w.name }}
               onDone={onApproved}
-              onAsk={(agent) => ask(agent.id, setUpRequest(connections.connector.name, "me"))}
+              onAsk={(agent) => ask(agent.id, setUpRequest(connections.connector.name, "me", connections.connector.appPerConnection ? w.name : undefined))}
             />
           )}
           {manager && (

@@ -458,15 +458,29 @@ describe("signing in on the person's own app", () => {
     fireEvent.click(screen.getByRole("button", { name: "+ Add another workspace" }));
     expect(screen.getByText("Each Slack workspace signs in on an app of its own. Robin can make it for you.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "I have an app already" }));
-    expect(screen.getByText(/If it names another, cancel\./)).toBeTruthy();
     typeApp(" 2.2 ", " s-2 ");
+    const signIn = () => screen.getByRole("button", { name: "Sign in with Slack" }) as HTMLButtonElement;
+    expect(signIn().disabled).toBe(true);
+    expect(screen.getByText("Type the Slack workspace’s name above first.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Harbor" } });
+    expect(signIn().disabled).toBe(false);
+    expect(screen.getByText("Slack’s page should name Harbor. If it names another, cancel.")).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
     });
     expect(a.saveApp).not.toHaveBeenCalled();
-    expect(vi.mocked(a.start).mock.calls[0]?.[3]).toEqual({ id: "2.2", secret: "s-2" });
+    expect(a.start).toHaveBeenCalledWith("slack", { level: "all" }, "Harbor", { id: "2.2", secret: "s-2" });
     expect(opened).toEqual(["https://slack.com/oauth/v2/authorize?x"]);
     expect(screen.getByText(/If it names another, cancel\./)).toBeTruthy();
+  });
+
+  it("asks the agent to set up the workspace typed", async () => {
+    withDeskAgent();
+    await show(api([slackApps()]));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Connect" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: " Harbor " } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked).toEqual([{ agent: "desk", text: expect.stringMatching(/^Set up Slack \(Harbor\) for yourself/) }]);
   });
 
   it("approves a Slack workspace again on its own app, whatever a new one needs", async () => {

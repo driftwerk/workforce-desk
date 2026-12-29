@@ -679,7 +679,7 @@ function ConnectionCard({
           connector={c}
           connection={x}
           onDone={reload}
-          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me"))}
+          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? x.name : undefined))}
         />
       )}
       {problem && (
@@ -1096,11 +1096,14 @@ export function AppSignIn({
     setStarted(s);
     if (s.url) openUrl(s.url);
   };
-  const note = checkTheWorkspace(c, name);
+  // The name says which workspace the app is for, and what Slack's page
+  // should show.
+  const unnamed = !!c.appPerConnection && !name?.trim();
+  const note = unnamed ? `Type the ${c.name} workspace’s name above first.` : checkTheWorkspace(c, name);
 
   const askToSetUp = () => {
     if (!agent) return;
-    if (askAgent(agent.id, setUpRequest(c.name, "me"))) useUi.getState().closeSettings();
+    if (askAgent(agent.id, setUpRequest(c.name, "me", name?.trim() || undefined))) useUi.getState().closeSettings();
     else setProblem(`${agent.name} isn’t on this computer to ask. Use an app you have already.`);
   };
 
@@ -1115,7 +1118,7 @@ export function AppSignIn({
               {said}
             </p>
           )}
-          <AppForm api={api} connector={c} keep={beginOn} note={note} blocked={blocked} onCancel={agent ? () => setOwn(false) : onCancel} />
+          <AppForm api={api} connector={c} keep={beginOn} note={note} blocked={blocked || unnamed} onCancel={agent ? () => setOwn(false) : onCancel} />
         </>
       );
     }
