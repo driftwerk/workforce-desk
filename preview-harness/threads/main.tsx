@@ -36,7 +36,8 @@ import { OLD_HISTORY, OLD_IDS, OLD_NEEDS, oldChannels, oldThread, oldThreads } f
 // chat open is the agent's boss conversation over that group), view=<view>
 // (another screen than Rooms; needs: Needs you in main's place), settings=1
 // (Settings open, as Desk's window shows it in place of the sidebar,
-// Threads and the stage).
+// Threads and the stage), summaries=1 (the hub sums its threads up, but for
+// every third).
 
 const q = new URLSearchParams(location.search);
 const OLD = q.get("hub") === "old";
