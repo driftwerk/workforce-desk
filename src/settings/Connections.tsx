@@ -12,6 +12,7 @@ import {
   forWhom,
   names,
   SET_UP_BY_AGENT,
+  setUpAgainRequest,
   setUpRequest,
   statusLine,
   type AppKeys,
@@ -26,7 +27,7 @@ import { useUi } from "../shell/ui";
 import "../styles/connections.css";
 import { askAgent, askDeskTo } from "../ui/askDesk";
 import { ApproveAgain } from "../connections/ApproveAgain";
-import { AppForm, message, SAVED_WHERE, sentence, useFlow, useSetUpAgent, WaitingFor } from "../connections/flow";
+import { AppForm, message, SAVED_WHERE, sentence, useFlow, useHold, useSetUpAgent, WaitingFor } from "../connections/flow";
 import { slackOf, type SlackApi } from "../hub/slack";
 import { BankSkills } from "./BankSkills";
 import { CopyOffers } from "./CopyOffers";
@@ -164,7 +165,7 @@ const useLocalAgents = (): { id: string; name: string }[] => {
  *  chat. */
 const askDesk = (c: Connector | null): boolean => {
   const asked = askDeskTo(
-    c ? setUpRequest(c.name, "all") : "I’d like to connect a service for my agents. Ask me which one, then set it up in your browser.",
+    c ? setUpRequest(c, "all") : "I’d like to connect a service for my agents. Ask me which one, then set it up in your browser.",
   );
   if (asked) useUi.getState().closeSettings();
   return asked;
@@ -438,6 +439,8 @@ function AddConnection({
   const agents = useLocalAgents();
   const [name, setName] = useState("");
   const [whom, setWhom] = useState<string>("all");
+  /** Its sign-in is on its way, with the name and whom it is for. */
+  const [held, setHeld] = useState(false);
   const at: At = whom === "all" ? { level: "all" } : { level: "agent", agent: whom };
   const title = first ? `Connect ${c.name}` : `Add ${another(c)}`;
   const clash = c.several ? nameTaken(c, name) : null;
@@ -454,6 +457,7 @@ function AddConnection({
               spellCheck={false}
               data-autofocus
               maxLength={80}
+              disabled={held}
               placeholder={c.nameHint || c.name}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -462,7 +466,7 @@ function AddConnection({
         )}
         <label className="field-stack">
           <span className="field-label">For</span>
-          <select className="ability-select" value={whom} onChange={(e) => setWhom(e.target.value)}>
+          <select className="ability-select" disabled={held} value={whom} onChange={(e) => setWhom(e.target.value)}>
             <option value="all">All my agents</option>
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
@@ -487,6 +491,7 @@ function AddConnection({
         onAppKept={onAppKept}
         onDone={() => onDone()}
         onCancel={onCancel}
+        onHold={setHeld}
         open
       />
     </div>
@@ -584,7 +589,7 @@ function ConnectionCard({
             setReconnecting(false);
             await reload();
           }}
-          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", x.name))}
+          onAsk={(agent) => askAgent(agent.id, setUpAgainRequest(c, x, agent.id))}
           onCancel={() => setReconnecting(false)}
         />
       </div>
@@ -697,7 +702,7 @@ function ConnectionCard({
           connector={c}
           connection={x}
           onDone={reload}
-          onAsk={(agent) => askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? x.name : undefined))}
+          onAsk={(agent) => askAgent(agent.id, setUpAgainRequest(c, x, agent.id))}
         />
       )}
       {problem && (
@@ -785,6 +790,7 @@ export function Connect({
   onDone,
   onCancel,
   onAppKept,
+  onHold,
   open: startOpen = false,
   title,
   blocked = false,
@@ -801,6 +807,8 @@ export function Connect({
   onCancel?: () => void;
   /** Told when the person's own app was kept, so the list reads it again. */
   onAppKept?: () => void | Promise<void>;
+  /** Told while a sign-in is on its way. */
+  onHold?: (held: boolean) => void;
   /** Show the form at once, rather than behind the button. */
   open?: boolean;
   title?: string;
@@ -821,6 +829,7 @@ export function Connect({
         onDone={(account) => onDone(false, account)}
         onAppKept={onAppKept}
         onCancel={onCancel}
+        onHold={onHold}
       />
     );
   }
@@ -843,6 +852,7 @@ export function Connect({
             onProblem={setProblem}
             onToken={() => setForm(true)}
             onCancel={onCancel}
+            onHold={onHold}
           />
         ) : (
           <div className="connect-actions">
@@ -986,6 +996,7 @@ function DeviceSignIn({
   onProblem,
   onToken,
   onCancel,
+  onHold,
 }: {
   api: ConnectionsApi;
   connector: Connector;
@@ -996,18 +1007,18 @@ function DeviceSignIn({
   onProblem: (p: string | null) => void;
   onToken: () => void;
   onCancel?: () => void;
+  onHold?: (held: boolean) => void;
 }) {
-  const { started, setStarted, said, setSaid, cancel } = useFlow(api, onDone);
+  const { started, watch, said, setSaid, cancel } = useFlow(api, onDone);
   const [busy, setBusy] = useState(false);
+  useHold(busy || !!started, onHold);
 
   const begin = async () => {
     setBusy(true);
     setSaid(null);
     onProblem(null);
     try {
-      const s = await api.start(c.id, at, name?.trim() || undefined);
-      setStarted(s);
-      if (s.verificationUri) openUrl(s.verificationUri);
+      await watch(api.start(c.id, at, name?.trim() || undefined));
     } catch (e) {
       onProblem(message(e));
     } finally {
@@ -1073,6 +1084,7 @@ export function AppSignIn({
   onDone,
   onAppKept,
   onCancel,
+  onHold,
 }: {
   api: ConnectionsApi;
   connector: Connector;
@@ -1082,13 +1094,16 @@ export function AppSignIn({
   onDone: (account?: string) => void | Promise<void>;
   onAppKept?: () => void | Promise<void>;
   onCancel?: () => void;
+  onHold?: (held: boolean) => void;
 }) {
   const agent = useSetUpAgent();
+  const agents = useLocalAgents();
   const [kept, setKept] = useState(false);
   const [own, setOwn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const { started, setStarted, said, setSaid, cancel } = useFlow(api, onDone);
+  const { started, watch, said, setSaid, cancel } = useFlow(api, onDone);
+  useHold(busy || !!started, onHold);
   const state = kept ? "ready" : appOf(c);
   const words = appWords(c.id);
 
@@ -1097,9 +1112,7 @@ export function AppSignIn({
     setSaid(null);
     setProblem(null);
     try {
-      const s = await api.start(c.id, at, name?.trim() || undefined);
-      setStarted(s);
-      if (s.url) openUrl(s.url);
+      await watch(api.start(c.id, at, name?.trim() || undefined));
     } catch (e) {
       setProblem(message(e));
     } finally {
@@ -1109,23 +1122,30 @@ export function AppSignIn({
 
   /** Signs in on the app of this connection's own. */
   const beginOn = async (app: AppKeys) => {
+    setBusy(true);
     setSaid(null);
-    const s = await api.start(c.id, at, name?.trim() || undefined, app);
-    setStarted(s);
-    if (s.url) openUrl(s.url);
+    try {
+      await watch(api.start(c.id, at, name?.trim() || undefined, app));
+    } finally {
+      setBusy(false);
+    }
   };
-  // The name says which workspace the app is for, and what Slack's page
-  // should show.
+  // The name says which workspace the app is for.
   const unnamed = !!c.appPerConnection && !name?.trim();
-  const note = unnamed ? `Type the ${c.name} workspace’s name above first.` : checkTheWorkspace(c, name);
+  const check = checkTheWorkspace(c);
+  const note = unnamed ? `Type the ${c.name} workspace’s name above first.` : check;
 
   const askToSetUp = () => {
     if (!agent) return;
-    if (askAgent(agent.id, setUpRequest(c.name, "me", c.appPerConnection ? name?.trim() || undefined : undefined))) useUi.getState().closeSettings();
+    // A workspace's app is for whom the person chose.
+    const chosen = at.level === "agent" ? at.agent : null;
+    const whom =
+      !c.appPerConnection || chosen === agent.id ? "me" : chosen ? { agent: agents.find((a) => a.id === chosen)?.name ?? chosen } : "all";
+    if (askAgent(agent.id, setUpRequest(c, whom, name))) useUi.getState().closeSettings();
     else setProblem(`${agent.name} isn’t on this computer to ask. Use an app you have already.`);
   };
 
-  if (started) return <WaitingFor service={c.name} started={started} note={note} onCancel={() => void cancel()} />;
+  if (started) return <WaitingFor service={c.name} started={started} note={check} onCancel={() => void cancel()} />;
 
   if (state !== "ready") {
     if (c.appPerConnection && (own || !agent)) {

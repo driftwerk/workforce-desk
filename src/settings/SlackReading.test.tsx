@@ -4,6 +4,8 @@ import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SlackApi, SlackJoined, SlackReading as Reading, SlackWorkspace } from "../hub/slack";
 import type { HubAccount } from "../chat/types";
 import { useChat } from "../chat/store";
+import type { ConnectionsApi, Connector } from "../hub/connections";
+import { useOverview } from "../overview/store";
 import { draftsMoved } from "../rooms/SlackDraft";
 import { SlackReading } from "./SlackReading";
 import { SlackBots, botRequest, botState } from "./SlackSending";
@@ -209,6 +211,29 @@ describe("posting to Slack for the person", () => {
     await settled();
     expect(screen.queryByRole("region", { name: "Posting to Slack for you" })).toBeNull();
   });
+});
+
+it("asks for a lost app for the agent whose own workspace it is, to post there again", async () => {
+  useOverview.setState({ manager: { agentId: "desk", level: null } });
+  useChat.setState({
+    hubs: [{ id: "local", url: "http://local", label: "This computer", local: true, revision: "a" } as HubAccount],
+    roster: [{ hubId: "local", id: "desk", name: "Robin", model: null, provider: null, isDefault: true }],
+  });
+  const own = { id: "agent~allan~acme", name: "Day job", account: "Acme", level: "agent", agent: "allan", agentName: "Allan", app: "missing", approveAgain: true };
+  const connector = { id: "slack", name: "Slack", signIn: "app", app: "missing", appPerConnection: true, fields: [], connections: [own] } as unknown as Connector;
+  const asked: string[] = [];
+  const sending = { connections: { api: {} as ConnectionsApi, connector }, ask: (id: string, text: string) => asked.push(`${id}: ${text.split(":")[0]}`) > 0 };
+  try {
+    render(<SlackReading api={new FakeSlack([workspace({ name: "Day job", connection: own.id, sends: false })])} signedIn={1} sending={sending} />);
+    await settled();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked).toEqual(["desk: Set up Slack (Acme) for Allan"]);
+    fireEvent.click(screen.getByRole("button", { name: "I have an app already" }));
+    expect(screen.getByText("Slack’s page should name Acme. If it names another, cancel.")).toBeTruthy();
+  } finally {
+    useOverview.setState({ manager: null });
+    useChat.setState({ hubs: [], roster: [] });
+  }
 });
 
 describe("the agents' own Slack bots", () => {

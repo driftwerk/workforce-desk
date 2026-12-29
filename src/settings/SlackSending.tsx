@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { useDraftsMoved } from "../rooms/SlackDraft";
-import { setUpRequest, type ConnectionsApi, type Connector } from "../hub/connections";
+import { setUpAgainRequest, type ConnectionsApi, type Connector } from "../hub/connections";
 import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SendRuleKind, SlackApi, SlackWorkspace } from "../hub/slack";
 import { ApproveAgain } from "../connections/ApproveAgain";
@@ -70,7 +70,7 @@ export function SlackSending({
               connector={connections.connector}
               connection={{ id: w.connection, name: w.name }}
               onDone={onApproved}
-              onAsk={(agent) => ask(agent.id, setUpRequest(connections.connector.name, "me", connections.connector.appPerConnection ? w.name : undefined))}
+              onAsk={(agent) => ask(agent.id, setUpAgainRequest(connections.connector, { id: w.connection, name: w.name }, agent.id))}
             />
           )}
           {manager && (

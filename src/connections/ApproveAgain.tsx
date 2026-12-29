@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { appOfConnection, checkTheWorkspace, type AppKeys, type ConnectionsApi, type Connector } from "../hub/connections";
-import { openUrl } from "../platform";
 import { useUi } from "../shell/ui";
 import { AppForm, message, useFlow, useSetUpAgent, WaitingFor } from "./flow";
 
@@ -30,7 +29,7 @@ export function ApproveAgain({
 }) {
   const manager = useSetUpAgent();
   const agent = given ?? manager;
-  const { started, setStarted, said, setSaid, cancel } = useFlow(api, onDone);
+  const { started, watch, said, setSaid, cancel } = useFlow(api, onDone);
   const [busy, setBusy] = useState(false);
   const [own, setOwn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -40,9 +39,7 @@ export function ApproveAgain({
     setSaid(null);
     setProblem(null);
     try {
-      const s = await api.approveAgain(c.id, x.id);
-      setStarted(s);
-      if (s.url) openUrl(s.url);
+      await watch(api.approveAgain(c.id, x.id));
     } catch (e) {
       setProblem(message(e));
     } finally {
@@ -53,12 +50,10 @@ export function ApproveAgain({
   /** Approves it on an app given anew, in place of the one not kept. */
   const beginOn = async (app: AppKeys) => {
     setSaid(null);
-    const s = await api.approveAgain(c.id, x.id, app);
-    setStarted(s);
-    if (s.url) openUrl(s.url);
+    await watch(api.approveAgain(c.id, x.id, app));
   };
 
-  const note = checkTheWorkspace(c, x.name);
+  const note = checkTheWorkspace(c, x);
   const leave = onCancel && (
     <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onCancel}>
       Cancel

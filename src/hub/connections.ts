@@ -404,9 +404,16 @@ export const appOf = (c: Connector): AppState => c.app ?? (c.signInReady ? "read
 /** Where the app connection `id` of `c` is approved again on stands. */
 export const appOfConnection = (c: Connector, id: string): AppState => c.connections.find((x) => x.id === id)?.app ?? appOf(c);
 
-/** What Slack's page should name, where each workspace has its own app. */
-export const checkTheWorkspace = (c: Connector, name?: string): string | null =>
-  c.appPerConnection ? `${c.name}’s page should name ${name?.trim() || "the workspace you’re adding"}. If it names another, cancel.` : null;
+/** What the service itself calls connection `x` of `c`: whose account it
+ *  is (at Slack, the workspace). The person may have renamed it in Desk. */
+const calledThere = (c: Connector, x: { id: string; name: string }): string =>
+  c.connections.find((k) => k.id === x.id)?.account?.trim() || x.name;
+
+/** What Slack's page should name, where each workspace has its own app:
+ *  connection `x`'s, or the one being added. A name typed for a new one may
+ *  be the person's own for it, so Slack's page isn't held to it. */
+export const checkTheWorkspace = (c: Connector, x?: { id: string; name: string }): string | null =>
+  c.appPerConnection ? `${c.name}’s page should name ${x ? calledThere(c, x) : "the workspace you’re adding"}. If it names another, cancel.` : null;
 
 /** What an approval reads as: always "about", as the hub only estimates
  *  it. Its day is the hub's UTC date, shown as that date. */
@@ -440,6 +447,21 @@ export const statusLine = (x: Pick | Connection, renewable = false): string => {
 /** Whom a connection is for, in the person's words. */
 export const forWhom = (x: Connection): string => (x.level === "all" ? "All my agents" : `Just ${x.agentName ?? "one agent"}`);
 
-/** What a request asking an agent to set a service up says. */
-export const setUpRequest = (service: string, forWhom: "me" | "all", name?: string): string =>
-  `Set up ${service}${name ? ` (${name})` : ""} ${forWhom === "all" ? "for all my agents" : "for yourself"}: make the key in your browser and keep it in the vault. I’ll sign in when you ask.`;
+/** What a request asking an agent to set service `c` up says: for itself,
+ *  every agent, or the one named. Where each workspace has its own app it
+ *  says which, `name`, or has the agent ask. */
+export const setUpRequest = (c: { name: string; appPerConnection?: boolean }, forWhom: "me" | "all" | { agent: string }, name?: string): string => {
+  const which = c.appPerConnection ? name?.trim() : undefined;
+  const whom = forWhom === "all" ? "all my agents" : forWhom === "me" ? "yourself" : forWhom.agent;
+  const first = c.appPerConnection && !which ? ". Ask me which workspace first, then" : ":";
+  return `Set up ${c.name}${which ? ` (${which})` : ""} for ${whom}${first} make the key in your browser and keep it in the vault. I’ll sign in when you ask.`;
+};
+
+/** What asking agent `by` to set connection `x`'s app up again says. A
+ *  workspace that is one agent's own is set up for that agent, by the name
+ *  Slack has for it: for another, it would be a second connection. */
+export const setUpAgainRequest = (c: Connector, x: { id: string; name: string }, by: string): string => {
+  const own = c.connections.find((k) => k.id === x.id);
+  const its = c.appPerConnection && own?.level === "agent" && own.agent && own.agent !== by ? own : null;
+  return setUpRequest(c, its ? { agent: its.agentName ?? its.agent! } : "me", calledThere(c, x));
+};

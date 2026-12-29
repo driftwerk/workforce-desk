@@ -75,6 +75,20 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
     };
   }, [api, started]);
 
+  /** Opens the page of the sign-in `starting` gives and waits on it. One
+   *  whose place on screen has gone meanwhile is cancelled: nobody would
+   *  see how it ends. */
+  const watch = async (starting: Promise<Started>) => {
+    const s = await starting;
+    if (!live.current) {
+      await api.cancel(s.flow).catch(() => {});
+      return;
+    }
+    setStarted(s);
+    const page = s.url ?? s.verificationUri;
+    if (page) openUrl(page);
+  };
+
   const cancel = async () => {
     if (!started) return;
     const flow = started.flow;
@@ -83,7 +97,16 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
     await api.cancel(flow).catch(() => {});
   };
 
-  return { started, setStarted, said, setSaid, cancel };
+  return { started, watch, said, setSaid, cancel };
+};
+
+/** Tells `onHold` while a sign-in is on its way, as what was typed for it
+ *  has gone with it. */
+export const useHold = (held: boolean, onHold?: (held: boolean) => void) => {
+  useEffect(() => {
+    onHold?.(held);
+    return () => onHold?.(false);
+  }, [held, onHold]);
 };
 
 /** A sign-in in the browser, being waited on. */
