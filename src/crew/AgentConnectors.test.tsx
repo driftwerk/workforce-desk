@@ -90,7 +90,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const show = async (a: ConnectionsApi, ask?: (agent: Agent, service: string) => boolean) => {
+const show = async (a: ConnectionsApi, ask?: (agent: Agent, service: string, request: string) => boolean) => {
   render(<AgentConnectors agent={ALLAN} api={a} ask={ask} />);
   await act(async () => {});
 };
@@ -176,6 +176,42 @@ it("asks the agent to set up a service it has no connection to, or offers to con
   expect(within(dd).getByRole("button", { name: "Connect myself" })).toBeTruthy();
   // Email the person connects.
   expect(within(box("Email")).queryByRole("button", { name: "Ask Allan to set it up" })).toBeNull();
+});
+
+it("says which Slack workspace it asks for, or has the agent ask", async () => {
+  const asked: string[] = [];
+  const ask = (_a: Agent, _s: string, request: string) => asked.push(request.split(" make the key")[0]!) > 0;
+  const slack = (connections: object[], more: object = { appPerConnection: true }) =>
+    vi.fn(async () => ({
+      adapters: [],
+      connectors: [{ id: "slack", name: "Slack", signIn: "app", app: "missing", signInReady: false, fields: [], connections, ...more }],
+    })) as unknown as ConnectionsApi["list"];
+  const none = [svc({ id: "slack", name: "Slack" }), svc({ id: "freeagent", name: "FreeAgent" })];
+  const press = (name: string) => fireEvent.click(within(box(name)).getByRole("button", { name: "Ask Allan to set it up" }));
+
+  await show(api(none, { list: slack([]) }), ask);
+  press("Slack");
+  press("FreeAgent");
+  cleanup();
+  // The hub's list not read yet, then an older hub's.
+  await show(api(none, { list: vi.fn(() => new Promise<Listing>(() => {})) }), ask);
+  press("Slack");
+  cleanup();
+  await show(api(none, { list: slack([], {}) }), ask);
+  press("Slack");
+  cleanup();
+
+  const own = { id: "agent~allan~acme", name: "Day job", account: "Acme", level: "agent" as const };
+  const lost = svc({ id: "slack", name: "Slack", connections: [pick({ ...own, status: "needs_reconnect", picked: true })] });
+  await show(api([lost], { list: slack([{ ...own, agent: "allan", agentName: "Allan", app: "missing", approveAgain: true }]) }), ask);
+  press("Slack");
+  expect(asked).toEqual([
+    "Set up Slack for yourself. Ask me which workspace first, then",
+    "Set up FreeAgent for yourself:",
+    "Set up Slack for yourself. Ask me which workspace first, then",
+    "Set up Slack for yourself:",
+    "Set up Slack (Acme) for yourself:",
+  ]);
 });
 
 it("offers both ways to connect Google and FreeAgent when the agent has none", async () => {

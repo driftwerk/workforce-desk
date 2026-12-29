@@ -13,6 +13,7 @@ const asked = vi.hoisted(() => [] as { agent: string; text: string }[]);
 vi.mock("../ui/askDesk", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ui/askDesk")>()),
   askAgent: (agent: string, text: string) => asked.push({ agent, text }) > 0,
+  askDeskTo: (text: string) => asked.push({ agent: "desk", text }) > 0,
 }));
 vi.mock("../platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../platform")>()),
@@ -438,6 +439,353 @@ describe("signing in on the person's own app", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Ask Robin to set it up" }));
     expect(asked).toHaveLength(1);
     expect(a.approveAgain).not.toHaveBeenCalled();
+  });
+
+  const slackApps = (c: Partial<Connector> = {}) =>
+    connector({ id: "slack", name: "Slack", signIn: "app", app: "missing", appPerConnection: true, signInReady: false, fields: [], ...c });
+  const typeApp = (id: string, secret: string) => {
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: id } });
+    fireEvent.change(screen.getByLabelText("Client Secret"), { target: { value: secret } });
+  };
+
+  it("asks for each Slack workspace's own app, and signs in on it", async () => {
+    withDeskAgent();
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "ready" })] })], {
+      start: vi.fn(async () => ({ ...BROWSER, url: "https://slack.com/oauth/v2/authorize?x" })),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add another workspace" }));
+    expect(screen.getByText("Each Slack workspace signs in on an app of its own. Robin can make it for you.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "I have an app already" }));
+    typeApp(" 2.2 ", " s-2 ");
+    const signIn = () => screen.getByRole("button", { name: "Sign in with Slack" }) as HTMLButtonElement;
+    expect(signIn().disabled).toBe(true);
+    expect(screen.getByText("Type the Slack workspace’s name above first.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Harbor" } });
+    expect(signIn().disabled).toBe(false);
+    // Harbor may be the person's own name for it: Slack's page isn't held to it.
+    expect(screen.getByText("Slack’s page should name the workspace you’re adding. If it names another, cancel.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
+    });
+    expect(a.saveApp).not.toHaveBeenCalled();
+    expect(a.start).toHaveBeenCalledWith("slack", { level: "all" }, "Harbor", { id: "2.2", secret: "s-2" });
+    expect(opened).toEqual(["https://slack.com/oauth/v2/authorize?x"]);
+    expect(screen.getByText(/If it names another, cancel\./)).toBeTruthy();
+  });
+
+  it("asks the agent to set up the workspace typed", async () => {
+    withDeskAgent();
+    await show(api([slackApps()]));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Connect" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: " Harbor " } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked).toEqual([{ agent: "desk", text: expect.stringMatching(/^Set up Slack \(Harbor\) for all my agents:/) }]);
+  });
+
+  it("asks for a workspace's app for whom the person chose, and for the rest as before", async () => {
+    withDeskAgent();
+    const { roster } = useChat.getState();
+    useChat.setState({ roster: [...roster, { hubId: "local", id: "allan", name: "Allan", model: null, provider: null, isDefault: false }] });
+    await show(api([slackApps(), freeagent({ app: "missing", signInReady: false })]));
+    for (const [name, whom] of [["Slack", "allan"], ["Slack", "desk"], ["FreeAgent", "allan"]] as const) {
+      const card = within(service(name));
+      fireEvent.click(card.getByRole("button", { name: "Connect" }));
+      fireEvent.change(card.getByLabelText("Name"), { target: { value: "Harbor" } });
+      fireEvent.change(card.getByLabelText("For"), { target: { value: whom } });
+      fireEvent.click(card.getByRole("button", { name: "Ask Robin to set it up" }));
+      fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+    }
+    expect(asked.map((x) => `${x.agent}: ${x.text.split(":")[0]}`)).toEqual([
+      "desk: Set up Slack (Harbor) for Allan",
+      "desk: Set up Slack (Harbor) for yourself",
+      "desk: Set up FreeAgent for yourself",
+    ]);
+  });
+
+  it("approves a Slack workspace again on its own app, whatever a new one needs", async () => {
+    const lapsed = { status: "needs_reconnect" as const, approveAgain: true };
+    const a = api([
+      slackApps({
+        connections: [
+          connection({ id: "all~~default", name: "Acme", app: "ready", ...lapsed }),
+          connection({ id: "all~~harbor", name: "Harbor", account: "Harbor", app: "missing", ...lapsed }),
+        ],
+      }),
+    ], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    await act(async () => {
+      fireEvent.click(within(within(service("Slack")).getByLabelText("Acme")).getByRole("button", { name: "Approve again" }));
+    });
+    expect(a.approveAgain).toHaveBeenCalledWith("slack", "all~~default");
+    typeApp("3.3", "s-3");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
+    });
+    expect(a.approveAgain).toHaveBeenLastCalledWith("slack", "all~~harbor", { id: "3.3", secret: "s-3" });
+    expect(screen.getByText("Slack’s page should name Harbor. If it names another, cancel.")).toBeTruthy();
+  });
+
+  it("reconnects a Slack workspace in place on the app Desk keeps for it, asking for none", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    withDeskAgent();
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", account: "Acme", app: "ready" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "connected" as const, account: "Acme" })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    const reconnect = () => fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    reconnect();
+    expect(screen.queryByRole("button", { name: "I have an app already" })).toBeNull();
+    expect(screen.queryByLabelText("Client ID")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    reconnect();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve again" }));
+    });
+    expect(a.approveAgain).toHaveBeenCalledWith("slack", "all~~default");
+    expect(screen.getByText("Slack’s page should name Acme. If it names another, cancel.")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(within(service("Slack")).getByRole("button", { name: "Reconnect" })).toBeTruthy();
+    expect(a.list).toHaveBeenCalledTimes(2);
+    expect(a.start).not.toHaveBeenCalled();
+    expect(a.setPicks).not.toHaveBeenCalled();
+    expect(a.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("asks for a workspace's app on Reconnect only where Desk hasn't kept it", async () => {
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "missing" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    typeApp("4.4", "s-4");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
+    });
+    expect(a.approveAgain).toHaveBeenCalledWith("slack", "all~~default", { id: "4.4", secret: "s-4" });
+    expect(a.start).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["ready", "Approve again"],
+    ["missing", "Sign in with Slack"],
+  ] as const)("leaves no Slack sign-in unwatched: Cancel waits while one on a %s app starts", async (app, go) => {
+    let answer: (s: typeof BROWSER) => void = () => {};
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app })] })], {
+      approveAgain: vi.fn(() => new Promise<typeof BROWSER>((resolve) => (answer = resolve))),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    if (app === "missing") typeApp("4.4", "s-4");
+    const cancel = () => screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+    expect(cancel().disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: go }));
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeTruthy();
+    expect(cancel().disabled).toBe(true);
+    await act(async () => answer(BROWSER));
+    expect(cancel().disabled).toBe(false);
+  });
+
+  it.each([
+    ["Google", google(), "Sign in with Google", "Starting…"],
+    ["FreeAgent", freeagent(), "Sign in with FreeAgent", "Starting…"],
+    ["GitHub", connector({ id: "github", name: "GitHub", signIn: "github" }), "Sign in with GitHub", "Starting…"],
+    ["Linear", connector({ id: "linear", name: "Linear" }), "Save and connect", "Testing…"],
+  ] as const)("can't leave a first %s connection while Desk is on it", async (name, c, go, busy) => {
+    let fail: (e: Error) => void = () => {};
+    const waits = () => vi.fn(() => new Promise<never>((_, reject) => (fail = reject)));
+    await show(api([c], { start: waits(), connect: waits() }));
+    fireEvent.click(within(service(name)).getByRole("button", { name: "Connect" }));
+    if (name === "Linear") fireEvent.change(screen.getByLabelText("API key"), { target: { value: "key" } });
+    const ways = () => ["Cancel", ...(name === "GitHub" ? ["Use a token instead"] : [])].map((way) => (screen.getByRole("button", { name: way }) as HTMLButtonElement).disabled);
+    expect(ways()).not.toContain(true);
+    fireEvent.click(screen.getByRole("button", { name: go }));
+    expect(screen.getByRole("button", { name: busy })).toBeTruthy();
+    expect(ways()).not.toContain(false);
+    await act(async () => fail(new Error("Not now.")));
+    expect(ways()).not.toContain(true);
+  });
+
+  it("names a renamed workspace as Slack does, and by Desk's name where Slack's isn't known", async () => {
+    const lapsed = { app: "missing" as const, status: "needs_reconnect" as const, approveAgain: true };
+    await show(
+      api([
+        slackApps({
+          connections: [
+            connection({ id: "all~~default", name: "Day job", account: "Acme", ...lapsed }),
+            connection({ id: "all~~harbor", name: "Harbor", account: null, ...lapsed }),
+          ],
+        }),
+      ]),
+    );
+    const note = (name: string) => within(within(service("Slack")).getByLabelText(name)).getByText(/^Slack’s page should name/).textContent;
+    expect(note("Day job")).toBe("Slack’s page should name Acme. If it names another, cancel.");
+    expect(note("Harbor")).toBe("Slack’s page should name Harbor. If it names another, cancel.");
+  });
+
+  it("holds a new workspace's name while its sign-in starts and waits", async () => {
+    let answer: (s: typeof BROWSER) => void = () => {};
+    const a = api([slackApps()], {
+      start: vi.fn(() => new Promise<typeof BROWSER>((resolve) => (answer = resolve))),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Connect" }));
+    const held = () => [screen.getByLabelText<HTMLInputElement>("Name").disabled, screen.getByLabelText<HTMLSelectElement>("For").disabled];
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Harbor" } });
+    typeApp("2.2", "s-2");
+    expect(held()).toEqual([false, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with Slack" }));
+    expect(held()).toEqual([true, true]);
+    await act(async () => answer(BROWSER));
+    expect(held()).toEqual([true, true]);
+    // However its name changed, what the page should name is as it was.
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "" } });
+    expect(screen.getByText("Slack’s page should name the workspace you’re adding. If it names another, cancel.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    expect(held()).toEqual([false, false]);
+  });
+
+  it("keeps waiting on a sign-in when the service's app stops being ready", async () => {
+    const kept = connection({ id: "all~~acme", name: "Acme Ltd" });
+    const a = api([], {
+      list: vi
+        .fn(async () => ({ connectors: [freeagent({ app: "missing", signInReady: false, connections: [kept] })], adapters: [] }))
+        .mockImplementationOnce(async () => ({ connectors: [freeagent({ connections: [kept] })], adapters: [] })) as ConnectionsApi["list"],
+      start: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "waiting" as const })),
+    });
+    await show(a);
+    fireEvent.click(within(service("FreeAgent")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add another FreeAgent" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with FreeAgent" }));
+    });
+    await act(async () => {
+      fireEvent.click(within(service("FreeAgent")).getByRole("button", { name: "Test" }));
+    });
+    expect(a.list).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Waiting for FreeAgent…")).toBeTruthy();
+    expect(a.cancel).not.toHaveBeenCalled();
+  });
+
+  it("asks for a lost app for the agent whose own workspace it is, by Slack's name for it", async () => {
+    withDeskAgent();
+    const lapsed = { app: "missing" as const, status: "needs_reconnect" as const, approveAgain: true };
+    const own = { level: "agent" as const, ...lapsed };
+    await show(
+      api([
+        slackApps({
+          connections: [
+            connection({ id: "agent~allan~acme", name: "Day job", account: "Acme", agent: "allan", agentName: "Allan", ...own }),
+            connection({ id: "agent~desk~harbor", name: "Harbor", account: "Harbor", agent: "desk", agentName: "Robin", ...own }),
+            connection({ id: "all~~lumen", name: "Lumen", account: "Lumen", ...lapsed }),
+          ],
+        }),
+      ]),
+    );
+    const card = (name: string) => within(within(service("Slack")).getByLabelText(name));
+    for (const name of ["Day job", "Harbor", "Lumen"]) fireEvent.click(card(name).getByRole("button", { name: "Ask Robin to set it up" }));
+    // Reconnect asks the same.
+    fireEvent.click(card("Day job").getByRole("button", { name: "Reconnect" }));
+    fireEvent.click(within(screen.getByLabelText("Reconnect Day job")).getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked.map((x) => `${x.agent}: ${x.text.split(":")[0]}`)).toEqual([
+      "desk: Set up Slack (Acme) for Allan",
+      "desk: Set up Slack (Harbor) for yourself",
+      "desk: Set up Slack (Lumen) for yourself",
+      "desk: Set up Slack (Acme) for Allan",
+    ]);
+  });
+
+  it("has the agent ask which workspace where none is named", async () => {
+    withDeskAgent();
+    render(<Connections api={api([slackApps(), freeagent()])} />);
+    await act(async () => {});
+    for (const name of ["Slack", "FreeAgent"]) fireEvent.click(within(service(name)).getByRole("button", { name: "Have Desk set it up" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Connect" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked.map((x) => x.text)).toEqual([
+      "Set up Slack for all my agents. Ask me which workspace first, then make the key in your browser and keep it in the vault. I’ll sign in when you ask.",
+      "Set up FreeAgent for all my agents: make the key in your browser and keep it in the vault. I’ll sign in when you ask.",
+      "Set up Slack for all my agents. Ask me which workspace first, then make the key in your browser and keep it in the vault. I’ll sign in when you ask.",
+    ]);
+  });
+
+  describe("closed while a sign-in starts", () => {
+    const with1 = (app: "ready" | "missing" = "ready") => ({ connections: [connection({ id: "all~~default", name: "Acme", app })] });
+    const cases = [
+      ["Google", google(with1()), "+ Add another Google", "Sign in with Google"],
+      ["GitHub", connector({ id: "github", name: "GitHub", signIn: "github", ...with1() }), "+ Add another GitHub", "Sign in with GitHub"],
+      ["Slack", slackApps(with1()), "+ Add another workspace", "Sign in with Slack"],
+      ["Slack, approved again", slackApps(with1()), "Reconnect", "Approve again"],
+      ["Slack, on a new app", slackApps(with1("missing")), "Reconnect", "Sign in with Slack"],
+    ] as const;
+
+    it.each(cases)("cancels it, opening no page: %s", async (_what, c, way, go) => {
+      for (const close of ["card", "settings"]) {
+        let answer: (s: typeof BROWSER) => void = () => {};
+        const starts = vi.fn(() => new Promise<typeof BROWSER>((resolve) => (answer = resolve)));
+        const a = api([c], { start: starts, approveAgain: starts });
+        await show(a);
+        const card = () => within(service(c.name));
+        fireEvent.click(card().getByRole("button", { name: "Manage" }));
+        fireEvent.click(card().getByRole("button", { name: way }));
+        if (way !== "Reconnect") fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Harbor" } });
+        if (go === "Sign in with Slack") typeApp("2.2", "s-2");
+        fireEvent.click(screen.getByRole("button", { name: go }));
+        expect(starts).toHaveBeenCalledTimes(1);
+        if (close === "settings") cleanup();
+        else fireEvent.click(card().getByRole("button", { name: "Close" }));
+        await act(async () => answer(BROWSER));
+        expect(a.cancel).toHaveBeenCalledWith("g1");
+        expect(a.flow).not.toHaveBeenCalled();
+        expect(opened).toEqual([]);
+        cleanup();
+      }
+    });
+  });
+
+  it("says why a sign-in failed with one full stop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "ready" })] })], {
+      approveAgain: vi.fn(async () => BROWSER),
+      flow: vi.fn(async () => ({ state: "failed" as const, error: "Choose the Acme workspace, then allow." })),
+    });
+    await show(a);
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Manage" }));
+    fireEvent.click(within(service("Slack")).getByRole("button", { name: "Reconnect" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Approve again" }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getByText("Choose the Acme workspace, then allow. Nothing was saved.")).toBeTruthy();
+  });
+
+  it.each(["Google", "FreeAgent"])("sends no typed name along when the agent is asked to set %s up", async (name) => {
+    withDeskAgent();
+    const make = name === "Google" ? google : freeagent;
+    await show(api([make({ app: "missing", signInReady: false })]));
+    fireEvent.click(within(service(name)).getByRole("button", { name: "Connect" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Work" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ask Robin to set it up" }));
+    expect(asked).toEqual([{ agent: "desk", text: expect.stringContaining(`Set up ${name} for yourself:`) }]);
   });
 
   it("offers no approving again to a connection that doesn't need it", async () => {

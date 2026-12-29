@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { appOf, type ConnectionsApi, type Connector } from "../hub/connections";
-import { openUrl } from "../platform";
+import { appOfConnection, checkTheWorkspace, type AppKeys, type ConnectionsApi, type Connector } from "../hub/connections";
 import { useUi } from "../shell/ui";
 import { AppForm, message, useFlow, useSetUpAgent, WaitingFor } from "./flow";
 
@@ -15,6 +14,7 @@ export function ApproveAgain({
   onDone,
   agent: given,
   onAsk,
+  onCancel,
 }: {
   api: ConnectionsApi;
   connector: Connector;
@@ -24,10 +24,12 @@ export function ApproveAgain({
   agent?: { id: string; name: string };
   /** Asks `agent` to set the app up; whether it could be asked. */
   onAsk: (agent: { id: string; name: string }) => boolean;
+  /** Leaves it, where the person asked for it (Reconnect). */
+  onCancel?: () => void;
 }) {
   const manager = useSetUpAgent();
   const agent = given ?? manager;
-  const { started, setStarted, said, setSaid, cancel } = useFlow(api, onDone);
+  const { started, watch, said, setSaid, cancel } = useFlow(api, onDone);
   const [busy, setBusy] = useState(false);
   const [own, setOwn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -37,9 +39,7 @@ export function ApproveAgain({
     setSaid(null);
     setProblem(null);
     try {
-      const s = await api.approveAgain(c.id, x.id);
-      setStarted(s);
-      if (s.url) openUrl(s.url);
+      await watch(api.approveAgain(c.id, x.id));
     } catch (e) {
       setProblem(message(e));
     } finally {
@@ -47,10 +47,40 @@ export function ApproveAgain({
     }
   };
 
-  if (started) return <WaitingFor service={c.name} started={started} onCancel={() => void cancel()} />;
+  /** Approves it on an app given anew, in place of the one not kept. */
+  const beginOn = async (app: AppKeys) => {
+    setSaid(null);
+    await watch(api.approveAgain(c.id, x.id, app));
+  };
 
-  if (appOf(c) !== "ready") {
-    if (own || !agent) return <AppForm api={api} connector={c} onKept={onDone} onCancel={agent ? () => setOwn(false) : undefined} />;
+  const note = checkTheWorkspace(c, x);
+  const leave = onCancel && (
+    <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={onCancel}>
+      Cancel
+    </button>
+  );
+  const state = appOfConnection(c, x.id);
+
+  if (started) return <WaitingFor service={c.name} started={started} note={note} onCancel={() => void cancel()} />;
+
+  if (state !== "ready") {
+    if (own || !agent)
+      return (
+        <>
+          {said && (
+            <p className="small state-blocked" role="status">
+              {said}
+            </p>
+          )}
+          <AppForm
+            api={api}
+            connector={c}
+            note={note}
+            {...(c.appPerConnection ? { keep: beginOn } : { onKept: onDone })}
+            onCancel={agent ? () => setOwn(false) : onCancel}
+          />
+        </>
+      );
     return (
       <>
         {problem && (
@@ -60,10 +90,11 @@ export function ApproveAgain({
         )}
         <div className="prov-actions">
           <span className="small">
-            {appOf(c) === "moved"
+            {state === "moved"
               ? `Desk’s address changed, so ${x.name} can’t be approved again yet.`
               : `Your ${c.name} app isn’t kept, so ${x.name} can’t be approved again yet.`}
           </span>
+          {leave}
           <button type="button" className="link small" onClick={() => setOwn(true)}>
             I have an app already
           </button>
@@ -94,6 +125,7 @@ export function ApproveAgain({
         <span className="small">
           Approve Desk on {c.name} again to carry on with {x.name}.
         </span>
+        {leave}
         <button type="button" className="btn btn-sm btn-signal" disabled={busy} onClick={() => void begin()}>
           {busy ? "Starting…" : "Approve again"}
         </button>

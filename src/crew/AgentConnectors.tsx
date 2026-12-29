@@ -5,6 +5,7 @@ import { HubError, type ComputerActivityRow } from "../hub/client";
 import {
   connectionsOf,
   SET_UP_BY_AGENT,
+  setUpAgainRequest,
   setUpRequest,
   statusLine,
   type Connector,
@@ -92,9 +93,9 @@ const same = (a: Change, b: Change): boolean => JSON.stringify(a) === JSON.strin
 
 type Saving = { state: "idle" } | { state: "saving" } | { state: "saved" } | { state: "failed"; problem: string; retry: () => void };
 
-/** Asks `agent` to set `service` up for itself, in its chat. */
-const askToSetUp = (agent: Agent, service: string): boolean => {
-  const asked = askAgent(agent.id, setUpRequest(service, "me"));
+/** Asks `agent` to set `service` up, by `request`, in its chat. */
+const askToSetUp = (agent: Agent, _service: string, request: string): boolean => {
+  const asked = askAgent(agent.id, request);
   if (asked) useUi.getState().closeSettings();
   return asked;
 };
@@ -109,7 +110,7 @@ export function AgentConnectors({
 }: {
   agent: Agent;
   api?: ConnectionsApi;
-  ask?: (agent: Agent, service: string) => boolean;
+  ask?: (agent: Agent, service: string, request: string) => boolean;
 }) {
   const desk = useDesk((s) => s.hub);
   const key = agentKey(agent);
@@ -278,6 +279,13 @@ export function AgentConnectors({
     );
   };
 
+  /** The request to set `s` up. Until the hub's list is read, Slack is
+   *  taken to need a workspace named: asking which does no harm. */
+  const request = (s: ServicePicks): string => {
+    const c = connectors.find((x) => x.id === s.id);
+    return setUpRequest({ name: s.name, appPerConnection: c ? c.appPerConnection : s.id === "slack" }, "me");
+  };
+
   const shown = services?.map((s) => {
     const mine = queued.filter((q) => q.service === s.id).map((q) => q.change);
     return mine.length ? pending(s, mine) : s;
@@ -312,12 +320,12 @@ export function AgentConnectors({
                   agent={agent}
                   service={s}
                   onChange={(c) => make(s.id, c)}
-                  onAsk={SET_UP_BY_AGENT.has(s.id) ? () => ask(agent, s.name) : undefined}
+                  onAsk={SET_UP_BY_AGENT.has(s.id) ? () => ask(agent, s.name, request(s)) : undefined}
                   onConnect={() => openSettings("connections")}
                   connector={connectors.find((c) => c.id === s.id)}
                   api={api}
                   onApproved={load}
-                  onAskApp={() => ask(agent, s.name)}
+                  onAskApp={(c, x) => ask(agent, s.name, setUpAgainRequest(c, x, agent.id))}
                 />
               ))}
             </div>
@@ -387,7 +395,7 @@ function ServiceChoice({
   connector?: Connector;
   api: ConnectionsApi | null;
   onApproved: () => void | Promise<void>;
-  onAskApp: () => boolean;
+  onAskApp: (connector: Connector, connection: Pick) => boolean;
 }) {
   const [changing, setChanging] = useState(false);
   const picked = s.connections.filter((p) => p.picked);
@@ -455,7 +463,7 @@ function ServiceChoice({
                 connection={p}
                 onDone={onApproved}
                 agent={{ id: agent.id, name: agent.name }}
-                onAsk={onAskApp}
+                onAsk={() => onAskApp(connector, p)}
               />
             )}
           </div>

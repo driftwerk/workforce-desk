@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useChat } from "../chat/store";
 import { useDraftsMoved } from "../rooms/SlackDraft";
-import { setUpRequest, type ConnectionsApi, type Connector } from "../hub/connections";
+import { calledThere, setUpAgainRequest, type ConnectionsApi, type Connector } from "../hub/connections";
 import { HubError } from "../hub/client";
 import type { AgentBot, SendRule, SendRuleKind, SlackApi, SlackWorkspace } from "../hub/slack";
 import { ApproveAgain } from "../connections/ApproveAgain";
@@ -70,7 +70,7 @@ export function SlackSending({
               connector={connections.connector}
               connection={{ id: w.connection, name: w.name }}
               onDone={onApproved}
-              onAsk={(agent) => ask(agent.id, setUpRequest(connections.connector.name, "me"))}
+              onAsk={(agent) => ask(agent.id, setUpAgainRequest(connections.connector, { id: w.connection, name: w.name }, agent.id))}
             />
           )}
           {manager && (
@@ -78,7 +78,8 @@ export function SlackSending({
               type="button"
               className="link small"
               onClick={() => {
-                if (!ask(manager.id, updateRequest)) setProblem(`${manager.name} isn’t on this computer to ask.`);
+                const there = connections ? calledThere(connections.connector, { id: w.connection, name: w.name }) : w.name;
+                if (!ask(manager.id, updateRequest(there))) setProblem(`${manager.name} isn’t on this computer to ask.`);
               }}
             >
               Approved and still can’t? Ask {manager.name} to update the Slack app
@@ -120,8 +121,8 @@ export function SlackSending({
 }
 
 /** The words Desk's agent is asked to let Slack's app send with. */
-export const updateRequest =
-  "Update my Slack app so Desk can post for me: add the chat:write and im:write user scopes to its manifest in my browser, then I’ll approve it again in Connections.";
+export const updateRequest = (workspace: string) =>
+  `Update my Slack app in ${workspace} so Desk can post for me there: add the chat:write and im:write user scopes to its manifest in my browser, then I’ll approve it again in Connections.`;
 
 /** The words an agent is asked to set its own Slack bot up with. */
 export const botRequest = "Set up your own Slack bot so you can post in Slack as yourself: make the Slack app with slack.app_scaffold, walk me through installing it in my browser, then connect it with slack.connect.";

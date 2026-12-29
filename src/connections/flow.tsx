@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useChat } from "../chat/store";
-import { appWords, type ConnectionsApi, type Connector, type Started } from "../hub/connections";
+import { appWords, type AppKeys, type ConnectionsApi, type Connector, type Started } from "../hub/connections";
 import { useOverview } from "../overview/store";
 import { openUrl } from "../platform";
 import "../styles/connections.css";
@@ -13,6 +13,9 @@ const EXPIRED = "The sign-in timed out. Nothing was saved.";
 const FLOW_POLL_MS = 1500;
 
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** `text` ending as a sentence does. */
+export const sentence = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
 /** The agent on this computer that sets services up for the person: Desk's
  *  own, as the roster names it. */
@@ -57,7 +60,7 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
             return;
           case "failed":
             setStarted(null);
-            setSaid(`${at.error}. Nothing was saved.`);
+            setSaid(`${sentence(at.error)} Nothing was saved.`);
             return;
         }
       } catch {
@@ -72,6 +75,20 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
     };
   }, [api, started]);
 
+  /** Opens the page of the sign-in `starting` gives and waits on it. One
+   *  whose place on screen has gone meanwhile is cancelled: nobody would
+   *  see how it ends. */
+  const watch = async (starting: Promise<Started>) => {
+    const s = await starting;
+    if (!live.current) {
+      await api.cancel(s.flow).catch(() => {});
+      return;
+    }
+    setStarted(s);
+    const page = s.url ?? s.verificationUri;
+    if (page) openUrl(page);
+  };
+
   const cancel = async () => {
     if (!started) return;
     const flow = started.flow;
@@ -80,14 +97,24 @@ export const useFlow = (api: ConnectionsApi, onDone: (account?: string) => void 
     await api.cancel(flow).catch(() => {});
   };
 
-  return { started, setStarted, said, setSaid, cancel };
+  return { started, watch, said, setSaid, cancel };
+};
+
+/** Tells `onHold` while a sign-in is on its way, as what was typed for it
+ *  has gone with it. */
+export const useHold = (held: boolean, onHold?: (held: boolean) => void) => {
+  useEffect(() => {
+    onHold?.(held);
+    return () => onHold?.(false);
+  }, [held, onHold]);
 };
 
 /** A sign-in in the browser, being waited on. */
-export function WaitingFor({ service, started, onCancel }: { service: string; started: Started; onCancel: () => void }) {
+export function WaitingFor({ service, started, note, onCancel }: { service: string; started: Started; note?: string | null; onCancel: () => void }) {
   return (
     <div className="conn-flow" role="status">
       <p className="small">Finish signing in to {service} in your browser, then come back.</p>
+      {note && <p className="small">{note}</p>}
       <div className="connect-actions">
         <span className="small faint">Waiting for {service}…</span>
         <button type="button" className="btn btn-ghost" onClick={onCancel}>
@@ -110,11 +137,21 @@ export function AppForm({
   connector: c,
   onKept,
   onCancel,
+  keep,
+  note,
+  blocked = false,
 }: {
   api: ConnectionsApi;
   connector: Connector;
-  onKept: () => void | Promise<void>;
+  onKept?: () => void | Promise<void>;
   onCancel?: () => void;
+  /** Takes the app itself, for a connection with one of its own: its
+   *  sign-in starts on it. */
+  keep?: (app: AppKeys) => Promise<void>;
+  /** What to check on the service's page. */
+  note?: string | null;
+  /** It can't go ahead yet (its name is taken): said beside it. */
+  blocked?: boolean;
 }) {
   const words = appWords(c.id);
   const [app, setApp] = useState({ id: "", secret: "" });
@@ -126,8 +163,10 @@ export function AppForm({
     setBusy(true);
     setProblem(null);
     try {
-      await api.saveApp(c.id, app.id.trim(), app.secret.trim());
-      await onKept();
+      const given = { id: app.id.trim(), secret: app.secret.trim() };
+      if (keep) await keep(given);
+      else await api.saveApp(c.id, given.id, given.secret);
+      await onKept?.();
     } catch (err) {
       setProblem(message(err));
     } finally {
@@ -158,6 +197,7 @@ export function AppForm({
           onChange={(e) => setApp((v) => ({ ...v, secret: e.target.value }))}
         />
       </label>
+      {note && <p className="small muted">{note}</p>}
       {problem && (
         <p className="small state-blocked" role="alert">
           {problem}
@@ -166,12 +206,12 @@ export function AppForm({
       <div className="connect-actions">
         <span className="small faint conn-where">{SAVED_WHERE}</span>
         {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         )}
-        <button type="submit" className="btn btn-signal" disabled={busy || !app.id.trim() || !app.secret.trim()}>
-          {busy ? "Saving…" : "Save app"}
+        <button type="submit" className="btn btn-signal" disabled={busy || blocked || !app.id.trim() || !app.secret.trim()}>
+          {keep ? (busy ? "Starting…" : `Sign in with ${c.name}`) : busy ? "Saving…" : "Save app"}
         </button>
       </div>
     </form>
