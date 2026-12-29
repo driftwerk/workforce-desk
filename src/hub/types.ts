@@ -147,6 +147,20 @@ export interface Asked {
   denied: Denied | null;
 }
 
+/** How long a session's or a project's notifications go off, or that they
+ *  come back on. `tomorrow` is tomorrow morning. */
+export type MuteFor = "hour" | "tomorrow" | "always" | "off";
+
+/** What is muted: a session, or the project one is in. */
+export type MuteOf = { session: string } | { project_of: string };
+
+/** That you turned a session's notifications off: until `until`, or until
+ *  you turn them back on; by the session's own mute or its project's. */
+export interface Muted {
+  until?: string;
+  by: "session" | "project";
+}
+
 export interface Session {
   id: string;
   /** The machine it runs on, stamped by Desk as its engine is read (see
@@ -225,6 +239,8 @@ export interface Session {
    *  approve it in its terminal, in words; absent otherwise, and from
    *  older hubs. */
   untrusted?: string;
+  /** Present only while you have it muted; absent from older hubs. */
+  muted?: Muted;
   createdAt: string;
   updatedAt: string;
 }
@@ -450,7 +466,7 @@ export type DeskEvent =
     }
   /** The sidebar's groups changed on the hub. */
   | { type: "layout"; layout: Layout }
-  /** One of the person's settings changed (`memory.paused`, `memory.group.<id>`, `memory.session.<id>`). */
+  /** One of the person's settings changed (`memory.paused`, `memory.group.<id>`, `memory.session.<id>`), or what you muted did (`mute`). */
   | { type: "setting"; key: string }
   | { type: "terminal"; terminal: TerminalInfo }
   | { type: "terminalRemoved"; id: string }

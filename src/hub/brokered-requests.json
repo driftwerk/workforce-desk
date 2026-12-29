@@ -121,6 +121,16 @@
   },
   {
     "kind": "http",
+    "method": "PUT",
+    "path": "/api/desk/mutes"
+  },
+  {
+    "kind": "http",
+    "method": "PUT",
+    "path": "/api/desk/mutes"
+  },
+  {
+    "kind": "http",
     "method": "POST",
     "path": "/api/desk/sessions/s1/account"
   },

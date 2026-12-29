@@ -330,6 +330,31 @@ describe("a session", () => {
     expect(about()).toEqual(["s2"]);
   });
 
+  it("muted on its hub pops up nothing until the mute runs out, and takes down what is up", async () => {
+    const stop = restoreAlarms();
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    start(s("s1", "working", { muted: { until, by: "session" } }), s("s2", "working", { muted: { by: "project" } }), s("s3", "working"), s("s4", "working"));
+    ["s1", "s2", "s3"].forEach((id) => waits(id));
+    waits("s4");
+    await settled();
+    expect(about().sort()).toEqual(["s3", "s4"]);
+    useDesk.setState((d) => ({ sessions: { ...d.sessions, s3: { ...d.sessions.s3!, muted: { until, by: "session" } } } }));
+    expect(about()).toEqual(["s4"]);
+    useDesk.setState((d) => ({ sessions: { ...d.sessions, s1: { ...d.sessions.s1!, muted: { until: new Date(Date.now() - 1).toISOString(), by: "session" } } } }));
+    noticesFrom({ type: "session", session: s("s1", "working") } as never);
+    waits("s1", { updatedAt: "later" });
+    await settled();
+    expect(about().sort()).toEqual(["s1", "s4"]);
+    stop();
+  });
+
+  it("asked something while muted: once the mute is over it is in the chat, not popped up or said", async () => {
+    await says("desk", "late", "question", { told: undefined, notify: false, said: "muted" });
+    await says("desk", "night", "question", { told: undefined, notify: false, said: "needs_you" });
+    expect(parts()).toEqual([]);
+    expect(voice.readUpdate.mock.calls.map((c) => (c as unknown as [unknown, unknown, unknown, HubMessage])[3].id)).toEqual(["night"]);
+  });
+
   it("popped up already is taken down as you turn it off, or write to it", async () => {
     const stop = restoreAlarms();
     start(s("s1", "working"), s("s2", "working"), s("s3", "working"));

@@ -43,6 +43,8 @@ import type {
   OnExceed,
   DeskEvent,
   Manager,
+  MuteFor,
+  MuteOf,
   NewRoomMessage,
   HiddenSession,
   LineMessage,
@@ -752,6 +754,8 @@ export class DeskHub {
   /** What the person's other computers know of their accounts' plans. */
   learnStanding = (accounts: StandingElsewhere[], sentAt: string): Promise<void> =>
     this.call("PUT", "/api/desk/accounts/standing", { accounts, sentAt });
+  /** Turns what a session, or the project one is in, tells you off or on. */
+  mute = (of: MuteOf, how: MuteFor): Promise<void> => this.call("PUT", "/api/desk/mutes", { of, for: how });
   /** Moves a session to another account (null: the CLI's own sign-in). */
   switchAccount = (id: string, account: string | null): Promise<Session> =>
     this.call("POST", `/api/desk/sessions/${id}/account`, { account });

@@ -96,6 +96,7 @@ export function SortRow({
   onMenu,
   onRemove,
   onHover,
+  aside,
   children,
 }: {
   /** dnd-kit's id, and what `register` and the drop line know it by. */
@@ -135,6 +136,8 @@ export function SortRow({
   onRemove?: () => void;
   /** The pointer came onto it (true), or left it (false). */
   onHover?: (over: boolean) => void;
+  /** Beside the row, not in it: a button of its own. */
+  aside?: ReactNode;
   /** After the name and meta: a badge. */
   children?: ReactNode;
 }) {
@@ -206,6 +209,7 @@ export function SortRow({
             {children}
           </button>
         )}
+        {!editing && aside}
         {more && !editing && (
           <button
             type="button"

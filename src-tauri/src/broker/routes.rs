@@ -163,6 +163,8 @@ const HTTP: &[Route] = &[
     route("PUT", "/api/desk/accounts/standing"),
     route("POST", "/api/desk/accounts/problems/{}/dismiss"),
     route("POST", "/api/desk/sessions/{}/account"),
+    // A session's or a project's notifications, off for a while.
+    route("PUT", "/api/desk/mutes"),
     // Desk Memory: what it remembers of a session, its notes, forgetting,
     // search, its index, and the person's switches.
     route("GET", "/api/desk/sessions/{}/memory"),

@@ -8,6 +8,7 @@ import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { NOTICES_FEATURE } from "../notices/api";
 import { agentOff, followMutes, mutesKnown } from "../notices/mutes";
+import { followSessionMutes } from "../session/muted";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
@@ -179,6 +180,9 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   if (key && d.kind === "quick_reply" && quickTold(key, d.messageId, text)) return;
   // Off, it answers what you say to it aloud, and says nothing else.
   if (agentOff(agentKey(agent))) return;
+  // What a session asked while you had it muted is there to read once the
+  // mute is over, and isn't said.
+  if (said.mark?.said === "muted") return;
   if (key && announceElsewhere(agent, key, d.kind, said, text)) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);
@@ -354,4 +358,5 @@ export function useHubLinks() {
   useEffect(() => followHubs(hubs), [hubs]);
   useEffect(() => () => followHubs([]), []);
   useEffect(() => followMutes(), []);
+  useEffect(() => followSessionMutes(), []);
 }

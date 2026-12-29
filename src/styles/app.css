@@ -3726,6 +3726,16 @@ button.thread-chip.helper-chip:hover {
     opacity: 1;
   }
 }
+/* A session whose notifications are off: beside its row, always shown. */
+.gi-wrap:has(> .gi-muted) {
+  align-items: center;
+}
+.gi-wrap:has(> .gi-muted) > .gi {
+  flex: 1;
+}
+.muted-mark {
+  color: var(--faint);
+}
 .dialog-body.confirm-body {
   display: block;
   padding: 0 28px 18px;

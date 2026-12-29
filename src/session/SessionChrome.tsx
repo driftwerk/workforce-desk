@@ -27,6 +27,7 @@ import { homeShort } from "../ui/paths";
 import { sessionActions } from "./actions";
 import { GoalText } from "./GoalText";
 import { sections, useSessionMenu } from "./menu";
+import { MutedMark } from "./MutedMark";
 import { STATE_LABEL } from "./words";
 
 export type SessionTab = "session" | "memory" | "history";
@@ -210,6 +211,7 @@ export function SessionChrome({
           {where}
         </span>
         <span className="sc-r1-fill" />
+        <MutedMark session={key} name={name} />
         {primary && (
           <button
             type="button"
