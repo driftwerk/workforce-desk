@@ -577,6 +577,26 @@ describe("signing in on the person's own app", () => {
     expect(cancel().disabled).toBe(false);
   });
 
+  it.each([
+    ["Google", google(), "Sign in with Google", "Starting…"],
+    ["FreeAgent", freeagent(), "Sign in with FreeAgent", "Starting…"],
+    ["GitHub", connector({ id: "github", name: "GitHub", signIn: "github" }), "Sign in with GitHub", "Starting…"],
+    ["Linear", connector({ id: "linear", name: "Linear" }), "Save and connect", "Testing…"],
+  ] as const)("can't leave a first %s connection while Desk is on it", async (name, c, go, busy) => {
+    let fail: (e: Error) => void = () => {};
+    const waits = () => vi.fn(() => new Promise<never>((_, reject) => (fail = reject)));
+    await show(api([c], { start: waits(), connect: waits() }));
+    fireEvent.click(within(service(name)).getByRole("button", { name: "Connect" }));
+    if (name === "Linear") fireEvent.change(screen.getByLabelText("API key"), { target: { value: "key" } });
+    const ways = () => ["Cancel", ...(name === "GitHub" ? ["Use a token instead"] : [])].map((way) => (screen.getByRole("button", { name: way }) as HTMLButtonElement).disabled);
+    expect(ways()).not.toContain(true);
+    fireEvent.click(screen.getByRole("button", { name: go }));
+    expect(screen.getByRole("button", { name: busy })).toBeTruthy();
+    expect(ways()).not.toContain(false);
+    await act(async () => fail(new Error("Not now.")));
+    expect(ways()).not.toContain(true);
+  });
+
   it("says why a sign-in failed with one full stop", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const a = api([slackApps({ connections: [connection({ id: "all~~default", name: "Acme", app: "ready" })] })], {

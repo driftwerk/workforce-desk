@@ -963,7 +963,7 @@ export function FieldsForm({
       <div className="connect-actions">
         <span className="small faint conn-where">{SAVED_WHERE}</span>
         {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         )}
@@ -1044,11 +1044,11 @@ function DeviceSignIn({
         </p>
       )}
       <div className="connect-actions">
-        <button type="button" className="link small" onClick={onToken}>
+        <button type="button" className="link small" disabled={busy} onClick={onToken}>
           Use a token instead
         </button>
         {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         )}
@@ -1194,7 +1194,7 @@ export function AppSignIn({
       )}
       <div className="connect-actions">
         {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
             Cancel
           </button>
         )}
