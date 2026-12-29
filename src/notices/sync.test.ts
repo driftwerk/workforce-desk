@@ -17,7 +17,7 @@ vi.mock("../hub/client", async (original) => ({
 const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { useHost } = await import("../shell/host");
-const { alarmsFrom, AWAY_TRIES, COALESCE_MS, heardLive, LATE_MS, LIVE_MS, resetAlarms, sayAway, useAlarms } = await import("../alarms/store");
+const { alarmsFrom, AWAY_TRIES, heardLive, LATE_MS, LIVE_MS, resetAlarms, sayAway, useAlarms } = await import("../alarms/store");
 const { resetNeeds, useNeedsYou } = await import("../needs/store");
 const { notifying } = await import("../alarms/alarm");
 const { raise, snooze } = await import("../alarms/store");
@@ -145,19 +145,16 @@ describe("a notification Desk hears of", () => {
     expect(shown()).toEqual([]);
   });
 
-  it("pops up with those that came within moments of it, as one whose titles each open their own", async () => {
+  it("joins the popup that shows, however long after it, as one whose titles each open their own, newest first", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     await drained("a", NOW - 1_000, { importance: "important" });
     vi.setSystemTime(NOW + 1_000);
-    await drained("b", NOW - 1_000, { importance: "important" });
-    vi.setSystemTime(NOW + 2_500);
-    await drained("c", NOW - 1_000, { importance: "important" });
+    await drained("b", NOW + 500, { importance: "important" });
+    vi.setSystemTime(NOW + 60_000);
+    await drained("c", NOW + 59_000, { importance: "important" });
     expect(useAlarms.getState().ringing).toEqual([
-      expect.objectContaining({ kind: "together", name: "3 things need you", together: { away: false, parts: [expect.objectContaining({ id: "dw/ada/m-a" }), expect.objectContaining({ id: "dw/ada/m-b" }), expect.objectContaining({ id: "dw/ada/m-c" })] } }),
+      expect.objectContaining({ kind: "together", name: "3 things need you", at: NOW, together: { away: false, parts: [expect.objectContaining({ id: "dw/ada/m-c" }), expect.objectContaining({ id: "dw/ada/m-b" }), expect.objectContaining({ id: "dw/ada/m-a" })] } }),
     ]);
-    vi.setSystemTime(NOW + 2_500 + COALESCE_MS + 1);
-    await drained("d", NOW - 1_000);
-    expect(useAlarms.getState().ringing.map((r) => r.kind)).toEqual(["notification", "together"]);
   });
 
   it("says what came together is new for you, not that it needs you, when some of it is only news", async () => {
@@ -219,7 +216,7 @@ describe("what came while Desk was away", () => {
     expect(useAlarms.getState().ringing[0]!.together!.parts.map((p) => p.id)).toEqual(["dw/ada/m-mine"]);
     other.down = false;
     await sayAway(NOW);
-    expect(useAlarms.getState().ringing[0]!.together!.parts.map((p) => p.id)).toEqual(["dw/ada/m-mine", "pw/ada/m-loud"]);
+    expect(useAlarms.getState().ringing[0]!.together!.parts.map((p) => p.id)).toEqual(["pw/ada/m-loud", "dw/ada/m-mine"]);
     resetAlarms();
     other.down = true;
     await drained("louder", NOW - 3_600_000, { importance: "important" }, other);

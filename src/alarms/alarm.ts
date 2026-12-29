@@ -168,6 +168,8 @@ export interface Ringing extends Shown {
   notice?: RingingNotice;
   /** Where a heads-up's Open goes: its place, at its message. */
   place?: Place;
+  /** The key of the agent a heads-up of a room is of. */
+  by?: string;
   message?: MessageAt;
   /** A heads-up of something that waits on you, not only news. */
   asks?: boolean;
@@ -191,6 +193,8 @@ export interface Ringing extends Shown {
   at: number;
   /** One rung to try the agent's settings: its snooze lasts seconds. */
   trial?: boolean;
+  /** How many more wait behind it, as it is shown (`frontOf`). */
+  more?: number;
 }
 
 /** The row of your History pop-up `r` is: a notification's, or a
@@ -394,7 +398,7 @@ export const notifying = (
  *  you at `place` (`asks`), or answered you there (`id`: what it is about,
  *  at `message`): it pops up as a notification does, Desk's own way. */
 export const headsUp = (
-  n: { id: string; place: Place; message?: MessageAt; asks: boolean; from: string; title: string; body: string },
+  n: { id: string; place: Place; by?: string; message?: MessageAt; asks: boolean; from: string; title: string; body: string },
   now: number,
 ): Ringing => {
   const { ring: _ring, says: _says, ...shown } = settle(ONCE);
@@ -403,6 +407,7 @@ export const headsUp = (
     id: `heads-up:${n.id}`,
     kind: "heads_up",
     place: n.place,
+    ...(n.by ? { by: n.by } : {}),
     ...(n.message ? { message: n.message } : {}),
     asks: n.asks,
     agent: n.from,
@@ -422,11 +427,24 @@ const asksYou = (r: Ringing): boolean => (r.notice ? !!r.notice.needs || r.notic
 /** What `r` pops up as one: its parts, else itself. */
 export const partsOf = (r: Ringing): Ringing[] => r.together?.parts ?? [r];
 
-/** What `parts` pop up as, together: as their first shows and sounds,
- *  under `id`, from `at`, said as what needs you when all of them do;
- *  `away`, what came while Desk was away. */
-export const together = (parts: readonly Ringing[], away: boolean, at: number, id: string = parts[0]!.id): Ringing => {
-  const first = parts[0]!;
+/** Whether `r` joins what else pops up, as one: a notification, a
+ *  heads-up, or several of them already. A reminder or job rings on its own,
+ *  with its snooze, and so does one rung to try an agent's settings. */
+export const joins = (r: Ringing): boolean => !r.trial && r.kind !== "reminder" && r.kind !== "job";
+
+/** The one pop-up shown of all that is up, newest first, saying how many
+ *  more wait behind it: a reminder or job before what only tells you. */
+export const frontOf = (all: readonly Ringing[]): Ringing[] => {
+  const front = all.find((r) => !joins(r)) ?? all[0];
+  if (!front) return [];
+  const more = all.reduce((n, r) => n + (r === front ? 0 : partsOf(r).length), 0);
+  return [more ? { ...front, more } : front];
+};
+
+/** What `parts` pop up as, together: as `first` shows and sounds, under
+ *  `id`, from `at`, said as what needs you when all of them do; `away`,
+ *  what came while Desk was away. */
+export const together = (parts: readonly Ringing[], away: boolean, at: number, id: string = parts[0]!.id, first: Ringing = parts[0]!): Ringing => {
   const n = parts.length;
   const what = parts.every(asksYou) ? `${n} ${n === 1 ? "thing needs" : "things need"} you` : `${n} new for you`;
   const name = `${away ? "While you were away: " : ""}${what}`;

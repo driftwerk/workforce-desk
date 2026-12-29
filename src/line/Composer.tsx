@@ -8,7 +8,8 @@ import { MIN_QUERY, hasRecall, putQuote, quoteOf, recallAt, searchNotice, useMem
 import { HitRow, SearchFilters, useMemoryGroups } from "../memory/SearchMemory";
 import { steerOf } from "./rows";
 import { useLine } from "./store";
-import { LOCAL, machineOf } from "../hub/machines";
+import { LOCAL, machineOf, sessionKey } from "../hub/machines";
+import { wroteTo } from "../unread/wrote";
 import { pingTyping, typingPinger } from "./typing";
 
 /** Said when `/recall` is typed to a session on another machine. */
@@ -71,6 +72,7 @@ export function Composer({ session }: { session: Session }) {
     setBusy(true);
     setProblem(null);
     try {
+      wroteTo(sessionKey(session));
       const m = await hub.postLine(session.id, text.trim(), when);
       useLine.getState().heard(m, false, machineOf(session));
       setText("");
@@ -119,6 +121,7 @@ export function Composer({ session }: { session: Session }) {
           onChange={(e) => {
             setText(e.target.value);
             follow(e.currentTarget);
+            wroteTo(sessionKey(session));
             if (hub) {
               pinger.current ??= typingPinger((id) => pingTyping(hub, id));
               pinger.current(session.id, e.target.value);

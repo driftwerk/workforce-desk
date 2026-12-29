@@ -7,6 +7,7 @@ import { agentKey, DESK_DM, FEATURES, hubShown, sender, threadParent, type Agent
 import { floorHeard, floorUnheard, ask as readFloor } from "../floor/store";
 import { deskState } from "../restore/boot";
 import { NOTICES_FEATURE } from "../notices/api";
+import { agentOff, followMutes, mutesKnown } from "../notices/mutes";
 import { noticesMoved } from "../notices/sync";
 import { NEEDS_FEATURE } from "../needs/api";
 import { needsMoved } from "../needs/store";
@@ -176,6 +177,8 @@ export function readDelivered(hub: HubRef, agent: Agent, d: Delivered, said: Hub
   const key = d.channel === DESK_DM ? agentKey(agent) : parent ? threadKey(agentKey(agent), parent) : null;
   if (key && said.mark?.told && bossTold(key, d.messageId, text)) return;
   if (key && d.kind === "quick_reply" && quickTold(key, d.messageId, text)) return;
+  // Off, it answers what you say to it aloud, and says nothing else.
+  if (agentOff(agentKey(agent))) return;
   if (key && announceElsewhere(agent, key, d.kind, said, text)) return;
   if (d.spoken) readAloud(agent, text);
   else readUpdate(hub, agent, d.kind, said, text);
@@ -194,7 +197,10 @@ async function arrived(hub: HubAccount, d: Delivered) {
   if (parent && agent) threadAnswered(agentKey(agent), parent);
   const key = sourceKey(hub.id, d.agentId, d.messageId);
   const notice = deliveryNotice(hub, d, said, sender(agent?.name ?? d.agentId, hubShown(hubs, hub.id)));
-  if (notice && d.kind !== "notification") notifyPlace(notice);
+  // What you asked aloud is answered at once, by what its hub last said.
+  if (!d.spoken) await mutesKnown([{ hubId: hub.id, agentId: d.agentId }]);
+  // What rings, or notifies, on its own has its pop-up from `alarmsFrom`.
+  if (notice && !said?.mark?.alarm && !said?.mark?.notification && d.kind !== "notification") notifyPlace(notice);
   if (d.kind === "notification" || ringsAloud(key)) return;
   if (agent) readDelivered(hub, agent, d, said);
 }
@@ -347,4 +353,5 @@ export function useHubLinks() {
   const hubs = useChat((s) => s.hubs);
   useEffect(() => followHubs(hubs), [hubs]);
   useEffect(() => () => followHubs([]), []);
+  useEffect(() => followMutes(), []);
 }

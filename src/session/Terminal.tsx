@@ -20,6 +20,7 @@ import { minimumContrast, xtermTheme } from "../theme/xterm";
 import { linkClicks } from "./linkClicks";
 import { Viewer } from "./viewer";
 import { registerTerminal } from "../shell/selectAll";
+import { wroteTo } from "../unread/wrote";
 
 /** What a link a program prints in a terminal does when clicked (Claude
  *  Code's sign-in page, say, printed as an OSC 8 link): the native side
@@ -81,6 +82,8 @@ export function Terminal({
     return tracked ? sessionKey(tracked) : null;
   });
   useFocusRequest(session && `session:${session}`, term);
+  const writing = useRef(session);
+  writing.current = session;
   const theme = useTheme();
   /** Shown while another viewer is the one typing into this terminal. */
   const [viewing, setViewing] = useState(false);
@@ -205,6 +208,7 @@ export function Terminal({
     // what xterm sends for the same event (a focus report, a mouse report).
     const input = x.onData((d) => isOpen() && ws!.send(encoder.encode(d)));
     const turnedHere = () => viewer.claim();
+    const wrote = () => void (writing.current && wroteTo(writing.current));
     const el = host.current;
     const turns = ["mousedown", "focus", "paste"] as const;
     for (const t of turns) el.addEventListener(t, turnedHere, true);
@@ -214,7 +218,10 @@ export function Terminal({
     x.attachCustomKeyEventHandler((e) => {
       const keys = useSettings.getState().keys;
       const desks = desksInTerminal(keys).some((k) => matches(e, k));
-      if (!desks && e.type === "keydown") viewer.claim();
+      if (!desks && e.type === "keydown") {
+        viewer.claim();
+        if (!e.metaKey && !["Shift", "Control", "Alt", "CapsLock"].includes(e.key)) wrote();
+      }
       return !desks;
     });
     // Files dropped on the pane, and an image pasted into it: their paths
@@ -226,6 +233,7 @@ export function Terminal({
       scope: terminalId ?? sessionId!,
       write: (text) => {
         viewer.claim();
+        wrote();
         x.focus();
         x.paste(text);
       },
@@ -248,6 +256,7 @@ export function Terminal({
       void givePasted(target(), image);
     };
     el.addEventListener("paste", onPaste, true);
+    el.addEventListener("paste", wrote, true);
     const observer = new ResizeObserver(() => viewer.boxChanged());
     observer.observe(el);
     if (autoFocus) x.focus();
@@ -258,6 +267,7 @@ export function Terminal({
       observer.disconnect();
       for (const t of turns) el.removeEventListener(t, turnedHere, true);
       el.removeEventListener("paste", onPaste, true);
+      el.removeEventListener("paste", wrote, true);
       unzone();
       input.dispose();
       links.dispose();

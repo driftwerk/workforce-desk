@@ -6,6 +6,7 @@ import type { LineMessage } from "../hub/types";
 import { DeskActions } from "../overview/DeskActions";
 import { requestFocus } from "../shell/focus";
 import { useLine } from "./store";
+import { resetWrote, wroteLately } from "../unread/wrote";
 import { DESK, lined, msg, S1, S2, YOU } from "./testing";
 import { Thread } from "./Thread";
 
@@ -40,6 +41,7 @@ beforeEach(() => {
   thread = [];
   useLine.setState({ threads: {}, problems: {} });
   vi.clearAllMocks();
+  resetWrote();
 });
 afterEach(cleanup);
 
@@ -117,6 +119,7 @@ describe("a session's line", () => {
     fireEvent.change(box, { target: { value: "use the staging DB" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send now" })));
     expect(hub.postLine).toHaveBeenCalledWith("s1", "use the staging DB", "now");
+    expect(wroteLately("s1")).toBe(true);
     fireEvent.change(box, { target: { value: "then the docs" } });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send when done" })));
     expect(hub.postLine).toHaveBeenLastCalledWith("s1", "then the docs", "queue");

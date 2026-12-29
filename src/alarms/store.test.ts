@@ -9,7 +9,8 @@ vi.mock("../restore/boot", () => ({
 const { useDesk } = await import("../hub/store");
 const { useChat } = await import("../chat/store");
 const { useSettings } = await import("../settings/store");
-const { alarmsFrom, AWAY_KEY, COALESCE_MS, dismiss, LATE_MS, LIVE_MS, raise, raiseLive, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { alarmsFrom, AWAY_KEY, dismiss, LATE_MS, LIVE_MS, raise, raiseLive, resetAlarms, restoreAlarms, RINGING_KEY, ringNow, ringsAloud, sentAway, snooze, SNOOZED_KEY, useAlarms } = await import("./store");
+const { partsOf } = await import("./alarm");
 const { headsUp, notifying, ringing } = await import("./alarm");
 const { resetNeeds, useNeedsYou } = await import("../needs/store");
 
@@ -240,14 +241,14 @@ describe("a notification kept or shown", () => {
     const stop = restoreAlarms(NOW);
     const up = (id: string) => headsUp({ id, place: { kind: "session", session: "box/s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW);
     raiseLive(up("blocked"), NOW);
-    raiseLive(up("asking"), NOW + 2 * COALESCE_MS);
+    raiseLive(up("asking"), NOW + 2 * 60_000);
     expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["heads-up:asking"]);
-    raiseLive(notice("n1", NOW, "i1"), NOW + 4 * COALESCE_MS);
-    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1", "heads-up:asking"]);
+    raiseLive(notice("n1", NOW, "i1"), NOW + 4 * 60_000);
+    expect(useAlarms.getState().ringing.map((r) => partsOf(r).map((p) => p.id))).toEqual([["n1", "heads-up:asking"]]);
     useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "open", session: "s1" } as never] } });
-    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
-    raiseLive(up("again"), NOW + 6 * COALESCE_MS);
-    expect(useAlarms.getState().ringing.map((r) => r.id)).toEqual(["n1"]);
+    expect(useAlarms.getState().ringing.flatMap(partsOf).map((r) => r.id)).toEqual(["n1"]);
+    raiseLive(up("again"), NOW + 6 * 60_000);
+    expect(useAlarms.getState().ringing.flatMap(partsOf).map((r) => r.id)).toEqual(["n1"]);
     stop();
   });
 
@@ -255,9 +256,10 @@ describe("a notification kept or shown", () => {
     const stop = restoreAlarms(NOW);
     const told = { ...notice("n1", NOW), notice: { ...notice("n1", NOW).notice!, open: { session: "s1" } } };
     raiseLive(told, NOW);
-    raiseLive(headsUp({ id: "blocked", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW), NOW + 2 * COALESCE_MS);
-    raiseLive({ ...told, id: "n2" }, NOW + 4 * COALESCE_MS);
-    expect(useAlarms.getState().ringing.map((r) => r.id).sort()).toEqual(["heads-up:blocked", "n1", "n2"]);
+    raiseLive(headsUp({ id: "blocked", place: { kind: "session", session: "s1" }, asks: true, from: "auth-fix", title: "auth-fix needs you", body: "" }, NOW), NOW + 2 * 60_000);
+    raiseLive({ ...told, id: "n2" }, NOW + 4 * 60_000);
+    expect(useAlarms.getState().ringing).toHaveLength(1);
+    expect(useAlarms.getState().ringing.flatMap(partsOf).map((r) => r.id).sort()).toEqual(["heads-up:blocked", "n1", "n2"]);
     stop();
   });
 
@@ -265,11 +267,8 @@ describe("a notification kept or shown", () => {
     const stop = restoreAlarms(NOW);
     raiseLive(notice("a", NOW, "i1"), NOW);
     raiseLive(notice("b", NOW, "i2"), NOW + 1_000);
-    raiseLive(notice("c", NOW, "i3"), NOW + 1_000 + COALESCE_MS + 1);
-    expect(useAlarms.getState().ringing.map((r) => [r.id, r.kind])).toEqual([
-      ["c", "notification"],
-      ["a", "together"],
-    ]);
+    raiseLive(notice("c", NOW, "i3"), NOW + 60_000);
+    expect(useAlarms.getState().ringing.map((r) => [r.id, r.kind, partsOf(r).length])).toEqual([["a", "together", 3]]);
     useNeedsYou.setState({ items: { dw: [{ id: "i1", state: "answered" } as never, { id: "i2", state: "open" } as never, { id: "i3", state: "dismissed" } as never] } });
     expect(useAlarms.getState().ringing).toEqual([expect.objectContaining({ id: "a", together: { away: false, parts: [expect.objectContaining({ id: "b" })] } })]);
     stop();

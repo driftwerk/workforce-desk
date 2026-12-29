@@ -8,6 +8,7 @@ import type { MenuEntry } from "../ui/Menu";
 import { MenuPicker } from "../ui/MenuPicker";
 import { plainError } from "../ui/plainError";
 import { SwitchRow } from "../ui/SwitchRow";
+import { dmOf, useLevel } from "../unread/prefs";
 import { LEVELS, levelOf, saidAt, SPEECH_FEATURE, SPOKEN, TOLD, type Spoken } from "../voice/updates";
 import { speaks } from "../settings/voiceCatalog";
 import { useVoiceChoices } from "../voice/choices";
@@ -22,6 +23,7 @@ export function SpokenUpdates({ agent, hub }: { agent: Agent; hub: HubRef | unde
   const key = agentKey(agent);
   const offered = useChat((s) => s.hubFeatures[agent.hubId]?.has(SPEECH_FEATURE) ?? false);
   const spoken = useSettings((s) => s.spokenUpdates[key] ?? null);
+  const off = useLevel(dmOf(key)) === "off";
   if (!offered) return null;
   return (
     <section id="spoken" className="agent-section" aria-labelledby="spoken-head">
@@ -30,9 +32,11 @@ export function SpokenUpdates({ agent, hub }: { agent: Agent; hub: HubRef | unde
       <SwitchRow
         label={`Say ${agent.name}’s updates out loud`}
         sub={
-          spoken
-            ? `On. Said in ${spoken.voice ? "the voice chosen below" : `${agent.name}’s voice`} through your speakers or headset.`
-            : `Off. ${agent.name}’s updates are shown, never said.`
+          spoken && off
+            ? `On, but ${agent.name}’s notifications are off, so nothing is said until you turn them back on.`
+            : spoken
+              ? `On. Said in ${spoken.voice ? "the voice chosen below" : `${agent.name}’s voice`} through your speakers or headset.`
+              : `Off. ${agent.name}’s updates are shown, never said.`
         }
         on={!!spoken}
         onChange={(on) => setSpoken(key, on ? SPOKEN : null)}

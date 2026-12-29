@@ -7,10 +7,12 @@ import { bossOf } from "../hub/client";
 import type { HubRef } from "../hub/net";
 import { useDesk } from "../hub/store";
 import { historyOf, MAX_IMPORTANT_PER_HOUR, MAX_PER_HOUR, noticesOf, NOTICES_FEATURE, type NoticePrefs, type QuietHours } from "../notices/api";
+import { muteSet, turnedOn } from "../notices/mutes";
 import { useNotices } from "../notices/sync";
 import { useOverview } from "../overview/store";
 import { setAgentNotice, useSettings } from "../settings/store";
 import { useUi } from "../shell/ui";
+import { dmOf, mutedOnHub, useLevel } from "../unread/prefs";
 import "../styles/alarms.css";
 import "../styles/settings.css";
 import { plainError } from "../ui/plainError";
@@ -56,7 +58,8 @@ export async function updateQuietHours(): Promise<QuietHours | null> {
  *  while `on` and again each time any of yours move (another computer may
  *  have changed them), with your changes on their way, one at a time and each
  *  sending all of them: until the last lands what's shown is yours, then
- *  what the hub answered; one refused puts back what stands. */
+ *  what the hub answered; one refused puts back what stands. Its mute, as
+ *  shown, is what all that pops up goes by. */
 export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boolean) {
   const [shown, setShown] = useState<NoticePrefs | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -64,6 +67,7 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const pending = useRef(0);
   const hubId = hub?.id;
+  const key = `${hubId}/${agent}`;
   const moved = useNotices((s) => s.moved);
   useEffect(() => {
     if (!hub || !on) return;
@@ -74,7 +78,9 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
         (prefs) => {
           if (!live) return;
           stands.current = prefs;
-          if (!pending.current) setShown(prefs);
+          if (pending.current) return;
+          setShown(prefs);
+          muteSet(key, prefs.muted);
         },
         (e: unknown) => live && setProblem(plainError(e)),
       );
@@ -84,8 +90,10 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
   }, [hubId, agent, on, moved]);
   const save = (patch: Partial<NoticePrefs>) => {
     if (!hub || !shown) return;
-    const next = withPatch(shown, patch);
+    // The sidebar may have muted it since these were read.
+    const next = withPatch(shown, { muted: mutedOnHub(key), ...patch });
     setShown(next);
+    muteSet(key, next.muted);
     setProblem(null);
     pending.current += 1;
     const done = writes.current.then(() => noticesOf(hub).setPrefs(agent, next));
@@ -94,12 +102,16 @@ export function useNoticePrefs(hub: HubRef | undefined, agent: string, on: boole
       (prefs) => {
         pending.current -= 1;
         stands.current = prefs;
-        if (!pending.current) setShown(prefs);
+        if (pending.current) return;
+        setShown(prefs);
+        muteSet(key, prefs.muted);
       },
       (e: unknown) => {
         pending.current -= 1;
         setProblem(plainError(e));
-        if (!pending.current) setShown(stands.current);
+        if (pending.current) return;
+        setShown(stands.current);
+        if (stands.current) muteSet(key, stands.current.muted);
       },
     );
   };
@@ -236,6 +248,8 @@ export function AgentNotices({ agent }: { agent: Agent }) {
   const offered = useChat((s) => s.hubFeatures[agent.hubId]?.has(NOTICES_FEATURE) ?? false);
   const shown = !detached && offered;
   const { prefs, problem, save } = useNoticePrefs(hub, agent.id, shown);
+  // One switch with the sidebar's Notifications choice.
+  const off = useLevel(dmOf(key)) === "off";
   if (!shown) return null;
   const name = agent.name;
   const now = settle(own);
@@ -257,14 +271,17 @@ export function AgentNotices({ agent }: { agent: Agent }) {
           <SwitchRow
             label={`Let ${name} notify me`}
             sub={
-              prefs.muted
-                ? `Off. Nothing pops up, and ${name} is told you muted it, so it answers in the conversation instead.`
-                : `On. Turn it off to mute ${name}: nothing pops up, and ${name} is told you muted it, so it answers in the conversation instead.`
+              off
+                ? `Off. Nothing ${name} sends pops up, makes a sound or is read out: it waits, unread, in the conversation. Reminders you set still ring, as Reminders says; job results don’t. Sessions ${name} runs go quiet too; one you run yourself has its own switch: right-click it, Notifications.`
+                : `On. Turn it off and nothing ${name} sends pops up, makes a sound or is read out: it waits, unread, in the conversation. Reminders you set still ring.`
             }
-            on={!prefs.muted}
-            onChange={(on) => save({ muted: !on })}
+            on={!off}
+            onChange={(on) => {
+              if (on) turnedOn(key);
+              if (mutedOnHub(key) === on) save({ muted: !on });
+            }}
           />
-          {!prefs.muted && (
+          {!off && (
             <div className="agent-alarm-fields notice-fields">
               <div className="set-group alarm-wide">
                 <span className="set-label">Where {name}’s notifications go</span>
@@ -319,7 +336,7 @@ export function AgentNotices({ agent }: { agent: Agent }) {
               </div>
             </div>
           )}
-          {prefs.muted && (
+          {off && (
             <div className="field-row notice-muted-history">
               <span className="small faint">What {name} sent while muted is kept for you.</span>
               <SeeHistory agent={agent} />

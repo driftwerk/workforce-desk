@@ -146,11 +146,13 @@ function told(a: Ask, what: { kind: "waiting"; ask: string; id: string } | { kin
   const who = displayName(a.member);
   const where = `${room.name}${a.threadId ? " ▸ thread" : ""}`;
   const place: Notice["place"] = a.threadId ? { kind: "thread", room: room.id, thread: a.threadId } : { kind: "room", room: room.id };
-  if (what.kind === "waiting") notifyPlace({ place, urgency: "needs", id: `prompt:${what.id}`, from: who, title: `${who} needs you · ${where}`, body: firstLine(what.ask) });
-  else if (what.kind === "failed") notifyPlace({ place, urgency: "needs", id: `failed:${a.id}`, from: who, title: `${who}’s answer failed · ${where}`, body: firstLine(what.why) });
+  const by = memberKey(a.member);
+  if (what.kind === "waiting") notifyPlace({ place, by, urgency: "needs", id: `prompt:${what.id}`, from: who, title: `${who} needs you · ${where}`, body: firstLine(what.ask) });
+  else if (what.kind === "failed") notifyPlace({ place, by, urgency: "needs", id: `failed:${a.id}`, from: who, title: `${who}’s answer failed · ${where}`, body: firstLine(what.why) });
   else
     notifyPlace({
       place,
+      by,
       // An answer to an agent's hand-off is only new to you.
       urgency: a.speaker.kind === "person" ? "forYou" : "new",
       quick: Date.now() - a.sentAt < QUICK_MS,

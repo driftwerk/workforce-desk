@@ -41,7 +41,9 @@ import {
 import { badgeOfGroup, itemBadge, type Badge } from "../unread/badges";
 import { setSectionOpen, SideSection } from "../shell/SideSection";
 import { Marks, useBadgeData } from "../unread/Marks";
-import { levelOf, NOTIFY_LEVELS, setLevel } from "../unread/prefs";
+import { setAgentLevel } from "../notices/mutes";
+import { sessionNotifications } from "../session/notifications";
+import { levelOf, NOTIFY_LEVELS } from "../unread/prefs";
 import { useSessionNames } from "./names";
 import { ChargeBadge } from "../crew/ChargeBadge";
 import { SessionTicketChip } from "../board/TicketChip";
@@ -788,6 +790,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
             ...sessionActions(item.session).map((a): MenuEntry => ({ kind: "item", label: a.label, onSelect: a.run })),
             ...(canHandOff(item.session) ? [{ kind: "item" as const, label: "Continue in…", onSelect: () => askHandoff({ id: item.session.id }) }] : []),
             ...chargeOf(item.session).map((c): MenuEntry => ({ kind: "item", label: c.label, onSelect: c.run })),
+            sessionNotifications([sessionKey(item.session)]),
             { kind: "separator" as const },
             ...lifecycleActions(item.session).map(
               (a): MenuEntry => ({ kind: "item", label: a.label, kbd: a.label === "End session…" ? undefined : "⌫", onSelect: a.run }),
@@ -802,7 +805,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
               label: "Notifications",
               submenu: NOTIFY_LEVELS.map((l) => {
                 const place = { kind: "dm" as const, hub: item.agent.hubId, agent: item.agent.id };
-                return { kind: "item" as const, label: `${levelOf(place) === l.id ? "✓ " : ""}${l.label}`, onSelect: () => setLevel(place, l.id) };
+                return { kind: "item" as const, label: `${levelOf(place) === l.id ? "✓ " : ""}${l.label}`, onSelect: () => void setAgentLevel(place.hub, place.agent, l.id) };
               }),
             },
           ]
@@ -847,11 +850,12 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
               submenu: NOTIFY_LEVELS.map((l) => ({
                 kind: "item" as const,
                 label: `${places.every((p) => levelOf(p) === l.id) ? "✓ " : ""}${l.label}`,
-                onSelect: () => places.forEach((p) => setLevel(p, l.id)),
+                onSelect: () => places.forEach((p) => void setAgentLevel(p.hub, p.agent, l.id)),
               })),
             },
           ]
         : []),
+      ...(sessions.length ? [sessionNotifications(sessions.map(sessionKey), `Notifications for ${plural(sessions.length, "session")}`)] : []),
       ...(removables.length
         ? [
             { kind: "separator" as const },

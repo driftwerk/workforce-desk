@@ -11,7 +11,8 @@ vi.mock("../restore/boot", () => ({
 }));
 
 const notified = vi.hoisted(() => [] as { title: string; body: string }[]);
-vi.mock("../alarms/store", async (real) => ({ ...(await real<object>()), raiseLive: (r: { name: string; text: string }) => void notified.push({ title: r.name, body: r.text }) }));
+const raised = vi.hoisted(() => [] as unknown[]);
+vi.mock("../alarms/store", async (real) => ({ ...(await real<object>()), raiseLive: (r: { name: string; text: string }) => void (raised.push(r), notified.push({ title: r.name, body: r.text })) }));
 
 const { useChat } = await import("../chat/store");
 const { emptyConversation } = await import("../chat/conversation");
@@ -662,6 +663,31 @@ describe("telling you of a room's answers", () => {
     answer(scout, scout.chats[0]!.turn_ref as string, "m2", "Checked.");
     await vi.waitFor(() => expect(posts.filter((p) => p.author === "local/scout")).toHaveLength(1));
     expect(notified).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it("tells you of none while its agent's notifications are off: not that it waits, failed or answered", async () => {
+    const { quieted } = await import("../alarms/quiet");
+    const { dmOf, setLevel } = await import("../unread/prefs");
+    raised.length = 0;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await say(room, "@allan long one", null);
+    const allan = await connect("allan", ["desk.place", "desk.stream"]);
+    await vi.waitFor(() => expect(allan.chats).toHaveLength(1));
+    const ref = allan.chats[0]!.turn_ref as string;
+    allan.receive({ type: "typing", turn_ref: ref, id: "m1" });
+    allan.receive({ type: "permission_prompt", turn_ref: ref, request_id: "p1", content: "Which key?" });
+    vi.setSystemTime(Date.now() + 70_000);
+    answer(allan, ref, "m1", "Done.");
+    await vi.waitFor(() => expect(notified.map((n) => n.title)).toContain("Allan answered · Release"));
+    await say(room, "@allan again", null);
+    await vi.waitFor(() => expect(allan.chats).toHaveLength(2));
+    allan.receive({ type: "error", turn_ref: allan.chats[1]!.turn_ref, content: "The model gave up." });
+    await vi.waitFor(() => expect(notified.map((n) => n.title)).toEqual(["Allan needs you · Release", "Allan answered · Release", "Allan’s answer failed · Release"]));
+    expect(raised.map((r) => quieted(r as never))).toEqual([false, false, false]);
+    setLevel(dmOf("dw/allan"), "off");
+    expect(raised.map((r) => quieted(r as never))).toEqual([true, true, true]);
+    setLevel(dmOf("dw/allan"), "mine");
     vi.useRealTimers();
   });
 });
