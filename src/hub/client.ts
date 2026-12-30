@@ -332,6 +332,14 @@ export class HubError extends Error {
   declare from?: Asked;
 }
 
+/** Reads whether the sign-in to who answered 401 still works, before the
+ *  refusal is thrown, so that whatever says it in words says the right one.
+ *  Desk's store registers it (`./store.ts`); it never throws. */
+let whenTurnedAway: ((from: Asked) => Promise<void>) | null = null;
+export const onTurnedAway = (read: (from: Asked) => Promise<void>): void => {
+  whenTurnedAway = read;
+};
+
 /** The hub's code for a change only a move may make: the sidebar's own
  *  routes would put a session in another boss's group. Never retried; the
  *  person is asked with the move dialog instead. */
@@ -377,7 +385,10 @@ export const refusal = async (res: Response): Promise<HubError> => {
   }
   const refused = new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn, reason);
   const from = res.status === 401 ? askedOf(res) : undefined;
-  if (from) refused.from = from;
+  if (from) {
+    refused.from = from;
+    await whenTurnedAway?.(from);
+  }
   return refused;
 };
 

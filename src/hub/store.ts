@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { Prompt, Working } from "../chat/conversation";
 import type { Attachment, ToolCall } from "../chat/types";
 import { useChat } from "../chat/store";
-import { DeskHub, HubError, ROOM_PAGE } from "./client";
+import { DeskHub, HubError, onTurnedAway, ROOM_PAGE } from "./client";
 import { byWorkspace, explain, setRefusers, type ExplainOptions, type Problem } from "../ui/problem";
 import { apply, onMachine, othersThan } from "./sessions";
 import type { DeskTransport } from "./transport";
@@ -108,6 +108,34 @@ setRefusers((id) => {
   if (!hub) return null;
   if (hub.local) return { label: "This computer", kind: "computer", signedOut: false };
   return { label: hub.label, kind: hub.machine ? "machine" : "workspace", signedOut: rosterTrouble[id] === "signedOut" };
+});
+
+/** How old a read of the sign-ins may be and still say whether one works,
+ *  and how long a refusal waits for a new one. */
+const SIGN_INS_FRESH_MS = 10_000;
+const SIGN_INS_WAIT_MS = 3_000;
+let signInsReading: Promise<void> | null = null;
+let signInsAsked = -Infinity;
+
+// A workspace's 401 has the sign-ins read, as Settings reads them, before it
+// is said in words. One read at a time serves every refusal, and none follows
+// it at once; the read itself is no refusal that asks for another.
+onTurnedAway(async ({ hub: id, path }) => {
+  const { hubs, refreshRoster } = useChat.getState();
+  const hub = hubs.find((h) => h.id === id);
+  // A workspace that takes the sign-in but knows no person by it says 401 to
+  // who you are: that says nothing of whether it works.
+  if (!hub || hub.local || hub.machine || path === "/api/me") return;
+  if (!signInsReading) {
+    if (Date.now() - signInsAsked < SIGN_INS_FRESH_MS) return;
+    signInsAsked = Date.now();
+    signInsReading = refreshRoster()
+      .catch(() => undefined)
+      .finally(() => (signInsReading = null));
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([signInsReading, new Promise((done) => (timer = setTimeout(done, SIGN_INS_WAIT_MS)))]);
+  clearTimeout(timer);
 });
 
 /** A member's answer to something said in a room, while it's on its way:
@@ -541,17 +569,13 @@ export const useDesk = create<DeskState>((set, get) => ({
     const said = () => explain(e, { localDown: !get().connected, ...opts });
     const error = said();
     set({ error });
-    // Whether its sign-in there has ended is read now, as Settings says it:
-    // the two agree, and what is shown says so.
+    // Whether its sign-in there has ended is still being read: what is shown
+    // says so once it is.
     if (byWorkspace(e))
-      void useChat
-        .getState()
-        .refreshRoster()
-        .then(() => {
-          const now = said();
-          if (get().error === error && now.plain !== error.plain) set({ error: now });
-        })
-        .catch(() => undefined);
+      void signInsReading?.then(() => {
+        const now = said();
+        if (get().error === error && now.plain !== error.plain) set({ error: now });
+      });
   },
   clearError: () => set({ error: null }),
 }));

@@ -9,15 +9,16 @@ const file = vi.hoisted(() => new Map<string, unknown>());
 /** What was done, in order. */
 const done = vi.hoisted(() => [] as string[]);
 /** Whether Desk's file can be read, and written. */
-const disk = vi.hoisted(() => ({ read: true, written: true }));
+const disk = vi.hoisted(() => ({ read: true, written: true, loading: null as Promise<unknown> | null }));
 vi.mock("../restore/boot", () => ({
   deskState: {
-    fileRead: true,
-    loaded: Promise.resolve({}),
-    get fileHeld() {
-      return disk.read;
+    get fileRead() {
+      return !disk.loading;
     },
-    get: (k: string) => file.get(k),
+    get loaded() {
+      return disk.loading ?? Promise.resolve({});
+    },
+    get: (k: string) => (disk.read && !disk.loading ? file.get(k) : undefined),
     set: (k: string, v: unknown) => void file.set(k, v),
     remove: (k: string) => void file.delete(k),
     setWritten: async (k: string, v: unknown) => {
@@ -74,6 +75,7 @@ const { savePairedHub } = await import("../hubs/PairHub");
 const { decideTalk, linkWith, resetTalks, useTalks } = await import("./store");
 const { NewTokenDialog } = await import("../board/LinkBoard");
 const { KeyAsked } = await import("./KeyAsked");
+const { deskKeyKept, turnOf } = await import("./keyRecord");
 const { keysMoved, keyWords, resetKeys, useKeyAsk } = await import("./keys");
 
 const KEY = "wfr_SENTINEL_0123456789abcdef";
@@ -110,7 +112,7 @@ const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 beforeEach(() => {
   file.clear();
   done.length = 0;
-  Object.assign(disk, { read: true, written: true });
+  Object.assign(disk, { read: true, written: true, loading: null });
   world.links = [link];
   world.check = () => REFUSED;
   world.person = "sam";
@@ -155,14 +157,28 @@ describe("a kept key a workspace refuses", () => {
   });
 
   it("is left alone while it works, or while that can't be told", async () => {
-    for (const answer of [WORKS, refusing({ kind: "missing", tools: [] }), refusing({ kind: "refused", reason: "that token isn’t one for Desk" }), refusing({ kind: "hubOffline", since: "" }), refusing(null, 502), refusing(null, 404)]) {
+    const answers: [Checked, boolean][] = [
+      [WORKS, true],
+      [refusing({ kind: "missing", tools: [] }), true],
+      // Also a limit reached, or an answer that makes no sense: not the key.
+      [refusing({ kind: "refused", reason: "it is being asked too often" }), false],
+      [refusing({ kind: "hubOffline", since: "" }), false],
+      [refusing(null, 502), false],
+      [refusing(null, 404), false],
+    ];
+    for (const [answer, works] of answers) {
       restart();
+      file.set("hub.key.far", MADE);
       world.check = () => answer;
       await keysMoved(far);
+      // Only one seen to work uses up what the sign-in is owed.
+      expect(recorded()).toEqual({ ...MADE, spent: works });
     }
-    expect(done.filter((d) => d === "checked")).toHaveLength(6);
     expect(mint).not.toHaveBeenCalled();
     expect(told()).toBeNull();
+    world.check = () => REFUSED;
+    await keysMoved(far);
+    expect(mint).toHaveBeenCalledTimes(1);
   });
 
   it("waits for a sign-in that works, and is replaced then", async () => {
@@ -300,6 +316,73 @@ describe("who made the kept key", () => {
   });
 });
 
+describe("a key the person pastes", () => {
+  const choice = { paired: "far", id: "far", name: "Harbor", url: "https://far.example", kept: null };
+  const put = vi.fn(async (): Promise<unknown> => null);
+  const settled = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+  const paste = () => {
+    render(<NewTokenDialog choice={choice} pasted onClose={() => undefined} />);
+    fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: KEY } });
+    fireEvent.submit(screen.getByRole("form"));
+  };
+  const THEIRS = { by: "person", person: null, spent: true, told: false };
+  beforeEach(() => {
+    put.mockReset().mockResolvedValue(null);
+    world.put = put;
+  });
+
+  it("isn't handed over when Desk can't write that the kept one is no longer its own, and they're told it wasn't kept", async () => {
+    disk.written = false;
+    paste();
+    expect((await screen.findByRole("alert")).textContent).toBe("Desk couldn’t write to its own file on this computer, so it didn’t keep that token. Check the disk has space, then paste it again.");
+    expect(put).not.toHaveBeenCalled();
+    expect(recorded()).toEqual(MADE);
+  });
+
+  it("waits for Desk's file, which may say the kept one is Desk's", async () => {
+    let read = () => {};
+    disk.loading = new Promise<void>((r) => {
+      read = () => {
+        disk.loading = null;
+        r();
+      };
+    });
+    let during: unknown;
+    put.mockImplementation(async () => void (during = recorded()));
+    paste();
+    await settled();
+    expect(put).not.toHaveBeenCalled();
+    read();
+    await waitFor(() => expect(recorded()).toEqual(THEIRS));
+    expect(during).toMatchObject({ by: null });
+  });
+
+  it("waits for a key Desk is making by itself, so theirs is the one kept", async () => {
+    let made = () => {};
+    mint.mockImplementation(() => new Promise((r) => (made = () => r({ kind: "kept", offers: null }))));
+    const mending = keysMoved(far);
+    await vi.waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
+    paste();
+    await settled();
+    expect(put).not.toHaveBeenCalled();
+    made();
+    await mending;
+    await waitFor(() => expect(recorded()).toEqual(THEIRS));
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps any other from being noted as Desk's until the hub has answered", async () => {
+    let answered = () => {};
+    put.mockImplementation(() => new Promise((r) => (answered = () => r(null))));
+    paste();
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    await deskKeyKept("far", turnOf("far"));
+    expect(recorded()).toMatchObject({ by: null });
+    answered();
+    await waitFor(() => expect(recorded()).toEqual(THEIRS));
+  });
+});
+
 describe("replacing a key can't loop", () => {
   const failures: [string, () => Promise<Minted>][] = [
     ["the workspace refuses to make one", async () => ({ kind: "notAllowed", status: 403, error: "not here" })],
@@ -369,13 +452,23 @@ describe("replacing a key can't loop", () => {
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{ read: false }, { written: false }])("makes none when Desk can't keep count of it, and doesn't say it tried: %o", async (broken) => {
-    Object.assign(disk, broken);
+  it("makes none when Desk can't write down that it will, and doesn't say it tried", async () => {
+    disk.written = false;
     for (let i = 0; i < 3; i++) {
       restart();
       file.set("hub.key.far", MADE);
       await keysMoved(far);
       expect(told()).toBe(keyWords("key_no_record", "Harbor HQ"));
+    }
+    expect(mint).not.toHaveBeenCalled();
+  });
+
+  it("makes none when Desk's file can't be read, as it can't tell whose the key is", async () => {
+    disk.read = false;
+    for (let i = 0; i < 3; i++) {
+      restart();
+      await keysMoved(far);
+      expect(told()).toBe(keyWords("key_not_known", "Harbor HQ"));
     }
     expect(mint).not.toHaveBeenCalled();
   });
@@ -428,6 +521,16 @@ describe("what the person is told of a key Desk can't replace", () => {
       expect(keyWords(why, "Harbor")).toMatch(/^Harbor .* Make a new key to /);
       expect(keyWords(why, "Harbor")).not.toMatch(/couldn’t replace|try again/);
     }
+  });
+
+  it("sends them to whoever runs the workspace when no agent there lets them in", async () => {
+    mint.mockRejectedValue(
+      new HubError(502, "Harbor HQ made a token but Desk couldn't keep it: Harbor HQ has no agent that lets you in; ask whoever runs it to let you use one. The board needs a new token."),
+    );
+    await keysMoved(far);
+    expect(told()).toBe(
+      "Harbor HQ no longer takes the key Desk uses for boards and agents there, and has no agent that lets you in, so a new key can’t work yet. Ask whoever runs it to let you use one, then make a new key.",
+    );
   });
 
   it("waits its turn behind another problem on screen", async () => {

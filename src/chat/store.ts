@@ -524,6 +524,11 @@ export const agentIdsOn = async (hub: HubAccount): Promise<string[]> => (await f
  *  its Desk Helper is updated). */
 const machineAgents = async (): Promise<Agent[]> => [];
 
+/** How many times the workspaces' agents have been asked for, and which of
+ *  those is shown. */
+let rosterReads = 0;
+let rosterShown = 0;
+
 /** You on `hub`: null when it doesn't know you, undefined when it
  *  couldn't say (unreachable, or failing). */
 const fetchMe = async (hub: HubAccount): Promise<Me | null | undefined> => {
@@ -861,13 +866,26 @@ export const useChat = create<ChatStore>((set, get) => ({
     for (const hub of hubs.filter((h) => !(h.id in get().me))) void get().refreshMe(hub.id);
   },
   refreshRoster: async () => {
-    const results = await Promise.allSettled(get().hubs.map((h) => (h.machine ? machineAgents() : fetchAgents(h))));
+    const nth = ++rosterReads;
+    const asked = get().hubs;
+    const results = await Promise.allSettled(asked.map((h) => (h.machine ? machineAgents() : fetchAgents(h))));
+    // One asked later has answered already: what this one says is older.
+    if (nth < rosterShown) return;
+    rosterShown = nth;
     const roster: Agent[] = [];
     const rosterErrors: Record<string, string> = {};
     const rosterTrouble: Record<string, "signedOut" | "unreachable" | "other"> = {};
     const read = new Set<string>();
-    results.forEach((r, i) => {
-      const hub = get().hubs[i]!;
+    get().hubs.forEach((hub) => {
+      const r = results[asked.findIndex((h) => h.id === hub.id && h.revision === hub.revision && h.url === hub.url)];
+      if (!r) {
+        // Paired, or signed in to again, since: as it was until it is read.
+        const { roster: was, rosterErrors: errors, rosterTrouble: trouble } = get();
+        roster.push(...was.filter((a) => a.hubId === hub.id));
+        if (errors[hub.id] !== undefined) rosterErrors[hub.id] = errors[hub.id]!;
+        if (trouble[hub.id]) rosterTrouble[hub.id] = trouble[hub.id]!;
+        return;
+      }
       if (r.status === "fulfilled") {
         // An agent being built again is kept, where it was, until it serves.
         const settling = get().settling;

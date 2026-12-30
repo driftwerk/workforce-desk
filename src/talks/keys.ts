@@ -39,9 +39,12 @@ export const KEY_OTHER_ACCOUNT = "key_other_account";
 export const KEY_ENDED = "key_ended";
 /** Desk couldn't write down that it was about to make one. */
 export const KEY_NO_RECORD = "key_no_record";
+/** Desk tried, and no agent there lets the person in: another fails too
+ *  until one does. */
+export const KEY_NO_AGENT = "key_no_agent";
 
 /** The reasons a key Desk makes when asked likely mends. */
-const MADE_ON_ASKING: ReadonlySet<string> = new Set([KEY_NOT_KNOWN, KEY_YOURS, KEY_OTHER_ACCOUNT, KEY_ENDED, KEY_NO_RECORD, KEY_NOT_MADE]);
+const MADE_ON_ASKING: ReadonlySet<string> = new Set([KEY_NOT_KNOWN, KEY_YOURS, KEY_OTHER_ACCOUNT, KEY_ENDED, KEY_NO_RECORD, KEY_NO_AGENT, KEY_NOT_MADE]);
 
 /** That workspace `name` takes the key no longer, why Desk didn't replace
  *  it, and what the person can do. */
@@ -58,6 +61,8 @@ export const keyWords = (why: string, name: string): string => {
       return `${ended}. Desk replaces it by itself only after you sign in there again. Make a new key to carry on.`;
     case KEY_NO_RECORD:
       return `${ended}. Desk couldn’t save a note of replacing it on this computer, so it hasn’t made a new one. Make a new key to carry on.`;
+    case KEY_NO_AGENT:
+      return `${ended}, and has no agent that lets you in, so a new key can’t work yet. Ask whoever runs it to let you use one, then make a new key.`;
     case KEY_NOT_ALLOWED:
       return `${ended}, and doesn’t let Desk make a new one. Ask an administrator there to allow it, or make a key there and add it here.`;
     case KEY_BY_HAND:
@@ -125,11 +130,12 @@ const verdict = (r: Checked): "works" | "refused" | "unsure" => {
   switch (r.paused?.kind) {
     case "noToken":
       return "refused";
-    // It took the key, and offers no such tools, or says what else is wrong.
+    // It took the key, and offers no such tools there.
     case "missing":
-    case "refused":
     case "workspace":
       return "works";
+    // "refused" too: it is also what a limit reached or an answer this
+    // computer's hub can't use is called, which say nothing of the key.
     default:
       return "unsure";
   }
@@ -138,6 +144,9 @@ const verdict = (r: Checked): "works" | "refused" | "unsure" => {
 /** The workspace, or this computer's hub trying it there, turned the new key
  *  away (`turned_away` in the hub's desk_board_sync.rs). */
 const NEW_KEY_REFUSED = /refused that token|turned that token away/;
+/** It took the new key, but lets the person use no agent there, so none is
+ *  kept (`no_agent_words` there). */
+const NO_AGENT = /no agent that lets you in/;
 
 /** Has a key made for `link`; why not, when there is none. What either hub
  *  said of it goes no further than this: it is never shown or logged. */
@@ -148,7 +157,8 @@ async function replace(mint: Mint, local: HubAccount, there: HubAccount, link: S
     if (made.kind === "unavailable") return KEY_NOT_MADE;
     return made.status === 403 ? KEY_NOT_ALLOWED : makesNoKey(made.status) ? KEY_BY_HAND : KEY_NOT_MADE;
   } catch (e) {
-    return e instanceof Error && NEW_KEY_REFUSED.test(e.message) ? KEY_REFUSED_AGAIN : KEY_NOT_MADE;
+    const said = e instanceof Error ? e.message : "";
+    return NO_AGENT.test(said) ? KEY_NO_AGENT : NEW_KEY_REFUSED.test(said) ? KEY_REFUSED_AGAIN : KEY_NOT_MADE;
   }
 }
 
@@ -187,13 +197,11 @@ async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<b
     return false;
   }
   // On disk first, so that nothing after this makes a second: no key where
-  // Desk can't tell whether it made one before, or couldn't tell later.
-  const written =
-    deskState.fileHeld &&
-    (await deskState.setWritten(recordKey(there.id), { by: "desk", person, spent: true, told: false } satisfies KeyRecord).then(
-      () => true,
-      () => false,
-    ));
+  // Desk couldn't tell later that it had made one.
+  const written = await deskState.setWritten(recordKey(there.id), { by: "desk", person, spent: true, told: false } satisfies KeyRecord).then(
+    () => true,
+    () => false,
+  );
   if (!same()) return false;
   const why = written ? await replace(mint, local, there, link) : KEY_NO_RECORD;
   if (why) {

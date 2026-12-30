@@ -193,26 +193,31 @@ const linking = new Map<string, Promise<void>>();
 const linkedTimes = new Map<string, number>();
 const timesLinked = (id: string): number => linkedTimes.get(id) ?? 0;
 
-/** Keys being replaced after a sign-in (`./keys.ts`), by the linked hub's
- *  id: an answer of yours waits for it, then uses the key it made. */
+/** Keys being replaced after a sign-in (`./keys.ts`), or pasted, by the
+ *  linked hub's id: an answer of yours waits for it, then uses that key. */
 const mending = new Map<string, Promise<void>>();
 
-/** Runs `mend` for the link to hub `id` with what makes keys, alone: after
- *  any link being made to it, and before any made later. True from it: it
- *  made a key. Nothing in a window that makes none. */
-export function mendAlone(id: string, mend: (mint: Mint) => Promise<boolean>): Promise<void> {
-  if (!mint) return Promise.resolve();
-  const make = mint;
+/** Runs `change` of the key kept for the link to hub `id`, alone: after any
+ *  other under way and any link being made to it, and before any made later.
+ *  True from it: there is another key now. */
+export function changeKey(id: string, change: () => Promise<boolean>): Promise<void> {
   const before = mending.get(id);
   const run: Promise<void> = (async () => {
     await before?.catch(() => undefined);
     await linking.get(id)?.catch(() => undefined);
-    if (await mend(make)) linkedTimes.set(id, timesLinked(id) + 1);
+    if (await change()) linkedTimes.set(id, timesLinked(id) + 1);
   })().finally(() => {
     if (mending.get(id) === run) mending.delete(id);
   });
   mending.set(id, run);
   return run;
+}
+
+/** `changeKey` with what makes keys: nothing in a window that makes none. */
+export function mendAlone(id: string, mend: (mint: Mint) => Promise<boolean>): Promise<void> {
+  if (!mint) return Promise.resolve();
+  const make = mint;
+  return changeKey(id, () => mend(make));
 }
 
 /** What the native side says when it can't reach a workspace, before

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDesk } from "../hub/store";
 import { useChat } from "./store";
 import type { Agent, HubAccount } from "./types";
@@ -30,6 +30,55 @@ describe("The agent list while a hub can't be read", () => {
     fetches.fetch.mockResolvedValue({ ok: true, json: async () => ({ agents: [{ id: "scribe" }] }) });
     await useChat.getState().refreshRoster();
     expect(useChat.getState().roster.map((a) => a.id)).toEqual(["scribe"]);
+  });
+});
+
+describe("The agent lists read while the workspaces change", () => {
+  const beta: HubAccount = { ...acme, id: "beta", label: "Beta", url: "https://beta.example.com" };
+  const listing = (...ids: string[]) => ({ ok: true, json: async () => ({ agents: ids.map((id) => ({ id })) }) });
+  const NO = { ok: false, status: 401, statusText: "Unauthorized" };
+  /** Every read waits here for its answer, in the order they were asked. */
+  let waiting: ((answer: unknown) => void)[] = [];
+  const ids = () => useChat.getState().roster.map((a) => `${a.hubId}/${a.id}`);
+  beforeEach(() => {
+    waiting = [];
+    fetches.fetch.mockReset().mockImplementation(() => new Promise((r) => waiting.push(r)));
+    useChat.setState({ rosterTrouble: {} });
+  });
+  afterEach(() => useChat.setState({ rosterTrouble: {} }));
+
+  it("puts a refusal on the workspace it came from, wherever it is in the list by then", async () => {
+    useChat.setState({ hubs: [local, acme], roster: [agent("beta", "quill")] });
+    const read = useChat.getState().refreshRoster();
+    useChat.setState({ hubs: [local, beta, acme] });
+    waiting[0]!(listing("ledger"));
+    waiting[1]!(NO);
+    await read;
+    expect(useChat.getState().rosterTrouble).toEqual({ acme: "signedOut" });
+    expect(ids()).toEqual(["local/ledger", "beta/quill"]);
+  });
+
+  it("says nothing of one let go of, or signed in to again, since", async () => {
+    useChat.setState({ hubs: [acme, beta], roster: [agent("acme", "scout")] });
+    const read = useChat.getState().refreshRoster();
+    useChat.setState({ hubs: [{ ...acme, revision: "again" }] });
+    waiting[0]!(NO);
+    waiting[1]!(listing("quill"));
+    await read;
+    expect(useChat.getState().rosterTrouble).toEqual({});
+    expect(ids()).toEqual(["acme/scout"]);
+  });
+
+  it("drops an older read that ends after a newer one", async () => {
+    useChat.setState({ hubs: [acme], roster: [] });
+    const older = useChat.getState().refreshRoster();
+    const newer = useChat.getState().refreshRoster();
+    waiting[1]!(listing("scout"));
+    await newer;
+    waiting[0]!(NO);
+    await older;
+    expect(useChat.getState().rosterTrouble).toEqual({});
+    expect(ids()).toEqual(["acme/scout"]);
   });
 });
 

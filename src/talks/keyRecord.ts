@@ -1,5 +1,5 @@
 import { useChat } from "../chat/store";
-import { hubCall } from "../hub/client";
+import { HubError, hubCall } from "../hub/client";
 import { deskState } from "../restore/boot";
 
 // What Desk remembers of the key this computer's hub keeps for each
@@ -42,6 +42,10 @@ const nextTurn = (hubId: string): number => {
   return turnOf(hubId);
 };
 
+/** The workspaces the person's own key is being handed over for: which key
+ *  is kept isn't known until the hub answers. */
+const handing = new Set<string>();
+
 /** The person signed in to workspace `hubId` again: a key it refuses may be
  *  replaced once more, if Desk made it. */
 export const signedInAgain = (hubId: string): void => {
@@ -57,9 +61,10 @@ export const signedInAgain = (hubId: string): void => {
 /** A key Desk made on workspace `hubId`, because the person asked for one,
  *  is kept. `asked`: `turnOf` it when Desk asked. Desk's to replace later
  *  only once it is known whose account it is for; one kept as the person
- *  signed in anew stays as it was known. */
+ *  signed in anew, or as a key of theirs is handed over, stays as it was
+ *  known. */
 export async function deskKeyKept(hubId: string, asked: number): Promise<void> {
-  if (turnOf(hubId) !== asked) return;
+  if (turnOf(hubId) !== asked || handing.has(hubId)) return;
   const turn = nextTurn(hubId);
   keepRecord(hubId, { by: null, person: null, spent: true, told: false });
   const there = useChat.getState().hubs.find((h) => h.id === hubId);
@@ -72,24 +77,45 @@ export async function deskKeyKept(hubId: string, asked: number): Promise<void> {
   }
 }
 
-/** The person's own key for workspace `hubId` is about to be handed over.
- *  From here on the kept one isn't known to be Desk's, on disk too, so
- *  nothing that stops Desk midway leaves theirs to be replaced as if it
- *  were. Then `kept`; or `refused`, when the hub kept the one it had. */
-export async function handingKey(hubId: string): Promise<{ kept: () => void; refused: () => void }> {
-  const turn = nextTurn(hubId);
-  const was = recordOf(hubId);
-  if (was?.by === "desk") await deskState.setWritten(recordKey(hubId), { ...was, by: null, person: null } satisfies KeyRecord).catch(() => undefined);
-  return {
-    kept: () => {
-      nextTurn(hubId);
-      keepRecord(hubId, { by: "person", person: null, spent: true, told: false });
-    },
-    refused: () => {
+/** Desk couldn't note on this computer that a key is no longer its own. */
+export class NotNoted extends Error {}
+
+/** Has the person's own key for workspace `hubId` kept, by `give`. Before it
+ *  goes anywhere the kept one is no longer known to be Desk's, on disk too:
+ *  nothing that stops Desk midway leaves theirs to be replaced as if it were.
+ *  Where that can't be written it isn't handed over, and throws `NotNoted`;
+ *  else it throws what `give` does. */
+export async function handKeyOver(hubId: string, give: () => Promise<unknown>): Promise<void> {
+  handing.add(hubId);
+  try {
+    if (!deskState.fileRead) await deskState.loaded;
+    const turn = nextTurn(hubId);
+    const was = recordOf(hubId);
+    // The hub still has the key it had.
+    const asItWas = () => {
       if (was && turnOf(hubId) === turn) keepRecord(hubId, was);
-    },
-  };
+    };
+    if (was?.by === "desk")
+      await deskState.setWritten(recordKey(hubId), { ...was, by: null, person: null } satisfies KeyRecord).catch(() => {
+        asItWas();
+        throw new NotNoted();
+      });
+    try {
+      await give();
+    } catch (e) {
+      // Tried and turned down, or not tried. Anything else may have kept it.
+      if (e instanceof HubError && (e.status === 422 || e.status === 502)) asItWas();
+      throw e;
+    }
+    nextTurn(hubId);
+    keepRecord(hubId, { by: "person", person: null, spent: true, told: false });
+  } finally {
+    handing.delete(hubId);
+  }
 }
 
 /** For a test: as a new run of Desk begins. */
-export const resetTurns = (): void => turns.clear();
+export const resetTurns = (): void => {
+  turns.clear();
+  handing.clear();
+};

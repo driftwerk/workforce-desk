@@ -293,8 +293,13 @@ describe("explain: a hub that turns Desk away", () => {
   /** Whether each workspace still lists its agents. */
   let lists: Record<string, number>;
   const refreshRoster = useChat.getState().refreshRoster;
+  /** Each test begins long after the sign-ins were last read. */
+  let clock = Date.now();
+  const later = () => vi.spyOn(Date, "now").mockReturnValue((clock += 60_000));
+  const reads = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u) === "https://acme.example.com/api/agents").length;
   beforeEach(() => {
     lists = {};
+    later();
     vi.stubGlobal(
       "fetch",
       vi.fn(async (u: URL | string) => {
@@ -308,13 +313,14 @@ describe("explain: a hub that turns Desk away", () => {
     useDesk.setState({ error: null });
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     useChat.setState({ hubs: [], rosterTrouble: {}, rosterErrors: {} });
     useDesk.setState({ error: null });
   });
 
   it("names the workspace whose sign-in has ended, however its name reads", async () => {
-    useChat.setState({ rosterTrouble: { acme: "signedOut", beta: "signedOut" } });
+    lists = { "acme.example.com": 401, "beta.example.com": 401 };
     for (const [hub, plain] of [
       [acme, "You’re signed out of Acme Hub."],
       [beta, "You’re signed out of beta.example.com."],
@@ -374,13 +380,55 @@ describe("explain: a hub that turns Desk away", () => {
   it("reads whether the sign-in works as Settings does, so what is shown agrees with it", async () => {
     lists["acme.example.com"] = 401;
     useDesk.getState().fail(await refusedBy(acme, "GET", "/api/desk/library"));
-    expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library.");
-    await vi.waitFor(() => expect(useDesk.getState().error?.plain).toBe("You’re signed out of Acme Hub."));
+    expect(useDesk.getState().error?.plain).toBe("You’re signed out of Acme Hub.");
     expect(useChat.getState().rosterTrouble.acme).toBe("signedOut");
 
+    later();
     lists["acme.example.com"] = 200;
     useDesk.getState().fail(await refusedBy(acme, "GET", "/api/desk/library"));
-    await vi.waitFor(() => expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library."));
+    expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library.");
     expect(useChat.getState().rosterTrouble.acme).toBeUndefined();
+  });
+
+  it("says it inline too the first time, though the sign-in had just been read as working", async () => {
+    lists["acme.example.com"] = 401;
+    expect(plainError(await refusedBy(acme, "GET", "/api/desk/library"))).toBe("You’re signed out of Acme Hub.");
+  });
+
+  it("reads the sign-ins once for a burst of refusals, not after each, nor for its own refusal or who you are", async () => {
+    lists["acme.example.com"] = 401;
+    await refusedBy(acme, "GET", "/api/me");
+    expect(reads()).toBe(0);
+    await Promise.all(Array.from({ length: 5 }, () => refusedBy(acme, "GET", "/api/desk/library")));
+    await refusedBy(acme, "GET", "/api/desk/library");
+    expect(reads()).toBe(1);
+    later();
+    await refusedBy(acme, "GET", "/api/desk/library");
+    expect(reads()).toBe(2);
+  });
+
+  it("doesn't hold a refusal up for a read that takes long, and puts what is shown right once it ends", async () => {
+    let end = () => {};
+    useChat.setState({
+      refreshRoster: () =>
+        new Promise((done) => {
+          end = () => {
+            useChat.setState({ rosterTrouble: { acme: "signedOut" } });
+            done();
+          };
+        }),
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const refused = refusedBy(acme, "GET", "/api/desk/library");
+      await vi.advanceTimersByTimeAsync(3_000);
+      useDesk.getState().fail(await refused);
+      expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library.");
+      end();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useDesk.getState().error?.plain).toBe("You’re signed out of Acme Hub.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

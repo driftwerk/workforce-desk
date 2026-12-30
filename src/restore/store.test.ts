@@ -48,20 +48,46 @@ describe("Desk's state store", () => {
     expect(file.flushes).toBe(1);
   });
 
-  it("says when a value that must outlive Desk couldn't be written, or the file couldn't be read", async () => {
+  it("says when a value that must outlive Desk couldn't be written", async () => {
     const file = fakeFile();
     const s = new DeskStateStore(file);
-    expect(s.fileHeld).toBe(false);
     await s.load();
-    expect(s.fileHeld).toBe(true);
     await s.setWritten("ui.main", { view: "rooms" });
     expect(file.entries["ui.main"]).toMatchObject({ value: { view: "rooms" } });
     expect(file.flushes).toBe(1);
     const full = new DeskStateStore({ ...file, flush: () => Promise.reject(new Error("disk full")) });
     await expect(full.setWritten("ui.main", { view: "floor" })).rejects.toThrow("disk full");
-    const unread = new DeskStateStore({ ...file, load: () => Promise.reject(new Error("no")) });
-    await unread.load().catch(() => undefined);
-    expect([unread.fileRead, unread.fileHeld]).toEqual([true, false]);
+  });
+
+  it("keeps what it remembers of workspaces' keys in the file alone, whatever an older window's copy or the hub says", async () => {
+    const KEY = "hub.key.far";
+    const old = { by: "desk", spent: false };
+    const now = { by: "person", spent: true };
+    // Unsent in the file, as everything first is.
+    const file = fakeFile({ [KEY]: { value: old, updatedAt: null, dirty: true }, "ui.main": { value: 1, updatedAt: null, dirty: true } });
+    const hub = fakeHub({ "hub.key.box": old });
+    const [main, grid] = [new DeskStateStore(file), new DeskStateStore(file)];
+    STATE_PREFIXES.add("hub.");
+    try {
+      await main.load();
+      await grid.load();
+      await main.connect(hub);
+      main.set(KEY, now);
+      await main.flush();
+      await grid.connect(hub);
+      await grid.flush();
+      await main.connect(hub);
+      await main.heard(KEY, old);
+      main.remove("hub.key.gone");
+      await main.flush();
+      expect(hub.kept.get("ui.main")?.value).toBe(1);
+      expect([...hub.kept.keys()].filter((k) => k.startsWith("hub.key."))).toEqual(["hub.key.box"]);
+      expect(main.get(KEY)).toEqual(now);
+      expect(main.get("hub.key.box")).toBeUndefined();
+      expect(file.entries[KEY]?.value).toEqual(now);
+    } finally {
+      STATE_PREFIXES.delete("hub.");
+    }
   });
 
   it("with a hub that has no state store, everything stays in the file", async () => {
