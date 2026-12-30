@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubError } from "../hub/client";
-import { askCost, orAsk, useCost } from "./ask";
+import { askCost, orAsk, orAskToStart, useCost } from "./ask";
 import { CostDialog, GO_AHEAD, MAY_BE_CHARGED } from "./CostDialog";
 
 const LONG = `Work is at its limit until 18:00, and its extra usage is on. ${"What is sent there may be charged as extra usage. ".repeat(6)}`.trim();
@@ -113,5 +113,47 @@ describe("what may be charged", () => {
     expect(dialog().textContent).toContain("The second.");
     await press("Cancel");
     expect(two).not.toHaveBeenCalled();
+  });
+});
+
+describe("a start that may be charged", () => {
+  const begin = async (anyway: () => Promise<string>) => {
+    render(<CostDialog />);
+    const came: { is?: unknown; failed?: unknown } = {};
+    await act(async () => {
+      void orAskToStart(() => Promise.reject<string>(atLimit()), anyway).then(
+        (is) => (came.is = is),
+        (e: unknown) => (came.failed = e),
+      );
+    });
+    return came;
+  };
+
+  it("is done on the yes, and comes to nothing without one", async () => {
+    const anyway = vi.fn(async () => "started");
+    const yes = await begin(anyway);
+    await press(GO_AHEAD);
+    expect(yes.is).toEqual({ done: "started" });
+    cleanup();
+    const no = await begin(anyway);
+    await press("Cancel");
+    expect(no.is).toBeNull();
+    expect(anyway).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([new HubError(403, "Only the person can agree to that."), atLimit("Another warning.")])("keeps a refusal of the yes in the dialog", async (refused) => {
+    const came = await begin(() => Promise.reject(refused));
+    await press(GO_AHEAD);
+    expect(dialog().textContent).toContain(refused.message);
+    expect(came).toEqual({});
+  });
+
+  it.each([new HubError(504, "timed out"), new TypeError("gone"), new HubError(400, "/w is not a folder")])("closes on any other failure, so its button can't start a second", async (e) => {
+    const anyway = vi.fn(() => Promise.reject<string>(e));
+    const came = await begin(anyway);
+    await press(GO_AHEAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(came.failed).toBe(e);
+    expect(anyway).toHaveBeenCalledTimes(1);
   });
 });

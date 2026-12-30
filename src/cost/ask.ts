@@ -4,7 +4,7 @@
 // about: never kept, and never sent again by Desk itself.
 
 import { create } from "zustand";
-import { atLimit } from "../hub/client";
+import { atLimit, HubError } from "../hub/client";
 
 /** One warning waiting on the person. */
 export interface CostAsk {
@@ -67,3 +67,32 @@ export const orAsk = async <T>(first: () => Promise<T>, anyway: () => Promise<T>
     return askCost([e.message], anyway);
   }
 };
+
+/** `orAsk` for what starts a session: null when the person said no. The
+ *  dialog keeps only a refusal of their yes. Anything else that goes wrong
+ *  after it closes the dialog and is thrown: the session may be there all
+ *  the same, so whoever asked looks first, and the button can't start a
+ *  second. */
+export const orAskToStart = async <T>(first: () => Promise<T>, anyway: () => Promise<T>): Promise<{ done: T } | null> => {
+  const went = await orAsk<{ done: T } | { failed: unknown }>(
+    async () => ({ done: await first() }),
+    async () => {
+      try {
+        return { done: await anyway() };
+      } catch (e) {
+        if (atLimit(e) || (e instanceof HubError && e.status === 403)) throw e;
+        return { failed: e };
+      }
+    },
+  );
+  if (!went) return null;
+  if ("failed" in went.done) throw went.done.failed;
+  return went.done;
+};
+
+/** Gives the keyboard back to `button` once the person said no: it was off
+ *  while the dialog was open, so closing that left the focus nowhere. */
+export const backTo = (button: { current: HTMLElement | null }): void =>
+  void setTimeout(() => {
+    if (document.activeElement === document.body) button.current?.focus();
+  });
