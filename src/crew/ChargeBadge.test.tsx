@@ -1,8 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { ChargeView, Session } from "../hub/types";
-import { ChargeBadge } from "./ChargeBadge";
+import { useOverview } from "../overview/store";
+import { ChargeBadge, DriverBar } from "./ChargeBadge";
 import { useCharges } from "./chargeStore";
 
 const charge: ChargeView = {
@@ -21,8 +23,9 @@ const asking = (waitsOnYou?: string) => ({ id: "s1", waitsOnYou }) as unknown as
 
 afterEach(() => {
   cleanup();
-  useDesk.setState({ sessions: {} });
-  useCharges.setState({ released: {} });
+  useDesk.setState({ hub: null, sessions: {} });
+  useCharges.setState({ bySession: {}, released: {} });
+  useOverview.setState({ suggestions: {}, suggestionsLoaded: false });
 });
 
 describe("ChargeBadge", () => {
@@ -53,5 +56,49 @@ describe("ChargeBadge", () => {
     useDesk.setState({ sessions: { s1: { ...asking(), state: "closed" } as Session } });
     rerender(<ChargeBadge charge={undefined} session="s1" short />);
     expect(screen.queryByText("You run it")).toBeNull();
+  });
+});
+
+describe("what the boss suggests beside a session's badge", () => {
+  const PLAIN = "Continue web in Claude Code?";
+  const WARNED = `${PLAIN} Next is held for Fable. A turn there may be charged as extra usage.`;
+  const show = (text: string) => {
+    const hub = { acceptSuggestion: vi.fn(async () => ({})), acceptCharged: vi.fn(async (): Promise<unknown> => ({})) };
+    const session = asking();
+    useDesk.setState({ hub: hub as unknown as DeskHub, sessions: { s1: session } });
+    useCharges.setState({ bySession: { s1: { ...charge, wheel: "person" } } });
+    useOverview.setState({
+      suggestionsLoaded: true,
+      suggestions: { g1: { id: "g1", at: "2026-11-03T10:05:00Z", text, action: {}, state: "open", subject: { kind: "session", id: "s1", name: "web" } } },
+    });
+    render(<DriverBar session={session} />);
+    return hub;
+  };
+  const press = (detail = 1) => act(async () => void fireEvent.click(screen.getByRole("button", { name: "Do it" }), { detail }));
+
+  it("is done as the person, once, where it warns of a charge", async () => {
+    const hub = show(WARNED);
+    await press(2);
+    expect(hub.acceptCharged).not.toHaveBeenCalled();
+    await press();
+    expect(hub.acceptCharged).toHaveBeenCalledExactlyOnceWith("g1");
+    expect(hub.acceptSuggestion).not.toHaveBeenCalled();
+  });
+
+  it("says the refusal of a yes whole, and tries no other way", async () => {
+    const said = `Only the person whose Desk this is can agree to this. ${"Do it from the session itself, or update Desk. ".repeat(5)}`.trim();
+    const hub = show(WARNED);
+    hub.acceptCharged.mockRejectedValue(new HubError(409, said));
+    await press();
+    expect(screen.getByText(said)).toBeTruthy();
+    expect(hub.acceptCharged).toHaveBeenCalledTimes(1);
+    expect(hub.acceptSuggestion).not.toHaveBeenCalled();
+  });
+
+  it("is done as before where it warns of nothing", async () => {
+    const hub = show(PLAIN);
+    await press();
+    expect(hub.acceptSuggestion).toHaveBeenCalledExactlyOnceWith("g1");
+    expect(hub.acceptCharged).not.toHaveBeenCalled();
   });
 });
