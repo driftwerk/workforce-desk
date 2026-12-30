@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HubAccount } from "../chat/types";
 import type { Checked, Minted } from "../hub/boardSync";
@@ -33,6 +33,8 @@ const world = vi.hoisted(() => ({
   links: [] as SyncHub[],
   /** What trying the kept key says. */
   check: null as unknown as () => Checked | Promise<Checked>,
+  /** This computer's hub given a pasted key: what it does with it. */
+  put: (async () => null) as () => Promise<unknown>,
   /** Who Desk is there; null: its sign-in doesn't work. */
   person: "sam" as string | null,
   /** What this computer's hub answers to anything else. */
@@ -46,7 +48,9 @@ vi.mock("../hub/boardSync", async (original) => ({
       done.push("checked");
       return world.check();
     },
+    putHub: async () => world.put(),
   }),
+  mintSyncToken: (...a: Parameters<typeof mint>) => mint(...a),
 }));
 vi.mock("../platform", async (original) => ({ ...(await original<typeof import("../platform")>()), hubAccounts: vi.fn(async () => []) }));
 
@@ -68,6 +72,7 @@ const { useChat } = await import("../chat/store");
 const { useDesk } = await import("../hub/store");
 const { savePairedHub } = await import("../hubs/PairHub");
 const { decideTalk, linkWith, resetTalks, useTalks } = await import("./store");
+const { NewTokenDialog } = await import("../board/LinkBoard");
 const { KeyAsked } = await import("./KeyAsked");
 const { keysMoved, keyWords, resetKeys, useKeyAsk } = await import("./keys");
 
@@ -79,25 +84,12 @@ const link: SyncHub = { id: "far", name: "Harbor HQ", url: "https://far.example"
 
 const WORKS: Checked = { ok: true, check: { offered: true } };
 const refusing = (paused: object | null, status = 422): Checked => ({ ok: false, error: "no", paused, status }) as unknown as Checked;
+/** The record of a key Desk made for this account, once they signed in again. */
+const MADE = { by: "desk", person: "sam", spent: false, told: false };
+const recorded = () => file.get("hub.key.far");
 const REFUSED = refusing({ kind: "noToken" });
 
 const mint = vi.fn<(remote: string, local: string, id: string, name: string) => Promise<Minted>>();
-/** The dialog, as the main window has it: a press keeps a key. */
-const Dialog = ({ why, pasted, onKept, onClose }: { why: string; pasted: boolean; onKept: () => void; onClose: () => void }) => (
-  <div role="dialog" data-pasted={pasted}>
-    <p>{why}</p>
-    <button
-      type="button"
-      onClick={() => {
-        onKept();
-        onClose();
-      }}
-    >
-      Keep it
-    </button>
-  </div>
-);
-
 /** Desk closed and opened again, signed in as it was. */
 const restart = () => {
   resetKeys();
@@ -123,6 +115,8 @@ beforeEach(() => {
   world.check = () => REFUSED;
   world.person = "sam";
   world.answer = null;
+  world.put = async () => null;
+  file.set("hub.key.far", MADE);
   warned.mockClear();
   mint.mockReset().mockImplementation(async () => {
     done.push("made");
@@ -131,7 +125,7 @@ beforeEach(() => {
   });
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
   restart();
-  linkWith(mint, Dialog);
+  linkWith(mint, NewTokenDialog);
   useChat.setState({ hubs: [home, far, box], rosterTrouble: {}, me: {} });
 });
 afterEach(() => {
@@ -141,14 +135,22 @@ afterEach(() => {
 
 describe("a kept key a workspace refuses", () => {
   it("is replaced once Desk is signed in again, for the same link, at its address and under its name", async () => {
-    file.set("hub.key.far", { spent: true, told: true, person: "sam" });
+    file.set("hub.key.far", { ...MADE, spent: true, told: true });
     await signInAgain("r2");
     expect(mint.mock.calls).toEqual([["far", "home", "far", "Harbor HQ"]]);
     expect(told()).toBeNull();
   });
 
-  it("is replaced for someone who signed in before Desk could do this, whichever hub answers last", async () => {
+  it("is replaced once, whichever hub answers last, and nothing after a restart makes a second", async () => {
     await keysMoved(home);
+    expect(mint).toHaveBeenCalledTimes(1);
+    expect(recorded()).toEqual({ ...MADE, spent: true });
+    world.check = () => REFUSED;
+    for (let i = 0; i < 3; i++) {
+      restart();
+      await keysMoved(home);
+      await keysMoved(far);
+    }
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
@@ -200,13 +202,101 @@ describe("a kept key a workspace refuses", () => {
     expect(mint).not.toHaveBeenCalled();
   });
 
-  it("isn't replaced for another account than it was for", async () => {
-    file.set("hub.key.far", { spent: false, told: false, person: "alex" });
+  it.each([
+    ["Desk has no record of", undefined, "Desk doesn’t know who made that key, so it hasn’t replaced it. Make a new key to carry on."],
+    ["was seen to work, with no record of who made it", { by: null, person: null, spent: false, told: false }, "Desk doesn’t know who made that key, so it hasn’t replaced it. Make a new key to carry on."],
+    ["the person added by hand", { by: "person", person: null, spent: false, told: false }, "You added that key yourself, so Desk hasn’t replaced it. Make a new key to carry on."],
+    ["was made for another account", { ...MADE, person: "alex" }, "It was made for another account than the one you’re signed in with there now, so Desk hasn’t replaced it. Make a new key to use this account."],
+  ])("isn't replaced without asking when it is one that %s: they're told once", async (_, record, words) => {
+    if (record) file.set("hub.key.far", record);
+    else file.delete("hub.key.far");
     await keysMoved(far);
+    expect(told()).toBe(`Harbor HQ no longer takes the key Desk uses for boards and agents there. ${words}`);
+    expect(useDesk.getState().error?.fix?.label).toBe("Make a new key");
+    for (let i = 0; i < 2; i++) {
+      restart();
+      await keysMoved(far);
+      expect(told()).toBeNull();
+    }
+    await signInAgain("r2");
+    expect(told()).toContain(words);
     expect(mint).not.toHaveBeenCalled();
-    expect(told()).toBe(
-      "Harbor HQ no longer takes the key Desk uses for boards and agents there. You’re signed in there with another account now, so Desk didn’t make a new one. Add a key to use this account.",
-    );
+  });
+
+  it("stays not known to be Desk's when it is only seen to work", async () => {
+    file.clear();
+    world.check = () => WORKS;
+    await keysMoved(far);
+    expect(recorded()).toEqual({ by: null, person: null, spent: true, told: false });
+    world.check = () => REFUSED;
+    await signInAgain("r2");
+    expect(mint).not.toHaveBeenCalled();
+  });
+});
+
+describe("who made the kept key", () => {
+  const ASKED = { talk: { id: "t1", hub: "far", agent: "desk", peer: "quill", state: "open" } };
+  const choice = { paired: "far", id: "far", name: "Harbor", url: "https://far.example", kept: null };
+  const paste = () => {
+    fireEvent.change(document.querySelector('input[type="password"]')!, { target: { value: KEY } });
+    fireEvent.submit(screen.getByRole("form"));
+  };
+
+  it("is Desk, for one made to allow a talk, and it is replaced after the next sign-in", async () => {
+    file.clear();
+    useTalks.setState({ lists: { home: [{ ...ASKED.talk, state: "asking" } as never] } });
+    world.answer = () => {
+      if (!mint.mock.calls.length) throw new HubError(409, "no", undefined, undefined, undefined, undefined, "key_refused");
+      return ASKED;
+    };
+    expect(await decideTalk({ hubId: "home", id: "t1" }, "once")).toBe(true);
+    await waitFor(() => expect(recorded()).toEqual({ ...MADE, spent: true }));
+    world.check = () => REFUSED;
+    await signInAgain("r2");
+    expect(mint).toHaveBeenCalledTimes(2);
+  });
+
+  it("is Desk, for one the link dialog has made; not known while whose account it is for isn't", async () => {
+    for (const [person, record] of [
+      ["sam", { ...MADE, spent: true }],
+      [null, { by: null, person: null, spent: true, told: false }],
+    ] as const) {
+      file.clear();
+      world.person = person;
+      render(<NewTokenDialog choice={choice} onClose={() => undefined} />);
+      await waitFor(() => expect(recorded()).toEqual(record));
+      cleanup();
+    }
+  });
+
+  it("is the person, for one they paste, which is never replaced without asking", async () => {
+    file.set("hub.key.far", { ...MADE, spent: true });
+    let during: unknown;
+    world.put = async () => void (during = recorded());
+    render(<NewTokenDialog choice={choice} pasted onClose={() => undefined} />);
+    paste();
+    await waitFor(() => expect(recorded()).toEqual({ by: "person", person: null, spent: true, told: false }));
+    // Not Desk's from before it was handed over, whatever stops Desk then.
+    expect(during).toMatchObject({ by: null, person: null });
+    expect(done).toContain(`written ${JSON.stringify(during)}`);
+    await signInAgain("r2");
+    expect(mint).not.toHaveBeenCalled();
+    expect(told()).toBe(keyWords("key_yours", "Harbor HQ"));
+  });
+
+  it("stays as it was when the hub turned the pasted one down, and isn't known when it can't be told", async () => {
+    for (const [fails, by] of [
+      [new HubError(422, "no"), "desk"],
+      [new Error("Load failed"), null],
+    ] as const) {
+      file.set("hub.key.far", MADE);
+      world.put = () => Promise.reject(fails);
+      render(<NewTokenDialog choice={choice} pasted onClose={() => undefined} />);
+      paste();
+      await screen.findByRole("alert");
+      expect(recorded()).toMatchObject({ by });
+      cleanup();
+    }
   });
 });
 
@@ -243,12 +333,12 @@ describe("replacing a key can't loop", () => {
     restart();
     await keysMoved(far);
     expect(mint).toHaveBeenCalledTimes(1);
-    expect(told()).toBe(keyWords("", "Harbor HQ"));
+    expect(told()).toBe(keyWords("key_ended", "Harbor HQ"));
   });
 
   it("writes the try down before it makes the key", async () => {
     await keysMoved(far);
-    expect(done).toEqual(["checked", 'written {"spent":true,"told":false,"person":"sam"}', "made"]);
+    expect(done).toEqual(["checked", 'written {"by":"desk","person":"sam","spent":true,"told":false}', "made"]);
   });
 
   it("isn't made for one that worked under this sign-in and was ended there since, until the next sign-in", async () => {
@@ -258,7 +348,7 @@ describe("replacing a key can't loop", () => {
     for (let i = 0; i < 2; i++) {
       restart();
       await keysMoved(far);
-      expect(told()).toBe(i ? null : keyWords("", "Harbor HQ"));
+      expect(told()).toBe(i ? null : keyWords("key_ended", "Harbor HQ"));
     }
     expect(mint).not.toHaveBeenCalled();
     await signInAgain("r2");
@@ -268,7 +358,7 @@ describe("replacing a key can't loop", () => {
   it("isn't put off by a check from before the person signed in again", async () => {
     let answer = (_: Checked) => {};
     world.check = () => new Promise((r) => (answer = r));
-    file.set("hub.key.far", { spent: true, told: false, person: "sam" });
+    file.set("hub.key.far", { ...MADE, spent: true });
     const before = keysMoved(far);
     await vi.waitFor(() => expect(done).toEqual(["checked"]));
     const again = signInAgain("r2");
@@ -279,13 +369,13 @@ describe("replacing a key can't loop", () => {
     expect(mint).toHaveBeenCalledTimes(1);
   });
 
-  it.each([{ read: false }, { written: false }])("makes none when Desk can't keep count of it: %o", async (broken) => {
+  it.each([{ read: false }, { written: false }])("makes none when Desk can't keep count of it, and doesn't say it tried: %o", async (broken) => {
     Object.assign(disk, broken);
     for (let i = 0; i < 3; i++) {
       restart();
-      file.clear();
+      file.set("hub.key.far", MADE);
       await keysMoved(far);
-      expect(told()).toBe(keyWords("", "Harbor HQ"));
+      expect(told()).toBe(keyWords("key_no_record", "Harbor HQ"));
     }
     expect(mint).not.toHaveBeenCalled();
   });
@@ -329,9 +419,14 @@ describe("what the person is told of a key Desk can't replace", () => {
   });
 
   it("has words with a next step for every reason", () => {
-    for (const why of ["key_not_allowed", "key_by_hand", "key_refused_again", "key_other_account", "key_not_made"]) {
+    for (const why of ["key_not_allowed", "key_by_hand", "key_refused_again", "key_not_made"]) {
       expect(keyWords(why, "Harbor")).toMatch(/^Harbor /);
-      expect(keyWords(why, "Harbor")).toMatch(/[Aa]dd (?:it here|a key)/);
+      expect(keyWords(why, "Harbor")).toMatch(/add it here|Make a new key/);
+    }
+    // Left alone, so not said to have been tried.
+    for (const why of ["key_not_known", "key_yours", "key_other_account", "key_ended", "key_no_record"]) {
+      expect(keyWords(why, "Harbor")).toMatch(/^Harbor .* Make a new key to /);
+      expect(keyWords(why, "Harbor")).not.toMatch(/couldn’t replace|try again/);
     }
   });
 
@@ -344,17 +439,27 @@ describe("what the person is told of a key Desk can't replace", () => {
     expect(told()).toBe(keyWords("key_by_hand", "Harbor HQ"));
   });
 
-  it("opens where they add a key, and has none made after one Desk made was refused", async () => {
-    mint.mockRejectedValue(new HubError(502, "Harbor HQ made a token but Desk couldn't keep it: Harbor HQ refused that token; make a new one there."));
+  it("has the new key made with one press, as theirs to have asked for", async () => {
+    file.clear();
     await keysMoved(far);
+    expect(mint).not.toHaveBeenCalled();
     render(<KeyAsked />);
     expect(screen.queryByRole("dialog")).toBeNull();
     act(() => useDesk.getState().error!.fix!.run!());
-    expect(screen.getByRole("dialog").dataset.pasted).toBe("true");
-    expect(useKeyAsk.getState().ask?.choice).toMatchObject({ paired: "far", id: "far", url: "https://far.example" });
-    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(file.get("hub.key.far")).toEqual({ spent: true, told: false, person: "sam" });
+    await waitFor(() => expect(mint.mock.calls).toEqual([["far", "home", "far", "Harbor HQ"]]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(recorded()).toEqual({ ...MADE, spent: true }));
+  });
+
+  it("opens where they paste a key, making none, after one Desk made was refused", async () => {
+    mint.mockRejectedValue(new HubError(502, "Harbor HQ made a token but Desk couldn't keep it: Harbor HQ refused that token; make a new one there."));
+    await keysMoved(far);
+    expect(useDesk.getState().error?.fix?.label).toBe("Add a key");
+    render(<KeyAsked />);
+    act(() => useDesk.getState().error!.fix!.run!());
+    expect(useKeyAsk.getState().ask).toMatchObject({ pasted: true, choice: { paired: "far", id: "far", url: "https://far.example" } });
+    expect(document.querySelector('input[type="password"]')).not.toBeNull();
+    expect(mint).toHaveBeenCalledTimes(1);
   });
 
   it("never shows, keeps or logs a key, whatever either hub answers", async () => {
@@ -363,7 +468,7 @@ describe("what the person is told of a key Desk can't replace", () => {
       async (): Promise<Minted> => Promise.reject(new HubError(502, `Harbor HQ refused that token ${KEY}`)),
       async (): Promise<Minted> => Promise.reject(new Error(KEY)),
     ]) {
-      file.clear();
+      file.set("hub.key.far", MADE);
       restart();
       mint.mockImplementation(fails);
       await keysMoved(far);

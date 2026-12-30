@@ -8,6 +8,7 @@ import { useDesk } from "../hub/store";
 import type { SyncHub } from "../hub/types";
 import { normaliseHubUrl } from "../hubs/address";
 import { deskState } from "../restore/boot";
+import { keepRecord, recordKey, recordOf, resetTurns, turnOf, type KeyRecord } from "./keyRecord";
 import { mendAlone, type Mint } from "./store";
 import { KEY_BY_HAND, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN, makesNoKey } from "./words";
 
@@ -15,67 +16,56 @@ import { KEY_BY_HAND, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN, makesNoK
 // boards and for agents talking to agents there. It ends with the sign-in it
 // was made under: signing in again is a new pairing, and the workspace takes
 // no key made before it. So once Desk is signed in there, a kept key the
-// workspace refuses is replaced, for the link it is for and no other.
+// workspace refuses is looked at, for the link it is for and no other. It is
+// replaced without asking when Desk's own record (`./keyRecord.ts`) says Desk
+// made it, for the account signed in there now. Any other is the person's to
+// replace: they are told once, with a button that has a new one made.
 //
-// At most one key is made by itself for each time the person signs in, and
+// Desk makes at most one by itself for each time the person signs in, and
 // none for a sign-in whose key was seen to work: one refused after that was
 // ended there on purpose. That is on disk before a key is made and stays so
 // whatever comes of it, so neither a restart nor a link that comes and goes
-// makes another. After it, only the person has one made, from what they are
-// told.
+// makes another.
 
-/** What Desk remembers of its key for a workspace. */
-interface KeyRecord {
-  /** This sign-in is owed no key: Desk has asked for one by itself since, or
-   *  has seen the kept one work. */
-  spent: boolean;
-  /** The person has been told that it can't mend this one. */
-  told: boolean;
-  /** Whose account there the key is for. */
-  person: string;
-}
-
-const recordKey = (hubId: string): string => `hub.key.${hubId}`;
-
-const recordOf = (hubId: string): KeyRecord | null => {
-  const r = deskState.get(recordKey(hubId)) as Partial<KeyRecord> | null | undefined;
-  return r && typeof r.person === "string" ? { spent: r.spent === true, told: r.told === true, person: r.person } : null;
-};
-
-const keep = (hubId: string, r: KeyRecord): void => deskState.set(recordKey(hubId), r);
-
-/** How often the person has signed in to each workspace in this run. */
-const signIns = new Map<string, number>();
-
-/** The person signed in to workspace `hubId` again: a key it refuses may be
- *  replaced once more. */
-export const signedInAgain = (hubId: string): void => {
-  signIns.set(hubId, (signIns.get(hubId) ?? 0) + 1);
-  const reopen = () => {
-    const was = recordOf(hubId);
-    if (was) keep(hubId, { ...was, spent: false, told: false });
-  };
-  if (deskState.fileRead) reopen();
-  else void deskState.loaded.then(reopen);
-};
-
+// Why Desk didn't try, each its own words: it never says it failed at what it
+// left alone.
+/** Desk has no record of who made the key. */
+export const KEY_NOT_KNOWN = "key_not_known";
+/** The person made the key and added it. */
+export const KEY_YOURS = "key_yours";
 /** The account there isn't the one the key was for. */
 export const KEY_OTHER_ACCOUNT = "key_other_account";
+/** This sign-in's one replacement isn't there to use. */
+export const KEY_ENDED = "key_ended";
+/** Desk couldn't write down that it was about to make one. */
+export const KEY_NO_RECORD = "key_no_record";
+
+/** The reasons a key Desk makes when asked likely mends. */
+const MADE_ON_ASKING: ReadonlySet<string> = new Set([KEY_NOT_KNOWN, KEY_YOURS, KEY_OTHER_ACCOUNT, KEY_ENDED, KEY_NO_RECORD, KEY_NOT_MADE]);
 
 /** That workspace `name` takes the key no longer, why Desk didn't replace
  *  it, and what the person can do. */
 export const keyWords = (why: string, name: string): string => {
+  const ended = `${name} no longer takes the key Desk uses for boards and agents there`;
   switch (why) {
+    case KEY_NOT_KNOWN:
+      return `${ended}. Desk doesn’t know who made that key, so it hasn’t replaced it. Make a new key to carry on.`;
+    case KEY_YOURS:
+      return `${ended}. You added that key yourself, so Desk hasn’t replaced it. Make a new key to carry on.`;
+    case KEY_OTHER_ACCOUNT:
+      return `${ended}. It was made for another account than the one you’re signed in with there now, so Desk hasn’t replaced it. Make a new key to use this account.`;
+    case KEY_ENDED:
+      return `${ended}. Desk replaces it by itself only after you sign in there again. Make a new key to carry on.`;
+    case KEY_NO_RECORD:
+      return `${ended}. Desk couldn’t save a note of replacing it on this computer, so it hasn’t made a new one. Make a new key to carry on.`;
     case KEY_NOT_ALLOWED:
-      return `${name} no longer takes the key Desk uses for boards and agents there, and doesn’t let Desk make a new one. Ask an administrator there to allow it, or make a key there and add it here.`;
+      return `${ended}, and doesn’t let Desk make a new one. Ask an administrator there to allow it, or make a key there and add it here.`;
     case KEY_BY_HAND:
-      return `${name} no longer takes the key Desk uses for boards and agents there, and has no way for Desk to make a new one. Make a key there and add it here.`;
+      return `${ended}, and has no way for Desk to make a new one. Make a key there and add it here.`;
     case KEY_REFUSED_AGAIN:
       return `${name} refused the new key Desk made for boards and agents there too. Whoever runs it can say why, or you can make a key there and add it here.`;
-    case KEY_OTHER_ACCOUNT:
-      return `${name} no longer takes the key Desk uses for boards and agents there. You’re signed in there with another account now, so Desk didn’t make a new one. Add a key to use this account.`;
     default:
-      return `${name} no longer takes the key Desk uses for boards and agents there, and Desk couldn’t replace it. Add a key to try again.`;
+      return `${ended}, and Desk couldn’t replace it. Make a new key to try again.`;
   }
 };
 
@@ -85,29 +75,25 @@ export interface KeyAsk {
   why: string;
   /** The one Desk made was refused, so it makes no other. */
   pasted: boolean;
-  person: string;
 }
 export const useKeyAsk = create<{ ask: KeyAsk | null }>(() => ({ ask: null }));
-
-/** The person's new key is kept: what was said of the old one is over. */
-export const keyAdded = (ask: KeyAsk): void => keep(ask.choice.paired, { spent: true, told: false, person: ask.person });
 
 /** Whether `there` is still a workspace Desk is signed in to as it was. */
 const stillThere = (there: HubAccount): boolean => useChat.getState().hubs.some((h) => h.id === there.id && h.revision === there.revision);
 
-/** Tells the person once, when nothing else is being said. */
-function tell(there: HubAccount, link: SyncHub, why: string, person: string): void {
+/** Tells the person once, when nothing else is being said, unless they
+ *  signed in again or the key was changed since `turn`. */
+function tell(there: HubAccount, link: SyncHub, why: string, turn: number): void {
   const say = () => {
     const was = recordOf(there.id);
-    if (!stillThere(there) || was?.told) return;
-    keep(there.id, { spent: was?.spent ?? false, person: was?.person ?? person, told: true });
+    if (!stillThere(there) || turnOf(there.id) !== turn || was?.told) return;
+    keepRecord(there.id, { ...(was ?? { by: null, person: null, spent: false }), told: true });
     const ask: KeyAsk = {
       choice: { paired: there.id, id: link.id, name: link.name, url: there.url, kept: link },
       why: keyWords(why, link.name),
       pasted: why === KEY_REFUSED_AGAIN,
-      person,
     };
-    useDesk.setState({ error: { plain: ask.why, fix: { label: "Add a key", run: () => useKeyAsk.setState({ ask }) }, what: `replacing the key for ${link.name}` } });
+    useDesk.setState({ error: { plain: ask.why, fix: { label: MADE_ON_ASKING.has(why) ? "Make a new key" : "Add a key", run: () => useKeyAsk.setState({ ask }) }, what: `the key for ${link.name}` } });
   };
   if (!useDesk.getState().error) return say();
   const stop = useDesk.subscribe((s) => {
@@ -172,9 +158,9 @@ const looked = new Set<string>();
 /** Looks at the key for `there`, and replaces one it refuses. True: it did. */
 async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<boolean> {
   const signIn = `${there.id} ${there.revision}`;
-  const turn = signIns.get(there.id);
-  // What was read before another sign-in says nothing of the key since.
-  const same = () => stillThere(there) && signIns.get(there.id) === turn;
+  const turn = turnOf(there.id);
+  // What was read before another sign-in, or another key, says nothing now.
+  const same = () => stillThere(there) && turnOf(there.id) === turn;
   if (looked.has(signIn) || !same()) return false;
   const sync = boardSyncOf(local);
   if (!(await linkTo(sync, there))) return false;
@@ -188,33 +174,31 @@ async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<b
   const was = recordOf(there.id);
   if (key === "works") {
     looked.add(signIn);
-    keep(there.id, { spent: true, told: false, person: was?.person ?? person });
+    keepRecord(there.id, { ...(was ?? { by: null, person: null }), spent: true, told: false });
     return false;
   }
   // Read again: one let go of meanwhile isn't made anew.
   const link = await linkTo(sync, there);
   if (!link || !same()) return false;
   looked.add(signIn);
-  if (was && was.person !== person) {
-    tell(there, link, KEY_OTHER_ACCOUNT, person);
-    return false;
-  }
-  if (was?.spent) {
-    tell(there, link, KEY_NOT_MADE, person);
+  const notOurs = was?.by === "person" ? KEY_YOURS : was?.by !== "desk" ? KEY_NOT_KNOWN : was.person !== person ? KEY_OTHER_ACCOUNT : was.spent ? KEY_ENDED : null;
+  if (notOurs) {
+    tell(there, link, notOurs, turn);
     return false;
   }
   // On disk first, so that nothing after this makes a second: no key where
   // Desk can't tell whether it made one before, or couldn't tell later.
   const written =
     deskState.fileHeld &&
-    (await deskState.setWritten(recordKey(there.id), { spent: true, told: false, person } satisfies KeyRecord).then(
+    (await deskState.setWritten(recordKey(there.id), { by: "desk", person, spent: true, told: false } satisfies KeyRecord).then(
       () => true,
       () => false,
     ));
-  const why = written ? await replace(mint, local, there, link) : KEY_NOT_MADE;
+  if (!same()) return false;
+  const why = written ? await replace(mint, local, there, link) : KEY_NO_RECORD;
   if (why) {
     console.warn(`couldn’t replace the key for ${link.name}: ${why}`);
-    tell(there, link, why, person);
+    tell(there, link, why, turn);
     return false;
   }
   await useSyncHubs.getState().load();
@@ -239,6 +223,6 @@ export async function keysMoved(hub: HubAccount): Promise<void> {
 /** For a test: as a new run of Desk begins. */
 export const resetKeys = (): void => {
   looked.clear();
-  signIns.clear();
+  resetTurns();
   useKeyAsk.setState({ ask: null });
 };

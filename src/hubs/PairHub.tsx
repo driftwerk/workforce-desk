@@ -17,7 +17,7 @@ import {
   type Paired,
   type PendingPairing,
 } from "./pairing";
-import { signedInAgain } from "../talks/keys";
+import { signedInAgain } from "../talks/keyRecord";
 import { ProblemNote } from "../ui/ProblemNote";
 import { explain, type Problem } from "../ui/problem";
 

@@ -6,6 +6,7 @@ import type { HubAccount } from "../chat/types";
 import type { Minted } from "../hub/boardSync";
 import { HubError } from "../hub/client";
 import { useUi } from "../shell/ui";
+import { deskKeyKept, turnOf } from "./keyRecord";
 import { TALKS_FEATURE, talksOf, type Choice, type Talk, type TalkMessage, type TalkSettings, type TalkView } from "./api";
 import { KEY_BY_HAND, KEY_ELSEWHERE, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_OTHER_ADDRESS, KEY_REFUSED_AGAIN, NOT_LINKED_THERE, makesNoKey, namesOf, pairedFor, passes, settled, type NotTaken } from "./words";
 
@@ -241,12 +242,14 @@ async function linkThrough(mint: Mint, local: HubAccount, there: HubAccount, id:
   if (!links) throw new Error("Desk couldn’t read this computer’s links just now. Try again.");
   const link = links.find((h) => h.id === id);
   if (link && originOf(link.url) !== originOf(there.url)) throw new NoKey(KEY_OTHER_ADDRESS);
+  const asked = turnOf(there.id);
   const minted = await mint(there.id, local.id, id, there.label).catch((e: unknown) => {
     console.warn(`couldn’t make a key on ${there.label}:`, e);
     throw new NoKey(e instanceof Error && NOT_REACHED.test(e.message) ? "unreachable" : KEY_NOT_MADE);
   });
   if (minted.kind === "notAllowed") throw new NoKey(minted.status === 403 ? KEY_NOT_ALLOWED : makesNoKey(minted.status) ? KEY_BY_HAND : KEY_NOT_MADE);
   if (minted.kind === "unavailable") throw new Error("Linking a workspace needs the Desk app.");
+  void deskKeyKept(there.id, asked);
   linkedTimes.set(id, timesLinked(id) + 1);
   await useSyncHubs.getState().load();
 }

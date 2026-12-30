@@ -6,6 +6,7 @@ import { useDesk } from "../hub/store";
 import { inSentence, isGithubProject, looksLikeToken, mintSyncToken, ownerOk, SYSTEM_TITLE, targetOk, targetWords, THIS_COMPUTER, type Checked } from "../hub/boardSync";
 import type { Board, LinkCheck, SyncAssignee, SyncFilter, SyncSystem, SyncVia, TicketState } from "../hub/types";
 import { openUrl, reportOpenFailure } from "../platform";
+import { deskKeyKept, handingKey, turnOf } from "../talks/keyRecord";
 import { makesNoKey } from "../talks/words";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { STATE_TITLE } from "./board";
@@ -1209,10 +1210,12 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
       setFailed(true);
       setPhase("paste");
     };
+    const turn = turnOf(choice.paired);
     mintSyncToken(choice.paired, local.id, choice.id, choice.name)
       .then((m) => {
         if (m.kind === "kept") {
           setPhase("made");
+          void deskKeyKept(choice.paired, turn);
           kept();
         } else if (m.kind === "notAllowed" && makesNoKey(m.status)) {
           setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here if it lets you, or ask whoever runs it to turn that on.`);
@@ -1240,10 +1243,14 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
     setTyped("");
     setPhase("saving");
     setProblem(null);
+    const own = await handingKey(choice.paired);
     try {
       await sync.putHub(choice.id, { name: choice.name, url: choice.url, token });
+      own.kept();
       kept();
     } catch (err) {
+      // Tried and turned down, or not tried: the hub still has the one it had.
+      if (err instanceof HubError && (err.status === 422 || err.status === 502)) own.refused();
       console.warn(`couldn’t keep a ${word} for ${choice.name}:`, err);
       setProblem(notKept(err, choice.name, word));
       setPhase("paste");
