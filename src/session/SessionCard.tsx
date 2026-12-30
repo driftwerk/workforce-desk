@@ -18,6 +18,7 @@ import { useSeenSession } from "../unread/seen";
 import { needsRestartForColors } from "../theme/hubColors";
 import { useTheme } from "../theme/store";
 import { Approval } from "./Approval";
+import { HeldLine } from "./ModelHeld";
 import { Terminal } from "./Terminal";
 import { BreakerBanner } from "../spend/BreakerBanner";
 import { ImageBudget } from "../shell/RemoteImage";
@@ -93,6 +94,7 @@ export function SessionCard({ session }: { session: Session }) {
         <SessionBody session={session} />
       </div>
       <Approval session={session} />
+      <HeldLine session={session} />
       <LinePanel session={session} />
     </SidePanel>
   );
