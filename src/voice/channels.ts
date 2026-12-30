@@ -111,7 +111,7 @@ export const movedTo = (base: string, text: string, kept: ReadonlySet<string>): 
 const threadName = (base: string, key: string, anchor: string): string | null => {
   const { histories } = useChat.getState();
   const named = threadSummary(knownThreadNow(base, anchor), histories[base]?.messages.find((m) => m.id === anchor), histories[key]?.messages);
-  return named && bare(named.short);
+  return (named && bare(named.short)) || null;
 };
 
 /** What's announced of `said`, delivered as `kind` in boss `base`'s

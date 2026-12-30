@@ -145,14 +145,14 @@ export const refOf = (v: unknown): ThreadRef | null => {
 
 /** What a thread is about: the name its work was given, else the first of
  *  `words` that says something; null when none does. */
-export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));
+export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name?.trim() ? namedSummary(name) : firstSummary(words));
 
 /** What a thread is about as its hub sums it up, its words made into
  *  `own` here where it doesn't: its summary, and its whole first line. */
 export const listedSummary = (t: Pick<ListedThread, "summary" | "line"> | undefined, own: Summary | null): Summary | null => {
-  const hub = t?.summary ? namedSummary(t.summary) : null;
+  const hub = t?.summary?.trim() ? namedSummary(t.summary) : null;
   const short = hub?.short ?? own?.short;
-  return short ? { short, full: t?.line ?? hub?.full ?? own?.full ?? short } : null;
+  return short ? { short, full: t?.line?.trim() || hub?.full || own?.full || short } : null;
 };
 
 /** What a thread is about from its words loaded: the name its work was

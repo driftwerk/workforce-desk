@@ -287,7 +287,9 @@ describe("what another of the boss's conversations says while you talk with it",
       expect(announcement(BASE, threadKey(BASE, "row-8"), "update", told(), "Merged.")).toBe("Move the nightly export to the new storage has an update.");
     });
 
-    it("is none for a listed thread that holds no words yet", () => {
+    it("is none for a listed thread that holds no words yet, or none but a cut's mark", () => {
+      lists(listed("row-7", { name: "…" }));
+      expect(announcement(BASE, threadKey(BASE, "row-7"), "update", told(), "Merged.")).toBe("One of your threads has an update.");
       lists(listed("row-9", {}));
       expect(announcement(BASE, threadKey(BASE, "row-9"), "update", told(), "Merged.")).toBe("One of your threads has an update.");
     });

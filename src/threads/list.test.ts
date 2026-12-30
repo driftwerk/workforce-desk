@@ -112,6 +112,12 @@ describe("dmRow", () => {
     expect(dmRow(listed("p"), owner, undefined, { text: "a".repeat(80), mine: true, note: false }).name).toHaveLength(48);
   });
 
+  it("names a thread by its own words where its hub's summary or its work's name is blank", () => {
+    const anchor = { who: "user" as const, text: "check the larkspur PRs", at: "2026-12-26T12:00:00Z" };
+    expect(dmRow(listed("p", { summary: "  \n ", anchor }), owner, undefined).name).toBe("Check the larkspur PRs");
+    expect(dmRow(listed("p", { name: " ", anchor }), owner, undefined).name).toBe("Check the larkspur PRs");
+  });
+
   it("names a thread by its hub's summary, over its work's name, its whole first line kept unclipped", () => {
     const line = `rotate the signing key tonight ${"and tell the team ".repeat(20)}`.trim();
     const anchor = { text: "rotate the signing key", mine: true, note: false };

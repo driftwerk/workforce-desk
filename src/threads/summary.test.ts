@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { graphemes } from "../ui/graphemes";
-import { bare, clip, CUT, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
+import { clip, graphemes } from "../ui/graphemes";
+import { bare, CUT, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
 
 const short = (text: string) => summaryOf(text)?.short;
 
@@ -98,8 +98,26 @@ describe("namedSummary and firstSummary", () => {
   it("never splits a character it cuts at", () => {
     const coders = namedSummary(`Pairing ${"👩🏽‍💻".repeat(60)}`).short;
     expect(graphemes(coders)).toEqual(["P", "a", "i", "r", "i", "n", "g", " ", ...Array(SHORT_MAX - 9).fill("👩🏽‍💻"), CUT]);
-    expect(clip("🇬🇧".repeat(10), 5)).toBe(`${"🇬🇧".repeat(4)}${CUT}`);
-    expect(clip("🇬🇧".repeat(5), 5)).toBe("🇬🇧".repeat(5));
+    expect(clip("🇬🇧".repeat(10), 5, { fit: true })).toBe(`${"🇬🇧".repeat(4)}${CUT}`);
+    expect(clip("🇬🇧".repeat(5), 5, { fit: true })).toBe("🇬🇧".repeat(5));
+  });
+
+  it("keeps a name of exactly the most characters whole, and cuts one past it", () => {
+    const most = `${"word ".repeat(9)}abc`;
+    expect(graphemes(most)).toHaveLength(SHORT_MAX);
+    expect(namedSummary(most).short).toBe(most);
+    expect(namedSummary(`${most}d`).short).toBe(`${"word ".repeat(9).trimEnd()}${CUT}`);
+  });
+
+  it("cuts at a word's end only where that keeps half the short line", () => {
+    const token = "x".repeat(40);
+    expect(namedSummary(`${"word ".repeat(4)}abc ${token}`).short).toBe(`${`${"word ".repeat(4)}abc ${token}`.slice(0, SHORT_MAX - 1)}${CUT}`);
+    expect(namedSummary(`${"word ".repeat(4)}abcd ${token}`).short).toBe(`${"word ".repeat(4)}abcd${CUT}`);
+  });
+
+  it("names nothing by an empty or blank name", () => {
+    expect(namedSummary("")).toEqual({ short: "", full: "" });
+    expect(namedSummary(" \n\t ")).toEqual({ short: "", full: "" });
   });
 
   it("is said bare of the mark it was cut at", () => {

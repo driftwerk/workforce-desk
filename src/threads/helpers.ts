@@ -2,10 +2,10 @@ import type { WorkChannel } from "../chat/channels";
 import type { ThreadSummary } from "../chat/thread";
 import type { ChatMessage } from "../chat/types";
 import { firstLine, plural } from "../ui/glance";
+import { clip } from "../ui/graphemes";
 import { repliesOf } from "./answers";
 import { isWorkingNote } from "../chat/notes";
 import { summaryFor, type ListedThread, type Mark } from "./list";
-import { clip } from "./summary";
 
 /** A PR as a fact says it: "PR #612" for `owner/repo#612` or a pull's
  *  address, else as the hub has it. */
@@ -125,7 +125,7 @@ export const helperChip = ({
   return {
     name: helperName(c, anchor),
     state,
-    said: said ? clip(firstLine(said), SAID_MAX) || null : null,
+    said: said ? clip(firstLine(said), SAID_MAX, { fit: true }) || null : null,
     replies: helperReplies(c, thread, answers.length, repliesOnly),
     facts: [c.sessions.length ? plural(c.sessions.length, "session", "sessions") : null, c.pr ? prLabel(c.pr) : null].filter((f): f is string => f !== null),
     working: c.state === "open" && !c.paused && (c.running || c.queued || live),
