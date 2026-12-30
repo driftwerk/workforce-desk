@@ -1297,9 +1297,11 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn two_keys_are_never_made_at_once() {
         let order: Arc<std::sync::Mutex<Vec<&'static str>>> = Arc::default();
+        // Made up, and built so no scanner takes it for a real one.
+        let token = format!("{}_SENTINEL_{}", concat!("wf", "r"), "0".repeat(16));
         let made = status(
             "201 Created",
-            r#"{"id":"t1","token":"wfr_SENTINEL_MINTED_0123456789"}"#,
+            &serde_json::json!({ "id": "t1", "token": token }).to_string(),
         );
         let serve = |what: &'static str, answer: String, wait: u64| {
             let order = Arc::clone(&order);

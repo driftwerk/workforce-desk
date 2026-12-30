@@ -78,7 +78,8 @@ const { KeyAsked } = await import("./KeyAsked");
 const { deskKeyKept, turnOf } = await import("./keyRecord");
 const { keysMoved, keyWords, resetKeys, useKeyAsk } = await import("./keys");
 
-const KEY = "wfr_SENTINEL_0123456789abcdef";
+/** Made up, and built so no scanner takes it for a real one. */
+const KEY = ["wfr", "SENTINEL", "0".repeat(16)].join("_");
 const home: HubAccount = { id: "home", label: "This computer", url: "http://127.0.0.1:4100", local: true, revision: "h" };
 const far: HubAccount = { id: "far", label: "Harbor", url: "https://far.example", local: false, revision: "r1" };
 const box: HubAccount = { id: "machine:box", label: "Build box", url: "http://box", local: false, machine: "box", revision: "m" };
