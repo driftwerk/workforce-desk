@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clip, graphemes } from "../ui/graphemes";
-import { bare, CUT, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
+import { clip, CUT, graphemes } from "../ui/graphemes";
+import { bare, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
 
 const short = (text: string) => summaryOf(text)?.short;
 

@@ -23,8 +23,6 @@ const HALF = SHORT_MAX / 2;
 /** What a cut line sheds before its mark: spaces and loose punctuation. */
 const LOOSE_END = /[\s,:;.\-–—(]+$/;
 
-export { CUT };
-
 /** `line` without the mark it was cut at. */
 export const bare = (line: string): string => (line.endsWith(CUT) ? line.slice(0, -CUT.length) : line);
 
