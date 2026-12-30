@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeskHub } from "../hub/client";
+import { useCost } from "../cost/ask";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { EngineInfo } from "../hub/types";
 import { useMachines } from "../machines/engines";
@@ -288,4 +289,18 @@ describe("with nothing to start a session on", () => {
     await act(async () => fireEvent.click(within(fix).getByRole("button", { name: "Sign in to Claude…" })));
     expect(addAccount).toHaveBeenCalledWith({ engine: "claude", name: "Claude", makeDefault: true, remote: true });
   });
+});
+
+it("says a machine's refusal whole and offers no yes to it", async () => {
+  const said = `This computer's sign-in is held for Fable. Nothing was started. ${"Choose another engine, or wait. ".repeat(8)}`.trim();
+  machineStart.mockRejectedValueOnce(new HubError(409, said, "at_limit"));
+  const { native } = fakeNative({ transport: vi.fn(() => foldersTransport({ home: "/home/dev", folders: [] }, [])) });
+  const onClose = vi.fn();
+  render(<NewSession onClose={onClose} native={native} on="devbox" />);
+  await act(async () => vi.advanceTimersByTime(FOLDERS_DEBOUNCE_MS));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Start in / })));
+  expect(screen.getByText(said)).toBeTruthy();
+  expect(useCost.getState().asks).toEqual([]);
+  expect(machineStart).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
 });

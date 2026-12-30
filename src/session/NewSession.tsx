@@ -3,6 +3,8 @@ import { idsNow, mayHaveHappened, reconcile } from "../ui/reconcile";
 import { OWN_SIGN_IN, OWN_SIGN_IN_LABEL, accountOfChoice, accountsOf, accountsOn, defaultChoice, hasAccounts, ownSignInWorks } from "../engines/accounts";
 import { ENGINE_TITLE, answersInDesk, defaultCaps, modelTitle, startable } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
+import { backTo, orAskToStart } from "../cost/ask";
+import { atLimit } from "../hub/client";
 import { pluginEnv } from "../grids/terminals";
 import { useChat } from "../chat/store";
 import { GroupChoice } from "./GroupChoice";
@@ -10,7 +12,7 @@ import { groupOf, sessionItem, UNGROUPED, type ItemKey, type Layout } from "../g
 import { moveItem, useLayout } from "../groups/store";
 import { pairedHub } from "../hub/net";
 import { useDesk } from "../hub/store";
-import type { Engine, EngineInfo } from "../hub/types";
+import type { Engine, EngineInfo, NewSession as StartAsk } from "../hub/types";
 import { keyOf, LOCAL, useHubOf, useMachines, type MachineId } from "../machines/engines";
 import { native as machineNative, type MachineNative } from "../machines/native";
 import { RunOn } from "../machines/RunOn";
@@ -306,6 +308,7 @@ export function NewSession({
   const shownName = name.trim() || nameFromGoal(goal) || (folder ? nameFrom(folder) : "");
   const branch = branchFor(goal, shownName);
 
+  const startButton = useRef<HTMLButtonElement>(null);
   const working = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -330,7 +333,7 @@ export function NewSession({
       const at = remote ? onMachine(folder || "~", await homeWithin(() => machineHome(runOn), runOn)) : folder;
       const sessionName = shownName || nameFrom(at);
       startedAs = { cwd: at, name: sessionName };
-      const s = await hub.start({
+      const asks: StartAsk = {
         engine,
         cwd: at,
         name: sessionName,
@@ -342,7 +345,12 @@ export function NewSession({
         account: accounts.length > 0 ? accountOfChoice(account) : undefined,
         ...(withCopy ? { worktree: branch, freshWorktree: true } : {}),
         env: remote ? await machineEnv(native, runOn) : await pluginEnv(),
-      });
+      };
+      // What may be charged here is asked first; a machine's refusal is only
+      // said, below.
+      const went = remote ? { done: await hub.start(asks) } : await orAskToStart(() => hub.start(asks), () => hub.startAnyway(asks));
+      if (!went) return backTo(startButton);
+      const s = went.done;
       // Where no model was offered, the folder keeps what it said, and only
       // for the engine it said it for: a model is its engine's.
       const was = choicesFor(runOn, folder || "~");
@@ -355,6 +363,8 @@ export function NewSession({
       open(key);
       onClose();
     } catch (err) {
+      // The hub's own words, whole: nothing was started.
+      if (atLimit(err)) return setProblem({ plain: err.message });
       // A start whose answer never came may have happened: look before offering it again.
       const seen =
         startedAs.cwd && mayHaveHappened(err) ? await reconcile(() => hub.sessions(), before, (x) => x.name === startedAs.name && (x.cwd === startedAs.cwd || x.cwd.startsWith(`${startedAs.cwd}/.worktrees/`))) : null;
@@ -621,7 +631,7 @@ export function NewSession({
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-signal" disabled={busy || !!blocked}>
+          <button ref={startButton} type="submit" className="btn btn-signal" disabled={busy || !!blocked}>
             {busy ? "Starting…" : remote ? `Start in ${folder || "~"}` : "Start"}
           </button>
         </footer>
