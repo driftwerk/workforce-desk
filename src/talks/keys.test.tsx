@@ -8,13 +8,23 @@ import type { SyncHub } from "../hub/types";
 const file = vi.hoisted(() => new Map<string, unknown>());
 /** What was done, in order. */
 const done = vi.hoisted(() => [] as string[]);
+/** Whether Desk's file can be read, and written. */
+const disk = vi.hoisted(() => ({ read: true, written: true }));
 vi.mock("../restore/boot", () => ({
   deskState: {
     fileRead: true,
+    loaded: Promise.resolve({}),
+    get fileHeld() {
+      return disk.read;
+    },
     get: (k: string) => file.get(k),
     set: (k: string, v: unknown) => void file.set(k, v),
     remove: (k: string) => void file.delete(k),
-    flush: async () => void done.push(`written ${JSON.stringify(file.get("hub.key.far"))}`),
+    setWritten: async (k: string, v: unknown) => {
+      if (!disk.written) throw new Error("disk full");
+      file.set(k, v);
+      done.push(`written ${JSON.stringify(v)}`);
+    },
   },
 }));
 
@@ -108,6 +118,7 @@ const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 beforeEach(() => {
   file.clear();
   done.length = 0;
+  Object.assign(disk, { read: true, written: true });
   world.links = [link];
   world.check = () => REFUSED;
   world.person = "sam";
@@ -238,6 +249,45 @@ describe("replacing a key can't loop", () => {
   it("writes the try down before it makes the key", async () => {
     await keysMoved(far);
     expect(done).toEqual(["checked", 'written {"spent":true,"told":false,"person":"sam"}', "made"]);
+  });
+
+  it("isn't made for one that worked under this sign-in and was ended there since, until the next sign-in", async () => {
+    world.check = () => WORKS;
+    await keysMoved(far);
+    world.check = () => REFUSED;
+    for (let i = 0; i < 2; i++) {
+      restart();
+      await keysMoved(far);
+      expect(told()).toBe(i ? null : keyWords("", "Harbor HQ"));
+    }
+    expect(mint).not.toHaveBeenCalled();
+    await signInAgain("r2");
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it("isn't put off by a check from before the person signed in again", async () => {
+    let answer = (_: Checked) => {};
+    world.check = () => new Promise((r) => (answer = r));
+    file.set("hub.key.far", { spent: true, told: false, person: "sam" });
+    const before = keysMoved(far);
+    await vi.waitFor(() => expect(done).toEqual(["checked"]));
+    const again = signInAgain("r2");
+    await new Promise((r) => setTimeout(r, 0));
+    world.check = () => REFUSED;
+    answer(WORKS);
+    await Promise.all([before, again]);
+    expect(mint).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ read: false }, { written: false }])("makes none when Desk can't keep count of it: %o", async (broken) => {
+    Object.assign(disk, broken);
+    for (let i = 0; i < 3; i++) {
+      restart();
+      file.clear();
+      await keysMoved(far);
+      expect(told()).toBe(keyWords("", "Harbor HQ"));
+    }
+    expect(mint).not.toHaveBeenCalled();
   });
 
   it("shares one new key with an answer of yours given meanwhile", async () => {

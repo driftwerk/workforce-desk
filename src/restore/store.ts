@@ -95,6 +95,9 @@ export class DeskStateStore {
   private markLoaded: (held: Readonly<Record<string, StateEntry>>) => void = () => {};
   /** Whether Desk's file has been read (or couldn't be). */
   fileRead = false;
+  /** Whether what the file held is here: false when it couldn't be read, so
+   *  a key missing here may yet be in it. */
+  fileHeld = false;
   /** Settles once Desk's file has been read (or couldn't be): what opened
    *  before then, waiting longer than the shell did, can look again. Hands
    *  over what the file held, for what is joined with what was changed
@@ -106,6 +109,7 @@ export class DeskStateStore {
     let held: Record<string, StateEntry> = {};
     try {
       held = await this.local.load();
+      this.fileHeld = true;
       for (const [key, e] of Object.entries(held)) {
         // Changed or heard of while the file was read: that's newer.
         if (this.entries.has(key) || this.removed.has(key)) continue;
@@ -164,6 +168,14 @@ export class DeskStateStore {
     this.pending.add(key);
     this.schedule();
     this.changed(key, value, "local");
+  }
+
+  /** `set`, done once the file on disk has it: throws when it couldn't be
+   *  written, for what mustn't go on unless it outlives Desk. */
+  async setWritten(key: string, value: unknown): Promise<void> {
+    this.set(key, value);
+    await this.local.put(key, value);
+    await this.local.flush();
   }
 
   /** `set`, for values that change with every keystroke (drafts): held

@@ -17,14 +17,17 @@ import { KEY_BY_HAND, KEY_NOT_ALLOWED, KEY_NOT_MADE, KEY_REFUSED_AGAIN, makesNoK
 // no key made before it. So once Desk is signed in there, a kept key the
 // workspace refuses is replaced, for the link it is for and no other.
 //
-// At most one key is made by itself for each time the person signs in. That
-// is written down before it is made and stays so whatever comes of it, so
-// neither a restart nor a link that comes and goes makes another. After it,
-// only the person has one made, from what they are told.
+// At most one key is made by itself for each time the person signs in, and
+// none for a sign-in whose key was seen to work: one refused after that was
+// ended there on purpose. That is on disk before a key is made and stays so
+// whatever comes of it, so neither a restart nor a link that comes and goes
+// makes another. After it, only the person has one made, from what they are
+// told.
 
 /** What Desk remembers of its key for a workspace. */
 interface KeyRecord {
-  /** Desk has asked for a key by itself since the person last signed in. */
+  /** This sign-in is owed no key: Desk has asked for one by itself since, or
+   *  has seen the kept one work. */
   spent: boolean;
   /** The person has been told that it can't mend this one. */
   told: boolean;
@@ -41,11 +44,19 @@ const recordOf = (hubId: string): KeyRecord | null => {
 
 const keep = (hubId: string, r: KeyRecord): void => deskState.set(recordKey(hubId), r);
 
+/** How often the person has signed in to each workspace in this run. */
+const signIns = new Map<string, number>();
+
 /** The person signed in to workspace `hubId` again: a key it refuses may be
  *  replaced once more. */
 export const signedInAgain = (hubId: string): void => {
-  const was = recordOf(hubId);
-  if (was) keep(hubId, { ...was, spent: false, told: false });
+  signIns.set(hubId, (signIns.get(hubId) ?? 0) + 1);
+  const reopen = () => {
+    const was = recordOf(hubId);
+    if (was) keep(hubId, { ...was, spent: false, told: false });
+  };
+  if (deskState.fileRead) reopen();
+  else void deskState.loaded.then(reopen);
 };
 
 /** The account there isn't the one the key was for. */
@@ -161,7 +172,10 @@ const looked = new Set<string>();
 /** Looks at the key for `there`, and replaces one it refuses. True: it did. */
 async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<boolean> {
   const signIn = `${there.id} ${there.revision}`;
-  if (looked.has(signIn) || !stillThere(there)) return false;
+  const turn = signIns.get(there.id);
+  // What was read before another sign-in says nothing of the key since.
+  const same = () => stillThere(there) && signIns.get(there.id) === turn;
+  if (looked.has(signIn) || !same()) return false;
   const sync = boardSyncOf(local);
   if (!(await linkTo(sync, there))) return false;
   // Who Desk is there: no answer, and the sign-in itself doesn't work.
@@ -170,15 +184,16 @@ async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<b
   const key = verdict(await sync.check({ system: "jira", via: { kind: "hub", hub: syncHubId(there.id) } }));
   if (key === "unsure") return false;
   if (!deskState.fileRead) await deskState.loaded;
+  if (!same()) return false;
   const was = recordOf(there.id);
   if (key === "works") {
     looked.add(signIn);
-    keep(there.id, { spent: was?.spent ?? false, told: false, person: was?.person ?? person });
+    keep(there.id, { spent: true, told: false, person: was?.person ?? person });
     return false;
   }
   // Read again: one let go of meanwhile isn't made anew.
   const link = await linkTo(sync, there);
-  if (!link || !stillThere(there)) return false;
+  if (!link || !same()) return false;
   looked.add(signIn);
   if (was && was.person !== person) {
     tell(there, link, KEY_OTHER_ACCOUNT, person);
@@ -188,10 +203,15 @@ async function mend(mint: Mint, local: HubAccount, there: HubAccount): Promise<b
     tell(there, link, KEY_NOT_MADE, person);
     return false;
   }
-  // Written down first, so that nothing after this makes a second.
-  keep(there.id, { spent: true, told: false, person });
-  await deskState.flush();
-  const why = await replace(mint, local, there, link);
+  // On disk first, so that nothing after this makes a second: no key where
+  // Desk can't tell whether it made one before, or couldn't tell later.
+  const written =
+    deskState.fileHeld &&
+    (await deskState.setWritten(recordKey(there.id), { spent: true, told: false, person } satisfies KeyRecord).then(
+      () => true,
+      () => false,
+    ));
+  const why = written ? await replace(mint, local, there, link) : KEY_NOT_MADE;
   if (why) {
     console.warn(`couldn’t replace the key for ${link.name}: ${why}`);
     tell(there, link, why, person);
@@ -219,5 +239,6 @@ export async function keysMoved(hub: HubAccount): Promise<void> {
 /** For a test: as a new run of Desk begins. */
 export const resetKeys = (): void => {
   looked.clear();
+  signIns.clear();
   useKeyAsk.setState({ ask: null });
 };

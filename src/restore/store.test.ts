@@ -48,6 +48,22 @@ describe("Desk's state store", () => {
     expect(file.flushes).toBe(1);
   });
 
+  it("says when a value that must outlive Desk couldn't be written, or the file couldn't be read", async () => {
+    const file = fakeFile();
+    const s = new DeskStateStore(file);
+    expect(s.fileHeld).toBe(false);
+    await s.load();
+    expect(s.fileHeld).toBe(true);
+    await s.setWritten("ui.main", { view: "rooms" });
+    expect(file.entries["ui.main"]).toMatchObject({ value: { view: "rooms" } });
+    expect(file.flushes).toBe(1);
+    const full = new DeskStateStore({ ...file, flush: () => Promise.reject(new Error("disk full")) });
+    await expect(full.setWritten("ui.main", { view: "floor" })).rejects.toThrow("disk full");
+    const unread = new DeskStateStore({ ...file, load: () => Promise.reject(new Error("no")) });
+    await unread.load().catch(() => undefined);
+    expect([unread.fileRead, unread.fileHeld]).toEqual([true, false]);
+  });
+
   it("with a hub that has no state store, everything stays in the file", async () => {
     {
       const missing = true;
