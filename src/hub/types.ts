@@ -225,8 +225,24 @@ export interface Session {
    *  approve it in its terminal, in words; absent otherwise, and from
    *  older hubs. */
   untrusted?: string;
+  /** Its login has run out for the model it uses, or may be using: Desk, a
+   *  boss and agents send it nothing, and a turn there may be charged.
+   *  Absent while nothing is held, and from older hubs. */
+  modelHeld?: ModelHeld;
   createdAt: string;
   updatedAt: string;
+}
+
+/** What a session's login is held for. */
+export interface ModelHeld {
+  /** The model's family, in lower case: "fable". */
+  model: string;
+  /** When the hold ends; null when no end was given. */
+  until: string | null;
+  /** Why the person's yes isn't enough and the session is restarted first:
+   *  the computer has another sign-in now than it was started on, or Desk
+   *  can't read which. Any other value reads as if it were absent. */
+  restartFor?: "other_sign_in" | "sign_in_unread" | (string & {});
 }
 
 /** A session removed from Desk: Desk no longer tracks it, and never takes
@@ -545,6 +561,28 @@ export interface AccountStanding {
   hitAt: string | null;
   hitUntil: string | null;
   hitWindow: number | null;
+  /** When it was last signed in; absent from older hubs. */
+  signedInAt?: string | null;
+  /** The models it is held for, ended ones among them (see
+   *  engines/holds.ts); absent when there are none, and from older hubs. */
+  modelHolds?: ModelHold[];
+  /** Holds from before this no longer count. */
+  modelHoldsFrom?: string | null;
+}
+
+/** One model an account is held for. */
+export interface ModelHold {
+  /** The model's family, in lower case: "fable". */
+  model: string;
+  /** The plan window it stopped on; null where the model needs credits. */
+  window: string | null;
+  until: string;
+  /** Whether `until` is an end the provider gave, not one Desk picked. */
+  said: boolean;
+  /** When it was heard. */
+  at: string;
+  /** Since when there is room for the model again. */
+  overAt?: string | null;
 }
 
 /** One account's standing as another of the person's computers knew it. */
@@ -1679,7 +1717,10 @@ export type LineWait =
   | "awaited"
   /** One sent before it is on its way in and not yet said to be there:
    *  one goes at a time, in the order they were sent. */
-  | "behind";
+  | "behind"
+  /** Its login has run out for the model it uses, or may be using: this
+   *  goes in when that ends, or once the person says yes to the charge. */
+  | "held_model";
 /** What you can do with a message waiting to go into a session, as the
  *  hub says per row (absent from older hubs): Send now into its running
  *  turn, Edit (your own words), Withdraw (yours, or a boss's). */
@@ -2097,6 +2138,10 @@ export interface UsageCheck {
   windows: PlanWindow[];
   /** When a full or refused login is next expected to serve. */
   until: string | null;
+  /** A full login, not read as that may be charged: the person can have it
+   *  read all the same. `account`: its id, or null for the CLI's own
+   *  sign-in. Absent unless it is full, and from older hubs. */
+  askAnyway?: { account: string | null };
 }
 
 /** `POST /api/desk/usage/check`: every login read now. */
@@ -3090,6 +3135,9 @@ export interface HandoffAsk {
   back?: boolean;
   goalOnly?: boolean;
   egressConfirmed?: boolean;
+  /** The person's yes to what it may be charged. An older hub refuses the
+   *  whole handoff over this key: sent only after a hub's own warning. */
+  mayCost?: true;
   /** The machine it continues on (DW-857), and its folder there; or, for a
    *  machine's session continuing here, the folder here and its goal. */
   machine?: string;
@@ -3184,6 +3232,9 @@ export interface HandoffPreview {
   notesPending: boolean;
   /** A hand back is offered: resume the session the work came from. */
   back: Hop | null;
+  /** What a turn there may be charged, for the person to say yes to first;
+   *  null when there's nothing to warn of, absent from older hubs. */
+  mayCharge?: string | null;
   lineage: LineageView;
 }
 

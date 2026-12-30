@@ -1,6 +1,6 @@
 import { deskCall } from "./client";
 import type { HubRef } from "./net";
-import type { BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, PlanKind, UsageChecks, UsageView, WorkUsageView } from "./types";
+import type { BossPlanDetail, PlanBudget, Choice, DecideRef, FloorView, PlanKind, UsageCheck, UsageChecks, UsageView, WorkUsageView } from "./types";
 
 export type { Choice } from "./types";
 
@@ -13,6 +13,10 @@ export const floorOf = (hub: HubRef) => ({
   /** Every plan login read now (of `kind` alone when given), rather than when it is next due. */
   checkUsage: (kind?: PlanKind): Promise<UsageChecks> =>
     deskCall(hub, "POST", kind ? `/api/desk/usage/check?${new URLSearchParams({ kind })}` : "/api/desk/usage/check"),
+  /** Reads one full Claude login (null: the CLI's own sign-in) on the
+   *  person's yes to what that may be charged: called only by the button
+   *  that accepts the warning, for an entry with `askAnyway`. */
+  checkAnyway: (account: string | null): Promise<UsageCheck> => deskCall(hub, "POST", "/api/desk/accounts/check", { account, mayCost: true }),
   /** What each job, monitor and boss used of the plans, today and this week. */
   workUsage: (): Promise<WorkUsageView> => deskCall(hub, "GET", "/api/desk/usage/work"),
   decide: (at: DecideRef, choice: Choice): Promise<void> => deskCall(hub, "POST", "/api/desk/needs/decide", { at, choice }),
