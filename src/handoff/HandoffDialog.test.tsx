@@ -494,6 +494,35 @@ describe("a handoff that may be charged", () => {
     expect(hub.handoffAnyway).not.toHaveBeenCalled();
   });
 
+  it("reads it again for another login, an earlier one counting for nothing", async () => {
+    const h = fakeHub(async (q) => previewOf({ mayCharge: q.account === "a1" ? null : WARNING }));
+    h.engines.mockResolvedValue(ENGINES.map((e) => (e.engine === "codex" ? { ...e, caps: { terminal: { accounts: "token" } } } : e) as never));
+    h.accounts.mockResolvedValue({ accounts: [{ id: "a1", engine: "codex", name: "Work", isDefault: false, signedIn: true, sessions: [], createdAt: "" }], store: "the keychain", signIns: [] });
+    use(h);
+    await openDialog();
+    await ready(GO_AHEAD);
+    change();
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Work" }));
+    expect(within(dialog()).queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    await ready("Continue in Codex");
+    await press("Continue in Codex");
+    expect(hub.handoff).toHaveBeenCalledWith("s1", expect.objectContaining({ account: "a1" }));
+    expect(hub.handoffAnyway).not.toHaveBeenCalled();
+  });
+
+  it("reads it again for handing back, an earlier one counting for nothing", async () => {
+    const back = { session: "s0", name: "acme-web", engine: "claude" as const, at: null };
+    use(fakeHub(async (q) => previewOf({ engine: q.back ? "claude" : "codex", back, mayCharge: q.back ? null : WARNING })), [sessionOf({ id: "s2", engine: "codex", live: true, state: "idle" })]);
+    await openDialog({ id: "s2" });
+    await ready(GO_AHEAD);
+    fireEvent.click(within(dialog()).getByRole("radio", { name: /Hand back to acme-web/ }));
+    expect(within(dialog()).queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    await ready("Hand back to acme-web");
+    await press("Hand back to acme-web");
+    expect(hub.handoff).toHaveBeenCalledTimes(1);
+    expect(hub.handoffAnyway).not.toHaveBeenCalled();
+  });
+
   it("hands work back with the yes the same way", async () => {
     const back = { session: "s0", name: "acme-web", engine: "claude" as const, at: null };
     use(fakeHub(async () => previewOf({ engine: "claude", back, mayCharge: WARNING })), [sessionOf({ id: "s2", engine: "codex", live: true, state: "idle" })]);
