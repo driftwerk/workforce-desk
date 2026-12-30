@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { channelMark, channelName, holdsAnything, isWorkChannel, leftOf, pausedLine, pausedWhy, titleOf, withChannel, withChannels, workChannelOn, writingIn } from "./channels";
 import { dmRow, type ListedThread } from "./list";
-import { helperChild } from "./testing";
+import { helperChild, listed } from "./testing";
 
 // A boss's old work channels among its DM's threads, on each kind of hub:
 // one that still runs channels and lists threads as it always did, one that
@@ -10,23 +10,7 @@ import { helperChild } from "./testing";
 
 const channel = helperChild({ conversation: "c-9", item: "i-9", helps: null, name: null, anchor: "row-9", title: "Billing export", replies: 2, lastAt: "2026-12-19T09:30:00Z" });
 
-const older = (parent: string, over: Partial<ListedThread> = {}): ListedThread => ({
-  parent,
-  replies: 5,
-  lastAt: "2026-12-19T09:30:00Z",
-  authors: ["agent"],
-  working: false,
-  name: null,
-  snippet: null,
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-  summary: null,
-  line: null,
-  ...over,
-});
+const older = (parent: string, over: Partial<ListedThread> = {}): ListedThread => listed(parent, { replies: 5, lastAt: "2026-12-19T09:30:00Z", ...over });
 
 const paged = (parent: string, over: Partial<ListedThread> = {}): ListedThread =>
   older(parent, { replies: 1, name: "Named by its hub", snippet: { who: "agent", text: "Half done.", at: "2026-12-19T09:30:00Z" }, origin: "main", unread: { count: 0, for_you: 0, first: null, last: null, capped: false }, ...over });

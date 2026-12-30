@@ -13,7 +13,7 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
-import { holdsAnything, isWorkChannel, withChannels } from "./channels";
+import { holdsAnything, isWorkChannel, unlistedThread, withChannels, workChannelOn } from "./channels";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
@@ -110,8 +110,9 @@ export interface ThreadFind {
 }
 
 const NO_ANSWERS: readonly ChatMessage[] = [];
-const NO_THREADS: readonly ListedThread[] = [];
 const NO_CHANNELS: readonly WorkChannel[] = [];
+
+type ChatState = ReturnType<typeof useChat.getState>;
 
 export const useThreads = create<ThreadsState>(() => ({
   open: false,
@@ -466,15 +467,16 @@ export interface Listing {
   anchored: boolean;
 }
 
-/** What DM threads are known by here: the threads state, chat histories
- *  and a DM's boss's work channels and archived ones they are read of, and
- *  whether its threads are its helpers. */
-export interface KnownFrom {
-  threads: Pick<ThreadsState, "anchors" | "replies" | "reading">;
-  histories: ReturnType<typeof useChat.getState>["histories"];
-  channels: readonly WorkChannel[];
-  archived: readonly WorkChannel[];
-  helping: boolean;
+/** What's read here of a DM thread beyond its listing: the message it hangs
+ *  on where its DM has it loaded, else that message as read for its row,
+ *  its own history, its replies as read for its row, and whether its words
+ *  are being read. */
+interface ReadOf {
+  message: ChatMessage | undefined;
+  anchor: Anchor | null | undefined;
+  history: ChatState["histories"][string] | undefined;
+  replies: ThreadsState["replies"][string] | undefined;
+  reading: boolean;
 }
 
 /** A DM thread as its row knows it: with its work channel's and helper's
@@ -486,6 +488,30 @@ export interface Known {
   helped: boolean;
 }
 
+/** Thread `t`, its helper `helper` where it has one, as known of what's
+ *  `read` of it. */
+const knownOf = (t: ListedThread, helper: WorkChannel | undefined, read: ReadOf): Known => ({
+  thread: helper ? withHelper(t, helper) : t,
+  words: {
+    anchor: read.message ? anchorOf(read.message) : (read.anchor ?? undefined),
+    replies: knownReplies(read.history, read.replies, t.lastAt),
+    title: helper?.title ?? null,
+    reading: read.reading,
+  },
+  helped: !!helper,
+});
+
+/** What DM threads are known by in the view: the threads state, chat
+ *  histories, a DM's boss's work channels and archived ones, and whether
+ *  its threads are its helpers. */
+interface KnownFrom {
+  threads: Pick<ThreadsState, "anchors" | "replies" | "reading">;
+  histories: ChatState["histories"];
+  channels: readonly WorkChannel[];
+  archived: readonly WorkChannel[];
+  helping: boolean;
+}
+
 /** DM `key`'s `listed` threads with its boss's work channels, as known
  *  `from` what's read here. */
 const knownThreads = (key: string, listed: readonly ListedThread[], from: KnownFrom): Known[] => {
@@ -493,28 +519,57 @@ const knownThreads = (key: string, listed: readonly ListedThread[], from: KnownF
   const helpers = from.helping ? helpersByAnchor(from.channels) : null;
   return withChannels(listed, [...from.channels, ...from.archived]).map((t) => {
     const k = `${key}#${t.parent}`;
-    const m = loaded.get(t.parent);
-    const helper = helpers?.get(t.parent);
-    const words = {
-      anchor: m ? anchorOf(m) : (from.threads.anchors[k] ?? undefined),
-      replies: knownReplies(from.histories[threadKey(key, t.parent)], from.threads.replies[k], t.lastAt),
-      title: helper?.title ?? null,
+    return knownOf(t, helpers?.get(t.parent), {
+      message: loaded.get(t.parent),
+      anchor: from.threads.anchors[k],
+      history: from.histories[threadKey(key, t.parent)],
+      replies: from.threads.replies[k],
       reading: !!from.threads.reading[k],
-    };
-    return { thread: helper ? withHelper(t, helper) : t, words, helped: !!helper };
+    });
   });
 };
 
-/** DM `key`'s thread on `parent` as its row knows it, of its `listed`
- *  threads and what's known `from`; undefined where neither its listing
- *  nor its boss's work channels hold it. */
-const knownThread = (key: string, parent: string, listed: readonly ListedThread[], from: KnownFrom): Known | undefined => {
-  const on = (c: WorkChannel) => c.anchor === parent;
-  return knownThreads(
-    key,
-    listed.filter((t) => t.parent === parent),
-    { ...from, channels: from.channels.filter(on), archived: from.archived.filter(on) },
-  )[0];
+/** What one DM thread is known by: its listing, its boss's work channels
+ *  and archived ones on its row, whether its DM's threads are helpers, and
+ *  what's read of it. */
+interface OneFrom {
+  listed: ListedThread | undefined;
+  channels: readonly WorkChannel[];
+  archived: readonly WorkChannel[];
+  helping: boolean;
+  read: ReadOf;
+}
+
+/** The thread on `parent` as its row knows it, `from` what's known of it:
+ *  as its listing has it, else as its work channel or helper makes it;
+ *  undefined where none has it. */
+const knownOne = (parent: string, from: OneFrom): Known | undefined => {
+  const children = [...from.channels, ...from.archived];
+  const helper = from.helping ? helpersByAnchor(from.channels).get(parent) : undefined;
+  const child = workChannelOn(children, parent) ?? helper;
+  const seed = from.listed ?? (child && unlistedThread(child));
+  return seed && knownOf(withChannels([seed], children)[0]!, helper, from.read);
+};
+
+/** The pieces of threads, chat and archived channels' state that DM
+ *  `key`'s thread on `parent` is known by, each picked alone. */
+const piecesOf = (key: string, parent: string) => {
+  const k = `${key}#${parent}`;
+  const on = (cs: readonly WorkChannel[] | undefined) => cs ?? NO_CHANNELS;
+  return {
+    listed: (s: ThreadsState) => s.dms[key]?.threads.find((t) => t.parent === parent),
+    anchor: (s: ThreadsState) => s.anchors[k],
+    replies: (s: ThreadsState) => s.replies[k],
+    reading: (s: ThreadsState) => !!s.reading[k],
+    message: (s: ChatState) => {
+      const messages = s.histories[key]?.messages;
+      return messages?.find((m) => m.id === parent) ?? messages?.find((m) => m.clientId === parent);
+    },
+    history: (s: ChatState) => s.histories[threadKey(key, parent)],
+    channels: (s: ChatState) => on(s.channels[key]),
+    helping: (s: ChatState) => helpingIn(s, key),
+    archived: (s: Record<string, readonly WorkChannel[]>) => on(s[key]),
+  };
 };
 
 /** What a DM thread is about: as its row names it where it is `known`,
@@ -524,30 +579,38 @@ export const threadSummary = (known: Known | undefined, first: ChatMessage | und
   (known && dmSummary(known.thread, known.words.anchor, known.words)) ?? loadedSummary(null, first, replies);
 
 /** Whether DM `key`'s threads are its helpers, of chat state `s`. */
-const helpingIn = (s: ReturnType<typeof useChat.getState>, key: string): boolean => !!s.conversations[key]?.features?.has(FEATURES.threadsAreHelpers);
+const helpingIn = (s: ChatState, key: string): boolean => !!s.conversations[key]?.features?.has(FEATURES.threadsAreHelpers);
 
 /** DM `key`'s thread on `parent` as its row knows it now. */
 export const knownThreadNow = (key: string, parent: string): Known | undefined => {
+  const p = piecesOf(key, parent);
   const threads = useThreads.getState();
   const chat = useChat.getState();
-  return knownThread(key, parent, threads.dms[key]?.threads ?? NO_THREADS, {
-    threads,
-    histories: chat.histories,
-    channels: chat.channels[key] ?? NO_CHANNELS,
-    archived: useArchivedChannels.getState()[key] ?? NO_CHANNELS,
-    helping: helpingIn(chat, key),
+  return knownOne(parent, {
+    listed: p.listed(threads),
+    channels: p.channels(chat),
+    archived: p.archived(useArchivedChannels.getState()),
+    helping: p.helping(chat),
+    read: { message: p.message(chat), anchor: p.anchor(threads), history: p.history(chat), replies: p.replies(threads), reading: p.reading(threads) },
   });
 };
 
 /** DM `key`'s thread on `parent` as its row knows it, kept current. */
 export const useKnownThread = (key: string, parent: string): Known | undefined => {
-  const listed = useThreads((s) => s.dms[key]?.threads ?? NO_THREADS);
-  const threads = useThreads(useShallow((s) => ({ anchors: s.anchors, replies: s.replies, reading: s.reading })));
-  const histories = useChat((s) => s.histories);
-  const channels = useChat((s) => s.channels[key] ?? NO_CHANNELS);
-  const archived = useArchivedChannels((s) => s[key] ?? NO_CHANNELS);
-  const helping = useChat((s) => helpingIn(s, key));
-  return useMemo(() => knownThread(key, parent, listed, { threads, histories, channels, archived, helping }), [key, parent, listed, threads, histories, channels, archived, helping]);
+  const p = useMemo(() => piecesOf(key, parent), [key, parent]);
+  const listed = useThreads(p.listed);
+  const anchor = useThreads(p.anchor);
+  const replies = useThreads(p.replies);
+  const reading = useThreads(p.reading);
+  const message = useChat(p.message);
+  const history = useChat(p.history);
+  const channels = useChat(p.channels);
+  const helping = useChat(p.helping);
+  const archived = useArchivedChannels(p.archived);
+  return useMemo(
+    () => knownOne(parent, { listed, channels, archived, helping, read: { message, anchor, history, replies, reading } }),
+    [parent, listed, channels, archived, helping, message, anchor, history, replies, reading],
+  );
 };
 
 /** Every thread read, as rows: agent `only`'s alone where given. */

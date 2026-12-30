@@ -63,27 +63,27 @@ export const withChannel = (t: ListedThread, c: WorkChannel): ListedThread => ({
   unread: t.unread ?? unreadOf(c),
 });
 
+/** Child `c`'s thread, a work channel's or a helper's, as no listing has
+ *  it: on its row, with its replies, last word and turn, nothing more. */
+export const unlistedThread = (c: WorkChannel): ListedThread => ({
+  parent: c.anchor,
+  replies: c.replies,
+  lastAt: c.lastAt ?? c.openedAt ?? "",
+  authors: [],
+  working: c.running,
+  name: null,
+  snippet: null,
+  mark: null,
+  helper: null,
+  origin: null,
+  unread: null,
+  anchor: null,
+  summary: null,
+  line: null,
+});
+
 /** Channel `c` as its thread, where its hub's listing hasn't it. */
-const threadOf = (c: WorkChannel): ListedThread =>
-  withChannel(
-    {
-      parent: c.anchor,
-      replies: c.replies,
-      lastAt: c.lastAt ?? c.openedAt ?? "",
-      authors: [],
-      working: c.running,
-      name: null,
-      snippet: null,
-      mark: null,
-      helper: null,
-      origin: null,
-      unread: null,
-      anchor: null,
-      summary: null,
-      line: null,
-    },
-    c,
-  );
+const threadOf = (c: WorkChannel): ListedThread => withChannel(unlistedThread(c), c);
 
 /** Whether channel `c` holds anything to find: anything written, a
  *  question, unread replies, a pause, a session, or a turn at work. An

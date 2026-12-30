@@ -9,7 +9,7 @@ import { useDesk, VIEWS } from "../hub/store";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { selectThread, setThreadsOpen, stageWanted, useThreads } from "./store";
-import { helperChild } from "./testing";
+import { helperChild, listed as listedThread } from "./testing";
 import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
 import { BAR_PX, stageMin, ThreadsPlace } from "./layout";
 import { SIDE_WIDTH } from "../shell/sideWidth";
@@ -49,23 +49,8 @@ vi.mock("../chat/channels", async (orig) => ({
 }));
 
 const at = new Date().toISOString();
-const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread => ({
-  parent,
-  replies: 3,
-  lastAt: at,
-  authors: ["agent"],
-  working: false,
-  name: `Name of ${parent}`,
-  snippet: { who: "agent", text: `Latest in ${parent}`, at },
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-  summary: null,
-  line: null,
-  ...extra,
-});
+const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread =>
+  listedThread(parent, { replies: 3, lastAt: at, name: `Name of ${parent}`, snippet: { who: "agent", text: `Latest in ${parent}`, at }, ...extra });
 
 /** A hub with `features` and its agent Kestrel, whose chat main shows. */
 const hub = (features: string[]) => {

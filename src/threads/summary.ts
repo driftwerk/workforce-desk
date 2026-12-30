@@ -114,11 +114,20 @@ export const summaryOf = (text: string | null | undefined): Summary | null => {
   return made;
 };
 
+/** `line` at most `SHORT_MAX` long, cut at the end of a word where it is
+ *  longer, and marked where it was. */
+const clipWords = (line: string): string => {
+  if (line.length <= SHORT_MAX) return line;
+  const head = line.slice(0, SHORT_MAX - 1);
+  const words = /\s/.test(line[SHORT_MAX - 1]!) ? head : head.replace(/\s+\S*$/, "");
+  return `${words.replace(/[\s,:;.\-–—(]+$/, "") || head}…`;
+};
+
 /** A name a thread was given, as its summary: kept whole, its short line
- *  cut where it is too long. */
+ *  cut at a word where it is too long. */
 export const namedSummary = (name: string): Summary => {
   const full = name.replace(/\s+/g, " ").trim();
-  return { short: full.length > SHORT_MAX ? `${full.slice(0, SHORT_MAX - 1).trimEnd()}…` : full, full };
+  return { short: clipWords(full), full };
 };
 
 /** The summary of the first of `texts` that holds words. */

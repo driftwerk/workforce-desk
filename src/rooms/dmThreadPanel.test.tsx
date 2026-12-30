@@ -37,6 +37,7 @@ const { threadKey } = await import("../chat/thread");
 const { DmThreadPanel } = await import("./DmThread");
 const { useThreads } = await import("../threads/store");
 const { dmRow } = await import("../threads/list");
+const { listed } = await import("../threads/testing");
 
 Element.prototype.scrollIntoView = () => {};
 
@@ -144,30 +145,13 @@ describe("a thread of the DM", () => {
 });
 
 describe("the name of a thread of the DM", () => {
-  const listed = (over: Partial<ListedThread>): ListedThread => ({
-    parent: "k9",
-    replies: 2,
-    lastAt: "2026-12-14T09:05:00Z",
-    authors: ["user", "agent"],
-    working: false,
-    name: null,
-    snippet: null,
-    mark: null,
-    helper: null,
-    origin: null,
-    unread: null,
-    anchor: null,
-    summary: null,
-    line: null,
-    ...over,
-  });
   const lists = (t: ListedThread) => useThreads.setState({ dms: { [BASE]: { hub: "dw", agent: "allan", threads: [t], more: false, oldest: null, state: "ready", paged: true } } });
   const rowOf = (t: ListedThread, reading = false) =>
     dmRow(t, { hub: "dw", agent: "allan", name: "Allan", main: false }, undefined, undefined, { reading });
   const head = () => document.querySelector(".rpanel-name");
 
   it("is its row's, from the line its hub sent where it sent no summary and nothing of it is loaded", () => {
-    const t = listed({ line: "Move the nightly export to the new storage bucket and check every report still reads from it afterwards" });
+    const t = listed("k9", { line: "Move the nightly export to the new storage bucket and check every report still reads from it afterwards" });
     lists(t);
     render(<DmThreadPanel agent={agent} hub={hub} parent="k9" />);
 
@@ -178,7 +162,7 @@ describe("the name of a thread of the DM", () => {
   });
 
   it("says what its row says while nothing names it: none yet, else being read", () => {
-    const t = listed({});
+    const t = listed("k9");
     lists(t);
     render(<DmThreadPanel agent={agent} hub={hub} parent="k9" />);
     expect(head()?.textContent).toBe(rowOf(t).name);

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import type { ListedThread, ThreadRow } from "./list";
+import { listed } from "./testing";
 import { act, renderHook } from "@testing-library/react";
 import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
@@ -51,22 +52,7 @@ vi.mock("../chat/search", async (orig) => ({
 const said = (id: string, content: string, over: Record<string, unknown> = {}) => ({ id, role: "assistant", content, at: "", status: "complete", tools: [], ...over });
 
 const minute = (n: number) => new Date(Date.UTC(2026, 11, 26, 12) - n * 60_000).toISOString();
-const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread => ({
-  parent: `t-${i}`,
-  replies: 2,
-  lastAt: minute(i),
-  authors: ["agent"],
-  working: false,
-  name,
-  snippet: null,
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-  summary: null,
-  line: null,
-});
+const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread => listed(`t-${i}`, { lastAt: minute(i), name });
 
 const hubWith = (features: string[]) =>
   useChat.setState({

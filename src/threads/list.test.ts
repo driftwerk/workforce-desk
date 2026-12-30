@@ -22,27 +22,10 @@ import {
   unreadThreads,
   wholeRows,
   WORDLESS,
-  type ListedThread,
   type ThreadRow,
 } from "./list";
+import { listed } from "./testing";
 
-const listed = (parent: string, over: Partial<ListedThread> = {}): ListedThread => ({
-  parent,
-  replies: 2,
-  lastAt: "2026-12-26T12:00:00Z",
-  authors: ["agent"],
-  working: false,
-  name: null,
-  snippet: null,
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-  summary: null,
-  line: null,
-  ...over,
-});
 
 const owner = { hub: "h1", agent: "desk", name: "Desk", main: true };
 

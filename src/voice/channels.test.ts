@@ -10,6 +10,7 @@ import { useDesk } from "../hub/store";
 import { useSettings } from "../settings/store";
 import { dmRow, type ListedThread } from "../threads/list";
 import { parentOpenIn, useThreads } from "../threads/store";
+import { listed } from "../threads/testing";
 import { useUi } from "../shell/ui";
 import { useVoiceChoices } from "./choices";
 import { announcement, spokenIn, switchAsked, switchSaid } from "./channels";
@@ -244,23 +245,6 @@ describe("what another of the boss's conversations says while you talk with it",
   });
 
   describe("by the name its row in the list shows", () => {
-    const listed = (parent: string, over: Partial<ListedThread>): ListedThread => ({
-      parent,
-      replies: 1,
-      lastAt: "2026-12-14T09:05:00Z",
-      authors: ["user", "agent"],
-      working: false,
-      name: null,
-      snippet: null,
-      mark: null,
-      helper: null,
-      origin: null,
-      unread: null,
-      anchor: null,
-      summary: null,
-      line: null,
-      ...over,
-    });
     const lists = (...threads: ListedThread[]) =>
       useThreads.setState({ dms: { [BASE]: { hub: "dw", agent: "allan", threads, more: false, oldest: null, state: "ready", paged: true } } });
     const rowName = (t: ListedThread) => dmRow(t, { hub: "dw", agent: "allan", name: "Allan", main: false }, undefined).name;
@@ -272,7 +256,7 @@ describe("what another of the boss's conversations says while you talk with it",
 
       expect(announcement(BASE, threadKey(BASE, "row-7"), "update", told(), "Merged.")).toBe("Invoice cleanup has an update.");
       expect(rowName(lined)).not.toBe(lined.line);
-      expect(announcement(BASE, threadKey(BASE, "row-8"), "update", told(), "Merged.")).toBe(`${rowName(lined)} has an update.`);
+      expect(announcement(BASE, threadKey(BASE, "row-8"), "update", told(), "Merged.")).toBe(`${rowName(lined).replace(/…$/, "")} has an update.`);
     });
 
     it("is a helper's name, as its row shows it, not its title", () => {
@@ -284,6 +268,23 @@ describe("what another of the boss's conversations says while you talk with it",
       lists(listed("row-6", {}));
 
       expect(announcement(BASE, threadKey(BASE, "row-6"), "update", told(), "Merged.")).toBe("Fix the flaky login test has an update.");
+    });
+
+    it("is a helper's name or a work channel's title where the list hasn't its thread", () => {
+      const helper = channel("row-6", "Login test flakes", { item: null, helps: "row-6", name: "Fix the flaky login test", replies: 0 });
+      const empty = channel("row-4", "Rotate the signing key", { replies: 0 });
+      useChat.setState((s) => ({
+        channels: { [BASE]: [...CHANNELS, helper, empty] },
+        conversations: { ...s.conversations, [BASE]: { ...live(), features: new Set([FEATURES.dmThreads, FEATURES.workChannels, FEATURES.threadsAreHelpers]) } },
+      }));
+
+      expect(announcement(BASE, threadKey(BASE, "row-6"), "update", told(), "Merged.")).toBe("Fix the flaky login test has an update.");
+      expect(announcement(BASE, threadKey(BASE, "row-4"), "update", told(), "Merged.")).toBe("Rotate the signing key has an update.");
+    });
+
+    it("is said without the mark where its row cuts it", () => {
+      lists(listed("row-8", { name: "Move the nightly export to the new storage bucket and check every report" }));
+      expect(announcement(BASE, threadKey(BASE, "row-8"), "update", told(), "Merged.")).toBe("Move the nightly export to the new storage has an update.");
     });
 
     it("is none for a listed thread that holds no words yet", () => {

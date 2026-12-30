@@ -76,10 +76,12 @@ describe("summaryOf", () => {
 });
 
 describe("namedSummary and firstSummary", () => {
-  it("keeps a given name whole, its short line cut", () => {
+  it("keeps a given name whole, its short line cut at a word", () => {
     const long = "Ask the vendor about SSO and whether the SAML metadata can be rotated without downtime";
-    expect(namedSummary(long).full).toBe(long);
-    expect(namedSummary(long).short.length).toBe(SHORT_MAX);
+    expect(namedSummary(long)).toEqual({ short: "Ask the vendor about SSO and whether the SAML…", full: long });
+    expect(namedSummary("Move the nightly export to the new storage bucket, and check it").short).toBe("Move the nightly export to the new storage…");
+    expect(namedSummary("Ask the vendor about SSO and whether the SAMLs can rotate").short).toBe("Ask the vendor about SSO and whether the SAMLs…");
+    expect(namedSummary("x".repeat(60)).short).toBe(`${"x".repeat(SHORT_MAX - 1)}…`);
     expect(namedSummary("Larkspur PRs")).toEqual({ short: "Larkspur PRs", full: "Larkspur PRs" });
   });
 
