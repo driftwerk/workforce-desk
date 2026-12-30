@@ -60,16 +60,42 @@ interface HoldAsk {
   session: Session;
 }
 
-export const useHoldAsk = create<{ asking: HoldAsk | null }>(() => ({ asking: null }));
+export const useHoldAsk = create<{
+  asking: HoldAsk | null;
+  /** Sessions whose dialog closed by itself just now, by key: said where
+   *  its button was. */
+  unsent: Record<string, number>;
+}>(() => ({ asking: null, unsent: {} }));
+
+/** How long that is said. */
+export const UNSENT_MS = 60_000;
 
 let last = 0;
-const askHold = (what: What, session: Session) => useHoldAsk.setState({ asking: { id: ++last, what, session } });
+const askHold = (what: What, session: Session) => {
+  forget(sessionKey(session));
+  useHoldAsk.setState({ asking: { id: ++last, what, session } });
+};
+const forget = (key: string, said?: number) =>
+  useHoldAsk.setState((s) => {
+    if (!(key in s.unsent) || (said !== undefined && s.unsent[key] !== said)) return s;
+    const { [key]: _, ...unsent } = s.unsent;
+    return { unsent };
+  });
 /** Closes that dialog, never one opened since. What it said was read there;
  *  what comes after is said beside the button. */
 const closeHold = ({ id, session }: HoldAsk) => {
   if (useHoldAsk.getState().asking?.id !== id) return;
   holdRead(sessionKey(session));
   useHoldAsk.setState({ asking: null });
+};
+
+/** Closes a dialog whose session is no longer as the person read it. */
+const closeUnsent = (ask: HoldAsk) => {
+  if (useHoldAsk.getState().asking?.id !== ask.id) return;
+  const key = sessionKey(ask.session);
+  closeHold(ask);
+  useHoldAsk.setState((s) => ({ unsent: { ...s.unsent, [key]: ask.id } }));
+  setTimeout(() => forget(key, ask.id), UNSENT_MS);
 };
 
 /** What the person can do about a session's hold, wherever it is said why
@@ -80,7 +106,13 @@ export function HoldActions({ session }: { session: Session }) {
   const doing = useUnderWay((s) => s.doing[key]);
   const refused = useUnderWay((s) => s.hold[key]);
   const reading = useHoldAsk((s) => !!s.asking && sessionKey(s.asking.session) === key);
-  if (!session.modelHeld || inOwnTerminal(session)) return null;
+  const unsent = useHoldAsk((s) => key in s.unsent);
+  const changed = unsent && (
+    <span className="small muted hold-words" role="status">
+      This session has changed since you opened that. Nothing was sent.
+    </span>
+  );
+  if (!session.modelHeld || inOwnTerminal(session)) return changed || null;
   const words = restartWords(session);
   return (
     <span className="hold-actions">
@@ -93,6 +125,7 @@ export function HoldActions({ session }: { session: Session }) {
           {refused.said}
         </span>
       )}
+      {changed}
     </span>
   );
 }
@@ -110,26 +143,31 @@ function TryDialog({ ask }: { ask: HoldAsk }) {
   const account = session.account?.id ?? null;
   const model = session.modelHeld?.model ?? "";
   /** The warning was for one login and one model: a yes to it is for no
-   *  other. A hold that has ended since is the hub's to say. */
+   *  other, and isn't enough once a restart is needed. A hold that has
+   *  ended since is the hub's to say. */
   const isOther = (now: Session | undefined): boolean =>
-    !!now && ((now.account?.id ?? null) !== account || (!!now.modelHeld && now.modelHeld.model !== model));
+    !!now && ((now.account?.id ?? null) !== account || (!!now.modelHeld && now.modelHeld.model !== model) || !!restartWords(now));
   const other = useDesk((s) => isOther(s.sessions[key]));
   const doing = useUnderWay((s) => s.doing[key]);
   const [over, setOver] = useState(false);
+  // Once pressed it stays, for the hub's answer to be read.
+  const [pressed, setPressed] = useState(false);
   useEffect(() => {
-    if (other && !doing && !over) closeHold(ask);
-  }, [other, doing, over, ask]);
+    if (other && !pressed) closeUnsent(ask);
+  }, [other, pressed, ask]);
   return (
     <Confirm
       title={MAY_BE_CHARGED}
       action="Try it, it may be charged"
       tone="signal"
+      onePress
       say={hubSaid}
       disabled={!!doing}
       over={over}
       onClose={() => closeHold(ask)}
       onConfirm={async () => {
-        if (isOther(useDesk.getState().sessions[key])) return;
+        if (isOther(useDesk.getState().sessions[key])) return closeUnsent(ask);
+        setPressed(true);
         const hub = hubFor(session);
         if (!hub) throw new Error(NOT_READY);
         try {
@@ -158,6 +196,7 @@ function RestartDialog({ ask }: { ask: HoldAsk }) {
       title="Restart this session?"
       action="Restart session"
       tone="signal"
+      onePress
       say={hubSaid}
       disabled={!!doing}
       onClose={() => closeHold(ask)}

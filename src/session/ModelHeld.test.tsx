@@ -10,7 +10,7 @@ import { useDesk } from "../hub/store";
 import type { ModelHeld, Session } from "../hub/types";
 import { lined } from "../line/testing";
 import { Approval } from "./Approval";
-import { HeldLine, HoldActions, HoldDialog, restartWords, useHoldAsk } from "./ModelHeld";
+import { HeldLine, HoldActions, HoldDialog, restartWords, UNSENT_MS, useHoldAsk } from "./ModelHeld";
 import { SessionCard } from "./SessionCard";
 import { useUnderWay } from "./underWay";
 
@@ -69,7 +69,7 @@ const later = <T,>() => {
 beforeEach(() => {
   Object.values(hub).forEach((f) => f.mockReset().mockResolvedValue({} as never));
   hub.lineThread.mockResolvedValue([]);
-  useHoldAsk.setState({ asking: null });
+  useHoldAsk.setState({ asking: null, unsent: {} });
   useUnderWay.setState({ doing: {}, allow: {}, hold: {} });
   useDesk.setState({ hub: hub as never, sessions: {}, error: null });
 });
@@ -189,16 +189,42 @@ describe("trying it anyway", () => {
     expect(dialog().textContent).toContain("Nothing holds this session any more.");
   });
 
-  it("closes unsent when the session comes to be on another login, or held for another model", async () => {
-    for (const now of [{ account: { id: "a-p", name: "Personal" } as Session["account"] }, { modelHeld: { model: "opus", until: null } }]) {
+  const CHANGED = "This session has changed since you opened that. Nothing was sent.";
+
+  it("closes unsent, saying so for a while, once the login, the model or what is needed first is another", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    for (const now of [
+      { account: { id: "a-p", name: "Personal" } as Session["account"] },
+      { account: { id: "a-p", name: "Personal" } as Session["account"], modelHeld: undefined },
+      { modelHeld: { model: "opus", until: null } },
+      { modelHeld: { ...FABLE, restartFor: "sign_in_unread" } },
+    ]) {
       put();
       render(<Shown />);
       await press("Try it anyway…");
+      expect(screen.queryByText(CHANGED)).toBeNull();
       act(() => void put(now));
       expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByText(CHANGED)).toBeTruthy();
+      act(() => void vi.advanceTimersByTime(UNSENT_MS));
+      expect(screen.queryByText(CHANGED)).toBeNull();
       cleanup();
     }
     expect(hub.switchAccountAnyway).not.toHaveBeenCalled();
+  });
+
+  it("stays for the hub's answer when a restart comes to be needed while the call runs", async () => {
+    put();
+    const slow = later<object>();
+    hub.switchAccountAnyway.mockReturnValueOnce(slow.promise);
+    render(<Shown />);
+    await press("Try it anyway…");
+    await inDialog(TRY);
+    act(() => void put({ modelHeld: { ...FABLE, restartFor: "other_sign_in" } }));
+    await act(async () => slow.no(new HubError(409, REFUSED)));
+    expect(dialog().textContent).toContain(REFUSED);
+    expect(within(dialog()).queryByRole("button", { name: TRY })).toBeNull();
+    expect(screen.queryByText(CHANGED)).toBeNull();
   });
 
   it("isn't offered without a hold, nor in a terminal of its own", () => {
@@ -273,6 +299,19 @@ describe("restarting a held session first", () => {
   });
 });
 
+it("keeps the restart's dialog open when the hold ends, sending nothing by itself; a press then shows the hub's answer", async () => {
+  put({ modelHeld: { ...FABLE, restartFor: "other_sign_in" } });
+  hub.restart.mockRejectedValueOnce(new HubError(409, "It is starting already."));
+  render(<Shown />);
+  await press("Restart session…");
+  act(() => void put({ modelHeld: undefined }));
+  expect(dialog()).toBeTruthy();
+  expect(hub.restart).not.toHaveBeenCalled();
+  await inDialog("Restart session");
+  expect(hub.restart).toHaveBeenCalledTimes(1);
+  expect(dialog().textContent).toContain("It is starting already.");
+});
+
 describe("a click to allow that the hub turned down", () => {
   const ALLOW = "Allow this command for this session and continue";
 
@@ -332,7 +371,7 @@ describe("a click to allow that the hub turned down", () => {
   });
 
   it("sends one call for a session, however often and wherever it is clicked, and says it is working for as long as that takes", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     const slow = later<void>();
     hub.allowAsked.mockReturnValueOnce(slow.promise);
     put({ state: "asking", asked: denied });
