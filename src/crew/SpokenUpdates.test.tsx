@@ -142,7 +142,7 @@ describe("Spoken updates in an agent's Settings", () => {
     expect(screen.getByText("Voice didn’t say it. Try again, or check Settings → Voice.")).toBeTruthy();
     vi.mocked(testUpdate).mockRejectedValueOnce(new Error("Allan couldn’t write it to be heard.", { cause: new HubError(401, "unauthorized") }));
     await play();
-    expect(screen.getByText("Allan couldn’t write it to be heard. You’re signed out of this workspace.")).toBeTruthy();
+    expect(screen.getByText("Allan couldn’t write it to be heard. Desk wasn’t allowed to do that.")).toBeTruthy();
     for (const why of [
       "Fish Audio doesn’t recognise this voice or its model, so it couldn’t say this. Pick another voice.",
       "ElevenLabs won’t let Desk use this voice: it’s private to another account, or ElevenLabs no longer accepts Desk’s key.",

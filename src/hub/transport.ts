@@ -35,6 +35,31 @@ export interface DeskTransport {
   socket(path: string): DeskSocket;
 }
 
+/** What an answer answers: which hub was asked (its id, and its address when
+ *  the page knows it), and for what (`path` without its query). */
+export interface Asked {
+  hub: string;
+  url?: string;
+  method: string;
+  path: string;
+}
+
+const asked = new WeakMap<Response, Asked>();
+
+/** What `res` answers, when it came through `answeredBy`. */
+export const askedOf = (res: Response): Asked | undefined => asked.get(res);
+
+/** `t`, reaching hub `hub`, its answers known as that hub's: so a refusal
+ *  can say whose it is (`HubError.from`). */
+export const answeredBy = (hub: { id: string; url?: string }, t: DeskTransport): DeskTransport => ({
+  fetch: async (method, path, body) => {
+    const res = await t.fetch(method, path, body);
+    if (res instanceof Response) asked.set(res, { hub: hub.id, ...(hub.url ? { url: hub.url } : {}), method, path: path.split("?")[0]! });
+    return res;
+  },
+  socket: (path) => t.socket(path),
+});
+
 const wsUrl = (base: string, path: string, token: string): string => {
   const u = new URL(path, base);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";

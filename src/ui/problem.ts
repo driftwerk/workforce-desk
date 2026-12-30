@@ -1,4 +1,5 @@
 import { HubError, KEY_REFUSED, WORKTREE_TAKEN } from "../hub/client";
+import { nameOfHost } from "../hubs/address";
 import { useUi, type SettingsSection } from "../shell/ui";
 import { paneFix, permissionOf } from "./privacy";
 
@@ -74,6 +75,69 @@ const worktreeTaken = (e: HubError, raw: string): Problem => {
   if (!e.holder) return { plain: "Something else is in that branch’s folder.", fix: ASK, details: raw };
   const run = sessionOpener?.(e.holder);
   return { plain: "That branch’s copy is in use by another session.", fix: run ? { label: "Open that session", run } : ASK, details: raw };
+};
+
+/** A hub as a refusal of its names it: what the person calls it, what it is,
+ *  and whether Desk's sign-in there has ended, as Settings → Workspaces
+ *  says it. */
+export interface Refuser {
+  label: string;
+  kind: "workspace" | "computer" | "machine";
+  signedOut: boolean;
+}
+
+/** What Desk knows of hub `id`: Desk's store says (`hub/store.ts`), in every
+ *  window. */
+let refuserOf: (id: string) => Refuser | null = () => null;
+export const setRefusers = (find: (id: string) => Refuser | null): void => {
+  refuserOf = find;
+};
+
+/** The hub `from` names: one Desk knows no more is still told apart. */
+const refuser = (from: NonNullable<HubError["from"]>): Refuser =>
+  refuserOf(from.hub) ??
+  (from.hub === "local"
+    ? { label: "This computer", kind: "computer", signedOut: false }
+    : from.hub.startsWith("machine:")
+      ? { label: "That machine", kind: "machine", signedOut: false }
+      : { label: from.url ? nameOfHost(from.url) : "That workspace", kind: "workspace", signedOut: false });
+
+/** Whether `e` is a paired workspace turning Desk away: its sign-in there
+ *  may have ended. */
+export const byWorkspace = (e: unknown): boolean => e instanceof HubError && e.status === 401 && !!e.from && refuser(e.from).kind === "workspace";
+
+/** What a path on a hub is about, in the person's words. */
+const ABOUT: readonly [RegExp, string][] = [
+  [/^\/api\/desk\/knows/, "what its agents see of your work"],
+  [/^\/api\/desk\/agent-(?:talks|grants)/, "conversations between agents"],
+  [/^\/api\/desk\/(?:boards|tickets|sync-hubs)/, "boards"],
+  [/^\/api\/desk\/rooms/, "rooms"],
+  [/^\/api\/desk\/(?:sessions|terminals)/, "sessions"],
+  [/^\/api\/desk\/calendars/, "calendars"],
+  [/^\/api\/desk\/library/, "the Library"],
+  [/^\/api\/monitors/, "mail sorting"],
+  [/^\/api\/agents/, "its agents"],
+  [/^\/api\/me/, "your account there"],
+];
+
+/** A 401: only a workspace whose sign-in has ended says you're signed out;
+ *  any other says who refused and what. The headline is Desk's own words
+ *  and the hub's name, which may read like machinery ("Acme Hub",
+ *  "acme.example.com"): it stands as it is. */
+const turnedAway = (e: HubError, raw: string, o: ExplainOptions): Problem => {
+  const what = o.what ? { what: o.what } : {};
+  if (!e.from) return { plain: "Desk wasn’t allowed to do that.", fix: ASK, details: raw, ...what };
+  const { label, kind, signedOut } = refuser(e.from);
+  const details = `${e.from.method} ${e.from.path}: ${raw}`;
+  if (kind === "workspace" && signedOut) return { plain: `You’re signed out of ${label}.`, fix: settings("Sign in again", "hubs"), details, ...what };
+  const { method, path } = e.from;
+  const about = ABOUT.find(([at]) => at.test(path))?.[1];
+  const refused = o.what
+    ? `${label} refused this: ${o.what}.`
+    : method === "GET"
+      ? `${label} wouldn’t show Desk ${about ?? "something it asked for"}.`
+      : `${label} wouldn’t let Desk change ${about ?? "something there"}.`;
+  return { plain: refused, fix: withRetry(o), details, ...what };
 };
 
 /** Words that belong to the machinery: a headline never carries them. */
@@ -177,7 +241,7 @@ export function explain(e: unknown, o: ExplainOptions = {}): Problem {
     // The provider's reason with its fix, already in the person's words.
     if (s === 400 && e.code === KEY_REFUSED && raw.trim()) return { plain: raw.trim(), ...(o.what ? { what: o.what } : {}) };
     if (s === 409 && e.code === WORKTREE_TAKEN) return done(worktreeTaken(e, raw));
-    if (s === 401) return done({ plain: "You’re signed out of this workspace.", fix: settings("Sign in again", "hubs"), details: raw });
+    if (s === 401) return turnedAway(e, raw, o);
     if (s === 403) return done({ plain: "Desk wasn’t allowed to do that.", fix: askOr(settings("Open settings", "computer")), details: raw });
     if (s === 404) return done({ plain: "That isn’t there any more.", details: raw, ...(o.retry ? { fix: { label: "Retry", run: o.retry } } : {}) });
     if (s === 408 || s === 429) return done({ plain: "Desk is being asked for too much at once.", fix: withRetry(o), details: raw });

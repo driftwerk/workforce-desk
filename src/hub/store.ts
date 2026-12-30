@@ -3,7 +3,7 @@ import type { Prompt, Working } from "../chat/conversation";
 import type { Attachment, ToolCall } from "../chat/types";
 import { useChat } from "../chat/store";
 import { DeskHub, HubError, ROOM_PAGE } from "./client";
-import { explain, type ExplainOptions, type Problem } from "../ui/problem";
+import { byWorkspace, explain, setRefusers, type ExplainOptions, type Problem } from "../ui/problem";
 import { apply, onMachine, othersThan } from "./sessions";
 import type { DeskTransport } from "./transport";
 import { keyOf, LOCAL, machineOf, type MachineId } from "./machines";
@@ -100,6 +100,15 @@ interface DeskState {
   fail: (e: unknown, opts?: ExplainOptions) => void;
   clearError: () => void;
 }
+
+// Whose a refusal is, in the person's words: every window has this store.
+setRefusers((id) => {
+  const { hubs, rosterTrouble } = useChat.getState();
+  const hub = hubs.find((h) => h.id === id);
+  if (!hub) return null;
+  if (hub.local) return { label: "This computer", kind: "computer", signedOut: false };
+  return { label: hub.label, kind: hub.machine ? "machine" : "workspace", signedOut: rosterTrouble[id] === "signedOut" };
+});
 
 /** A member's answer to something said in a room, while it's on its way:
  *  what it has said so far and is doing, until it is posted. */
@@ -528,6 +537,21 @@ export const useDesk = create<DeskState>((set, get) => ({
   toNewest: async (roomId, thread) => {
     if (!isLive(get().windows[placeKey(roomId, thread)])) await get().page(roomId, thread, "newest");
   },
-  fail: (e, opts) => set({ error: explain(e, { localDown: !get().connected, ...opts }) }),
+  fail: (e, opts) => {
+    const said = () => explain(e, { localDown: !get().connected, ...opts });
+    const error = said();
+    set({ error });
+    // Whether its sign-in there has ended is read now, as Settings says it:
+    // the two agree, and what is shown says so.
+    if (byWorkspace(e))
+      void useChat
+        .getState()
+        .refreshRoster()
+        .then(() => {
+          const now = said();
+          if (get().error === error && now.plain !== error.plain) set({ error: now });
+        })
+        .catch(() => undefined);
+  },
   clearError: () => set({ error: null }),
 }));

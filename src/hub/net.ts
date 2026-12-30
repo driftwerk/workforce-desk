@@ -11,7 +11,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { BridgedSocket, once } from "./broker";
 import { devToken } from "./devTokens";
-import { direct, type Body, type DeskTransport } from "./transport";
+import { answeredBy, direct, type Body, type DeskTransport } from "./transport";
 
 /** Which hub: its id (what the native side knows it by) and, for the
  *  preview, where it is. */
@@ -60,7 +60,8 @@ const native = (hub: HubRef): DeskTransport => ({
 });
 
 /** Hub `hub`, as the page reaches it. */
-export const pairedHub = (hub: HubRef): DeskTransport => (inTauri ? native(hub) : direct({ url: hub.url, token: devToken(hub.id) }));
+export const pairedHub = (hub: HubRef): DeskTransport =>
+  answeredBy(hub, inTauri ? native(hub) : direct({ url: hub.url, token: devToken(hub.id) }));
 
 /** `body` as JSON, for a request. */
 export const jsonBody = (body: unknown): Body | undefined =>

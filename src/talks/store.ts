@@ -161,7 +161,7 @@ async function changing(hub: HubAccount, change: () => Promise<void>): Promise<v
 
 /** How this window makes a token on a paired hub for this computer's hub:
  *  the main window's alone, so a grid's window never mints. */
-type Mint = (remote: string, local: string, id: string, name: string) => Promise<Minted>;
+export type Mint = (remote: string, local: string, id: string, name: string) => Promise<Minted>;
 let mint: Mint | null = null;
 
 /** Where the person gives a hub a key: the main window's alone too, as its
@@ -191,6 +191,28 @@ const linking = new Map<string, Promise<void>>();
  *  than the one there now is given again with that one. */
 const linkedTimes = new Map<string, number>();
 const timesLinked = (id: string): number => linkedTimes.get(id) ?? 0;
+
+/** Keys being replaced after a sign-in (`./keys.ts`), by the linked hub's
+ *  id: an answer of yours waits for it, then uses the key it made. */
+const mending = new Map<string, Promise<void>>();
+
+/** Runs `mend` for the link to hub `id` with what makes keys, alone: after
+ *  any link being made to it, and before any made later. True from it: it
+ *  made a key. Nothing in a window that makes none. */
+export function mendAlone(id: string, mend: (mint: Mint) => Promise<boolean>): Promise<void> {
+  if (!mint) return Promise.resolve();
+  const make = mint;
+  const before = mending.get(id);
+  const run: Promise<void> = (async () => {
+    await before?.catch(() => undefined);
+    await linking.get(id)?.catch(() => undefined);
+    if (await mend(make)) linkedTimes.set(id, timesLinked(id) + 1);
+  })().finally(() => {
+    if (mending.get(id) === run) mending.delete(id);
+  });
+  mending.set(id, run);
+  return run;
+}
 
 /** What the native side says when it can't reach a workspace, before
  *  anything else (`Failure::Unreachable` in src-tauri/src/paired.rs). */
@@ -248,6 +270,7 @@ export async function decideTalk(ref: TalkRef, choice: Choice, until?: string): 
         const talk = known(ref);
         if (!talk || !(notLinked(e) || keyRefused(e))) throw e;
         if (!hub.local) throw new NoKey(keyRefused(e) ? KEY_ELSEWHERE : NOT_LINKED_THERE);
+        await mending.get(talk.hub)?.catch(() => undefined);
         if (timesLinked(talk.hub) === before) await linkFor(hub, talk);
         await decide().catch((again: unknown) => {
           throw keyRefused(again) ? new NoKey(KEY_REFUSED_AGAIN) : again;
@@ -307,6 +330,7 @@ export const resetTalks = (): void => {
   watched.clear();
   linking.clear();
   linkedTimes.clear();
+  mending.clear();
   latest.clear();
   useTalks.setState({ lists: {}, threads: {}, settings: {}, notTaken: {}, open: null });
 };

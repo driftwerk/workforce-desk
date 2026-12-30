@@ -20,6 +20,7 @@ import { readShownOn, shownGone } from "../library/shown";
 import { libraryGone, readLibrary } from "../library/store";
 import { dashboardsMoved } from "../dashboards/store";
 import { TALKS_FEATURE } from "../talks/api";
+import { keysMoved } from "../talks/keys";
 import { talksMoved } from "../talks/store";
 import { drainer } from "../rooms/engine";
 import { themeUnwanted, themeWanted } from "../theme/handOver";
@@ -321,6 +322,7 @@ export function followHubs(hubs: readonly HubAccount[]) {
           if (features.has(NEEDS_FEATURE)) void needsMoved(hub);
           if (features.has(CALENDARS_FEATURE)) void calendarsMoved(hub);
           if (features.has(TALKS_FEATURE)) void talksMoved(hub);
+          void keysMoved(hub);
           if (features.has(FEATURES.channelsPushed)) channelsAgain(hub);
           threadsMoved(hub.id);
           if (hub.local && features.has(FEATURES.appearance)) themeWanted(hub);

@@ -40,6 +40,7 @@ import { rememberFormerNames } from "../rooms/formerNames";
 import { resumePairing } from "../hubs/PairHub";
 import { NewRoom } from "../rooms/NewRoom";
 import { Rooms } from "../rooms/Rooms";
+import { KeyAsked } from "../talks/KeyAsked";
 import { linkWith, useTalks } from "../talks/store";
 import { mintSyncToken } from "../hub/boardSync";
 import { TalkPanel } from "../talks/TalkPanel";
@@ -548,6 +549,7 @@ export function App() {
         <MachineHandoffDialog />
         <LifecycleDialogs />
         <ShareAsk />
+        <KeyAsked />
         <SetupLauncher />
         {newCrew && <NewCrew onClose={() => setNewCrew(false)} />}
         <DeskReadyBanner readiness={readiness} onRetry={retryReady} />

@@ -21,8 +21,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
-import { brokered, BridgedSocket } from "./broker";
-import { DeskHub, HubError, OLDER_ENGINE, SILENT } from "./client";
+import { brokered, BridgedSocket, machineTransport } from "./broker";
+import { DeskHub, HubError, OLDER_ENGINE, SILENT, transportCall } from "./client";
 import { useDesk } from "./store";
 import type { Body, DeskSocket, DeskTransport } from "./transport";
 
@@ -372,6 +372,13 @@ describe("the brokered transport", () => {
     expect(await hub.agentConfig("scout")).toBe("name = 'x'");
     native.answer = () => ({ status: 200, contentType: "text/html", body: "<html>" });
     expect(((await hub.rooms().catch((x: unknown) => x)) as HubError).status).toBe(404);
+  });
+
+  it("says whose a 401 is and of what, without the query", async () => {
+    native.answer = () => ({ status: 401, contentType: "application/json", body: '{"error":"not allowed"}' });
+    const from = (t: DeskTransport) => transportCall(t, "GET", "/api/desk/rooms/search?q=SENTINEL").then(() => null, (e: unknown) => (e as HubError).from);
+    expect(await from(brokered)).toEqual({ hub: "local", method: "GET", path: "/api/desk/rooms/search" });
+    expect(await from(machineTransport("box"))).toEqual({ hub: "machine:box", method: "GET", path: "/api/desk/rooms/search" });
   });
 
   it("sends an agent's picture as its bytes", async () => {

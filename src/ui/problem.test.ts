@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HubError } from "../hub/client";
+import { DeskHub, hubCall, HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { plainError } from "./plainError";
+import { useChat } from "../chat/store";
+import type { HubAccount } from "../chat/types";
+import { answeredBy } from "../hub/transport";
 import { explain, readable, setSessionOpener, setSettingsOpener, setStarter } from "./problem";
 
 const j = (...p: string[]): string => p.join("");
@@ -15,12 +18,10 @@ beforeEach(() => {
 afterEach(() => setStarter(null));
 
 describe("explain: hub refusals", () => {
-  it("401 asks to sign in again, at the workspaces", () => {
+  it("a 401 that doesn't say whose it is claims no workspace is signed out", () => {
     const p = explain(new HubError(401, "unauthorized"));
-    expect(p.plain).toBe("You’re signed out of this workspace.");
-    expect(p.fix?.label).toBe("Sign in again");
-    p.fix?.run?.();
-    expect(useUi.getState().settings).toBe("hubs");
+    expect(p.plain).toBe("Desk wasn’t allowed to do that.");
+    expect(p.fix).toMatchObject({ label: "Ask Desk to fix it", ask: true });
     expect(p.details).toBe("unauthorized");
   });
 
@@ -277,5 +278,109 @@ describe("a worktree another session holds", () => {
     expect([e.code, e.holder]).toEqual([WORKTREE_TAKEN, "s-1"]);
     const none = await refusal(new Response(JSON.stringify({ error: "a folder", code: WORKTREE_TAKEN, holder: null }), { status: 409 }));
     expect(none.holder).toBeUndefined();
+  });
+});
+
+describe("explain: a hub that turns Desk away", () => {
+  const home: HubAccount = { id: "local", label: "This computer", url: "http://127.0.0.1:4100", local: true, revision: "a" };
+  const acme: HubAccount = { id: "acme", label: "Acme Hub", url: "https://acme.example.com", local: false, revision: "b" };
+  const beta: HubAccount = { id: "beta", label: "beta.example.com", url: "https://beta.example.com", local: false, revision: "c" };
+  const box: HubAccount = { id: "machine:box", label: "Build box", url: "http://box", local: false, machine: "box", revision: "d" };
+  const no = () => new Response(JSON.stringify({ error: "not allowed" }), { status: 401, headers: { "content-type": "application/json" } });
+  /** What asking `hub` for `path` throws, through the page's own way there. */
+  const refusedBy = (hub: HubAccount, method: string, path: string): Promise<unknown> => hubCall(hub, method, path).then(() => null, (e: unknown) => e);
+
+  /** Whether each workspace still lists its agents. */
+  let lists: Record<string, number>;
+  const refreshRoster = useChat.getState().refreshRoster;
+  beforeEach(() => {
+    lists = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (u: URL | string) => {
+        const url = new URL(u);
+        if (url.pathname !== "/api/agents") return no();
+        const status = lists[url.host] ?? 200;
+        return new Response(JSON.stringify({ agents: [] }), { status, headers: { "content-type": "application/json" } });
+      }),
+    );
+    useChat.setState({ hubs: [home, acme, beta, box], roster: [], rosterErrors: {}, rosterTrouble: {}, refreshRoster });
+    useDesk.setState({ error: null });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useChat.setState({ hubs: [], rosterTrouble: {}, rosterErrors: {} });
+    useDesk.setState({ error: null });
+  });
+
+  it("names the workspace whose sign-in has ended, however its name reads", async () => {
+    useChat.setState({ rosterTrouble: { acme: "signedOut", beta: "signedOut" } });
+    for (const [hub, plain] of [
+      [acme, "You’re signed out of Acme Hub."],
+      [beta, "You’re signed out of beta.example.com."],
+    ] as const) {
+      useUi.setState({ settings: null });
+      const p = explain(await refusedBy(hub, "GET", "/api/desk/library"));
+      expect(p.plain).toBe(plain);
+      expect(p.fix?.label).toBe("Sign in again");
+      p.fix?.run?.();
+      expect(useUi.getState().settings).toBe("hubs");
+    }
+  });
+
+  it("says what a workspace refused, never that you're signed out, while its sign-in works", async () => {
+    const read = explain(await refusedBy(acme, "GET", "/api/monitors/sort-rules?owner=SENTINEL"));
+    expect(read.plain).toBe("Acme Hub wouldn’t show Desk mail sorting.");
+    expect(read.details).toBe("GET /api/monitors/sort-rules: not allowed");
+    expect(explain(await refusedBy(beta, "POST", "/api/desk/rooms")).plain).toBe("beta.example.com wouldn’t let Desk change rooms.");
+    const retry = vi.fn();
+    const told = explain(await refusedBy(acme, "GET", "/api/x"), { what: "reading its rules", retry });
+    expect(told.plain).toBe("Acme Hub refused this: reading its rules.");
+    expect(told.fix).toMatchObject({ label: "Retry", run: retry });
+    for (const p of [read, told]) p.fix?.run?.();
+    expect(useUi.getState().settings).not.toBe("hubs");
+  });
+
+  it("never takes a refusal by this computer's own hub, or a machine's, for a workspace signed out", async () => {
+    // Even where Settings would call the sign-in there ended.
+    useChat.setState({ rosterTrouble: { local: "signedOut", "machine:box": "signedOut" } });
+    const admin = (id: string) =>
+      answeredBy({ id }, {
+        fetch: async () => no(),
+        socket: () => {
+          throw new Error("no socket here");
+        },
+      });
+    const refusals = [
+      await refusedBy(home, "GET", "/api/desk/sync-hubs"),
+      await refusedBy(box, "GET", "/api/desk/sessions"),
+      await new DeskHub(admin("local")).rooms().catch((e: unknown) => e),
+      await new DeskHub(admin("machine:box")).rooms().catch((e: unknown) => e),
+    ];
+    expect(refusals.map((e) => explain(e).plain)).toEqual([
+      "This computer wouldn’t show Desk boards.",
+      "Build box wouldn’t show Desk sessions.",
+      "This computer wouldn’t show Desk rooms.",
+      "Build box wouldn’t show Desk rooms.",
+    ]);
+    for (const e of refusals) {
+      const { fix } = explain(e);
+      expect(fix?.label).not.toBe("Sign in again");
+      fix?.alt?.run?.();
+      expect(useUi.getState().settings).not.toBe("hubs");
+    }
+  });
+
+  it("reads whether the sign-in works as Settings does, so what is shown agrees with it", async () => {
+    lists["acme.example.com"] = 401;
+    useDesk.getState().fail(await refusedBy(acme, "GET", "/api/desk/library"));
+    expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library.");
+    await vi.waitFor(() => expect(useDesk.getState().error?.plain).toBe("You’re signed out of Acme Hub."));
+    expect(useChat.getState().rosterTrouble.acme).toBe("signedOut");
+
+    lists["acme.example.com"] = 200;
+    useDesk.getState().fail(await refusedBy(acme, "GET", "/api/desk/library"));
+    await vi.waitFor(() => expect(useDesk.getState().error?.plain).toBe("Acme Hub wouldn’t show Desk the Library."));
+    expect(useChat.getState().rosterTrouble.acme).toBeUndefined();
   });
 });
