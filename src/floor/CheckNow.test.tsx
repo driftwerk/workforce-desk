@@ -217,6 +217,17 @@ describe("a full login, checked all the same", () => {
     expect(lines()).toEqual([]);
   });
 
+  it("sends nothing to a hub paired again while its dialog was open, and says so", async () => {
+    const checkAnyway = vi.fn(async (_body: unknown) => EMPTY);
+    await show({ check: answering(FULL), checkAnyway });
+    await click("Check anyway…");
+    act(() => useChat.setState({ hubs: [hub("local", { revision: "t-again" })] }));
+    await click(GO_AHEAD);
+    expect(checkAnyway).not.toHaveBeenCalled();
+    expect(routes()).not.toContain("POST local /api/desk/accounts/check");
+    expect(screen.getByRole("dialog").textContent).toContain("The connection was set up again since that check. Nothing was sent. Press Check now first.");
+  });
+
   it("shows why the hub refused, and leaves the entry as it was", async () => {
     const checkAnyway = vi.fn((_body: unknown) => Promise.reject<UsageCheck>(new Error("Its sign-in changed just now.")));
     await show({ check: answering(FULL), checkAnyway });

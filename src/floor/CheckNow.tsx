@@ -35,6 +35,9 @@ const same = (hub: HubAccount): boolean => {
   return now?.url === hub.url && now.revision === hub.revision;
 };
 
+/** Why a yes wasn't sent: it was for the login as that hub was then. */
+const PAIRED_AGAIN = "The connection was set up again since that check. Nothing was sent. Press Check now first.";
+
 /** What one hub's check came to; `moved`: it was paired again meanwhile. */
 type Found = { kind: "checked"; checks: UsageCheck[] } | { kind: "older" } | { kind: "failed"; why: string } | { kind: "moved" };
 
@@ -90,6 +93,7 @@ export function CheckNow({ hubIds, kind }: { hubIds: readonly string[]; kind?: P
     setAsking(key);
     try {
       const went = await askCost([text, "Checking it now may be charged as extra usage."], () => {
+        if (!same(hub)) return Promise.reject(new Error(PAIRED_AGAIN));
         setReading(true);
         return floorOf(hub)
           .checkAnyway(account)
