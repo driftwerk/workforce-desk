@@ -441,6 +441,15 @@ it("asks for each account it moves sessions off by itself, then makes this one t
   expect(hub.updateAccount).toHaveBeenCalledExactlyOnceWith("a-s", { isDefault: true });
 });
 
+it("takes the second click of a double click for no yes to the next account", async () => {
+  const hub = await switching();
+  await press(GO_AHEAD);
+  expect(screen.getByRole("dialog").textContent).toContain("Moving a-p may be charged.");
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: GO_AHEAD }), { detail: 2 }));
+  expect(hub.switchAllAnyway.mock.calls).toEqual([["a-w", "a-s"]]);
+  expect(screen.getByRole("dialog").textContent).toContain("Moving a-p may be charged.");
+});
+
 it("stops at a no: what has moved stays moved, and the default stays as it was", async () => {
   const hub = await switching();
   await press(GO_AHEAD);

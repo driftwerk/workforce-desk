@@ -29,7 +29,8 @@ export function Confirm({
   /** The answer was no, for good: the red button goes, and what was said
    *  stays to be read. */
   over?: boolean;
-  /** After a failure the keyboard goes to Cancel, so an Enter still held
+  /** Each press is one yes: the second click of a double click is none, and
+   *  after a failure the keyboard goes to Cancel, so an Enter still held
    *  down never presses the button again. */
   onePress?: boolean;
   /** "signal" for something asked about that removes nothing: the button is
@@ -77,7 +78,7 @@ export function Confirm({
           Cancel
         </button>
         {!over && (
-          <button type="button" className={`btn btn-${tone}`} disabled={busy || disabled} onClick={() => void go()}>
+          <button type="button" className={`btn btn-${tone}`} disabled={busy || disabled} onClick={(e) => !(onePress && e.detail > 1) && void go()}>
             {busy ? `${action}…` : action}
           </button>
         )}

@@ -67,10 +67,23 @@ describe("what may be charged", () => {
     const again = "Work is at its limit, and Desk can't read whether its extra usage is on. ".repeat(4).trim();
     const anyway = vi.fn(() => Promise.reject<string>(atLimit(again)));
     await start(() => Promise.reject(atLimit()), anyway);
+    within(dialog()).getByRole("button", { name: GO_AHEAD }).focus();
     await press(GO_AHEAD);
     expect(dialog().textContent).toContain(again);
     expect(anyway).toHaveBeenCalledTimes(1);
     expect(document.activeElement?.textContent).toBe("Cancel");
+  });
+
+  it("takes the second click of a double click for no yes to a refusal that came between", async () => {
+    const anyway = vi.fn(() => Promise.reject<string>(atLimit("Another warning.")));
+    await start(() => Promise.reject(atLimit()), anyway);
+    await press(GO_AHEAD);
+    const accept = within(dialog()).getByRole("button", { name: GO_AHEAD }) as HTMLButtonElement;
+    expect(accept.disabled).toBe(false);
+    await act(async () => void fireEvent.click(accept, { detail: 2 }));
+    expect(anyway).toHaveBeenCalledTimes(1);
+    await act(async () => void fireEvent.click(accept, { detail: 1 }));
+    expect(anyway).toHaveBeenCalledTimes(2);
   });
 
   it("takes nothing back when closed while it runs: what came of it is still told", async () => {
