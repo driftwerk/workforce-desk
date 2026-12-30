@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { warnsOfCharge } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { DeskExtras } from "../hub/types";
+import { hubSaid } from "../ui/hubSaid";
 import { plainError } from "../ui/plainError";
 import { since } from "../floor/time";
 import { openLocalDm, openSession, useKnownSession, useLocalAgent } from "./people";
@@ -114,14 +116,15 @@ function SuggestionCard({ mentioned, inline }: { mentioned: Mentioned; inline: b
   const knownAgent = useLocalAgent(subject?.kind === "agent" ? subject.id : null);
   const opens = subject?.kind === "session" ? knownSession : !!knownAgent;
   const text = live?.text || mentioned.text;
+  const charged = warnsOfCharge(text);
 
   const act = async (what: "accept" | "dismiss") => {
     setBusy(what);
     setProblem(null);
     try {
-      await (what === "accept" ? accept(mentioned.id) : dismiss(mentioned.id));
+      await (what === "accept" ? accept(mentioned.id, text) : dismiss(mentioned.id));
     } catch (e) {
-      setProblem(plainError(e));
+      setProblem(charged ? hubSaid(e) : plainError(e));
     }
     setBusy(null);
   };
@@ -137,7 +140,7 @@ function SuggestionCard({ mentioned, inline }: { mentioned: Mentioned; inline: b
       <span className="dm-suggestion-text">{text}</span>
       {state === "open" ? (
         <span className="dm-action-buttons">
-          <button type="button" className="btn btn-signal" disabled={busy !== null} onClick={() => void act("accept")}>
+          <button type="button" className="btn btn-signal" disabled={busy !== null} onClick={(e) => !(charged && e.detail > 1) && void act("accept")}>
             {busy === "accept" ? "Doing it…" : "Do it"}
           </button>
           {subject && opens && (

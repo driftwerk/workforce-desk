@@ -1,7 +1,7 @@
 import { heardSettled } from "../rooms/settled";
 import { useEffect } from "react";
 import { create } from "zustand";
-import { HubError, type DeskHub } from "../hub/client";
+import { HubError, warnsOfCharge, type DeskHub } from "../hub/client";
 import { deskListeners, useDesk } from "../hub/store";
 import type { ActivityEvent, ActivityFilter, DeskEvent, Manager, Overview, Suggestion } from "../hub/types";
 import { matches, mergeEvents } from "./activity";
@@ -78,7 +78,9 @@ interface OverviewStore {
   loadSuggestions: () => Promise<void>;
   /** Reads the suggestions once, for the messages that show them. */
   wantSuggestions: () => void;
-  accept: (id: string) => Promise<void>;
+  /** `text`: what its card says. One that warns of a charge is accepted as
+   *  the person, as the hub takes that yes from no one else. */
+  accept: (id: string, text: string) => Promise<void>;
   dismiss: (id: string) => Promise<void>;
   decide: (sessionId: string, approvalId: string, decision: "allow" | "deny") => Promise<void>;
 }
@@ -196,10 +198,10 @@ export const useOverview = create<OverviewStore>((set, get) => ({
       .loadSuggestions()
       .finally(() => (asking = null));
   },
-  accept: async (id) => {
+  accept: async (id, text) => {
     const hub = hubNow();
     if (!hub) return;
-    await hub.acceptSuggestion(id);
+    await (warnsOfCharge(text) ? hub.acceptCharged(id) : hub.acceptSuggestion(id));
     set((s) => ({ suggestions: { ...s.suggestions, [id]: { ...(s.suggestions[id] ?? stub(id)), state: "done" } } }));
   },
   dismiss: async (id) => {
