@@ -2,6 +2,7 @@
 // and a grid pane build theirs from this one list, each adding its own
 // (where it shows, and taking it away).
 
+import { orAsk } from "../cost/ask";
 import { useChargeActions } from "../crew/ChargeBadge";
 import { OWN_SIGN_IN_LABEL, accountsOf, accountsOn, hasAccounts, ownSignInWorks } from "../engines/accounts";
 import { askMove, canMove, sessionSubject } from "../groups/move";
@@ -11,10 +12,11 @@ import { askHandoff } from "../handoff/store";
 import { handOnTo, useMachineHandoff } from "../handoff/machineStore";
 import { useMachines } from "../hub/engines";
 import { LOCAL, machineOf, sessionKey } from "../hub/machines";
-import { hubFor, useDesk } from "../hub/store";
+import { hubFor } from "../hub/store";
 import type { Session } from "../hub/types";
 import { useLinePanel } from "../line/panel";
 import { machineSaid } from "../machines/words";
+import { failSaid } from "../ui/hubSaid";
 import type { MenuEntry } from "../ui/Menu";
 import { sessionNotifications } from "./notifications";
 import { approvalsSwitchable, lifecycleActions, sessionActions, setApprovalsInDesk } from "./actions";
@@ -49,11 +51,17 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
         onSelect: () => useMachineHandoff.getState().open({ key: sessionKey(session), to }),
       }))
     : [];
-  const fail = useDesk.getState().fail;
   // Another account for a session Desk started (one in a terminal of its
   // own is moved there).
   const accounts = hasAccounts(session.caps) && !session.terminalId && session.origin === "desk" ? accountsOf(allAccounts, session.engine) : [];
-  const onAccount = (to: string | null) => void hubFor(session)?.switchAccount(session.id, to).catch(fail);
+  const onAccount = (to: string | null) => {
+    const hub = hubFor(session);
+    if (!hub) return;
+    void orAsk(
+      () => hub.switchAccount(session.id, to),
+      () => hub.switchAccountAnyway(session.id, to),
+    ).catch(failSaid);
+  };
   const account: MenuEntry[] = [
     // Only an account whose sign-in the hub can read is one to move to.
     ...accounts

@@ -168,6 +168,9 @@
   flex-direction: column;
   gap: 2px;
 }
+.usage-check-anyway {
+  margin-left: 8px;
+}
 .usage-check-lines:empty {
   display: none;
 }

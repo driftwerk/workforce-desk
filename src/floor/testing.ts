@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import type { HubAccount } from "../chat/types";
-import type { FloorView, Need, UsageChecks, UsageView, Who, Work } from "../hub/types";
+import type { FloorView, Need, UsageCheck, UsageChecks, UsageView, Who, Work } from "../hub/types";
 import type { HubFloor } from "./store";
 
 export const NOW = Date.parse("2026-10-29T16:42:00Z");
@@ -86,6 +86,8 @@ export interface FakeHub {
   /** Check now's answer to the `kind` asked of, if any: a rejection
    *  answers 500 with its message; null is a hub without the route. */
   check: ((kind: string | null) => Promise<UsageChecks>) | null;
+  /** The read of one full login all the same, by what was sent: as `check`. */
+  checkAnyway: ((body: unknown) => Promise<UsageCheck>) | null;
 }
 
 export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
@@ -96,6 +98,7 @@ export const fakeHub = (over: Partial<FakeHub> = {}): FakeHub => ({
   days: [],
   decided: [],
   check: null,
+  checkAnyway: null,
   ...over,
 });
 
@@ -119,6 +122,13 @@ export const fakeFetch = (hubs: Record<string, FakeHub>) =>
         ? h.check(url.searchParams.get("kind")).then(
             (answer) => json(answer),
             (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, 500),
+          )
+        : new Response("Not Found", { status: 404 });
+    if (route === "POST /api/desk/accounts/check")
+      return h.checkAnyway
+        ? h.checkAnyway(JSON.parse(String(init?.body))).then(
+            (answer) => json(answer),
+            (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, 409),
           )
         : new Response("Not Found", { status: 404 });
     if (route === "POST /api/desk/needs/decide") {
