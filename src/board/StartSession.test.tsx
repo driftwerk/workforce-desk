@@ -149,6 +149,20 @@ describe("Start a session on a ticket: one that may be charged", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("starts nothing where the hub turns the yes down, and says why whole in the form", async () => {
+    const over = `Work isn't held for Fable any more, so nothing was started. ${"Start it again and the hub will take it as any other. ".repeat(4)}`.trim();
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    anyway.mockRejectedValue(new HubError(409, over));
+    const onClose = await begin();
+    await press(GO_AHEAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(over);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(anyway).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Start session" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("reads the ticket when the answer to the yes never came: given, it is done", async () => {
     assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
     anyway.mockRejectedValue(new HubError(504, "timed out"));

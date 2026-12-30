@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { backTo, orAskToStart } from "../cost/ask";
 import { ENGINE_TITLE, startable } from "../engines/engines";
-import { atLimit } from "../hub/client";
+import { atLimit, turnedDown } from "../hub/client";
 import { useDesk, localSessions } from "../hub/store";
 import type { Engine, EngineInfo, Ticket, ToNewSession } from "../hub/types";
 import { useHubOf, useMachines, keyOf, LOCAL, type MachineId } from "../machines/engines";
@@ -132,6 +132,7 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
     setBusy(true);
     setProblem(null);
     let started: { id: string; name: string } | null = null;
+    let saidYes = false;
     try {
       const had = new Set(sessionsOf(t));
       let made: string | null;
@@ -157,8 +158,9 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
         const gained = (x: Ticket) => sessionsOf(x).find((id) => !had.has(id));
         const went = await orAskToStart(
           () => useBoard.getState().assign(t.id, to),
-          () =>
-            useBoard
+          () => {
+            saidYes = true;
+            return useBoard
               .getState()
               .assignAnyway(t.id, to)
               .catch(async (e: unknown) => {
@@ -166,7 +168,8 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
                 const now = mayHaveHappened(e) ? await localHub.ticket(t.id).catch(() => null) : null;
                 if (now && gained(now)) return now;
                 throw e;
-              }),
+              });
+          },
         );
         if (!went) {
           setBusy(false);
@@ -189,7 +192,7 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
       setProblem(
         started
           ? `${started.name} did start on ${where}, but the ticket couldn’t be given to it (${plainError(err)}). It is running: don’t start another.`
-          : atLimit(err)
+          : atLimit(err) || (saidYes && turnedDown(err))
             ? err.message
             : plainError(err),
       );

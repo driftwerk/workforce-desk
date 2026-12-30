@@ -9,7 +9,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { GO_AHEAD, MAY_BE_CHARGED } from "../cost/CostDialog";
 import { ENGINE_TITLE } from "../engines/engines";
-import { atLimit, type DeskHub } from "../hub/client";
+import { atLimit, turnedDown, type DeskHub } from "../hub/client";
 import { sessionKey } from "../hub/machines";
 import { useDesk, hubOf } from "../hub/store";
 import type { Engine, HandoffPreview, Session } from "../hub/types";
@@ -141,6 +141,14 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
       // Closed meanwhile: said where the person is now.
       if (!shown.current) return failSaid(e);
       if (!toMachine && atLimit(e)) return setWarned({ of: engine, said: e.message });
+      // It took no yes for this, as when the hold is over: the warning goes
+      // with it, so the next press is a first ask again. The keyboard goes to
+      // Cancel, for what is said to be read first.
+      if (warning && turnedDown(e)) {
+        setWarned(null);
+        setPreviewed(null);
+        cancel.current?.focus();
+      }
       setProblem(hubSaid(e));
     }
   };
@@ -223,8 +231,8 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
         <button ref={cancel} type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        {/* The second click of a double click is never the yes to a warning. */}
-        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => !(warning && e.detail > 1) && void go()}>
+        {/* The second click of a double click is never the yes to a warning, nor a new ask once one was turned down. */}
+        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => e.detail <= 1 && void go()}>
           {busy ? "Continuing…" : warning ? GO_AHEAD : `Continue on ${where}`}
         </button>
       </footer>

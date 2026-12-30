@@ -4,7 +4,7 @@ import { OWN_SIGN_IN, OWN_SIGN_IN_LABEL, accountOfChoice, accountsOf, accountsOn
 import { ENGINE_TITLE, answersInDesk, defaultCaps, modelTitle, startable } from "../engines/engines";
 import { ModelSelect } from "../engines/ModelSelect";
 import { backTo, orAskToStart } from "../cost/ask";
-import { atLimit } from "../hub/client";
+import { atLimit, turnedDown } from "../hub/client";
 import { pluginEnv } from "../grids/terminals";
 import { useChat } from "../chat/store";
 import { GroupChoice } from "./GroupChoice";
@@ -328,6 +328,7 @@ export function NewSession({
     const withCopy = o.copy ?? useCopy;
     const before = await idsNow(() => hub.sessions());
     let startedAs = { cwd: "", name: "" };
+    let saidYes = false;
     try {
       // On a machine, its own path: `~` (and nothing typed) is its home.
       const at = remote ? onMachine(folder || "~", await homeWithin(() => machineHome(runOn), runOn)) : folder;
@@ -348,7 +349,11 @@ export function NewSession({
       };
       // What may be charged here is asked first; a machine's refusal is only
       // said, below.
-      const went = remote ? { done: await hub.start(asks) } : await orAskToStart(() => hub.start(asks), () => hub.startAnyway(asks));
+      const anyway = () => {
+        saidYes = true;
+        return hub.startAnyway(asks);
+      };
+      const went = remote ? { done: await hub.start(asks) } : await orAskToStart(() => hub.start(asks), anyway);
       if (!went) return backTo(startButton);
       const s = went.done;
       // Where no model was offered, the folder keeps what it said, and only
@@ -390,6 +395,8 @@ export function NewSession({
           makeIt: make ? () => void make() : null,
         });
         if (own) setProblem(own);
+        // The hub took no yes for it, and says why: whole, as the warning was.
+        else if (saidYes && turnedDown(err)) setProblem({ plain: err.message });
         else {
           const safe = !mayHaveHappened(err) || seen?.kind === "absent";
           fail(err, { what: "starting a session", ...(safe ? { retry: () => mounted.current && void again.current() } : {}) });

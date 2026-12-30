@@ -10,7 +10,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { OWN_SIGN_IN, OWN_SIGN_IN_LABEL, accountOfChoice, accountsOf, defaultChoice, hasAccounts, ownSignInWorks, useAccounts } from "../engines/accounts";
 import { ENGINE_TITLE, defaultCaps, startable } from "../engines/engines";
 import { useSessionName } from "../groups/names";
-import { atLimit, HubError, noRoute } from "../hub/client";
+import { atLimit, HubError, noRoute, turnedDown } from "../hub/client";
 import { sessionKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import type { Engine, EngineInfo, HandoffPlace, HandoffPreview, HandoffSource, Session } from "../hub/types";
@@ -256,6 +256,14 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
       // Closed meanwhile: said where the person is now.
       if (!shown.current) return failSaid(noRoute(e) ? new Error(TOO_OLD) : e);
       if (atLimit(e)) return setWarned({ of: askedKey, said: e.message });
+      // It took no yes for this, as when the hold is over: the warning goes
+      // with it, so the next press is a first ask again. The keyboard goes to
+      // Cancel, for what is said to be read first.
+      if (warning && turnedDown(e)) {
+        setWarned(null);
+        setPreviewed(null);
+        cancel.current?.focus();
+      }
       // The group asks before each handoff, though the preview didn't say:
       // its words, and the person's yes.
       if (e instanceof HubError && e.status === 409 && /confirm it/i.test(e.message)) {
@@ -538,8 +546,8 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
         <button ref={cancel} type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        {/* The second click of a double click is never the yes to a warning. */}
-        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => !(warning && e.detail > 1) && void go()}>
+        {/* The second click of a double click is never the yes to a warning, nor a new ask once one was turned down. */}
+        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => e.detail <= 1 && void go()}>
           {busy ? "Handing over…" : warning ? GO_AHEAD : back ? `Hand back to ${backName}` : goalOnly ? `Start ${targetTitle} with the goal` : `Continue in ${targetTitle}`}
         </button>
       </footer>

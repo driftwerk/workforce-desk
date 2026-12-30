@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useCost } from "../cost/ask";
 import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
 import { HubError, type DeskHub } from "../hub/client";
@@ -433,6 +433,22 @@ describe("a start that may be charged", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(hub.startAnyway).not.toHaveBeenCalled();
     expect(useDesk.getState().openId).toBe("s-1");
+  });
+
+  it("starts nothing where the hub turns the yes down, says why whole, and asks as at first when tried again", async () => {
+    const over = `Work isn't held for Fable any more, so nothing was started. ${"Start it again and the hub will take it as any other. ".repeat(4)}`.trim();
+    const hub = heldHub({ startAnyway: vi.fn(() => Promise.reject(new HubError(409, over))) });
+    const onClose = await begin(hub);
+    await press(GO_AHEAD);
+    expect(over.length).toBeGreaterThan(200);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(over)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useDesk.getState().openId).toBeNull();
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start" })));
+    expect(hub.start).toHaveBeenCalledTimes(2);
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
   });
 
   it("looks for the session when the answer to the yes never came, and starts no second", async () => {

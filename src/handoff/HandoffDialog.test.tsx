@@ -466,6 +466,30 @@ describe("a handoff that may be charged", () => {
     expect(hub.handoff).not.toHaveBeenCalled();
   });
 
+  it.each(["the preview", "a refusal"])("drops a warning from %s once the hub turns its yes down, says why whole, and asks as at first", async (from) => {
+    const over = `This login isn't held any more, so nothing was started. ${"Go on again and the hub will take it as any other. ".repeat(4)}`.trim();
+    use(fakeHub(async () => previewOf({ mayCharge: from === "the preview" ? WARNING : null })));
+    await openDialog();
+    if (from === "a refusal") {
+      hub.handoff.mockRejectedValueOnce(new HubError(409, WARNING, "at_limit"));
+      await ready("Continue in Codex");
+      await press("Continue in Codex");
+      hub.handoff.mockClear();
+    }
+    hub.handoffAnyway.mockRejectedValueOnce(new HubError(409, over));
+    await ready(GO_AHEAD);
+    await press(GO_AHEAD);
+    expect(within(dialog()).getByRole("alert").textContent).toBe(over);
+    expect(within(dialog()).queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    expect(document.activeElement).toBe(button("Cancel"));
+    expect(opened).toEqual([]);
+    await act(async () => void fireEvent.click(button("Continue in Codex"), { detail: 2 }));
+    expect(hub.handoff).not.toHaveBeenCalled();
+    await press("Continue in Codex");
+    expect(hub.handoff).toHaveBeenCalledTimes(1);
+    expect(hub.handoffAnyway).toHaveBeenCalledTimes(1);
+  });
+
   it("takes no other refusal for this warning, and says it whole", async () => {
     use(fakeHub());
     hub.handoff.mockRejectedValueOnce(new HubError(409, WARNING));

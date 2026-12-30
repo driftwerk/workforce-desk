@@ -171,6 +171,22 @@ describe("continuing here where it may be charged", () => {
     expect(home.machineHandoffAnyway).toHaveBeenCalledTimes(1);
   });
 
+  it("drops the warning once the hub turns its yes down, says why whole, and asks as at first", async () => {
+    const over = `This login isn't held any more, so nothing was started. ${"Go on again and the hub will take it as any other. ".repeat(4)}`.trim();
+    home.machineHandoffPreview!.mockResolvedValue(previewOf({ engine: "claude", mayCharge: WARNING }));
+    await show();
+    home.machineHandoffAnyway!.mockRejectedValueOnce(new HubError(409, over));
+    await ready(GO_AHEAD);
+    await press(GO_AHEAD);
+    expect(screen.getByRole("alert").textContent).toBe(over);
+    expect(screen.queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    expect(document.activeElement).toBe(button("Cancel"));
+    expect(opened).toEqual([]);
+    await press(PLAIN);
+    expect(home.machineHandoff).toHaveBeenCalledTimes(1);
+    expect(home.machineHandoffAnyway).toHaveBeenCalledTimes(1);
+  });
+
   it("counts a warning for the engine it was of alone, also while the next is read", async () => {
     let answer!: (p: HandoffPreview) => void;
     home.machineHandoffPreview!.mockResolvedValueOnce(previewOf({ engine: "claude", mayCharge: WARNING })).mockImplementationOnce(() => new Promise((r) => (answer = r)));

@@ -148,7 +148,7 @@ describe("a start that may be charged", () => {
     expect(came).toEqual({});
   });
 
-  it.each([new HubError(504, "timed out"), new TypeError("gone"), new HubError(400, "/w is not a folder")])("closes on any other failure, so its button can't start a second", async (e) => {
+  it.each([new HubError(504, "timed out"), new TypeError("gone"), new HubError(400, "/w is not a folder"), new HubError(409, "It isn't held any more.")])("closes on any other failure, so its button can't start a second", async (e) => {
     const anyway = vi.fn(() => Promise.reject<string>(e));
     const came = await begin(anyway);
     await press(GO_AHEAD);
