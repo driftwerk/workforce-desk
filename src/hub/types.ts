@@ -2729,11 +2729,14 @@ export interface TicketMove {
   after?: string;
 }
 
+/** A ticket given to a session started for it on this computer. */
+export type ToNewSession = { newSession: { path: string; engine: Engine; model?: string } };
+
 /** Whom a ticket goes to; null takes it off whoever has it. */
 export type AssignTo =
   | { session: string }
   | { agent: string }
-  | { newSession: { path: string; engine: Engine; model?: string } }
+  | ToNewSession
   /** A session Desk started on one of the person's machines for the ticket. */
   | { machineSession: { machine: string; id: string; name: string } }
   | null;

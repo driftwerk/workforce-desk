@@ -41,6 +41,7 @@ afterEach(() => vi.restoreAllMocks());
 const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   sessions: (h) => h.sessions(),
   start: (h) => h.start({ engine: "claude", cwd: "/w" } as never),
+  startAnyway: (h) => h.startAnyway({ engine: "claude", cwd: "/w" } as never),
   spend: (h) => h.spend("week" as never, "engine" as never, 10),
   engines: (h) => h.engines(),
   features: (h) => h.features(),
@@ -138,6 +139,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   handoffStarted: (h) => h.handoffStarted("s1", "s2", true),
   machineHandoffPreview: (h) => h.machineHandoffPreview("m1", "s1", { engine: "codex", goalOnly: true }),
   machineHandoff: (h) => h.machineHandoff("m1", "s1", { engine: "claude", folder: "/Users/me/x", egressConfirmed: true }),
+  machineHandoffAnyway: (h) => h.machineHandoffAnyway("m1", "s1", { engine: "claude", folder: "/Users/me/x", egressConfirmed: true }),
   lineage: (h) => h.lineage("s1"),
   memorySummary: (h) => h.memorySummary("a"),
   agentDocuments: (h) => h.agentDocuments("a"),
@@ -172,6 +174,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   moveTicket: (h) => h.moveTicket("t1", { state: "doing", before: "t2" }),
   needTicket: (h) => Promise.all([h.needTicket("t1", "t2", true), h.needTicket("t1", "t2", false)]),
   assignTicket: (h) => h.assignTicket("t1", { session: "s1" }),
+  assignTicketAnyway: (h) => h.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } }),
   ticketStartText: (h) => h.ticketStartText("t1", "devbox"),
   leftFilter: (h) => h.leftFilter("t1", true),
   ticketHistory: (h) => Promise.all([h.ticketHistory("t1"), h.ticketHistory("t1", "e1")]),
@@ -188,6 +191,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   manager: (h) => h.manager(),
   suggestions: (h) => h.suggestions(),
   acceptSuggestion: (h) => h.acceptSuggestion("g1"),
+  acceptCharged: (h) => h.acceptCharged("g1"),
   dismissSuggestion: (h) => h.dismissSuggestion("g1"),
   undoDecision: (h) => h.undoDecision("d1"),
   answerItem: (h) => h.answerItem("i1", "Wait for green"),
@@ -365,12 +369,20 @@ describe("the person's yes to a charge", () => {
     await hub.switchAllAnyway("a1", "a2");
     await hub.handoffAnyway("s1", { engine: "claude", account: "a2" });
     await floorOf(box).checkAnyway(null);
+    await hub.startAnyway({ engine: "claude", name: "atlas", cwd: "/w" });
+    await hub.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } });
+    await hub.machineHandoffAnyway("devbox", "s7", { engine: "claude", folder: "/w" });
+    await hub.acceptCharged("g1");
     expect(recorded).toEqual([]);
     expect(sent).toEqual([
       { to: "POST http://127.0.0.1:9/api/desk/sessions/s1/account", body: { account: null, mayCost: true } },
       { to: "POST http://127.0.0.1:9/api/desk/accounts/switch-all", body: { engine: "claude", from: "a1", to: "a2", mayCost: true } },
       { to: "POST http://127.0.0.1:9/api/desk/sessions/s1/handoff", body: { engine: "claude", account: "a2", mayCost: true } },
       { to: "POST http://127.0.0.1:9/api/desk/accounts/check", body: { account: null, mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/sessions", body: { engine: "claude", name: "atlas", cwd: "/w", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/tickets/t1/assign", body: { to: { newSession: { path: "/w", engine: "claude" } }, mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/machines/devbox/sessions/s7/handoff", body: { engine: "claude", folder: "/w", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/suggestions/g1/accept", body: undefined },
     ]);
   });
 
@@ -386,6 +398,19 @@ describe("the person's yes to a charge", () => {
     await hub.allowAsked("s1");
     expect(sent).toEqual([]);
     expect(bodies).toEqual([{ account: "a2", warnsOfCost: true }, { engine: "claude", from: "a1", to: "a2", warnsOfCost: true }, { engine: "codex" }, undefined, undefined]);
+  });
+
+  it("adds nothing to a first start, ticket or move here, which go as they always did", async () => {
+    const sent = answering({});
+    const bodies: unknown[] = [];
+    const transport = { ...recording().transport, fetch: async (_m: string, _p: string, body?: Body) => (bodies.push(body && JSON.parse(String(body.data))), Response.json({})) };
+    const hub = new DeskHub(transport, () => box);
+    await hub.start({ engine: "claude", name: "atlas", cwd: "/w" });
+    await hub.assignTicket("t1", { newSession: { path: "/w", engine: "claude" } });
+    await hub.machineHandoff("devbox", "s7", { engine: "claude", folder: "/w" });
+    await hub.acceptSuggestion("g1");
+    expect(sent).toEqual([]);
+    expect(bodies).toEqual([{ engine: "claude", name: "atlas", cwd: "/w" }, { to: { newSession: { path: "/w", engine: "claude" } } }, { engine: "claude", folder: "/w" }, undefined]);
   });
 
   it("is sent once, and a refusal keeps the hub's own words", async () => {
@@ -404,7 +429,8 @@ describe("the person's yes to a charge", () => {
     const { transport, recorded } = recording();
     const sent = answering({});
     const hub = new DeskHub(transport);
-    for (const yes of [hub.switchAccountAnyway("s1", null), hub.switchAllAnyway("a1", null), hub.handoffAnyway("s1", {})]) await expect(yes).rejects.toMatchObject({ status: 503 });
+    for (const yes of [hub.switchAccountAnyway("s1", null), hub.switchAllAnyway("a1", null), hub.handoffAnyway("s1", {}), hub.startAnyway({ engine: "claude", name: "a", cwd: "/w" }), hub.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } }), hub.machineHandoffAnyway("m1", "s7", { folder: "/w" }), hub.acceptCharged("g1")])
+      await expect(yes).rejects.toMatchObject({ status: 503 });
     expect([recorded, sent]).toEqual([[], []]);
   });
 
