@@ -11,6 +11,8 @@ import { useDesk } from "../hub/store";
 import type { HandoffPreview, Session } from "../hub/types";
 import { sessionOf } from "../memory/testing";
 import { clock } from "../floor/time";
+import { GO_AHEAD } from "../cost/CostDialog";
+import { useUnderWay } from "../session/underWay";
 import { HandoffDialog } from "./HandoffDialog";
 import { LineageChips } from "./LineageChips";
 import { useHandoff } from "./store";
@@ -21,6 +23,14 @@ import { backLine, defaultsLine } from "./words";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
+const handed = async () => ({
+  session: sessionOf({ id: "s2", name: "acme-api", engine: "codex" }),
+  included: previewOf().included,
+  said: "Handed over: the goal, 3 decisions, 2 open to-dos and the last 6 of 48 exchanges. The rest can be searched.",
+  egress: "The brief goes to OpenAI, through Codex.",
+  notes: [],
+});
+
 type Fake = { [K in keyof DeskHub]: ReturnType<typeof vi.fn> };
 
 const SOURCE = sessionOf({ id: "s1", name: "acme-api", cwd: "/dev/acme-api", live: true, state: "idle" });
@@ -30,13 +40,8 @@ const fakeHub = (preview: (q: Record<string, unknown>) => Promise<HandoffPreview
     engines: vi.fn(async () => ENGINES),
     accounts: vi.fn(async () => null),
     handoffPreview: vi.fn((_id: string, q: Record<string, unknown>) => preview(q)),
-    handoff: vi.fn(async () => ({
-      session: sessionOf({ id: "s2", name: "acme-api", engine: "codex" }),
-      included: previewOf().included,
-      said: "Handed over: the goal, 3 decisions, 2 open to-dos and the last 6 of 48 exchanges. The rest can be searched.",
-      egress: "The brief goes to OpenAI, through Codex.",
-      notes: [],
-    })),
+    handoff: vi.fn(handed),
+    handoffAnyway: vi.fn(handed),
     lineage: vi.fn(async () => ({ work: "s1", from: null, handedTo: null, sessions: ["s1"] })),
   }) as unknown as Fake;
 
@@ -65,6 +70,7 @@ const change = () => fireEvent.click(button("Change where it goes"));
 
 beforeEach(() => {
   opened.length = 0;
+  useUnderWay.setState({ doing: {}, allow: {}, hold: {} });
   useHandoff.setState({ asking: null, lineage: {}, told: {} });
 });
 afterEach(() => {
@@ -386,6 +392,146 @@ describe("a handoff with a default", () => {
     expect(dialog().querySelector(".dialog-foot-note")!.textContent).toBe("Tick “Send this brief to OpenAI” above to go on.");
     fireEvent.click(yes);
     expect(dialog().querySelector(".dialog-foot-note")!.textContent).toBe("");
+  });
+});
+
+describe("a handoff that may be charged", () => {
+  const WARNING = `That login is at its limit. ${"What the session does there may be charged as extra usage. ".repeat(5)}`.trim();
+  const press = (name: string) => act(async () => void fireEvent.click(button(name)));
+  const ready = (name: string) => waitFor(() => expect(button(name).disabled).toBe(false));
+
+  it("shows the preview's warning whole, and is sent with the yes by the button that accepts it", async () => {
+    use(fakeHub(async () => previewOf({ mayCharge: WARNING })));
+    await openDialog();
+    await ready(GO_AHEAD);
+    expect(dialog().textContent).toContain("This may be charged");
+    expect(within(dialog()).getByText(WARNING)).toBeTruthy();
+    expect(within(dialog()).queryByRole("button", { name: "Continue in Codex" })).toBeNull();
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    expect(hub.handoffAnyway).not.toHaveBeenCalled();
+    await press(GO_AHEAD);
+    expect(hub.handoffAnyway).toHaveBeenCalledExactlyOnceWith("s1", { engine: "codex", place: "same_folder", source: "stop" });
+    expect(hub.handoff).not.toHaveBeenCalled();
+    expect(opened).toEqual(["s2"]);
+  });
+
+  it.each(["Cancel", "Close", "Escape"])("sends nothing on %s", async (how) => {
+    use(fakeHub(async () => previewOf({ mayCharge: WARNING })));
+    await openDialog();
+    await ready(GO_AHEAD);
+    if (how === "Escape") fireEvent.keyDown(button("Cancel"), { key: "Escape" });
+    else await press(how);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect([hub.handoff.mock.calls, hub.handoffAnyway.mock.calls]).toEqual([[], []]);
+  });
+
+  it("asks an older hub, which refuses a handoff with mayCost, without that key: no warning, no yes", async () => {
+    for (const preview of [previewOf(), previewOf({ mayCharge: null })]) {
+      use(fakeHub(async () => preview));
+      await openDialog();
+      await ready("Continue in Codex");
+      expect(within(dialog()).queryByRole("alert")).toBeNull();
+      await press("Continue in Codex");
+      expect(hub.handoffAnyway).not.toHaveBeenCalled();
+      expect(hub.handoff).toHaveBeenCalledTimes(1);
+      expect(Object.keys(hub.handoff.mock.calls[0]![1] as object)).not.toContain("mayCost");
+      cleanup();
+    }
+  });
+
+  it("turns the hub's own warning into the question, never the second click of a double click into the yes", async () => {
+    use(fakeHub());
+    hub.handoff.mockRejectedValueOnce(new HubError(409, WARNING, "at_limit"));
+    await openDialog();
+    await ready("Continue in Codex");
+    await press("Continue in Codex");
+    expect(within(dialog()).getByText(WARNING)).toBeTruthy();
+    expect(document.activeElement).toBe(button("Cancel"));
+    await act(async () => void fireEvent.click(button(GO_AHEAD), { detail: 2 }));
+    expect(hub.handoffAnyway).not.toHaveBeenCalled();
+    await press(GO_AHEAD);
+    expect(hub.handoffAnyway).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a new warning after the yes, repeating nothing by itself", async () => {
+    use(fakeHub(async () => previewOf({ mayCharge: WARNING })));
+    hub.handoffAnyway.mockRejectedValueOnce(new HubError(409, "Its extra usage can't be read now.", "at_limit"));
+    await openDialog();
+    await ready(GO_AHEAD);
+    await press(GO_AHEAD);
+    expect(within(dialog()).getByText("Its extra usage can't be read now.")).toBeTruthy();
+    expect(within(dialog()).queryByText(WARNING)).toBeNull();
+    expect(hub.handoffAnyway).toHaveBeenCalledTimes(1);
+    expect(hub.handoff).not.toHaveBeenCalled();
+  });
+
+  it("takes no other refusal for this warning, and says it whole", async () => {
+    use(fakeHub());
+    hub.handoff.mockRejectedValueOnce(new HubError(409, WARNING));
+    await openDialog();
+    await ready("Continue in Codex");
+    await press("Continue in Codex");
+    expect(within(dialog()).getByRole("alert").textContent).toBe(WARNING);
+    expect(button("Continue in Codex")).toBeTruthy();
+    expect(within(dialog()).queryByRole("button", { name: GO_AHEAD })).toBeNull();
+  });
+
+  it("reads the warning again when what is asked changes, an earlier one counting for nothing", async () => {
+    use(fakeHub(async (q) => previewOf({ engine: (q.engine as "codex") ?? "codex", mayCharge: q.engine === "claude" ? WARNING : null })));
+    hub.handoff.mockRejectedValueOnce(new HubError(409, "Codex may be charged.", "at_limit"));
+    await openDialog();
+    await ready("Continue in Codex");
+    await press("Continue in Codex");
+    expect(button(GO_AHEAD)).toBeTruthy();
+    change();
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Claude Code" }));
+    // While the new choice is read there is nothing to accept.
+    expect(within(dialog()).queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    await waitFor(() => expect(within(dialog()).getByText(WARNING)).toBeTruthy());
+    fireEvent.click(within(dialog()).getByRole("radio", { name: "Codex" }));
+    await ready("Continue in Codex");
+    expect(within(dialog()).queryByText("Codex may be charged.")).toBeNull();
+    expect(hub.handoffAnyway).not.toHaveBeenCalled();
+  });
+
+  it("hands work back with the yes the same way", async () => {
+    const back = { session: "s0", name: "acme-web", engine: "claude" as const, at: null };
+    use(fakeHub(async () => previewOf({ engine: "claude", back, mayCharge: WARNING })), [sessionOf({ id: "s2", engine: "codex", live: true, state: "idle" })]);
+    await openDialog({ id: "s2", back: true });
+    await ready(GO_AHEAD);
+    await press(GO_AHEAD);
+    expect(hub.handoffAnyway).toHaveBeenCalledExactlyOnceWith("s2", { back: true, engine: "claude", source: "stop" });
+  });
+
+  it("still needs the yes to sending the brief where the group asks for it", async () => {
+    use(fakeHub(async () => previewOf({ ask: true, mayCharge: WARNING })));
+    await openDialog();
+    const yes = await within(dialog()).findByRole("checkbox", { name: /Send this brief to OpenAI/ });
+    expect(button(GO_AHEAD).disabled).toBe(true);
+    fireEvent.click(yes);
+    await press(GO_AHEAD);
+    expect(hub.handoffAnyway).toHaveBeenCalledWith("s1", expect.objectContaining({ egressConfirmed: true }));
+  });
+
+  it("says it is handing over until the answer, sending one though closed and opened again", async () => {
+    use(fakeHub());
+    let refuse!: (e: unknown) => void;
+    hub.handoff.mockReturnValueOnce(new Promise((_, no) => (refuse = no)));
+    await openDialog();
+    await ready("Continue in Codex");
+    act(() => {
+      fireEvent.click(button("Continue in Codex"));
+      fireEvent.click(button(/Handing over…|Continue in Codex/));
+    });
+    expect(button("Handing over…").disabled).toBe(true);
+    await press("Cancel");
+    await act(async () => useHandoff.getState().open({ id: "s1" }));
+    expect(button("Handing over…").disabled).toBe(true);
+    await act(async () => refuse(new HubError(409, WARNING)));
+    expect(hub.handoff).toHaveBeenCalledTimes(1);
+    // Said where the person is now, whole.
+    expect(useDesk.getState().error?.plain).toBe(WARNING);
+    await ready("Continue in Codex");
   });
 });
 

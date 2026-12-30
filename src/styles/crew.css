@@ -296,6 +296,14 @@
   color: var(--text);
   background: var(--blocked-soft);
 }
+/* What going on may be charged, always in sight above its button. */
+.handoff-charge {
+  margin: 0 28px 12px;
+  overflow-wrap: anywhere;
+}
+.handoff-charge b {
+  display: block;
+}
 .move-ask {
   display: flex;
   flex-direction: column;

@@ -10,11 +10,12 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { OWN_SIGN_IN, OWN_SIGN_IN_LABEL, accountOfChoice, accountsOf, defaultChoice, hasAccounts, ownSignInWorks, useAccounts } from "../engines/accounts";
 import { ENGINE_TITLE, defaultCaps, startable } from "../engines/engines";
 import { useSessionName } from "../groups/names";
-import { HubError, noRoute } from "../hub/client";
+import { atLimit, HubError, noRoute } from "../hub/client";
+import { sessionKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import type { Engine, EngineInfo, HandoffPlace, HandoffPreview, HandoffSource, Session } from "../hub/types";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
-import { plainError } from "../ui/plainError";
+import { failSaid, hubSaid } from "../ui/hubSaid";
 import { openSettingsAt } from "../ui/problem";
 import { LOCAL } from "../machines/engines";
 import { native } from "../machines/native";
@@ -22,11 +23,13 @@ import { thisComputerLower } from "../machines/words";
 import { folderInfo } from "../machines/folders";
 import { pairedHub } from "../hub/net";
 import { useChat } from "../chat/store";
+import { GO_AHEAD, MAY_BE_CHARGED } from "../cost/CostDialog";
 import { NothingToStart } from "../session/NewSession";
 import { useHost } from "../shell/host";
 import { useUpdates } from "../updates/store";
 import { useHandoff, type HandoffAsk } from "./store";
 import { runs, runsElsewhere } from "../session/actions";
+import { handoffKey, one, useUnderWay } from "../session/underWay";
 import { backLine, busyNow, defaultSource, defaultsLine, enginesFor, tokensLine } from "./words";
 
 /** How long a change of choice settles before it is previewed again. */
@@ -38,7 +41,7 @@ const TOO_OLD = "This version of Desk can’t continue sessions in another engin
 
 /** A refusal as the hub says it: its own words, whole. Only a hub without
  *  the route at all is too old; any other refusal is its own. */
-const said = (e: unknown): string => (noRoute(e) ? TOO_OLD : plainError(e));
+const said = (e: unknown): string => (noRoute(e) ? TOO_OLD : hubSaid(e));
 
 /** The dialog, while a handoff is asked for. */
 export function HandoffDialog() {
@@ -69,6 +72,11 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
   const [back, setBack] = useState(!!ask.back);
   const [goalOnly, setGoalOnly] = useState(false);
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
+  /** What the preview was asked of: its `askedKey`. */
+  const [previewed, setPreviewed] = useState<string | null>(null);
+  /** The hub's warning, as it refused to go ahead without the person's yes
+   *  to what may be charged, and what it was asked. */
+  const [warned, setWarned] = useState<{ of: string; said: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   /** A goal-only start is possible where the brief can't be given. */
@@ -78,7 +86,17 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
   /** The hub asked for the person's yes, though the preview didn't. */
   const [mustConfirm, setMustConfirm] = useState(false);
   const [sendProblem, setSendProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Kept by session, not here: closing the dialog takes nothing back, and
+  // opened again it must not send a second.
+  const underWay = handoffKey(sessionKey(session));
+  const busy = useUnderWay((s) => !!s.doing[underWay]);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   /** The choices shown: folded behind the line saying the defaults. */
   const [choosing, setChoosing] = useState(false);
   /** Whether the folder is a git project; undefined while unknown. */
@@ -154,6 +172,7 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
         const p = await hub.handoffPreview(session.id, q, derive);
         if (n !== seq.current) return;
         setPreview(p);
+        setPreviewed(JSON.stringify(q));
         setGoalOnlyOffered(q.goalOnly);
       } catch (e) {
         if (n !== seq.current) return;
@@ -198,28 +217,45 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
   // again.
   const receiver = preview ? `${preview.engine}:${preview.vendor ?? ""}` : "";
   useEffect(() => setConfirmed(false), [askedKey, receiver]);
+  // So is a warning of what may be charged: for what was asked alone.
+  useEffect(() => setWarned(null), [askedKey]);
+
+  // A warning that comes as the hub's answer turns the button just pressed
+  // into the yes to it: the keyboard goes to Cancel first.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (warned) cancel.current?.focus();
+  }, [warned]);
 
   // ── Continuing ─────────────────────────────────────────────────────────
   const asks = !!preview?.ask || mustConfirm;
+  /** What going on may be charged, as the hub says for what is asked now:
+   *  the button then is the person's yes to it. */
+  const warning = (warned?.of === askedKey ? warned.said : null) ?? (previewed === askedKey ? preview?.mayCharge : null) ?? null;
   const canGo = !!preview && !loading && !busy && (!asks || confirmed);
   /** Why Continue waits on the person, said beside it. */
   const waitsOn = preview && !loading && !busy && asks && !confirmed ? `Tick “Send this brief to ${preview.vendor ?? ENGINE_TITLE[preview.engine]}” above to go on.` : null;
   const go = async () => {
     if (!canGo || !hub || !preview) return;
-    setBusy(true);
+    const sends = {
+      ...(back ? { back: true, engine: preview.engine } : { engine: preview.engine, ...(accountAsked !== undefined ? { account: accountAsked } : {}), place }),
+      source,
+      ...(goalOnly ? { goalOnly: true } : {}),
+      ...(confirmed ? { egressConfirmed: true } : {}),
+    };
     setSendProblem(null);
     try {
-      const done = await hub.handoff(session.id, {
-        ...(back ? { back: true, engine: preview.engine } : { engine: preview.engine, ...(accountAsked !== undefined ? { account: accountAsked } : {}), place }),
-        source,
-        ...(goalOnly ? { goalOnly: true } : {}),
-        ...(confirmed ? { egressConfirmed: true } : {}),
+      await one(underWay, "handoff", async () => {
+        const done = await (warning ? hub.handoffAnyway(session.id, sends) : hub.handoff(session.id, sends));
+        useHandoff.getState().handed(session.id, done.session.id, { said: done.said, notes: done.notes });
+        // Closed meanwhile, another session's may be open: left be.
+        if (useHandoff.getState().asking?.id === session.id) onClose();
+        open(done.session.id);
       });
-      useHandoff.getState().handed(session.id, done.session.id, { said: done.said, notes: done.notes });
-      onClose();
-      open(done.session.id);
     } catch (e) {
-      setBusy(false);
+      // Closed meanwhile: said where the person is now.
+      if (!shown.current) return failSaid(noRoute(e) ? new Error(TOO_OLD) : e);
+      if (atLimit(e)) return setWarned({ of: askedKey, said: e.message });
       // The group asks before each handoff, though the preview didn't say:
       // its words, and the person's yes.
       if (e instanceof HubError && e.status === 409 && /confirm it/i.test(e.message)) {
@@ -490,15 +526,21 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
           </section>
         )}
       </div>
+      {warning && (
+        <p className="move-callout move-refused handoff-charge" role="alert">
+          <b>{MAY_BE_CHARGED}</b> <span>{warning}</span>
+        </p>
+      )}
       <footer className="dialog-foot move-foot">
         <span className={`dialog-foot-note ${sendProblem ? "state-blocked" : "faint"}`} role={sendProblem ? "alert" : undefined}>
           {sendProblem ?? waitsOn}
         </span>
-        <button type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
+        <button ref={cancel} type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={() => void go()}>
-          {busy ? (back ? "Handing back…" : "Continuing…") : back ? `Hand back to ${backName}` : goalOnly ? `Start ${targetTitle} with the goal` : `Continue in ${targetTitle}`}
+        {/* The second click of a double click is never the yes to a warning. */}
+        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => !(warning && e.detail > 1) && void go()}>
+          {busy ? "Handing over…" : warning ? GO_AHEAD : back ? `Hand back to ${backName}` : goalOnly ? `Start ${targetTitle} with the goal` : `Continue in ${targetTitle}`}
         </button>
       </footer>
     </Dialog>
