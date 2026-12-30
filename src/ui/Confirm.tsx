@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { CloseButton, Dialog } from "./Dialog";
 import { plainError } from "./plainError";
 import { CopyDetails } from "./ProblemNote";
@@ -13,6 +13,7 @@ export function Confirm({
   onConfirm,
   onClose,
   disabled = false,
+  over = false,
   tone = "danger",
   say = plainError,
 }: {
@@ -24,6 +25,9 @@ export function Confirm({
   onClose: () => void;
   /** The red button can't be pressed yet (nothing to do). */
   disabled?: boolean;
+  /** The answer was no, for good: the red button goes, and what was said
+   *  stays to be read. */
+  over?: boolean;
   /** "signal" for something asked about that removes nothing: the button is
    *  the signal's, not red. */
   tone?: "danger" | "signal";
@@ -32,6 +36,7 @@ export function Confirm({
 }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const go = async () => {
     setBusy(true);
     setProblem(null);
@@ -41,6 +46,8 @@ export function Confirm({
     } catch (e) {
       setProblem(say(e));
       setBusy(false);
+      // An Enter still held down never presses it again.
+      cancel.current?.focus();
     }
   };
   return (
@@ -63,12 +70,14 @@ export function Confirm({
           {problem}
           <CopyDetails text={problem} />
         </span>
-        <button type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
+        <button ref={cancel} type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className={`btn btn-${tone}`} disabled={busy || disabled} onClick={() => void go()}>
-          {busy ? `${action}…` : action}
-        </button>
+        {!over && (
+          <button type="button" className={`btn btn-${tone}`} disabled={busy || disabled} onClick={() => void go()}>
+            {busy ? `${action}…` : action}
+          </button>
+        )}
       </footer>
     </Dialog>
   );
