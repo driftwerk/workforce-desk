@@ -29,10 +29,12 @@ export const useThread = (session: Session) => {
   const problem = useLine((s) => s.problems[key]);
   const connected = !!useHubOf(machineOf(session));
   // Why a message waits is read with the thread: again as the session
-  // moves on.
+  // moves on, and as its login's hold starts or ends, which may change
+  // nothing else of it.
+  const held = !!session.modelHeld;
   useEffect(() => {
     if (connected) void useLine.getState().load(key);
-  }, [connected, key, session.state, session.live]);
+  }, [connected, key, session.state, session.live, held]);
   return { thread, loaded, problem, connected };
 };
 

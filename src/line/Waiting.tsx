@@ -3,6 +3,8 @@ import { hubOf } from "../hub/store";
 import { machineOf, type MachineId } from "../hub/machines";
 import type { LineAction, LineMessage, Session } from "../hub/types";
 import { dayClock, since } from "../floor/time";
+import { forModel } from "../engines/holds";
+import { HoldActions } from "../session/ModelHeld";
 import { plainError } from "../ui/plainError";
 import { editable, headOf } from "./rows";
 import { useLine } from "./store";
@@ -43,6 +45,10 @@ export const whyWaiting = (m: LineMessage, session: Session, now = Date.now()): 
       return `${name}'s call waits on this answer: it takes it as the call's result.`;
     case "behind":
       return `An earlier message is on its way into ${name} and hasn't been said to be there yet: this goes in after it, in the order they were sent.${forHow}`;
+    case "held_model": {
+      const held = session.modelHeld ? ` It is held ${forModel(session.modelHeld.model, session.modelHeld.until, now)}` : "";
+      return `${name}'s login has run out for the model it uses, or may be using. A turn there may be charged. This goes in when that ends. Your own messages still go in now, and may be charged.${forHow}${held}`;
+    }
     default:
       return `This goes in as soon as ${name} can take it.${forHow}`;
   }
@@ -53,14 +59,18 @@ export const whyWaiting = (m: LineMessage, session: Session, now = Date.now()): 
 export const can = (m: LineMessage, a: LineAction): boolean => (m.actions ? m.actions.includes(a) : a !== "send_now" && editable(m));
 
 /** The messages waiting to go into a session, each in full: who sent it and
- *  when, its words, why it waits, and what can be done with it. */
+ *  when, its words, why it waits, and what can be done with it; then, once,
+ *  what can be done about its login's hold when that is why. */
 export function WaitingMessages({ session, waiting, now }: { session: Session; waiting: LineMessage[]; now: number }) {
   return (
-    <ol className="line-thread line-waiting">
-      {waiting.map((m) => (
-        <Waiting key={m.id} m={m} session={session} now={now} machine={machineOf(session)} />
-      ))}
-    </ol>
+    <>
+      <ol className="line-thread line-waiting">
+        {waiting.map((m) => (
+          <Waiting key={m.id} m={m} session={session} now={now} machine={machineOf(session)} />
+        ))}
+      </ol>
+      {waiting.some((m) => m.delivery === "queued" && m.waiting === "held_model") && <HoldActions session={session} />}
+    </>
   );
 }
 

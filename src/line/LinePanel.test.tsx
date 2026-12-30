@@ -353,3 +353,41 @@ describe("Desk's own view of a session", () => {
     expect(screen.getByRole("textbox", { name: "Message acme-web" })).toBeTruthy();
   });
 });
+
+describe("messages waiting on a login that has run out for a model", () => {
+  const waits = (id: string) => msg({ id, from: DESK, to: S1, kind: "tell", asked: null, delivery: "queued", waiting: "held_model", deliveredAt: null, text: `do ${id}` });
+  const reasons = () => screen.getAllByText(/login has run out for the model it uses/);
+
+  it("each say why, with the way on once for the session, an open question taking over the bar or not", async () => {
+    thread = [went("q1", "Retire the two legacy routes?"), waits("a"), waits("b")];
+    await show({ modelHeld: { model: "fable", until: null } });
+    fireEvent.click(screen.getByRole("button", { name: /^Show/ }));
+    expect(screen.getByText("Retire the two legacy routes?")).toBeTruthy();
+    expect(reasons()).toHaveLength(2);
+    expect(screen.getAllByText(/It is held for Fable\. No end was given\./)).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Try it anyway…" })).toHaveLength(1);
+  });
+
+  it("say it without until when, and offer nothing, before the session says what is held", async () => {
+    thread = [waits("a")];
+    await show();
+    fireEvent.click(screen.getByRole("button", { name: /^Show/ }));
+    expect(reasons()).toHaveLength(1);
+    expect(screen.queryByText(/It is held/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Try it anyway|Restart session/ })).toBeNull();
+  });
+
+  it("offer nothing where they wait for something else, or in a terminal of its own", async () => {
+    thread = [{ ...waits("a"), waiting: "working" }];
+    await show({ modelHeld: { model: "fable", until: null } });
+    fireEvent.click(screen.getByRole("button", { name: /^Show/ }));
+    expect(screen.queryByRole("button", { name: "Try it anyway…" })).toBeNull();
+    cleanup();
+    useLine.setState({ threads: {}, problems: {}, asked: {} });
+    useLinePanel.setState({ shown: { s1: "questions" }, heights: {} });
+    thread = [waits("a")];
+    await show({ terminalId: "t1", modelHeld: { model: "fable", until: null } });
+    expect(reasons()).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Try it anyway…" })).toBeNull();
+  });
+});

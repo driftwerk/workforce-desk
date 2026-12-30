@@ -73,6 +73,8 @@ export const waitPhrase = (m: LineMessage, many = false): string => {
       return many ? "go in as the answers its calls wait on" : "goes in as the answer its call waits on";
     case "behind":
       return `${waits} behind one on its way in`;
+    case "held_model":
+      return `${waits} until its login has room for its model`;
     default:
       return `${waits} to go in`;
   }
