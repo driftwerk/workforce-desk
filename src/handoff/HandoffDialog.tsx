@@ -6,7 +6,7 @@
 // choice has a default, said in one line: Continue goes as it says, and
 // Change shows the choices.
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { OWN_SIGN_IN, OWN_SIGN_IN_LABEL, accountOfChoice, accountsOf, defaultChoice, hasAccounts, ownSignInWorks, useAccounts } from "../engines/accounts";
 import { ENGINE_TITLE, defaultCaps, startable } from "../engines/engines";
 import { useSessionName } from "../groups/names";
@@ -221,9 +221,9 @@ function HandoffDialogFor({ ask, session, onClose }: { ask: HandoffAsk; session:
   useEffect(() => setWarned(null), [askedKey]);
 
   // A warning that comes as the hub's answer turns the button just pressed
-  // into the yes to it: the keyboard goes to Cancel first.
+  // into the yes to it: the keyboard goes to Cancel before that is drawn.
   const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (warned) cancel.current?.focus();
   }, [warned]);
 

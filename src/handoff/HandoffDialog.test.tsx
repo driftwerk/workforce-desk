@@ -444,6 +444,7 @@ describe("a handoff that may be charged", () => {
     hub.handoff.mockRejectedValueOnce(new HubError(409, WARNING, "at_limit"));
     await openDialog();
     await ready("Continue in Codex");
+    button("Continue in Codex").focus();
     await press("Continue in Codex");
     expect(within(dialog()).getByText(WARNING)).toBeTruthy();
     expect(document.activeElement).toBe(button("Cancel"));
