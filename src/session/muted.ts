@@ -68,7 +68,8 @@ export async function muteSessions(sessions: readonly Session[], how: MuteFor, p
       try {
         await hubFor(s)?.mute(project ? { project_of: s.id } : { session: s.id }, how);
         // Its hub keeps it now: an Off this computer kept would outlast it.
-        setLevel(place, "mine");
+        // Its project's says nothing of an Off of its own, which stays.
+        if (!project) setLevel(place, "mine");
       } catch (e) {
         if (noRoute(e) && !project && (how === "off" || how === "always")) return here();
         fail(e, { what: how === "off" ? `turning ${s.name}’s notifications back on` : `turning ${s.name}’s notifications off` });

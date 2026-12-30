@@ -92,6 +92,19 @@ describe("Notifications in a session's menu", () => {
   });
 });
 
+describe("a session's own Off", () => {
+  it("stays as it was when its whole project is muted or turned back on, and goes with a mute of its own", async () => {
+    setLevel(place("s1"), "off");
+    await muteSessions([s("s1")], "hour", true);
+    expect(levelOf(place("s1"))).toBe("off");
+    await muteSessions([s("s1")], "off", true);
+    expect(levelOf(place("s1"))).toBe("off");
+    await muteSessions([s("s1")], "hour");
+    expect(levelOf(place("s1"))).toBe("mine");
+    expect([mute.mock.calls.length, fail.mock.calls.length]).toEqual([3, 0]);
+  });
+});
+
 describe("a muted session's mark", () => {
   it("shows while it is muted, goes as the mute runs out, and turns it back on in one click", async () => {
     vi.useFakeTimers();
