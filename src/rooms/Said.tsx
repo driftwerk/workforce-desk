@@ -1,13 +1,12 @@
-import { RichMarkdown } from "@workforce/rich";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useBoard } from "../board/store";
 import { useLayout } from "../groups/store";
 import type { BriefItem, Roundup, RoundupSection, Said, SessionLink } from "../hub/types";
 import { openSession } from "../overview/people";
-import { ImageBudget } from "../shell/RemoteImage";
 import { Row } from "./Brief";
-import { countsOf, gather, HAPPENED, IN_NEEDS_YOU, KIND, leadOf, linesOf, plainWords, tidyWords, unnamed, workOf, type Happening, type Work, type WorkOf } from "./roundup";
+import { countsOf, gather, HAPPENED, IN_NEEDS_YOU, KIND, leadOf, linesOf, plainWords, unnamed, workOf, type Happening, type Work, type WorkOf } from "./roundup";
 import { UNDO_LABEL, useUndo } from "./undo";
+import { Rich, Words } from "./Words";
 
 // The boss's updates as a teammate writes them. Shape A: each piece of work
 // in a headline sentence, one or two more with its ids in brackets after,
@@ -166,13 +165,10 @@ function Decided({ line }: { line: Said }) {
         {DECIDED}
       </span>
       <div className="rnd-text">
-        <p>
-          <span className={isUndone ? "dec-undone" : "rnd-what"}>{tidyWords(line.headline)}</span>
-          {ids && <span className="said-ids"> {ids}</span>}
-          {/* Its "because …", always: the design's one line of why. */}
-          {line.body && <span className="brief-why"> {tidyWords(line.body)}</span>}
-        </p>
-        {why && detail && <p className="faint small">{detail}</p>}
+        <Words className={isUndone ? "dec-undone" : "rnd-what"} text={line.headline} after={ids && <span className="said-ids"> {ids}</span>} />
+        {/* Its "because …", always: the design's one line of why. */}
+        {line.body && <Words className="brief-why" text={line.body} />}
+        {why && detail && <Rich text={detail} />}
         <p className="rnd-meta faint small">
           {clock(line.at)}
           {line.session && (
@@ -227,10 +223,8 @@ function SessionDecided({ line }: { line: Said }) {
         {DECIDED}
       </span>
       <div className="rnd-text">
-        <p>
-          <span className="rnd-what">{tidyWords(line.headline)}</span>
-          {line.body && <span className="brief-why"> {tidyWords(line.body)}</span>}
-        </p>
+        <Words className="rnd-what" text={line.headline} />
+        {line.body && <Words className="brief-why" text={line.body} />}
         {line.session && (
           <p className="rnd-meta faint small">
             <OpenSession link={line.session} short />
@@ -321,34 +315,6 @@ const Chevron = () => (
   </svg>
 );
 
-/** Words of any length: a short lead in plain words, and the rest of them,
- *  laid out as they were written, on asking. */
-export function Words({ text, className, ask = "Read more" }: { text: string; className?: string; ask?: string }) {
-  const [open, setOpen] = useState(false);
-  const rest = useId();
-  const { lead, more } = useMemo(() => leadOf(text), [text]);
-  if (!lead) return null;
-  return (
-    <>
-      <p className={className}>{lead}</p>
-      {more && (
-        <>
-          <button type="button" className="link rnd-more" aria-expanded={open} aria-controls={rest} onClick={() => setOpen((o) => !o)}>
-            {open ? "Show less" : ask} <span aria-hidden>{open ? "‹" : "›"}</span>
-          </button>
-          <div className="rnd-rich rich" id={rest} hidden={!open}>
-            {open && (
-              <ImageBudget>
-                <RichMarkdown text={more} />
-              </ImageBudget>
-            )}
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
 /** One piece of work: its name, what there is of it and one line that sums
  *  it up; its items under it once opened. They stay once they have been, so
  *  an answer half written is there on opening it again. */
@@ -438,11 +404,21 @@ export interface Need {
   id: string;
   question: string;
   sessionId?: string | null;
+  /** Its session's name, where Desk lists it. */
+  session?: string | null;
   open: boolean;
   card: ReactNode;
 }
 
 type Waits = { need: Need } | { line: Said };
+
+/** "2 waiting · 1 for you": what still waits, as heard, and the hub's own
+ *  lines, which name nothing Desk could hear settled. */
+const waitingOf = (all: readonly Waits[]): string => {
+  const open = all.filter((w) => "need" in w && w.need.open).length;
+  const lines = all.filter((w) => "line" in w).length;
+  return [open && `${open} waiting`, lines && `${lines} for you`].filter(Boolean).join(" · ");
+};
 
 const questionOf = (w: Waits): string => leadOf("need" in w ? w.need.question : saidOf(w.line)).lead;
 const waitsStill = (w: Waits): boolean => !("need" in w) || w.need.open;
@@ -467,16 +443,16 @@ function NeedsYou({ needs, lines, of }: { needs: readonly Need[]; lines: readonl
     const id = w.need.sessionId;
     // Its session's name is on the hub's line of the same question.
     const link = lines.find((l) => l.headline.trim() === w.need.question.trim() && l.session)?.session;
-    return id ? { sessionId: id, name: link?.name ?? "A session" } : link;
+    return id ? { sessionId: id, name: link?.name ?? w.need.session ?? "A session" } : link;
   };
-  const waiting = all.filter(waitsStill).length;
+  const waiting = all.some(waitsStill);
   return (
     <section className={`rnd-needs${waiting || elsewhere.length ? "" : " is-settled"}`} aria-labelledby={head}>
       <p className="rnd-sec">
         <span className="sec-label" id={head}>
           Needs you
         </span>
-        {all.length > 0 && <span className="rnd-sec-count">{waiting ? `${waiting} waiting` : "All settled"}</span>}
+        {all.length > 0 && <span className="rnd-sec-count">{waitingOf(all) || "All settled"}</span>}
       </p>
       {elsewhere.map((l) => (
         <p key={l.headline} className="rnd-elsewhere">
@@ -485,14 +461,14 @@ function NeedsYou({ needs, lines, of }: { needs: readonly Need[]; lines: readonl
       ))}
       {all.length > 0 && (
         <ul className="rnd-works">
-          {gather(all, (w) => of(session(w))).map(({ work, items }) => {
+          {gather(all, (w) => of(session(w)), "For you").map(({ work, items }) => {
             const open = items.filter(waitsStill);
             return (
               <WorkFold
                 key={work.key}
                 work={work}
                 tone={open.length ? "upToYou" : "settled"}
-                count={!open.length ? "Settled" : open.length === 1 ? "1 waiting" : `${open.length} waiting`}
+                count={waitingOf(items) || "Settled"}
                 summary={questionOf(open[0] ?? items[0]!)}
               >
                 <div className="rnd-asks">
@@ -526,7 +502,7 @@ function WhatHappened({ roundup, of }: { roundup: Roundup; of: WorkOf }) {
   const list = useId();
   const items = HAPPENED.flatMap((kind) => linesOf(roundup, kind).map((line) => ({ line, kind })));
   if (!items.length) return null;
-  const works = gather(items, (i) => of(i.line.session));
+  const works = gather(items, (i) => of(i.line.session), "Updates");
   // Never "1 more": it takes no more room than its line.
   const more = works.length > WORKS_SHOWN + 1 ? works.length - WORKS_SHOWN : 0;
   return (

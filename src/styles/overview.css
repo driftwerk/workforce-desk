@@ -1161,6 +1161,7 @@ a.ref {
   border-left: 2px solid var(--border);
   font-size: 14px;
   line-height: 1.55;
+  white-space: normal;
   color: var(--muted);
 }
 .msg-text.overseer .rnd-rich p {
@@ -1179,6 +1180,10 @@ a.ref {
   font-weight: 600;
   color: var(--text);
 }
+.brief-detail > .rnd-rich {
+  padding-left: 0;
+  border-left: none;
+}
 .rnd-rich .wf-md > :first-child {
   margin-top: 0;
 }
@@ -1187,6 +1192,10 @@ a.ref {
 }
 .rnd-rich strong {
   color: var(--text);
+}
+.rnd-text > .rnd-more,
+.needs .rnd-more {
+  align-self: flex-start;
 }
 .rnd-dot {
   flex: none;

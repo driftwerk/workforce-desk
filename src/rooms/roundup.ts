@@ -15,6 +15,21 @@ const MARKER = /^\s*(?:#{1,6}\s+|>\s?|[-*+•]\s+(?:\[[ xX]\]\s+)?|\d{1,3}[.)]\s
 const FENCE = /^\s*(?:```|~~~)/;
 const RULE = /^\s*(?:[-*_]\s*){3,}$/;
 
+/** What parts a table's head from its rows. */
+const TABLE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+/** `lines` with those of tables left empty, which read as nothing in plain
+ *  words. */
+const untabled = (lines: readonly string[]): string[] => {
+  const out = [...lines];
+  lines.forEach((l, i) => {
+    if (!l.includes("|") || !TABLE.test(l) || !lines[i - 1]?.includes("|")) return;
+    out[i - 1] = "";
+    for (let n = i; lines[n]?.includes("|"); n++) out[n] = "";
+  });
+  return out;
+};
+
 const unmarked = (text: string): string =>
   text
     .replace(/`+([^`]*)`+/g, "$1")
@@ -31,8 +46,7 @@ const unmarked = (text: string): string =>
  *  its site. */
 export const plainWords = (md: string): string =>
   unmarked(
-    md
-      .split("\n")
+    untabled(md.split("\n"))
       .filter((l) => !FENCE.test(l) && !RULE.test(l))
       .map((l) => l.replace(MARKER, ""))
       .join(" ")
@@ -40,22 +54,21 @@ export const plainWords = (md: string): string =>
       .replace(URL, "$1"),
   );
 
-/** `md` as plain words that keep where each link goes. */
-export const tidyWords = (md: string): string => unmarked(md.replace(LINK, (_, name: string, to: string) => (name && name !== to ? `${name} (${to})` : to)));
-
-const hasLink = (md: string): boolean => md.search(LINK) >= 0 || md.search(URL) >= 0;
+/** Whether plain words would leave out where something in `md` goes. */
+export const hasLink = (md: string): boolean => md.search(LINK) >= 0 || md.search(URL) >= 0;
 
 /** The first paragraph, heading or list item of `md` that says something,
  *  and what follows it. */
 const firstBlock = (md: string): [string, string] => {
   const lines = md.split("\n");
+  const said = untabled(lines);
   let fenced = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
+    const line = said[i]!;
     if (FENCE.test(line)) fenced = !fenced;
     else if (!fenced && !RULE.test(line) && plainWords(line)) {
       let end = i + 1;
-      if (!/^\s*#/.test(line)) while (end < lines.length && lines[end]!.trim() && !MARKER.test(lines[end]!) && !FENCE.test(lines[end]!)) end++;
+      if (!/^\s*#/.test(line)) while (end < lines.length && said[end]!.trim() && !MARKER.test(said[end]!) && !FENCE.test(said[end]!)) end++;
       return [lines.slice(i, end).join("\n"), [...lines.slice(0, i), ...lines.slice(end)].join("\n").trim()];
     }
   }
@@ -157,8 +170,9 @@ export interface Gathered<T> {
 }
 
 /** `items` by the piece of work each is about, in the order each piece
- *  first comes, what is about none last. */
-export function gather<T>(items: readonly T[], of: (item: T) => Work): Gathered<T>[] {
+ *  first comes, what is about none last; called `alone` when there is
+ *  nothing else for it to be apart from. */
+export function gather<T>(items: readonly T[], of: (item: T) => Work, alone = OTHER.name): Gathered<T>[] {
   const found = new Map<string, Gathered<T>>();
   for (const item of items) {
     const work = of(item);
@@ -167,6 +181,7 @@ export function gather<T>(items: readonly T[], of: (item: T) => Work): Gathered<
     else found.set(work.key, { work, items: [item] });
   }
   const all = [...found.values()];
+  if (all.length === 1 && all[0]!.work.key === OTHER.key) return [{ ...all[0]!, work: { ...OTHER, name: alone } }];
   return [...all.filter((g) => g.work.key !== OTHER.key), ...all.filter((g) => g.work.key === OTHER.key)];
 }
 

@@ -6,6 +6,8 @@ import { lookForNeed, untilLookedAgain, useNeedsYou } from "../needs/store";
 import { turnsDown } from "../needs/waiting";
 import { plainError } from "../ui/plainError";
 import { CardsOn, settledAlready, useCards } from "./cards";
+import { useInRoundup } from "./inRoundup";
+import { plainWords } from "./roundup";
 
 // The answers to what a boss asks, pressed wherever it is asked: the chat's
 // update and question, and a plan's card.
@@ -153,6 +155,7 @@ export function Answers({
   offered?: boolean;
 }) {
   const { cards, connected } = useCards();
+  const inRoundup = useInRoundup();
   const { talk, open } = useTalkAsked(id, options);
   const [offer, setOfferHere] = useState<string | null>(offerHere.get(id) ?? null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -221,7 +224,7 @@ export function Answers({
             disabled={busy !== null || !connected}
             onClick={() => void act(o.label, () => cards().answerItem(id, o.label).then((r) => answeredText(o.label, r.done)), o.label)}
           >
-            {o.label}
+            {inRoundup ? plainWords(o.label) : o.label}
           </button>
         ))}
         {answers.length > 0 && !offered && (

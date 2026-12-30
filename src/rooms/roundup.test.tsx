@@ -8,7 +8,7 @@ import { useDesk } from "../hub/store";
 import type { DeskSocket } from "../hub/transport";
 import type { MentionedUpdate, NeedsYou, Roundup, Said, Ticket } from "../hub/types";
 import { Message } from "./Message";
-import { gather, LEAD_CHARS, leadOf, plainWords, tidyWords, workOf } from "./roundup";
+import { gather, LEAD_CHARS, leadOf, plainWords, workOf } from "./roundup";
 import { settleHere, useSettled } from "./settled";
 
 // The real markdown renderer, not the stand-in other tests use: what the
@@ -16,7 +16,7 @@ import { settleHere, useSettled } from "./settled";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
 
-const RAW = /\*\*|\]\(|^#|`/m;
+const RAW = /\*\*|\]\(|^#|## |`|https?:\/\/|\|/m;
 const grouped = (...groups: [string, string[]][]) => ({
   groups: groups.map(([name, sessions]) => ({ id: name, name, collapsed: false, items: sessions.map((s) => `session:${s}`) })),
   ungrouped: { collapsed: false, items: [] },
@@ -68,7 +68,6 @@ describe("words of any length and kind", () => {
     expect(plainWords("See https://example.com/a/very/long/path?x=1 now")).toBe("See example.com now");
     expect(plainWords("**Cut before it clos")).toBe("Cut before it clos");
     expect(plainWords("2 * 3 * 4")).toBe("2 * 3 * 4");
-    expect(tidyWords("**See** [PR 418](https://example.com/418)")).toBe("See PR 418 (https://example.com/418)");
   });
 
   it("leads with what is short whole, and asks nothing more", () => {
@@ -93,6 +92,8 @@ describe("words of any length and kind", () => {
   it("never leads with a list's number, a rule or code", () => {
     expect(leadOf("1. Billing is merged.\n2. Search is next.")).toEqual({ lead: "Billing is merged.", more: "2. Search is next." });
     expect(leadOf("---\n# Morning\nAll quiet.").lead).toBe("Morning");
+    expect(leadOf("| a | b |\n|---|---|\n| 1 | 2 |\n\nTwo rows moved.")).toMatchObject({ lead: "Two rows moved." });
+    expect(leadOf("| a | b |\n|---|---|\n| 1 | 2 |").lead).toBe("Details");
     expect(leadOf("```\nmake\n```")).toEqual({ lead: "Details", more: "```\nmake\n```" });
   });
 });
@@ -179,9 +180,9 @@ describe("the roundup's card, read at a glance", () => {
   it("counts everything that needs you, the hub's own lines too, each question once", () => {
     const upToYou = [line("s1", "Deploy to staging?", { kind: "needs_you" }), line("s1", "Pick a **plan** for the cluster.\n\n- Small\n- Large", { kind: "needs_you" })];
     const { container } = show({ needsYou: [need("n1", "Deploy to staging?", "s1"), need("n2", "Keep the old columns?", "s2")] }, { upToYou });
-    expect(part("Needs you").getByText("3 waiting")).toBeTruthy();
+    expect(part("Needs you").getByText("2 waiting · 1 for you")).toBeTruthy();
     const [first, second] = part("Needs you").getAllByRole("button");
-    expect(first!.textContent).toMatch(/^s1.*2 waiting.*Deploy to staging\?$/);
+    expect(first!.textContent).toMatch(/^s1.*1 waiting · 1 for you.*Deploy to staging\?$/);
     expect(second!.textContent).toMatch(/1 waiting.*Keep the old columns\?$/);
     fireEvent.click(first!);
     const asks = within(inside(first!));
@@ -192,7 +193,7 @@ describe("the roundup's card, read at a glance", () => {
     expect(asks.getByText("Large")).toBeTruthy();
     expect(container.textContent).not.toMatch(RAW);
     act(() => settleHere("n2", "you"));
-    expect(part("Needs you").getByText("2 waiting", { selector: ".rnd-sec-count" })).toBeTruthy();
+    expect(part("Needs you").getByText("1 waiting · 1 for you", { selector: ".rnd-sec-count" })).toBeTruthy();
     expect(second!.textContent).toContain("Settled");
   });
 
@@ -207,11 +208,35 @@ describe("the roundup's card, read at a glance", () => {
     expect(inside(head).querySelector(".needs")).toBe(card);
   });
 
+  it("lays out everything said inside a question and a decision: no address, mark or run-together list", () => {
+    const md = (what: string) => `**${what}** is in [PR 418](https://example.com/${what}).\n\n## Next\n\n1. First ${what}\n2. Second ${what}`;
+    const asked: NeedsYou = { ...need("n1", md("question"), "s1"), items: [md("item")], recommendation: md("advice"), notBlocking: md("note"), detail: md("reason"), options: [{ label: "**Yes**", recommended: true }] };
+    const did = { id: "d1", kind: "done" as const, action: md("action"), why: "see [it](https://example.com/why)", detail: md("sent"), undo: null };
+    const decided: Said[] = [
+      { headline: md("decision"), body: md("because"), did: [did] },
+      { headline: md("several"), decisions: 1, did: [did] },
+    ];
+    const { container } = show({ needsYou: [asked] }, { decided });
+    // Opens all there is to open, until nothing is left closed.
+    for (let closed; (closed = container.querySelector<HTMLElement>('.rnd-card button[aria-expanded="false"]')); ) {
+      expect(container.textContent).not.toMatch(RAW);
+      fireEvent.click(closed);
+    }
+    expect(container.textContent).not.toMatch(RAW);
+    for (const what of ["question", "item", "advice", "note", "reason", "decision", "because", "several", "action", "sent"]) {
+      expect(container.querySelector(`a[href="https://example.com/${what}"]`), what).toBeTruthy();
+      expect(screen.getAllByText(`Second ${what}`).every((e) => e.closest("li")), what).toBe(true);
+    }
+    expect(container.querySelector('a[href="https://example.com/why"]')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Yes" })).toBeTruthy();
+    expect(screen.getByText("I'd say:").parentElement!.textContent).toBe("I'd say: advice is in PR 418.");
+  });
+
   it("draws an old roundup: no sessions, times, next or runs, and markdown in its lines", () => {
     const old = { finished: [{ headline: "**Docs** are done, see [the page](https://example.com/docs)." }], decided: [{ headline: "Retried `build` for **web**." }], stillGoing: [{ headline: "Search goes on." }] };
     const { container } = show({ headline: "1 finished." }, old, { routine: 3 });
     expect(screen.getByRole("article", { name: /^Roundup/ })).toBeTruthy();
-    const other = part("What happened").getByRole("button", { name: /^Everything else/ });
+    const other = part("What happened").getByRole("button", { name: /^Updates/ });
     fireEvent.click(other);
     expect(within(inside(other)).getAllByRole("listitem")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: /^1 thing Desk decided for you · Retried build for web$/ }));

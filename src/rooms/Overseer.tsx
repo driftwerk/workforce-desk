@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
 import { readUpdates, reportsOf } from "../crew/cadence";
@@ -26,8 +26,10 @@ import { openLink } from "../shell/links";
 import { plainError } from "../ui/plainError";
 import { NeedsRoundup } from "../needs/NeedsRoundup";
 import { Brief } from "./Brief";
-import { RoundupBody, SaidList, Words, type Need } from "./Said";
-import { plainWords, tidyWords } from "./roundup";
+import { InRoundup, useInRoundup } from "./inRoundup";
+import { RoundupBody, SaidList, type Need } from "./Said";
+import { plainWords } from "./roundup";
+import { Words } from "./Words";
 import { ClosedLines } from "./Closed";
 import { DirectivesCard, DirectivesOpenLine } from "../crew/Directives";
 import { openAgentSettings } from "./AgentPanel";
@@ -436,10 +438,19 @@ function useNeeds(update: MentionedUpdate): Need[] {
       .map((w) => w.id)
       .join("\u0000"),
   );
+  const names = useDesk((d) =>
+    all
+      .map(({ sessionId }) => {
+        const s = sessionId ? d.sessions[sessionId] : undefined;
+        return s ? s.displayName || s.name : "";
+      })
+      .join("\u0000"),
+  );
   return useMemo(() => {
     const still = new Set(open.split("\u0000"));
-    return all.map(({ id, question, sessionId, card }) => ({ id, question, sessionId, card, open: still.has(id) }));
-  }, [all, open]);
+    const named = names.split("\u0000");
+    return all.map(({ id, question, sessionId, card }, i) => ({ id, question, sessionId, session: named[i] || null, card, open: still.has(id) }));
+  }, [all, open, names]);
 }
 
 /** How the boss of conversation `chat` reports, as its hub says, and the
@@ -538,25 +549,36 @@ function Update({ update, open, at, boss, bossChat }: { update: MentionedUpdate;
 
 // ── 2. What needs you ─────────────────────────────────────────────────────
 
-/** Whether it is in a roundup's card, which says "Needs you" over all of
- *  them and shows no markdown raw. */
-const InRoundup = createContext(false);
-
-/** How words are shown there: without their marks, their links kept. */
-const useSaid = (): ((text: string) => string) => (useContext(InRoundup) ? tidyWords : asSaid);
-const asSaid = (text: string): string => text;
+/** Words of a question's card: a short lead with the rest behind it in a
+ *  roundup, as they came anywhere else. */
+function Told({ text, className, label }: { text: string; className?: string; label?: ReactNode }) {
+  if (useInRoundup()) return <Words text={text} className={className} label={label} />;
+  return (
+    <p className={className}>
+      {label}
+      {label && " "}
+      {text}
+    </p>
+  );
+}
 
 function Items({ items }: { items: readonly NeedItem[] }) {
-  const said = useSaid();
+  const inRoundup = useInRoundup();
   if (!items.length) return null;
   return (
     <ol className="needs-items">
       {items.map((it, i) => {
+        if (inRoundup)
+          return (
+            <li key={i}>
+              <Words className="needs-lead" text={typeof it === "string" ? it : [it.text, it.detail].filter(Boolean).join("\n\n")} />
+            </li>
+          );
         const [lead, rest] = typeof it === "string" ? firstSentence(it) : [it.text, it.detail ?? ""];
         return (
           <li key={i}>
-            <span className="needs-lead">{said(lead)}</span>
-            {rest ? ` ${said(rest)}` : null}
+            <span className="needs-lead">{lead}</span>
+            {rest ? ` ${rest}` : null}
           </li>
         );
       })}
@@ -570,6 +592,7 @@ function Needs({
   question,
   items,
   rest,
+  detail,
   recommendation,
   options,
   parked,
@@ -583,6 +606,8 @@ function Needs({
   question: string;
   items: readonly NeedItem[];
   rest?: string;
+  /** The longer reason, where the hub gives one. */
+  detail?: string | null;
   recommendation?: string | null;
   options: readonly AnswerOption[];
   parked?: boolean;
@@ -595,8 +620,7 @@ function Needs({
    *  answers. */
   questions?: readonly FormQuestion[];
 }) {
-  const inRoundup = useContext(InRoundup);
-  const said = useSaid();
+  const inRoundup = useInRoundup();
   const waited = age && (age === "just now" ? "just now" : `waiting ${age}`);
   return (
     <section className="needs" aria-label={inRoundup ? plainWords(question) : "Needs you"}>
@@ -612,18 +636,15 @@ function Needs({
         </>
       )}
       <Items items={items} />
-      {rest && <p className="muted">{said(rest)}</p>}
-      {recommendation && (
-        <p className="muted">
-          <span className="needs-rec">I'd say:</span> {said(recommendation)}
-        </p>
-      )}
+      {rest && <Told className="muted" text={rest} />}
+      {inRoundup && detail && <Words className="muted" text={detail} />}
+      {recommendation && <Told className="muted" label={<span className="needs-rec">I'd say:</span>} text={recommendation} />}
       {questions?.length ? (
         <DmForm id={id} questions={questions} parked={parked} />
       ) : (
         <Answers
           id={id}
-          label={question}
+          label={inRoundup ? plainWords(question) : question}
           options={options}
           recommendation={recommendation}
           parked={parked}
@@ -634,9 +655,7 @@ function Needs({
       {notes
         .filter((n): n is string => !!n?.trim())
         .map((n, i) => (
-          <p key={i} className="faint small">
-            {said(n)}
-          </p>
+          <Told key={i} className="faint small" text={n} />
         ))}
     </section>
   );
@@ -671,11 +690,11 @@ function WaitingAll({ update }: { update: MentionedUpdate }) {
  *  it is settled. */
 function Laid({ n, holdingUp }: { n: NeedsYou; holdingUp?: string | null }) {
   const by = useSettledBy(n.itemId, n.settledBy);
-  const said = useSaid();
+  const question = useInRoundup() ? plainWords(n.question) : n.question;
   if (by)
     return (
       <p className="faint small brief-settled-need">
-        ✓ {said(n.question).replace(/[.?]+$/, "")} — {by === "you" ? "settled by you" : "settled in the session"}
+        ✓ {question.replace(/[.?]+$/, "")} — {by === "you" ? "settled by you" : "settled in the session"}
       </p>
     );
   return (
@@ -683,6 +702,7 @@ function Laid({ n, holdingUp }: { n: NeedsYou; holdingUp?: string | null }) {
       id={n.itemId}
       age={n.age}
       question={n.question}
+      detail={n.detail}
       items={n.items}
       recommendation={n.recommendation}
       options={n.options}
