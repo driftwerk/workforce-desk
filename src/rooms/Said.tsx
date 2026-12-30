@@ -1,15 +1,20 @@
-import { useId, useState, type ReactNode } from "react";
-import type { BriefItem, Roundup, RoundupSection, RoundupSectionKey, Said, SessionLink } from "../hub/types";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { useBoard } from "../board/store";
+import { useLayout } from "../groups/store";
+import type { BriefItem, Roundup, RoundupSection, Said, SessionLink } from "../hub/types";
 import { openSession } from "../overview/people";
 import { Row } from "./Brief";
+import { countsOf, gather, HAPPENED, IN_NEEDS_YOU, KIND, leadOf, linesOf, plainWords, unnamed, workOf, type Happening, type Work, type WorkOf } from "./roundup";
 import { UNDO_LABEL, useUndo } from "./undo";
+import { Rich, Words } from "./Words";
 
 // The boss's updates as a teammate writes them. Shape A: each piece of work
 // in a headline sentence, one or two more with its ids in brackets after,
 // what wasn't checked, its session's link, and what the boss did (folded).
-// Shape C, the roundup: a card that leads with its headline and its counts,
-// then what needs you with its answers, what happened by session, what it
-// decided for you (folded, each with its Undo) and the routine it left out.
+// Shape C, the roundup: a card to read at a glance. A short headline, then
+// what needs you and what happened, each counted and gathered by piece of
+// work: a line each, its items, answers and links inside once opened. What
+// it decided for you (each with its Undo) and the routine fold last.
 
 const clock = (iso?: string | null): string => {
   if (!iso) return "";
@@ -160,13 +165,10 @@ function Decided({ line }: { line: Said }) {
         {DECIDED}
       </span>
       <div className="rnd-text">
-        <p>
-          <span className={isUndone ? "dec-undone" : "rnd-what"}>{line.headline}</span>
-          {ids && <span className="said-ids"> {ids}</span>}
-          {/* Its "because …", always: the design's one line of why. */}
-          {line.body && <span className="brief-why"> {line.body}</span>}
-        </p>
-        {why && detail && <p className="faint small">{detail}</p>}
+        <Words className={isUndone ? "dec-undone" : "rnd-what"} text={line.headline} after={ids && <span className="said-ids"> {ids}</span>} />
+        {/* Its "because …", always: the design's one line of why. */}
+        {line.body && <Words className="brief-why" text={line.body} />}
+        {why && detail && <Rich text={detail} />}
         <p className="rnd-meta faint small">
           {clock(line.at)}
           {line.session && (
@@ -190,7 +192,7 @@ function Decided({ line }: { line: Said }) {
                 type="button"
                 className="link"
                 disabled={busy || !connected}
-                aria-label={`${UNDO_LABEL[item.undo]}: ${line.headline}`}
+                aria-label={`${UNDO_LABEL[item.undo]}: ${plainWords(line.headline)}`}
                 onClick={() => void undo()}
               >
                 {UNDO_LABEL[item.undo]}
@@ -221,10 +223,8 @@ function SessionDecided({ line }: { line: Said }) {
         {DECIDED}
       </span>
       <div className="rnd-text">
-        <p>
-          <span className="rnd-what">{line.headline}</span>
-          {line.body && <span className="brief-why"> {line.body}</span>}
-        </p>
+        <Words className="rnd-what" text={line.headline} />
+        {line.body && <Words className="brief-why" text={line.body} />}
         {line.session && (
           <p className="rnd-meta faint small">
             <OpenSession link={line.session} short />
@@ -249,7 +249,7 @@ function Run({ line, decided = false }: { line: Said; decided?: boolean }) {
         {decided ? DECIDED : "·"}
       </span>
       <div className="rnd-text">
-        <p>{line.headline}</p>
+        <Words text={line.headline} />
         <p className="rnd-meta faint small">
           {line.session && <OpenSession link={line.session} short />}
           {line.session && did.length > 0 && " · "}
@@ -303,52 +303,72 @@ function Routine({ count, runs, decided }: { count: number; runs: readonly Said[
   );
 }
 
-type Happening = Exclude<RoundupSectionKey, "decided">;
-
-/** The parts of what happened, in the order the card says them. */
-const HAPPENED: readonly Happening[] = ["finished", "worthKnowing", "stillGoing"];
-
-const linesOf = (r: Roundup, key: RoundupSectionKey): readonly Said[] => r.sections.find((s) => s.key === key)?.lines ?? [];
-
 /** How many decisions a line of "Decided without you" stands for: a
  *  session's, each of its own; a run, each it folds; any other, one. */
 const decisionsIn = (l: Said): number => l.decisions ?? Math.max(1, countOf(l.did ?? []));
 
-const decidedIn = (r: Roundup): number => linesOf(r, "decided").reduce((n, l) => n + decisionsIn(l), 0);
+export const decidedIn = (r: Roundup): number => linesOf(r, "decided").reduce((n, l) => n + decisionsIn(l), 0);
 
-/** The card's counts, each only when it has some: what waits on you
- *  (`waiting`, still open), what finished, what is worth knowing, what is
- *  still going, and what it decided for you. */
-export const tallyOf = (r: Roundup, waiting: number): { key: RoundupSectionKey; n: number; said: string }[] =>
-  [
-    { key: "upToYou" as const, n: waiting, said: "needs you" },
-    { key: "finished" as const, n: linesOf(r, "finished").length, said: "finished" },
-    { key: "worthKnowing" as const, n: linesOf(r, "worthKnowing").length, said: "worth knowing" },
-    { key: "stillGoing" as const, n: linesOf(r, "stillGoing").length, said: "working" },
-    { key: "decided" as const, n: decidedIn(r), said: "decided for you" },
-  ].filter((t) => t.n > 0);
+const Chevron = () => (
+  <svg className="rnd-fold-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+    <path d="M9 6l6 6-6 6" />
+  </svg>
+);
 
-/** `text` without `name` leading it, as it reads under that name: "Search
- *  index finished a turn" under "Search index" says "Finished a turn". */
-const unnamed = (text: string, name: string): string => {
-  const rest = text.startsWith(`${name} `) ? text.slice(name.length + 1).trimStart() : text;
-  return rest && rest.charAt(0).toUpperCase() + rest.slice(1);
-};
+/** One piece of work: its name, what there is of it and one line that sums
+ *  it up; its items under it once opened. They stay once they have been, so
+ *  an answer half written is there on opening it again. */
+function WorkFold({ work, count, summary, tone, children }: { work: Work; count: string; summary: string; tone: Happening | "settled"; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const inside = useId();
+  return (
+    <li className={`rnd-work rnd-tone-${tone}`}>
+      <button
+        type="button"
+        className="rnd-work-head"
+        aria-expanded={open}
+        aria-controls={inside}
+        onClick={() => {
+          setOpen(!open);
+          setOpened(true);
+        }}
+      >
+        <Chevron />
+        <span className="rnd-work-name">
+          {work.name}
+          {work.ticket && <span className="rnd-work-ticket"> {work.ticket}</span>}
+        </span>{" "}
+        <span className="rnd-work-count">
+          <span className="rnd-dot" aria-hidden />
+          {count}
+        </span>{" "}
+        {!open && <span className="rnd-work-sum">{summary}</span>}
+      </button>
+      <div className="rnd-work-body" id={inside} hidden={!open}>
+        {opened && children}
+      </div>
+    </li>
+  );
+}
 
-/** One thing that happened: its session's name (else its words) first, its
- *  time, what it says, its ids, and its session's link. */
-function Happened({ line, kind }: { line: Said; kind: Happening }) {
+/** One thing that happened: what it is, its session when the piece of work
+ *  isn't that alone, its time, what it says, its ids and its session's
+ *  link. */
+function Happened({ line, kind, work }: { line: Said; kind: Happening; work: Work }) {
   const link = line.session;
-  const text = [link ? unnamed(line.headline, link.name) : "", line.body ?? ""].filter(Boolean).join(" ");
   const when = clock(line.at);
   const ids = (line.ids ?? []).filter((id) => id !== link?.name);
   return (
-    <li className={`rnd-item rnd-item-${kind}`}>
-      <span className="rnd-dot" aria-hidden />
-      <span className="rnd-item-title">{link?.name ?? line.headline}</span>
-      {when && <span className="rnd-item-at">{when}</span>}
-      {text && <p className="rnd-item-text">{text}</p>}
-      {line.notChecked && <p className="rnd-item-text">Not checked: {line.notChecked}</p>}
+    <li className={`rnd-item rnd-tone-${kind}`}>
+      <p className="rnd-item-head">
+        <span className="rnd-dot" aria-hidden />
+        <span className="rnd-item-kind">{KIND[kind]}</span>
+        {link && link.name !== work.name && <span className="rnd-item-session">{link.name}</span>}
+        {when && <span className="rnd-item-at">{when}</span>}
+      </p>
+      <Words className="rnd-item-text" text={saidOf(line)} />
+      {line.notChecked && <Words className="rnd-item-text" text={`Not checked: ${line.notChecked}`} />}
       {(ids.length > 0 || link) && (
         <span className="rnd-item-links">
           {ids.map((id) => (
@@ -372,34 +392,149 @@ function Happened({ line, kind }: { line: Said; kind: Happening }) {
   );
 }
 
-function Items({ lines, kind }: { lines: readonly Said[]; kind: Happening }) {
-  return (
-    <ul className="rnd-items">
-      {lines.map((l, i) => (
-        <Happened key={`${l.session?.sessionId ?? ""}:${i}`} line={l} kind={kind} />
-      ))}
-    </ul>
-  );
+/** All a line says, under its session's name. */
+const saidOf = (line: Said): string => {
+  const head = line.session ? unnamed(line.headline, line.session.name) : line.headline;
+  // A body after words laid out in lines is a paragraph of its own.
+  return [head, line.body ?? ""].filter((t) => t.trim()).join(head.includes("\n") ? "\n\n" : " ");
+};
+
+/** Something that waits on you, laid out with its answers by the update. */
+export interface Need {
+  id: string;
+  question: string;
+  sessionId?: string | null;
+  /** Its session's name, where Desk lists it. */
+  session?: string | null;
+  open: boolean;
+  card: ReactNode;
 }
 
-/** What happened, by what it means: finished, worth knowing, still going. */
-function WhatHappened({ roundup }: { roundup: Roundup }) {
+type Waits = { need: Need } | { line: Said };
+
+/** "2 waiting · 1 for you": what still waits, as heard, and the hub's own
+ *  lines, which name nothing Desk could hear settled. */
+const waitingOf = (all: readonly Waits[]): string => {
+  const open = all.filter((w) => "need" in w && w.need.open).length;
+  const lines = all.filter((w) => "line" in w).length;
+  return [open && `${open} waiting`, lines && `${lines} for you`].filter(Boolean).join(" · ");
+};
+
+const questionOf = (w: Waits): string => leadOf("need" in w ? w.need.question : saidOf(w.line)).lead;
+const waitsStill = (w: Waits): boolean => !("need" in w) || w.need.open;
+
+/** What needs you, first: how much of it, always, and a line for each piece
+ *  of work it is about, its questions and their answers inside. */
+function NeedsYou({ needs, lines, of }: { needs: readonly Need[]; lines: readonly Said[]; of: WorkOf }) {
   const head = useId();
-  const parts = HAPPENED.flatMap((key) => roundup.sections.filter((s) => s.key === key && s.lines.length > 0).map((s) => ({ ...s, key })));
-  if (!parts.length) return null;
+  // The hub says each laid out question among its lines too.
+  const laid = new Set(needs.map((n) => n.question.trim()));
+  const elsewhere = lines.filter((l) => IN_NEEDS_YOU.test(l.headline));
+  const rest = lines.filter((l) => !elsewhere.includes(l) && !laid.has(l.headline.trim()));
+  const all: Waits[] = [...needs.map((need) => ({ need })), ...rest.map((line) => ({ line }))];
+  if (!all.length && !elsewhere.length)
+    return (
+      <p className="rnd-calm">
+        <span aria-hidden>✓</span> Nothing needs you
+      </p>
+    );
+  const session = (w: Waits) => {
+    if ("line" in w) return w.line.session;
+    const id = w.need.sessionId;
+    // Its session's name is on the hub's line of the same question.
+    const link = lines.find((l) => l.headline.trim() === w.need.question.trim() && l.session)?.session;
+    return id ? { sessionId: id, name: link?.name ?? w.need.session ?? "A session" } : link;
+  };
+  const waiting = all.some(waitsStill);
   return (
-    <section className="rnd-happened" aria-labelledby={head}>
-      <span className="sec-label" id={head}>
-        What happened
-      </span>
-      {parts.map((s) => (
-        <section key={s.key} className="rnd-group" aria-label={s.title}>
-          <Items lines={s.lines} kind={s.key} />
-        </section>
+    <section className={`rnd-needs${waiting || elsewhere.length ? "" : " is-settled"}`} aria-labelledby={head}>
+      <p className="rnd-sec">
+        <span className="sec-label" id={head}>
+          Needs you
+        </span>
+        {all.length > 0 && <span className="rnd-sec-count">{waitingOf(all) || "All settled"}</span>}
+      </p>
+      {elsewhere.map((l) => (
+        <p key={l.headline} className="rnd-elsewhere">
+          {l.headline}
+        </p>
       ))}
+      {all.length > 0 && (
+        <ul className="rnd-works">
+          {gather(all, (w) => of(session(w)), "For you").map(({ work, items }) => {
+            const open = items.filter(waitsStill);
+            return (
+              <WorkFold
+                key={work.key}
+                work={work}
+                tone={open.length ? "upToYou" : "settled"}
+                count={waitingOf(items) || "Settled"}
+                summary={questionOf(open[0] ?? items[0]!)}
+              >
+                <div className="rnd-asks">
+                  {items.map((w, i) =>
+                    "need" in w ? (
+                      <div key={w.need.id}>{w.need.card}</div>
+                    ) : (
+                      <ul key={`line:${i}`} className="rnd-items">
+                        <Happened line={w.line} kind="upToYou" work={work} />
+                      </ul>
+                    ),
+                  )}
+                </div>
+              </WorkFold>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
+
+/** How many pieces of work what happened shows before "N more". */
+export const WORKS_SHOWN = 5;
+
+/** What happened, a line for each piece of work, those with something worth
+ *  knowing first; past the first few, the rest behind their count. */
+function WhatHappened({ roundup, of }: { roundup: Roundup; of: WorkOf }) {
+  const [all, setAll] = useState(false);
+  const head = useId();
+  const list = useId();
+  const items = HAPPENED.flatMap((kind) => linesOf(roundup, kind).map((line) => ({ line, kind })));
+  if (!items.length) return null;
+  const works = gather(items, (i) => of(i.line.session), "Updates");
+  // Never "1 more": it takes no more room than its line.
+  const more = works.length > WORKS_SHOWN + 1 ? works.length - WORKS_SHOWN : 0;
+  return (
+    <section className="rnd-happened" aria-labelledby={head}>
+      <p className="rnd-sec">
+        <span className="sec-label" id={head}>
+          What happened
+        </span>
+        <span className="rnd-sec-count">{countsOf(items.map((i) => i.kind))}</span>
+      </p>
+      <ul className="rnd-works" id={list}>
+        {(more && !all ? works.slice(0, WORKS_SHOWN) : works).map(({ work, items: its }) => (
+          <WorkFold key={work.key} work={work} tone={its[0]!.kind} count={countsOf(its.map((i) => i.kind))} summary={leadOf(saidOf(its[0]!.line)).lead}>
+            <ul className="rnd-items">
+              {its.map((i, n) => (
+                <Happened key={`${i.kind}:${i.line.session?.sessionId ?? ""}:${n}`} line={i.line} kind={i.kind} work={work} />
+              ))}
+            </ul>
+          </WorkFold>
+        ))}
+      </ul>
+      {more > 0 && (
+        <button type="button" className="link rnd-more" aria-expanded={all} aria-controls={list} onClick={() => setAll((a) => !a)}>
+          {all ? "Show fewer" : `Show ${more} more pieces of work`} <span aria-hidden>{all ? "‹" : "›"}</span>
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** How many of what it decided its folded line names. */
+const NAMED = 3;
 
 /** What it decided for you, folded to one line that counts them and says
  *  the first few; open, each with its Undo. */
@@ -407,23 +542,23 @@ function DecidedFold({ section, n, boss }: { section: RoundupSection; n: number;
   const [open, setOpen] = useState(false);
   const list = useId();
   const things = n === 1 ? "1 thing" : `${n} things`;
+  const named = section.lines.slice(0, NAMED).map((l) => leadOf(l.headline).lead.replace(/\.$/, ""));
   return (
     <section className="rnd-decided" aria-label={section.title}>
       <button type="button" className="rnd-fold" aria-expanded={open} aria-controls={list} onClick={() => setOpen((o) => !o)}>
-        <svg className="rnd-fold-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-          <path d="M9 6l6 6-6 6" />
-        </svg>
+        <Chevron />
         <span className="rnd-fold-text">
           <b>
             {things} {boss ? `${boss} decided` : "decided"} for you
           </b>
           {" · "}
-          {section.lines.map((l) => l.headline.replace(/\.$/, "")).join("; ")}
+          {named.join("; ")}
+          {section.lines.length > NAMED && "; …"}
         </span>
       </button>
-      {open && (
-        <ul className="rnd-lines" id={list}>
-          {section.lines.map((l, i) =>
+      <ul className="rnd-lines" id={list} hidden={!open}>
+        {open &&
+          section.lines.map((l, i) =>
             l.decisions != null ? (
               <SessionDecided key={`${l.session?.sessionId ?? "crew"}:${i}`} line={l} />
             ) : l.kind === "routine" ? (
@@ -432,24 +567,23 @@ function DecidedFold({ section, n, boss }: { section: RoundupSection; n: number;
               <Decided key={l.did?.[0]?.id ?? i} line={l} />
             ),
           )}
-        </ul>
-      )}
+      </ul>
     </section>
   );
 }
 
-/** Shape C, as a card: "Roundup · 12:00 – 14:00 · next 16:00", the line
- *  that matters most and its counts; what needs you (`needs`, laid out with
- *  its answers, `waiting` of it still open; else the roundup's own lines);
- *  what happened; what it decided for you; the routine; and `children`, what
- *  the update says beside it. */
+const NO_NEEDS: readonly Need[] = [];
+
+/** Shape C, as a card: "Roundup · 12:00 – 14:00 · next 16:00" and its
+ *  headline; what needs you (`needs`, each laid out with its answers, and
+ *  the roundup's own lines); what happened; what it decided for you; the
+ *  routine; and `children`, what the update says beside it. */
 export function RoundupBody({
   roundup,
   headline,
   at,
   boss,
-  needs,
-  waiting = 0,
+  needs = NO_NEEDS,
   footer,
   children,
 }: {
@@ -457,17 +591,19 @@ export function RoundupBody({
   headline?: string | null;
   at?: string;
   boss?: string;
-  needs?: ReactNode;
-  waiting?: number;
+  needs?: readonly Need[];
   /** Under it all: how the boss reports, and the way to change it. */
   footer?: ReactNode;
   children?: ReactNode;
 }) {
-  const needsHead = useId();
+  const layout = useLayout();
+  const tickets = useBoard((s) => s.tickets);
+  const of = useMemo(() => {
+    const told = roundup.sections.filter((s) => s.key !== "decided").flatMap((s) => s.lines.map((l) => l.session?.sessionId));
+    return workOf([...told, ...needs.map((n) => n.sessionId)].filter((id): id is string => !!id), layout, tickets);
+  }, [roundup, needs, layout, tickets]);
   const routine = roundup.routine ?? 0;
   const decided = roundup.sections.find((s) => s.key === "decided" && s.lines.length > 0);
-  const upToYou = linesOf(roundup, "upToYou");
-  const tally = tallyOf(roundup, waiting);
   const until = clock(at);
   const next = clock(roundup.next);
   return (
@@ -484,31 +620,10 @@ export function RoundupBody({
           <span className="rnd-span">{until ? `${clock(roundup.since)} – ${until}` : `since ${clock(roundup.since)}`}</span>
           {next && <span className="rnd-next">next {next}</span>}
         </div>
-        {headline && <p className="rnd-headline">{headline}</p>}
-        {tally.length > 0 && (
-          <ul className="rnd-tally" aria-label="In this roundup">
-            {tally.map((t) => (
-              <li key={t.key} className={`rnd-count rnd-count-${t.key}`}>
-                <span className="rnd-dot" aria-hidden />
-                {t.n} {t.said}
-              </li>
-            ))}
-          </ul>
-        )}
+        {headline && <Words className="rnd-headline" text={headline} ask="Read the full message" />}
       </header>
-      {needs ? (
-        <div className="rnd-needs">{needs}</div>
-      ) : (
-        upToYou.length > 0 && (
-          <section className="rnd-needs" aria-labelledby={needsHead}>
-            <span className="sec-label" id={needsHead}>
-              Needs you
-            </span>
-            <Items lines={upToYou} kind="upToYou" />
-          </section>
-        )
-      )}
-      <WhatHappened roundup={roundup} />
+      <NeedsYou needs={needs} lines={linesOf(roundup, "upToYou")} of={of} />
+      <WhatHappened roundup={roundup} of={of} />
       {decided && <DecidedFold section={decided} n={decidedIn(roundup)} boss={boss} />}
       {routine > 0 && (
         <div className="rnd-rest">
