@@ -191,12 +191,14 @@ describe("trying it anyway", () => {
 
   const CHANGED = "This session has changed since you opened that. Nothing was sent.";
 
-  it("closes unsent, saying so for a while, once the login, the model or what is needed first is another", async () => {
+  it("closes unsent, saying so for a while, once the login, the hold or what is needed first is another", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     for (const now of [
       { account: { id: "a-p", name: "Personal" } as Session["account"] },
       { account: { id: "a-p", name: "Personal" } as Session["account"], modelHeld: undefined },
-      { modelHeld: { model: "opus", until: null } },
+      { modelHeld: { ...FABLE, model: "opus" } },
+      { modelHeld: { ...FABLE, until: "2026-11-07T09:00:00Z" } },
+      { modelHeld: { ...FABLE, until: null } },
       { modelHeld: { ...FABLE, restartFor: "sign_in_unread" } },
     ]) {
       put();

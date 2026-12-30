@@ -40,17 +40,15 @@ const without = <T>(r: Record<string, T>, key: string): Record<string, T> => {
   return rest;
 };
 
-/** Runs `call` unless something is under way for `key` already (false:
- *  nothing was sent). A failure is kept beside its button, and thrown. */
-export const one = async (key: string, what: Doing, call: () => Promise<unknown>): Promise<boolean> => {
-  if (useUnderWay.getState().doing[key]) return false;
+/** Runs `call`, unless something is under way for `key` already. A failure is kept beside its button, and thrown. */
+export const one = async (key: string, what: Doing, call: () => Promise<unknown>): Promise<void> => {
+  if (useUnderWay.getState().doing[key]) return;
   useUnderWay.setState((s) => ({
     doing: { ...s.doing, [key]: what },
     ...(what === "allow" ? { allow: without(s.allow, key) } : { hold: without(s.hold, key) }),
   }));
   try {
     await call();
-    return true;
   } catch (e) {
     const refusal: Refusal = { said: hubSaid(e), own: hubsOwnWords(e), turnedDown: turnedDown(e) };
     if (what === "allow") useUnderWay.setState((s) => ({ allow: { ...s.allow, [key]: refusal } }));

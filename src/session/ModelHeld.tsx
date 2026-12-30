@@ -142,11 +142,13 @@ function TryDialog({ ask }: { ask: HoldAsk }) {
   const key = sessionKey(session);
   const account = session.account?.id ?? null;
   const model = session.modelHeld?.model ?? "";
-  /** The warning was for one login and one model: a yes to it is for no
-   *  other, and isn't enough once a restart is needed. A hold that has
-   *  ended since is the hub's to say. */
+  const until = session.modelHeld?.until ?? null;
+  /** The warning was for one login and one hold of it: a yes to it is for no
+   *  other, and isn't enough once a restart is needed. Another end is taken
+   *  for another hold, as the same account can be signed in as someone else.
+   *  A hold that has ended since is the hub's to say. */
   const isOther = (now: Session | undefined): boolean =>
-    !!now && ((now.account?.id ?? null) !== account || (!!now.modelHeld && now.modelHeld.model !== model) || !!restartWords(now));
+    !!now && ((now.account?.id ?? null) !== account || (!!now.modelHeld && (now.modelHeld.model !== model || now.modelHeld.until !== until)) || !!restartWords(now));
   const other = useDesk((s) => isOther(s.sessions[key]));
   const doing = useUnderWay((s) => s.doing[key]);
   const [over, setOver] = useState(false);
