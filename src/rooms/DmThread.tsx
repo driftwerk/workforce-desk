@@ -36,9 +36,8 @@ import { channelsOn } from "../crew/cadence";
 import { useOnScreen } from "../unread/seen";
 import type { WorkChannel } from "../chat/channels";
 import { plural } from "../ui/glance";
-import { knownReplies, listedSummary, loadedSummary, READING } from "../threads/list";
-import type { Summary } from "../threads/summary";
-import { parentOpenIn, useThreads } from "../threads/store";
+import { knownReplies, loadedSummary, named, type ThreadRow } from "../threads/list";
+import { parentOpenIn, threadSummary, useKnownThread, useThreads } from "../threads/store";
 import { BackToThreads } from "../threads/BackToThreads";
 import { openDmThread } from "./openThread";
 import { answersByAnchor, answersTo, withAnswers } from "../threads/answers";
@@ -434,21 +433,25 @@ const ThreadComposer = memo(function ThreadComposer({
   );
 });
 
-/** What thread `parent` of DM `key` is about: the name its hub gives it,
- *  else from the words loaded of it: the message it is on, unless that is a
- *  working note, else its first reply that says something. */
-const useThreadSummary = (key: string, parent: string): Summary | null => {
+/** What thread `parent` of DM `key` is called: as its row in the list
+ *  names it, else from the words loaded of it: the message it is on, unless
+ *  that is a working note, else its first reply that says something; read
+ *  while it is, or while the list hasn't it. */
+const useThreadName = (key: string, parent: string): Pick<ThreadRow, "name" | "line"> => {
   const first = useChat((s) => s.histories[key]?.messages.find((m) => m.id === parent) ?? s.conversations[key]?.messages.find((m) => m.id === parent));
   const replies = useChat((s) => s.histories[threadKey(key, parent)]?.messages);
-  const listed = useThreads((s) => s.dms[key]?.threads.find((t) => t.parent === parent));
-  return useMemo(() => listedSummary(listed, loadedSummary(listed?.name ?? null, first, replies)), [listed, first, replies]);
+  const known = useKnownThread(key, parent);
+  return useMemo(
+    () => named(threadSummary(known, first, replies), !known || !!known.words.reading),
+    [known, first, replies],
+  );
 };
 
 /** A thread of the DM: what it is about, its first message, the replies,
  *  and a reply box. */
 export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAccount; parent: string }) {
   const close = useUi((u) => u.setDmThread);
-  const summary = useThreadSummary(agentKey(agent), parent);
+  const name = useThreadName(agentKey(agent), parent);
   return (
     <SidePanel
       className="thread-panel"
@@ -460,8 +463,8 @@ export function DmThreadPanel({ agent, hub, parent }: { agent: Agent; hub: HubAc
           <BackToThreads thread={`${agentKey(agent)}#${parent}`} />
           <span className="thread-head">
             <span className="thread-head-row">
-              <b className="display rpanel-name" title={summary?.full}>
-                {summary?.short ?? READING}
+              <b className="display rpanel-name" title={name.line}>
+                {name.name}
               </b>
             </span>
           </span>

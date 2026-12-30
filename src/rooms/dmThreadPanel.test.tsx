@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage, ServerMessage } from "../chat/types";
+import type { ListedThread } from "../threads/list";
 
 // A thread of the DM beside the chat: what it shows, and what you select in
 // it copied, as the chat does.
@@ -34,6 +35,8 @@ const { useChat } = await import("../chat/store");
 const { emptyConversation, reduce } = await import("../chat/conversation");
 const { threadKey } = await import("../chat/thread");
 const { DmThreadPanel } = await import("./DmThread");
+const { useThreads } = await import("../threads/store");
+const { dmRow } = await import("../threads/list");
 
 Element.prototype.scrollIntoView = () => {};
 
@@ -70,6 +73,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  useThreads.setState({ dms: {}, reading: {} });
   window.getSelection()?.removeAllRanges();
 });
 
@@ -136,5 +140,57 @@ describe("a thread of the DM", () => {
     fireEvent.change(box, { target: { value: "and the flaky one?" } });
     expect((box as HTMLTextAreaElement).value).toBe("and the flaky one?");
     expect(composerDraws.n).toBe(1);
+  });
+});
+
+describe("the name of a thread of the DM", () => {
+  const listed = (over: Partial<ListedThread>): ListedThread => ({
+    parent: "k9",
+    replies: 2,
+    lastAt: "2026-12-14T09:05:00Z",
+    authors: ["user", "agent"],
+    working: false,
+    name: null,
+    snippet: null,
+    mark: null,
+    helper: null,
+    origin: null,
+    unread: null,
+    anchor: null,
+    summary: null,
+    line: null,
+    ...over,
+  });
+  const lists = (t: ListedThread) => useThreads.setState({ dms: { [BASE]: { hub: "dw", agent: "allan", threads: [t], more: false, oldest: null, state: "ready", paged: true } } });
+  const rowOf = (t: ListedThread, reading = false) =>
+    dmRow(t, { hub: "dw", agent: "allan", name: "Allan", main: false }, undefined, undefined, { reading });
+  const head = () => document.querySelector(".rpanel-name");
+
+  it("is its row's, from the line its hub sent where it sent no summary and nothing of it is loaded", () => {
+    const t = listed({ line: "Move the nightly export to the new storage bucket and check every report still reads from it afterwards" });
+    lists(t);
+    render(<DmThreadPanel agent={agent} hub={hub} parent="k9" />);
+
+    const row = rowOf(t);
+    expect(row.name).not.toBe(t.line);
+    expect(head()?.textContent).toBe(row.name);
+    expect(head()?.getAttribute("title")).toBe(row.line);
+  });
+
+  it("says what its row says while nothing names it: none yet, else being read", () => {
+    const t = listed({});
+    lists(t);
+    render(<DmThreadPanel agent={agent} hub={hub} parent="k9" />);
+    expect(head()?.textContent).toBe(rowOf(t).name);
+    expect(head()?.textContent).toBe("No words yet");
+
+    act(() => useThreads.setState({ reading: { [`${BASE}#k9`]: true } }));
+    expect(head()?.textContent).toBe(rowOf(t, true).name);
+    expect(head()?.textContent).toBe("Reading…");
+  });
+
+  it("is read from its words loaded where the list hasn't it", () => {
+    render(<DmThreadPanel agent={agent} hub={hub} parent="k4" />);
+    expect(head()?.textContent).toBe("Start a session on the flaky login test");
   });
 });

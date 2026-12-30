@@ -169,7 +169,7 @@ export const READING = "Reading…";
 export const WORDLESS = "No words yet";
 
 /** The words of row text: `summary`, else what's known of it so far. */
-const named = (summary: Summary | null, reading: boolean): Pick<ThreadRow, "name" | "line" | "reading"> =>
+export const named = (summary: Summary | null, reading: boolean): Pick<ThreadRow, "name" | "line" | "reading"> =>
   summary ? { name: summary.short, line: summary.full, reading: false } : { name: reading ? READING : WORDLESS, line: reading ? READING : WORDLESS, reading };
 
 /** Whether something newer than `lastAt` was read here. */
@@ -276,6 +276,14 @@ export const needsWords = (t: ListedThread): boolean => !t.name && !t.summary &&
 /** The person's name for who said something in a DM thread. */
 const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);
 
+/** What DM thread `t` is about, as its row names it: its hub's summary,
+ *  else the name its work was given, else the first that says something of
+ *  its first line, your start of it, `anchor` the message it hangs on
+ *  unless that is a working note, its helper's title, its first reply and
+ *  your last word in it. */
+export const dmSummary = (t: ListedThread, anchor?: Anchor, words: Words = {}): Summary | null =>
+  listedSummary(t, summaryFor(t.name, [t.line, yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]));
+
 /** DM thread `t` of `owner` as its row, read here up to `read`, with
  *  `anchor` the message it hangs on where it is loaded, and the rest of
  *  `words` read of it. */
@@ -287,7 +295,7 @@ export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefin
   return {
     ref,
     key: refKey(ref),
-    ...named(listedSummary(t, summaryFor(t.name, [t.line, yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)])), !!words.reading),
+    ...named(dmSummary(t, anchor, words), !!words.reading),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
     snippet: t.snippet ? firstLine(t.snippet.text) : plural(replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,
