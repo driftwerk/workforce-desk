@@ -1,3 +1,4 @@
+import { clip, CUT, longerThan, takeGraphemes } from "../ui/graphemes";
 import { plain } from "../ui/plain";
 
 // A thread's one-line summary, made from its own words: boilerplate,
@@ -17,6 +18,13 @@ export const SHORT_WORDS = 8;
 export const SHORT_MAX = 48;
 /** The longest a full line is, in characters. */
 export const FULL_MAX = 280;
+/** The least of a short line a cut at a word's end keeps. */
+const HALF = SHORT_MAX / 2;
+/** What a cut line sheds before its mark: spaces and loose punctuation. */
+const LOOSE_END = /[\s,:;.\-–—(]+$/;
+
+/** `line` without the mark it was cut at. */
+export const bare = (line: string): string => (line.endsWith(CUT) ? line.slice(0, -CUT.length) : line);
 
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
 const DATE = `(?:(?:on\\s+)?(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\\b,?\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}(?:\\s+\\d{4})?|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4})?|\\d{4}-\\d{2}-\\d{2}|(?:today|yesterday)(?![\\w'’])))`;
@@ -82,22 +90,20 @@ const gist = (sentence: string): string => {
   const words = sentence.split(" ");
   const kept: string[] = [];
   for (const w of words) {
-    if (kept.length >= SHORT_WORDS || [...kept, w].join(" ").length > SHORT_MAX) break;
+    if (kept.length >= SHORT_WORDS || longerThan([...kept, w].join(" "), SHORT_MAX)) break;
     kept.push(w);
   }
-  if (!kept.length) return `${sentence.slice(0, SHORT_MAX - 1).trimEnd()}…`;
+  if (!kept.length) return clip(sentence, SHORT_MAX, { fit: true });
   const cut = kept.length < words.length;
   while (cut && kept.length > 2 && TRAILING.has(kept.at(-1)!.toLowerCase().replace(/[^\p{L}]/gu, ""))) kept.pop();
-  const line = kept.join(" ").replace(/[\s,:;.\-–—(]+$/, "");
-  return cut ? `${line}…` : line;
+  const line = kept.join(" ").replace(LOOSE_END, "");
+  return cut ? `${line}${CUT}` : line;
 };
-
-const clipFull = (s: string): string => (s.length > FULL_MAX ? `${s.slice(0, FULL_MAX - 1).trimEnd()}…` : s);
 
 const summarise = (text: string): Summary | null => {
   const [line] = linesOf(text);
   if (!line) return null;
-  return { short: capital(gist(sentenceOf(line))), full: capital(clipFull(line)) };
+  return { short: capital(gist(sentenceOf(line))), full: capital(clip(line, FULL_MAX, { fit: true })) };
 };
 
 const CACHE_MAX = 4000;
@@ -114,11 +120,23 @@ export const summaryOf = (text: string | null | undefined): Summary | null => {
   return made;
 };
 
+/** `line` at most `SHORT_MAX` characters long, cut at the end of a word
+ *  where that keeps half of it at least, else where a character ends; marked
+ *  where it was. */
+const clipWords = (line: string): string => {
+  if (line.length <= SHORT_MAX) return line;
+  const first = takeGraphemes(line, SHORT_MAX + 1);
+  if (first.length <= SHORT_MAX) return line;
+  const head = first.slice(0, SHORT_MAX - 1).join("");
+  const words = (/\s/.test(first[SHORT_MAX - 1]!) ? head : head.replace(/\s+\S*$/, "")).replace(LOOSE_END, "");
+  return takeGraphemes(words, HALF).length >= HALF ? `${words}${CUT}` : `${head.trimEnd()}${CUT}`;
+};
+
 /** A name a thread was given, as its summary: kept whole, its short line
- *  cut where it is too long. */
+ *  cut at a word where it is too long. */
 export const namedSummary = (name: string): Summary => {
   const full = name.replace(/\s+/g, " ").trim();
-  return { short: full.length > SHORT_MAX ? `${full.slice(0, SHORT_MAX - 1).trimEnd()}…` : full, full };
+  return { short: clipWords(full), full };
 };
 
 /** The summary of the first of `texts` that holds words. */

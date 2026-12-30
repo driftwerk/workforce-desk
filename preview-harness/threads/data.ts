@@ -110,6 +110,27 @@ const ASKS = [
   "why does the checkout test keep flaking",
 ];
 
+/** The short summary a hub that sums threads up writes of each start the
+ *  person made, by its words. */
+const SUMMARIES: ReadonlyMap<string, string> = new Map([
+  [STARTS[1]!.text, "Checkout test clock fix"],
+  [STARTS[2]!.text, "Slow nightly since base image move"],
+  [STARTS[3]!.text, "Invoice export date format"],
+  [STARTS[4]!.text, "Quarry migration timing"],
+  [STARTS[5]!.text, "Rotate the signing key"],
+  [STARTS[6]!.text, "Weekly digest status"],
+  [STARTS[7]!.text, "Vendor SSO metadata rotation"],
+  [STARTS[9]!.text, "Disk alert thresholds"],
+  [ASKS[0]!, "Merge green Larkspur PRs"],
+]);
+
+/** Thread `t` as a hub that sums threads up lists it: its summary and the
+ *  person's whole first line, but for every third, not summed up yet. */
+export const summed = <T extends { anchor: { text: string; note: boolean } }>(t: T, i: number): T => {
+  const summary = SUMMARIES.get(t.anchor.text);
+  return summary && i % 3 !== 2 ? { ...t, summary, line: t.anchor.text.split("\n").at(-1) } : t;
+};
+
 /** What an older hub's `/threads` said: no names, marks or unread. */
 export const older = (t: ReturnType<typeof threadsOf>[number]) => ({ parent: t.parent, replies: t.replies, last_at: t.last_at, authors: t.authors, working: t.working });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
+import { clip, CUT, graphemes } from "../ui/graphemes";
+import { bare, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
 
 const short = (text: string) => summaryOf(text)?.short;
 
@@ -76,11 +77,52 @@ describe("summaryOf", () => {
 });
 
 describe("namedSummary and firstSummary", () => {
-  it("keeps a given name whole, its short line cut", () => {
+  it("keeps a given name whole, its short line cut at a word", () => {
     const long = "Ask the vendor about SSO and whether the SAML metadata can be rotated without downtime";
-    expect(namedSummary(long).full).toBe(long);
-    expect(namedSummary(long).short.length).toBe(SHORT_MAX);
+    expect(namedSummary(long)).toEqual({ short: "Ask the vendor about SSO and whether the SAML…", full: long });
+    expect(namedSummary("Move the nightly export to the new storage bucket, and check it").short).toBe("Move the nightly export to the new storage…");
+    expect(namedSummary("Ask the vendor about SSO and whether the SAMLs can rotate").short).toBe("Ask the vendor about SSO and whether the SAMLs…");
+    expect(namedSummary("x".repeat(60)).short).toBe(`${"x".repeat(SHORT_MAX - 1)}…`);
     expect(namedSummary("Larkspur PRs")).toEqual({ short: "Larkspur PRs", full: "Larkspur PRs" });
+  });
+
+  it("cuts a name inside its words where a word's end would leave too little of it", () => {
+    const url = "Fix https://example.com/very/long/path/to/the/report/that/fails";
+    expect(namedSummary(url).short).toBe(`${url.slice(0, SHORT_MAX - 1)}${CUT}`);
+    const cjk = `Deploy the ${"新しいストレージへの夜間エクスポート".repeat(3)}`;
+    expect(namedSummary(cjk).short).toBe(`${Array.from(cjk).slice(0, SHORT_MAX - 1).join("")}${CUT}`);
+    const rockets = `Ship it ${"🚀".repeat(60)}`;
+    expect(namedSummary(rockets).short).toBe(`Ship it ${"🚀".repeat(SHORT_MAX - 9)}${CUT}`);
+  });
+
+  it("never splits a character it cuts at", () => {
+    const coders = namedSummary(`Pairing ${"👩🏽‍💻".repeat(60)}`).short;
+    expect(graphemes(coders)).toEqual(["P", "a", "i", "r", "i", "n", "g", " ", ...Array(SHORT_MAX - 9).fill("👩🏽‍💻"), CUT]);
+    expect(clip("🇬🇧".repeat(10), 5, { fit: true })).toBe(`${"🇬🇧".repeat(4)}${CUT}`);
+    expect(clip("🇬🇧".repeat(5), 5, { fit: true })).toBe("🇬🇧".repeat(5));
+  });
+
+  it("keeps a name of exactly the most characters whole, and cuts one past it", () => {
+    const most = `${"word ".repeat(9)}abc`;
+    expect(graphemes(most)).toHaveLength(SHORT_MAX);
+    expect(namedSummary(most).short).toBe(most);
+    expect(namedSummary(`${most}d`).short).toBe(`${"word ".repeat(9).trimEnd()}${CUT}`);
+  });
+
+  it("cuts at a word's end only where that keeps half the short line", () => {
+    const token = "x".repeat(40);
+    expect(namedSummary(`${"word ".repeat(4)}abc ${token}`).short).toBe(`${`${"word ".repeat(4)}abc ${token}`.slice(0, SHORT_MAX - 1)}${CUT}`);
+    expect(namedSummary(`${"word ".repeat(4)}abcd ${token}`).short).toBe(`${"word ".repeat(4)}abcd${CUT}`);
+  });
+
+  it("names nothing by an empty or blank name", () => {
+    expect(namedSummary("")).toEqual({ short: "", full: "" });
+    expect(namedSummary(" \n\t ")).toEqual({ short: "", full: "" });
+  });
+
+  it("is said bare of the mark it was cut at", () => {
+    expect(bare(namedSummary("Move the nightly export to the new storage bucket, and check it").short)).toBe("Move the nightly export to the new storage");
+    expect(bare("Larkspur PRs")).toBe("Larkspur PRs");
   });
 
   it("reads the first words that say something", () => {
