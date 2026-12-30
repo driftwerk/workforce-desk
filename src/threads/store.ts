@@ -13,7 +13,7 @@ import type { Restorable } from "../restore/boot";
 import { useUi } from "../shell/ui";
 import { useReads } from "../unread/reads";
 import { answersByAnchor, answersTo, byName } from "./answers";
-import { holdsAnything, isWorkChannel, unlistedThread, withChannels, workChannelOn } from "./channels";
+import { holdsAnything, isWorkChannel, unlistedThread, withChannel, withChannels, workChannelOn } from "./channels";
 import { helpersByAnchor, withHelper } from "./helpers";
 import {
   ALL_THREADS,
@@ -546,16 +546,17 @@ interface OneFrom {
 const knownOne = (parent: string, from: OneFrom): Known | undefined => {
   const children = [...from.channels, ...from.archived];
   const helper = from.helping ? helpersByAnchor(from.channels).get(parent) : undefined;
-  const child = workChannelOn(children, parent) ?? helper;
+  const work = workChannelOn(children, parent);
+  const child = work ?? helper;
   const seed = from.listed ?? (child && unlistedThread(child));
-  return seed && knownOf(withChannels([seed], children)[0]!, helper, from.read);
+  return seed && knownOf(work ? withChannel(seed, work) : seed, helper, from.read);
 };
 
 /** The pieces of threads, chat and archived channels' state that DM
  *  `key`'s thread on `parent` is known by, each picked alone. */
 const piecesOf = (key: string, parent: string) => {
   const k = `${key}#${parent}`;
-  const on = (cs: readonly WorkChannel[] | undefined) => cs ?? NO_CHANNELS;
+  const orNone = (cs: readonly WorkChannel[] | undefined) => cs ?? NO_CHANNELS;
   return {
     listed: (s: ThreadsState) => s.dms[key]?.threads.find((t) => t.parent === parent),
     anchor: (s: ThreadsState) => s.anchors[k],
@@ -566,9 +567,9 @@ const piecesOf = (key: string, parent: string) => {
       return messages?.find((m) => m.id === parent) ?? messages?.find((m) => m.clientId === parent);
     },
     history: (s: ChatState) => s.histories[threadKey(key, parent)],
-    channels: (s: ChatState) => on(s.channels[key]),
+    channels: (s: ChatState) => orNone(s.channels[key]),
     helping: (s: ChatState) => helpingIn(s, key),
-    archived: (s: Record<string, readonly WorkChannel[]>) => on(s[key]),
+    archived: (s: Record<string, readonly WorkChannel[]>) => orNone(s[key]),
   };
 };
 

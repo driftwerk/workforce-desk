@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
+import { graphemes } from "../ui/graphemes";
+import { bare, clip, CUT, firstSummary, namedSummary, SHORT_MAX, summaryOf } from "./summary";
 
 const short = (text: string) => summaryOf(text)?.short;
 
@@ -83,6 +84,27 @@ describe("namedSummary and firstSummary", () => {
     expect(namedSummary("Ask the vendor about SSO and whether the SAMLs can rotate").short).toBe("Ask the vendor about SSO and whether the SAMLs…");
     expect(namedSummary("x".repeat(60)).short).toBe(`${"x".repeat(SHORT_MAX - 1)}…`);
     expect(namedSummary("Larkspur PRs")).toEqual({ short: "Larkspur PRs", full: "Larkspur PRs" });
+  });
+
+  it("cuts a name inside its words where a word's end would leave too little of it", () => {
+    const url = "Fix https://example.com/very/long/path/to/the/report/that/fails";
+    expect(namedSummary(url).short).toBe(`${url.slice(0, SHORT_MAX - 1)}${CUT}`);
+    const cjk = `Deploy the ${"新しいストレージへの夜間エクスポート".repeat(3)}`;
+    expect(namedSummary(cjk).short).toBe(`${Array.from(cjk).slice(0, SHORT_MAX - 1).join("")}${CUT}`);
+    const rockets = `Ship it ${"🚀".repeat(60)}`;
+    expect(namedSummary(rockets).short).toBe(`Ship it ${"🚀".repeat(SHORT_MAX - 9)}${CUT}`);
+  });
+
+  it("never splits a character it cuts at", () => {
+    const coders = namedSummary(`Pairing ${"👩🏽‍💻".repeat(60)}`).short;
+    expect(graphemes(coders)).toEqual(["P", "a", "i", "r", "i", "n", "g", " ", ...Array(SHORT_MAX - 9).fill("👩🏽‍💻"), CUT]);
+    expect(clip("🇬🇧".repeat(10), 5)).toBe(`${"🇬🇧".repeat(4)}${CUT}`);
+    expect(clip("🇬🇧".repeat(5), 5)).toBe("🇬🇧".repeat(5));
+  });
+
+  it("is said bare of the mark it was cut at", () => {
+    expect(bare(namedSummary("Move the nightly export to the new storage bucket, and check it").short)).toBe("Move the nightly export to the new storage");
+    expect(bare("Larkspur PRs")).toBe("Larkspur PRs");
   });
 
   it("reads the first words that say something", () => {

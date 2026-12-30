@@ -4,7 +4,8 @@ import type { ChatMessage } from "../chat/types";
 import { firstLine, plural } from "../ui/glance";
 import { repliesOf } from "./answers";
 import { isWorkingNote } from "../chat/notes";
-import { clip, summaryFor, type ListedThread, type Mark } from "./list";
+import { summaryFor, type ListedThread, type Mark } from "./list";
+import { clip } from "./summary";
 
 /** A PR as a fact says it: "PR #612" for `owner/repo#612` or a pull's
  *  address, else as the hub has it. */

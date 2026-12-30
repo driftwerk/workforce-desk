@@ -143,8 +143,6 @@ export const refOf = (v: unknown): ThreadRef | null => {
   return null;
 };
 
-export const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
-
 /** What a thread is about: the name its work was given, else the first of
  *  `words` that says something; null when none does. */
 export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));

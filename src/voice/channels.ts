@@ -6,6 +6,7 @@ import type { DeliveryKind } from "../chat/types";
 import { openDmThread } from "../rooms/openThread";
 import { isWorkChannel, titleOf, workChannelOn } from "../threads/channels";
 import { knownChannels } from "../threads/oldChannels";
+import { bare } from "../threads/summary";
 import { chatAgent, knownThreadNow, parentOpenIn, selectThread, threadSummary, useThreads } from "../threads/store";
 import { newsOf } from "./updates";
 
@@ -107,9 +108,10 @@ export const movedTo = (base: string, text: string, kept: ReadonlySet<string>): 
 
 /** What boss `base`'s thread on `anchor`, conversation `key`, is called: as
  *  its row in the list names it, else from the words loaded of it. */
-const threadName = (base: string, key: string, anchor: string): string | undefined => {
+const threadName = (base: string, key: string, anchor: string): string | null => {
   const { histories } = useChat.getState();
-  return threadSummary(knownThreadNow(base, anchor), histories[base]?.messages.find((m) => m.id === anchor), histories[key]?.messages)?.short.replace(/…$/, "");
+  const named = threadSummary(knownThreadNow(base, anchor), histories[base]?.messages.find((m) => m.id === anchor), histories[key]?.messages);
+  return named && bare(named.short);
 };
 
 /** What's announced of `said`, delivered as `kind` in boss `base`'s
