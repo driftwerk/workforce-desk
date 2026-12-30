@@ -331,6 +331,11 @@ function AutoSwitch({ machine, store }: { machine: MachineId; store: AccountsSto
 export const identityText = (i: EngineAccount["identity"]): string =>
   [i?.email, i?.orgName, i?.plan ? i.plan.charAt(0).toUpperCase() + i.plan.slice(1) : null].filter(Boolean).join(" · ");
 
+/** What switching to `to` came to when it stopped part way: the accounts
+ *  whose sessions were moved, and that the default is as it was. */
+export const stoppedText = (moved: readonly string[], to: string): string =>
+  `${moved.length ? `Sessions on ${moved.join(" and ")} were moved to ${to}, and it stopped there.` : "No sessions were moved."} The default wasn’t changed.`;
+
 function AccountRow({
   account,
   machine,
@@ -354,6 +359,8 @@ function AccountRow({
   // that ends a hold Desk has wrong.
   const [again, setAgain] = useState(false);
   const [switching, setSwitching] = useState(false);
+  /** What a "Switch to" that stopped part way came to. */
+  const [stoppedAt, setStoppedAt] = useState<string | null>(null);
   const who = identityText(account.identity);
   const held = holdsText(account.standing, useMinute());
   const wrong = !account.signedIn || !!account.refused;
@@ -372,27 +379,33 @@ function AccountRow({
   const switchHere = async () => {
     if (!hub) return;
     setSwitching(true);
+    setStoppedAt(null);
+    const left: string[] = [];
+    const moved: string[] = [];
+    let stopped = false;
     try {
-      const left: string[] = [];
-      let moved = false;
-      let stopped = false;
       for (const from of elsewhere) {
         const went = await orAsk(
           () => hub.switchAll(from.id, account.id),
           () => hub.switchAllAnyway(from.id, account.id),
         );
         if (went) {
-          moved = true;
+          moved.push(from.name);
           left.push(...went.done.inTerminals);
         }
         stopped = !went || went.closed;
         if (stopped) break;
       }
       if (!stopped && !account.isDefault) await hub.updateAccount(account.id, { isDefault: true });
-      if (moved || !stopped) store.setState({ leftInTerminals: left });
+      if (stopped) setStoppedAt(stoppedText(moved, account.name));
+      if (moved.length || !stopped) store.setState({ leftInTerminals: left });
       await store.getState().load();
     } catch (e) {
       failSaid(e);
+      if (moved.length && moved.length < elsewhere.length) {
+        setStoppedAt(stoppedText(moved, account.name));
+        store.setState({ leftInTerminals: left });
+      }
     } finally {
       setSwitching(false);
     }
@@ -438,6 +451,11 @@ function AccountRow({
           Remove…
         </button>
       </span>
+      {stoppedAt && (
+        <span className="small" role="status">
+          {stoppedAt}
+        </span>
+      )}
       {again &&
         (machine === LOCAL ? (
           <SignInHere first={false} again={account} onDone={() => setAgain(false)} />

@@ -307,6 +307,8 @@ it("says which account this computer's sign-in is, how Desk knows, and lets the 
   await act(async () => {});
   expect(screen.getByText(/This computer’s Claude Code sign-in is/).textContent).toContain("Kingsley Gmail");
   expect(screen.getByText(/\(matched by its usage\) · sam@example.com/)).toBeTruthy();
+  // One for each kept account: this computer's own sign-in has none.
+  expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Change" }));
   await act(async () => fireEvent.change(screen.getByRole("combobox"), { target: { value: "a-w" } }));
   expect(setOwnSignIn).toHaveBeenCalledWith("a-w");
@@ -447,4 +449,40 @@ it("stops at a no: what has moved stays moved, and the default stays as it was",
   expect(hub.switchAll).toHaveBeenCalledTimes(2);
   expect(hub.updateAccount).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText("Sessions on Work were moved to Spare, and it stopped there. The default wasn’t changed.")).toBeTruthy();
+});
+
+it("says nothing was moved after a no to the first", async () => {
+  const hub = await switching();
+  await press("Cancel");
+  expect(hub.switchAllAnyway).not.toHaveBeenCalled();
+  expect(screen.getByText("No sessions were moved. The default wasn’t changed.")).toBeTruthy();
+});
+
+it("finishes the move under way when its dialog is closed, then stops and says what was moved", async () => {
+  let done!: () => void;
+  const hub = await switching();
+  hub.switchAllAnyway.mockReturnValueOnce(new Promise((r) => (done = () => r({ now: [], afterTurn: [], nextStart: [], inTerminals: [] }))));
+  await press(GO_AHEAD);
+  await press("Cancel");
+  await act(async () => done());
+  await act(async () => {});
+  expect(hub.switchAll).toHaveBeenCalledTimes(1);
+  expect(hub.updateAccount).not.toHaveBeenCalled();
+  expect(screen.getByText(/^Sessions on Work were moved to Spare, and it stopped there\./)).toBeTruthy();
+});
+
+it("shows the hub's own words when that move fails, with what was moved before it", async () => {
+  const refused = `Personal's sessions weren't moved. ${"Desk couldn't read its sign-in just now. ".repeat(6)}`.trim();
+  let fail!: (e: unknown) => void;
+  const hub = await switching();
+  await press(GO_AHEAD);
+  hub.switchAllAnyway.mockReturnValueOnce(new Promise((_, no) => (fail = no)));
+  await press(GO_AHEAD);
+  await press("Cancel");
+  await act(async () => fail(new HubError(409, refused)));
+  await act(async () => {});
+  expect(useDesk.getState().error?.plain).toBe(refused);
+  expect(screen.getByText(/^Sessions on Work were moved to Spare/)).toBeTruthy();
+  expect(hub.updateAccount).not.toHaveBeenCalled();
 });
