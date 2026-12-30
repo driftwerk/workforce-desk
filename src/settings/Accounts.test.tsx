@@ -7,6 +7,10 @@ import type { AccountSignIn, EngineAccount, EngineInfo, UsageChecks } from "../h
 import { useChat } from "../chat/store";
 import { SETTLE_MS } from "../floor/store";
 import { fakeFetch, fakeHub, hub as floorHub } from "../floor/testing";
+import { dayClock } from "../floor/time";
+import { useCost } from "../cost/ask";
+import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
+import { HubError } from "../hub/client";
 import { Accounts } from "./Accounts";
 import { accountsOn } from "../engines/accounts";
 import { useProviders } from "../providers/store";
@@ -94,7 +98,8 @@ it("lists each account, the default marked, its sessions, and one whose sign-in 
   expect(screen.getByText("Default")).toBeTruthy();
   expect(screen.getByText("2 sessions on it")).toBeTruthy();
   expect(screen.getByText("Its sign-in is gone.")).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+  // Offered for each, standing out where it is needed.
+  expect(screen.getAllByRole("button", { name: "Sign in again" }).map((b) => b.className.includes("btn-signal")).sort()).toEqual([false, true]);
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Make default" })));
   expect(updateAccount).toHaveBeenCalledWith("a-p", { isDefault: true });
 });
@@ -330,7 +335,8 @@ it("shows whose each account is, and a refused one with why and a way to sign in
   expect(screen.getByText("bob@example.com")).toBeTruthy();
   // Its re-check, 12:00 on 11/15, is past: the next call is it.
   expect(screen.getByText(/Refused: its organisation has turned off Claude Code access\. Desk tries it again with its next call\./)).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+  // Offered for each, standing out where it is needed.
+  expect(screen.getAllByRole("button", { name: "Sign in again" }).map((b) => b.className.includes("btn-signal")).sort()).toEqual([false, true]);
 });
 
 it("checks the Claude accounts now, saying it is checking, then what each came to", async () => {
@@ -368,4 +374,77 @@ it("offers no Check now before an account is added", async () => {
   await act(async () => {});
   expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
   useChat.setState({ hubs: [] });
+});
+
+it("says which models an account is held for, until when, and that signing in again ends it", async () => {
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const until = new Date(Date.now() + 26 * 60 * 60_000).toISOString();
+  const fable = { model: "fable", window: "weekly", until, said: true, at };
+  const held = account("a-w", "Work", { standing: { modelHolds: [fable, { ...fable, model: "opus", said: false }] } as never });
+  const over = account("a-p", "Personal", { standing: { modelHolds: [{ ...fable, overAt: at }], signedInAt: null } as never });
+  const full = withHub({}, [held, over]);
+  render(<Accounts engine={claude} />);
+  await act(async () => {});
+  const said = screen.getAllByText(/^Held for/);
+  expect(said.map((s) => s.textContent)).toEqual([
+    `Held for Fable until ${dayClock(until)}. Held for Opus. No end was given. If that's wrong, sign in again. Messages that waited then go in, and may be charged if it was right.`,
+  ]);
+  // Its own row's button signs it in again, and Cancel leaves it as it was.
+  const row = within(said[0]!.closest("li")!);
+  fireEvent.click(row.getByRole("button", { name: "Sign in again" }));
+  fireEvent.click(row.getByRole("button", { name: "Cancel" }));
+  expect(startLogin).not.toHaveBeenCalled();
+  expect(row.getByRole("button", { name: "Sign in again" })).toBeTruthy();
+  // Signed in since: the hold is from before.
+  full.accounts = vi.fn(async () => ({ accounts: [{ ...held, standing: { ...held.standing!, signedInAt: new Date().toISOString() } }, over], store: "the keychain", signIns: [] }));
+  await act(async () => useAccounts.getState().load());
+  expect(screen.queryByText(/^Held for/)).toBeNull();
+});
+
+const three = () => [account("a-w", "Work", { sessions: ["s1"], isDefault: true }), account("a-p", "Personal", { sessions: ["s2"] }), account("a-s", "Spare")];
+const press = async (name: string) => {
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+  await act(async () => {});
+};
+const switching = async () => {
+  useCost.setState({ asks: [] });
+  const hub = {
+    switchAll: vi.fn((from: string) => Promise.reject(new HubError(409, `Moving ${from} may be charged.`, "at_limit"))),
+    switchAllAnyway: vi.fn(async (_from: string, _to: string) => ({ now: [], afterTurn: [], nextStart: [], inTerminals: [] })),
+    updateAccount: vi.fn(async () => ({})),
+  };
+  withHub(hub, three());
+  render(
+    <>
+      <Accounts engine={claude} />
+      <CostDialog />
+    </>,
+  );
+  await act(async () => {});
+  await press("Switch to Spare");
+  return hub;
+};
+
+it("asks for each account it moves sessions off by itself, then makes this one the default", async () => {
+  const hub = await switching();
+  expect(screen.getByRole("dialog").textContent).toContain("Moving a-w may be charged.");
+  expect(hub.switchAllAnyway).not.toHaveBeenCalled();
+  await press(GO_AHEAD);
+  // The yes for Work is none for Personal.
+  expect(hub.switchAllAnyway.mock.calls).toEqual([["a-w", "a-s"]]);
+  expect(screen.getByRole("dialog").textContent).toContain("Moving a-p may be charged.");
+  expect(hub.updateAccount).not.toHaveBeenCalled();
+  await press(GO_AHEAD);
+  expect(hub.switchAllAnyway.mock.calls).toEqual([["a-w", "a-s"], ["a-p", "a-s"]]);
+  expect(hub.updateAccount).toHaveBeenCalledExactlyOnceWith("a-s", { isDefault: true });
+});
+
+it("stops at a no: what has moved stays moved, and the default stays as it was", async () => {
+  const hub = await switching();
+  await press(GO_AHEAD);
+  await press("Cancel");
+  expect(hub.switchAllAnyway).toHaveBeenCalledTimes(1);
+  expect(hub.switchAll).toHaveBeenCalledTimes(2);
+  expect(hub.updateAccount).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

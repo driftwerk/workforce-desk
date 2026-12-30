@@ -146,6 +146,17 @@ it("switches devbox's sessions to another of its accounts by hand, which becomes
   expect(devbox.updateAccount).toHaveBeenCalledWith("d-p", { isDefault: true });
 });
 
+it("offers signing in again on each of devbox's accounts, one in good order too, by its own hub", async () => {
+  const signInAgain = vi.fn(async () => new Promise(() => {}));
+  setUp([account("d-w", "Work"), account("d-p", "Personal", { signedIn: false })], { signInAgain });
+  render(<Accounts engine={claude} machine="devbox" name="devbox" native={fakeNative().native} canAdd={false} />);
+  await act(async () => {});
+  const row = screen.getByText("Work").closest("li")!;
+  expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(2);
+  await act(async () => fireEvent.click([...row.querySelectorAll("button")].find((b) => b.textContent === "Sign in again")!));
+  expect(signInAgain).toHaveBeenCalledWith("d-w", { remote: true });
+});
+
 it("turns auto-switch off on devbox, not on this Mac, and removes an account from devbox alone", async () => {
   const { devbox, local } = setUp([account("d-w", "Work", { isDefault: true }), account("d-p", "Personal")]);
   render(<Accounts engine={claude} machine="devbox" name="devbox" native={fakeNative().native} canAdd={false} />);
