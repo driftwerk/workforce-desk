@@ -6,8 +6,11 @@
 // started. A machine's session's work is briefed from what this computer
 // remembers of it.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { GO_AHEAD, MAY_BE_CHARGED } from "../cost/CostDialog";
 import { ENGINE_TITLE } from "../engines/engines";
+import { atLimit, type DeskHub } from "../hub/client";
+import { sessionKey } from "../hub/machines";
 import { useDesk, hubOf } from "../hub/store";
 import type { Engine, HandoffPreview, Session } from "../hub/types";
 import { keyOf, LOCAL, machineOf, useMachines, type MachineId } from "../machines/engines";
@@ -17,8 +20,9 @@ import { homeWithin, onMachine } from "../machines/folders";
 import { machineSaid } from "../machines/words";
 import { machineHome } from "../platform";
 import { machineEnv } from "../session/NewSession";
+import { handoffKey, one, useUnderWay } from "../session/underWay";
 import { CloseButton, Dialog, radioKeys } from "../ui/Dialog";
-import { plainError } from "../ui/plainError";
+import { failSaid, hubSaid } from "../ui/hubSaid";
 import { useHandoff } from "./store";
 import { useMachineHandoff } from "./machineStore";
 
@@ -44,9 +48,29 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
   const [engine, setEngine] = useState<Engine>(ENGINES.includes(session.engine) ? session.engine : "claude");
   const [folder, setFolder] = useState(toMachine ? "~" : "");
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
+  /** The engine the preview is for: a choice since then leaves it behind. */
+  const [previewed, setPreviewed] = useState<Engine | null>(null);
+  /** The hub's warning, as it refused to go ahead without the person's yes
+   *  to what may be charged, and the engine it was asked for. */
+  const [warned, setWarned] = useState<{ of: Engine; said: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Kept by session, not here, as the other handoff's is: closing the dialog
+  // takes nothing back, and opened again it must not send a second.
+  const key = sessionKey(session);
+  const underWay = handoffKey(key);
+  const busy = useUnderWay((s) => !!s.doing[underWay]);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const [confirmed, setConfirmed] = useState(false);
+  /** What going on here may be charged, as this computer's hub says for the
+   *  engine chosen: the button then is the person's yes to it. A machine's
+   *  hub has its own sign-in, and is sent no yes. */
+  const warning = toMachine ? null : ((warned?.of === engine ? warned.said : null) ?? (previewed === engine ? preview?.mayCharge : null) ?? null);
   const canGo = !!home && !busy && !!preview && (!preview.ask || confirmed) && (toMachine || !!folder.trim());
 
   // What it would be given: read again as the engine changes.
@@ -54,56 +78,70 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
     if (!home) return;
     let live = true;
     setProblem(null);
+    setWarned(null);
     const read = toMachine ? home.handoffPreview(session.id, { engine, machine: to }) : home.machineHandoffPreview(from, session.id, { engine });
     read.then(
-      (p) => live && setPreview(p),
-      (e) => live && (setPreview(null), setProblem(plainError(e))),
+      (p) => live && (setPreview(p), setPreviewed(engine)),
+      (e) => live && (setPreview(null), setProblem(hubSaid(e))),
     );
     return () => {
       live = false;
     };
   }, [home, engine, to, from, toMachine, session.id]);
 
+  // A warning that comes as the hub's answer turns the button just pressed
+  // into the yes to it: the keyboard goes to Cancel before that is drawn.
+  const cancel = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (warned) cancel.current?.focus();
+  }, [warned]);
+
+  const goOn = async (home: DeskHub) => {
+    if (toMachine) {
+      const there = hubOf(to);
+      if (!there) throw new Error(`Desk isn’t connected to ${where} just now.`);
+      const cwd = onMachine(folder || "~", await homeWithin(() => machineHome(to), to));
+      const kept = await home.handoffToMachine(session.id, { engine, machine: to, folder: cwd, egressConfirmed: true });
+      const s = kept.start;
+      let started = false;
+      try {
+        await there.start({
+          id: s.id,
+          handed: true,
+          engine: s.engine,
+          name: s.name,
+          cwd: s.cwd,
+          goal: s.goal,
+          prompt: s.prompt,
+          ...(s.model ? { model: s.model } : {}),
+          env: await machineEnv(native, to),
+        });
+        started = true;
+      } finally {
+        const said = await home.handoffStarted(session.id, s.id, started).catch(() => ({ notes: [] as string[] }));
+        if (started) useHandoff.getState().handed(session.id, keyOf(to, s.id), { said: kept.said, notes: said.notes });
+      }
+      open(keyOf(to, s.id));
+    } else {
+      const sends = { engine, folder, goal: session.goal || undefined, egressConfirmed: true };
+      const done = await (warning ? home.machineHandoffAnyway(from, session.id, sends) : home.machineHandoff(from, session.id, sends));
+      useHandoff.getState().handed(session.id, done.session.id, { said: done.said, notes: done.notes });
+      open(done.session.id);
+    }
+    // Closed meanwhile, another session's may be open: left be.
+    const asking = useMachineHandoff.getState().asking;
+    if (asking?.key === key && asking.to === to) onClose();
+  };
   const go = async () => {
     if (!canGo || !home) return;
-    setBusy(true);
     setProblem(null);
     try {
-      if (toMachine) {
-        const there = hubOf(to);
-        if (!there) throw new Error(`Desk isn’t connected to ${where} just now.`);
-        const cwd = onMachine(folder || "~", await homeWithin(() => machineHome(to), to));
-        const kept = await home.handoffToMachine(session.id, { engine, machine: to, folder: cwd, egressConfirmed: true });
-        const s = kept.start;
-        let started = false;
-        try {
-          await there.start({
-            id: s.id,
-            handed: true,
-            engine: s.engine,
-            name: s.name,
-            cwd: s.cwd,
-            goal: s.goal,
-            prompt: s.prompt,
-            ...(s.model ? { model: s.model } : {}),
-            env: await machineEnv(native, to),
-          });
-          started = true;
-        } finally {
-          const said = await home.handoffStarted(session.id, s.id, started).catch(() => ({ notes: [] as string[] }));
-          if (started) useHandoff.getState().handed(session.id, keyOf(to, s.id), { said: kept.said, notes: said.notes });
-        }
-        open(keyOf(to, s.id));
-      } else {
-        const done = await home.machineHandoff(from, session.id, { engine, folder, goal: session.goal || undefined, egressConfirmed: true });
-        useHandoff.getState().handed(session.id, done.session.id, { said: done.said, notes: done.notes });
-        open(done.session.id);
-      }
-      onClose();
+      await one(underWay, "handoff", () => goOn(home));
     } catch (e) {
-      setProblem(plainError(e));
-    } finally {
-      setBusy(false);
+      // Closed meanwhile: said where the person is now.
+      if (!shown.current) return failSaid(e);
+      if (!toMachine && atLimit(e)) return setWarned({ of: engine, said: e.message });
+      setProblem(hubSaid(e));
     }
   };
 
@@ -173,15 +211,21 @@ function MachineHandoffFor({ to, session, native, onClose }: { to: MachineId; se
           )}
         </section>
       </div>
+      {warning && (
+        <p className="move-callout move-refused handoff-charge" role="alert">
+          <b>{MAY_BE_CHARGED}</b> <span>{warning}</span>
+        </p>
+      )}
       <footer className="dialog-foot move-foot">
         <span className={`dialog-foot-note ${problem ? "state-blocked" : "faint"}`} role={problem ? "alert" : undefined}>
           {problem ?? ""}
         </span>
-        <button type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
+        <button ref={cancel} type="button" className="btn btn-ghost" data-autofocus onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={() => void go()}>
-          {busy ? "Continuing…" : `Continue on ${where}`}
+        {/* The second click of a double click is never the yes to a warning. */}
+        <button type="button" className="btn btn-signal" disabled={!canGo} onClick={(e) => !(warning && e.detail > 1) && void go()}>
+          {busy ? "Continuing…" : warning ? GO_AHEAD : `Continue on ${where}`}
         </button>
       </footer>
     </Dialog>

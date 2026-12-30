@@ -4,13 +4,15 @@
 // machine's session's work continues here in the folder chosen.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DeskHub } from "../hub/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GO_AHEAD } from "../cost/CostDialog";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
-import type { Session } from "../hub/types";
+import type { HandoffPreview, Session } from "../hub/types";
 import { useMachines } from "../machines/engines";
 import { fakeNative, foldersTransport, machine, noEngines, withEngine } from "../machines/testing";
 import { sessionOf } from "../memory/testing";
+import { useUnderWay } from "../session/underWay";
 import { DEFAULT_HOST, useHost } from "../shell/host";
 import { MachineHandoffDialog } from "./MachineHandoff";
 import { handOnTo, useMachineHandoff } from "./machineStore";
@@ -45,6 +47,7 @@ const opened: (string | null)[] = [];
 
 beforeEach(() => {
   opened.length = 0;
+  useUnderWay.setState({ doing: {}, allow: {}, hold: {} });
   useHost.setState(DEFAULT_HOST);
   home = {
     handoffPreview: vi.fn(async () => previewOf({ engine: "claude" })),
@@ -108,4 +111,91 @@ it("continues a machine's session here, in the folder chosen", async () => {
   await act(async () => fireEvent.click(go));
   await waitFor(() => expect(home.machineHandoff).toHaveBeenCalledWith("devbox", "s7", expect.objectContaining({ engine: "claude", folder: "/Users/me/acme-api" })));
   expect(opened).toEqual(["s2"]);
+});
+
+describe("continuing here where it may be charged", () => {
+  const WARNING = `This computer's sign-in is held for Fable until 18:00. ${"Its extra usage can't be read just now. ".repeat(5)}A turn there may be charged as extra usage.`;
+  const SENDS = { engine: "claude", folder: "/Users/me/acme-api", goal: THERE.goal || undefined, egressConfirmed: true };
+  const button = (name: string | RegExp) => screen.getByRole("button", { name }) as HTMLButtonElement;
+  const press = (name: string | RegExp, detail = 1) => act(async () => void fireEvent.click(button(name), { detail }));
+  const PLAIN = /^Continue on /;
+  const show = async () => {
+    home.machineHandoffAnyway = vi.fn(home.machineHandoff!.getMockImplementation()!);
+    render(<MachineHandoffDialog machineNative={native()} />);
+    act(() => useMachineHandoff.getState().open({ key: "devbox/s7", to: "local" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: /Folder on/ }), { target: { value: "/Users/me/acme-api" } });
+  };
+  const ready = (name: string | RegExp) => waitFor(() => expect(button(name).disabled).toBe(false));
+
+  it("shows the preview's warning whole, and one press of its button sends one yes", async () => {
+    home.machineHandoffPreview!.mockResolvedValue(previewOf({ engine: "claude", mayCharge: WARNING }));
+    await show();
+    await ready(GO_AHEAD);
+    expect(screen.getByText(WARNING)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: PLAIN })).toBeNull();
+    await press(GO_AHEAD);
+    expect(home.machineHandoffAnyway).toHaveBeenCalledExactlyOnceWith("devbox", "s7", SENDS);
+    expect(home.machineHandoff).not.toHaveBeenCalled();
+    expect(opened).toEqual(["s2"]);
+  });
+
+  it("sends nothing on Cancel", async () => {
+    home.machineHandoffPreview!.mockResolvedValue(previewOf({ engine: "claude", mayCharge: WARNING }));
+    await show();
+    await ready(GO_AHEAD);
+    await press("Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect([home.machineHandoff!.mock.calls, home.machineHandoffAnyway!.mock.calls]).toEqual([[], []]);
+  });
+
+  it("goes as it did where the hub says nothing of a charge", async () => {
+    await show();
+    await ready(PLAIN);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await press(PLAIN);
+    expect(home.machineHandoff).toHaveBeenCalledExactlyOnceWith("devbox", "s7", SENDS);
+    expect(home.machineHandoffAnyway).not.toHaveBeenCalled();
+  });
+
+  it("turns the hub's refusal into the question, never the second click of a double click into the yes", async () => {
+    await show();
+    home.machineHandoff!.mockRejectedValueOnce(new HubError(409, WARNING, "at_limit"));
+    await ready(PLAIN);
+    button(PLAIN).focus();
+    await press(PLAIN);
+    expect(screen.getByText(WARNING)).toBeTruthy();
+    expect(document.activeElement).toBe(button("Cancel"));
+    await press(GO_AHEAD, 2);
+    expect(home.machineHandoffAnyway).not.toHaveBeenCalled();
+    await press(GO_AHEAD);
+    expect(home.machineHandoffAnyway).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a warning for the engine it was of alone, also while the next is read", async () => {
+    let answer!: (p: HandoffPreview) => void;
+    home.machineHandoffPreview!.mockResolvedValueOnce(previewOf({ engine: "claude", mayCharge: WARNING })).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    await show();
+    await ready(GO_AHEAD);
+    fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+    expect(screen.queryByRole("button", { name: GO_AHEAD })).toBeNull();
+    await act(async () => answer(previewOf()));
+    await ready(PLAIN);
+    await press(PLAIN);
+    expect(home.machineHandoff).toHaveBeenCalledTimes(1);
+    expect(home.machineHandoffAnyway).not.toHaveBeenCalled();
+  });
+});
+
+it("says a machine's refusal whole, tells the hub it didn't start and offers no yes", async () => {
+  const said = `This computer's sign-in is held for Fable. Nothing was started. ${"Choose another engine, or wait. ".repeat(8)}`.trim();
+  there.start.mockRejectedValueOnce(new HubError(409, said, "at_limit"));
+  render(<MachineHandoffDialog machineNative={native()} />);
+  act(() => useMachineHandoff.getState().open({ key: "s1", to: "devbox" }));
+  const go = (await screen.findByRole("button", { name: "Continue on devbox" })) as HTMLButtonElement;
+  await waitFor(() => expect(go.disabled).toBe(false));
+  await act(async () => void fireEvent.click(go));
+  expect(home.handoffStarted).toHaveBeenCalledWith("s1", "n1", false);
+  expect((await screen.findByRole("alert")).textContent).toBe(said);
+  expect(screen.queryByRole("button", { name: GO_AHEAD })).toBeNull();
+  expect(there.start).toHaveBeenCalledTimes(1);
 });
