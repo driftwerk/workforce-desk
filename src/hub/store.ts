@@ -110,12 +110,14 @@ setRefusers((id) => {
   return { label: hub.label, kind: hub.machine ? "machine" : "workspace", signedOut: rosterTrouble[id] === "signedOut" };
 });
 
-/** How old a read of the sign-ins may be and still say whether one works,
- *  and how long a refusal waits for a new one. */
+/** How long after a read of the sign-ins ends it still says whether one
+ *  works, so none follows it, and how long a refusal waits for a new one.
+ *  Counted from its end: a read may take longer than this, and what it
+ *  changes may itself ask a workspace that refuses again. */
 const SIGN_INS_FRESH_MS = 10_000;
 const SIGN_INS_WAIT_MS = 3_000;
 let signInsReading: Promise<void> | null = null;
-let signInsAsked = -Infinity;
+let signInsRead = -Infinity;
 
 // A workspace's 401 has the sign-ins read, as Settings reads them, before it
 // is said in words. One read at a time serves every refusal, and none follows
@@ -127,11 +129,13 @@ onTurnedAway(async ({ hub: id, path }) => {
   // who you are: that says nothing of whether it works.
   if (!hub || hub.local || hub.machine || path === "/api/me") return;
   if (!signInsReading) {
-    if (Date.now() - signInsAsked < SIGN_INS_FRESH_MS) return;
-    signInsAsked = Date.now();
+    if (Date.now() - signInsRead < SIGN_INS_FRESH_MS) return;
     signInsReading = refreshRoster()
       .catch(() => undefined)
-      .finally(() => (signInsReading = null));
+      .finally(() => {
+        signInsReading = null;
+        signInsRead = Date.now();
+      });
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([signInsReading, new Promise((done) => (timer = setTimeout(done, SIGN_INS_WAIT_MS)))]);

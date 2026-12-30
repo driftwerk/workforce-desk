@@ -407,6 +407,31 @@ describe("explain: a hub that turns Desk away", () => {
     expect(reads()).toBe(2);
   });
 
+  it("isn't set off again by what a slow read of its own has asked for", async () => {
+    let began = 0;
+    let end = () => {};
+    useChat.setState({
+      refreshRoster: () => {
+        began += 1;
+        return new Promise<void>((done) => (end = () => done()));
+      },
+    });
+    const first = refusedBy(acme, "GET", "/api/desk/library");
+    await vi.waitFor(() => expect(began).toBe(1));
+    // Longer than a read is taken as fresh for.
+    later();
+    end();
+    await first;
+    // The list just read has its threads asked for, which are refused.
+    await refusedBy(acme, "GET", "/api/desk/library");
+    expect(began).toBe(1);
+    later();
+    const next = refusedBy(acme, "GET", "/api/desk/library");
+    await vi.waitFor(() => expect(began).toBe(2));
+    end();
+    await next;
+  });
+
   it("doesn't hold a refusal up for a read that takes long, and puts what is shown right once it ends", async () => {
     let end = () => {};
     useChat.setState({
