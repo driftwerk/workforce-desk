@@ -3,8 +3,11 @@ import { machineOf, sessionKey } from "../hub/machines";
 import { useDesk, useHubOf } from "../hub/store";
 import type { Choice, Decision, Denied, Session } from "../hub/types";
 import { requestFocus } from "../shell/focus";
+import { hubsOwnWords } from "../ui/hubSaid";
 import { OptionChips } from "../ui/OptionChips";
+import { HoldActions } from "./ModelHeld";
 import { dialogStatus, isCliDialog, isQuestion, terminalAsk } from "./pending";
+import { one, useUnderWay } from "./underWay";
 import { handledText } from "../floor/background";
 
 /** "Bash(cargo test)" → "Bash". */
@@ -33,16 +36,28 @@ export const allowLabel = (denied: Denied): string => {
 export function Asked({ session, compact = false }: { session: Session; compact?: boolean }) {
   const fail = useDesk((s) => s.fail);
   const hub = useHubOf(machineOf(session));
-  const [busy, setBusy] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const key = sessionKey(session);
+  const doing = useUnderWay((s) => s.doing[key]);
+  const refused = useUnderWay((s) => s.allow[key]);
+  const busy = dismissing || doing === "allow";
   const asked = session.asked;
   if (session.state !== "asking" || !asked) return null;
   const denied = asked.denied;
-  const run = (act: "allowAsked" | "dismissAsked") => () => {
+  const dismiss = () => {
     if (busy || !hub) return;
-    setBusy(true);
-    hub[act](session.id)
+    setDismissing(true);
+    hub
+      .dismissAsked(session.id)
       .catch(fail)
-      .finally(() => setBusy(false));
+      .finally(() => setDismissing(false));
+  };
+  const allow = () => {
+    if (busy || !hub) return;
+    // The hub's own refusal is said here, beside the button.
+    one(key, "allow", () => hub.allowAsked(session.id)).catch((e: unknown) => {
+      if (!hubsOwnWords(e)) fail(e);
+    });
   };
   return (
     <div className={compact ? "approval approval-compact" : "approval"} role="group" aria-label={`${session.name} asked`}>
@@ -51,7 +66,7 @@ export function Asked({ session, compact = false }: { session: Session; compact?
         <span>{asked.ask}</span>
         {!compact && (denied?.detail || asked.why) && <span className="faint">{denied?.detail ? `${denied.detail} · ${denied.reason}` : asked.why}</span>}
       </span>
-      <button type="button" className="btn btn-ghost" disabled={busy} onClick={run("dismissAsked")}>
+      <button type="button" className="btn btn-ghost" disabled={busy} onClick={dismiss}>
         Dismiss
       </button>
       {!compact && (
@@ -63,13 +78,19 @@ export function Asked({ session, compact = false }: { session: Session; compact?
         <button
           type="button"
           className="btn btn-blocked"
-          disabled={busy}
+          disabled={busy || !!doing}
           title={denied.detail ? `Only ${denied.detail}, until the session ends` : "Until the session ends"}
-          onClick={run("allowAsked")}
+          onClick={allow}
         >
-          {allowLabel(denied)}
+          {doing === "allow" ? "Allowing…" : allowLabel(denied)}
         </button>
       )}
+      {refused?.own && (
+        <p className="approval-refused small state-blocked" role="alert">
+          {refused.said}
+        </p>
+      )}
+      {refused?.turnedDown && <HoldActions session={session} />}
     </div>
   );
 }
