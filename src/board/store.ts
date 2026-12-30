@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { deskListeners, useDesk } from "../hub/store";
-import type { AssignTo, Board, DeskEvent, NewTicket, Ticket, TicketMove, TicketPatch } from "../hub/types";
+import type { AssignTo, Board, DeskEvent, NewTicket, Ticket, TicketMove, TicketPatch, ToNewSession } from "../hub/types";
 import { moved } from "./board";
 import { localSync } from "./syncStore";
 
@@ -38,6 +38,9 @@ interface BoardState {
   edit: (id: string, patch: TicketPatch) => Promise<void>;
   /** The ticket as the hub now has it (null with no hub). */
   assign: (id: string, to: AssignTo) => Promise<Ticket | null>;
+  /** `assign` to a new session, on the person's yes to what that may be
+   *  charged. */
+  assignAnyway: (id: string, to: ToNewSession) => Promise<Ticket | null>;
   /** Take it: the ticket's issue is assigned to the person on its Jira or
    *  Linear, as themselves (through this computer's hub, as the person). */
   take: (id: string) => Promise<void>;
@@ -171,6 +174,10 @@ export const useBoard = create<BoardState>((set, get) => {
     assign: async (id, to) => {
       const hub = hubNow();
       return hub ? ask(id, () => hub.assignTicket(id, to)) : null;
+    },
+    assignAnyway: async (id, to) => {
+      const hub = hubNow();
+      return hub ? ask(id, () => hub.assignTicketAnyway(id, to)) : null;
     },
     take: async (id) => {
       const sync = localSync();

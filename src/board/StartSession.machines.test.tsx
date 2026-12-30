@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlans } from "../crew/planStore";
-import type { DeskHub } from "../hub/client";
+import { useCost } from "../cost/ask";
+import { HubError, type DeskHub } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { BossPlanDetail, EngineInfo } from "../hub/types";
 import { useMachines } from "../machines/engines";
@@ -205,4 +206,15 @@ describe("Start a session on a ticket: on a machine", () => {
     expect(assign).toHaveBeenCalledWith("t7", { newSession: { path: "/w/repo", engine: "claude", model: "haiku" } });
     expect(machineStart).not.toHaveBeenCalled();
   });
+});
+
+it("says a machine's refusal whole, offers no yes to it and gives it no ticket", async () => {
+  const said = `This computer's sign-in is held for Fable. Nothing was started. ${"Choose another engine, or wait. ".repeat(8)}`.trim();
+  machineStart.mockRejectedValueOnce(new HubError(409, said, "at_limit"));
+  await open();
+  await act(async () => fireEvent.click(screen.getByRole("radio", { name: "devbox" })));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start session" })));
+  expect((await screen.findByRole("alert")).textContent).toBe(said);
+  expect(useCost.getState().asks).toEqual([]);
+  expect(assign).not.toHaveBeenCalled();
 });

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { backTo, orAskToStart } from "../cost/ask";
 import { ENGINE_TITLE, startable } from "../engines/engines";
+import { atLimit } from "../hub/client";
 import { useDesk, localSessions } from "../hub/store";
-import type { Engine, EngineInfo, Ticket } from "../hub/types";
+import type { Engine, EngineInfo, Ticket, ToNewSession } from "../hub/types";
 import { useHubOf, useMachines, keyOf, LOCAL, type MachineId } from "../machines/engines";
 import { FolderPicker } from "../machines/FolderPicker";
 import { homeWithin, onMachine } from "../machines/folders";
@@ -15,6 +17,7 @@ import { ModelSelect } from "../engines/ModelSelect";
 import { isModelName, machineEnv, NothingToStart } from "../session/NewSession";
 import { useModal } from "../ui/Dialog";
 import { plainError } from "../ui/plainError";
+import { mayHaveHappened } from "../ui/reconcile";
 import { GroupChoice } from "../session/GroupChoice";
 import { sessionItem, UNGROUPED } from "../groups/model";
 import { moveItem, nameSession, useLayout } from "../groups/store";
@@ -77,6 +80,7 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
   const [orphan, setOrphan] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const sheet = useRef<HTMLFormElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
   const keys = useModal(sheet, onClose);
   useEffect(() => {
     let live = true;
@@ -149,9 +153,28 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
         await useBoard.getState().assign(t.id, { machineSession: { machine, id: s.id, name: started.name } });
         made = keyOf(machine, s.id);
       } else {
-        const now = await useBoard.getState().assign(t.id, { newSession: { path: at, engine, ...(model ? { model } : {}) } });
+        const to: ToNewSession = { newSession: { path: at, engine, ...(model ? { model } : {}) } };
+        const gained = (x: Ticket) => sessionsOf(x).find((id) => !had.has(id));
+        const went = await orAskToStart(
+          () => useBoard.getState().assign(t.id, to),
+          () =>
+            useBoard
+              .getState()
+              .assignAnyway(t.id, to)
+              .catch(async (e: unknown) => {
+                // Its answer never came: the ticket says whether it started.
+                const now = mayHaveHappened(e) ? await localHub.ticket(t.id).catch(() => null) : null;
+                if (now && gained(now)) return now;
+                throw e;
+              }),
+        );
+        if (!went) {
+          setBusy(false);
+          return backTo(startButton);
+        }
+        const now = went.done;
         // The new session: the one the ticket gained, else the one it is given to.
-        made = now ? (sessionsOf(now).find((id) => !had.has(id)) ?? (now.assignee?.kind === "session" ? now.assignee.id : null)) : null;
+        made = now ? (gained(now) ?? (now.assignee?.kind === "session" ? now.assignee.id : null)) : null;
       }
       rememberBoardGroup(group);
       rememberBoardStart(t.board, { cwd: cwd.trim(), engine, ...(remote ? { machine } : {}), ...(model ? { model } : {}) });
@@ -166,7 +189,9 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
       setProblem(
         started
           ? `${started.name} did start on ${where}, but the ticket couldn’t be given to it (${plainError(err)}). It is running: don’t start another.`
-          : plainError(err),
+          : atLimit(err)
+            ? err.message
+            : plainError(err),
       );
       if (started) {
         rememberBoardGroup(group);
@@ -259,7 +284,7 @@ export function StartSession({ ticket: t, onClose, native = machineNative }: { t
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn-signal" disabled={busy || orphan || (!remote && !cwd.trim()) || !!badModel || noEngine || !hub}>
+          <button ref={startButton} type="submit" className="btn btn-signal" disabled={busy || orphan || (!remote && !cwd.trim()) || !!badModel || noEngine || !hub}>
             Start session
           </button>
         </footer>
