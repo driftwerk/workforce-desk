@@ -155,18 +155,17 @@ impl Ear {
     pub fn is_held(&self, on: bool) {
         let mut is_held = locked(&self.is_held);
         *is_held = on;
-        self.sets_tail(on);
+        self.gate.speaking.set_tail(self.tail(on));
     }
 
-    fn sets_tail(&self, is_held: bool) {
+    /// How long after Desk spoke nobody is heard.
+    fn tail(&self, is_held: bool) -> Duration {
         let lag = self.sound.lag();
         let whole = ECHO_TAIL.max(lag);
-        self.gate
-            .speaking
-            .set_tail(match is_held && self.gate.cancels_echo() {
-                true => whole.min(lag + STOPS_WITHIN),
-                false => whole,
-            });
+        match is_held && self.gate.cancels_echo() {
+            true => whole.min(lag + STOPS_WITHIN),
+            false => whole,
+        }
     }
 
     /// Waits while someone talks who would no longer be heard. Whether Desk may
@@ -196,7 +195,10 @@ impl AudioOut for Ear {
             return done();
         }
         let (gate, cut) = (Arc::clone(&self.gate), Arc::clone(&self.cut));
-        self.sets_tail(*locked(&self.is_held));
+        {
+            let is_held = locked(&self.is_held);
+            gate.speaking.set_tail(self.tail(*is_held));
+        }
         gate.speaking.started();
         let ended = move |ended| {
             gate.speaking.finished();

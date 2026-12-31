@@ -312,6 +312,8 @@ pub fn loads(
 /// What the next sentence asked of a computer comes to.
 pub enum Comes {
     After(Duration),
+    /// Once a test says so.
+    When(oneshot::Receiver<()>),
     Refused(u16, &'static str),
     /// Sound that breaks off as it begins.
     Short,
@@ -545,13 +547,18 @@ impl Way for At {
                 content_type: Some(kind.to_owned()),
                 body: body.into(),
             };
+            let made = || answer(200, "audio/wav", sound(words * LENGTH));
             Ok(match comes {
                 Comes::After(after) => {
                     sleep(after).await;
                     match is_voices {
                         true => answer(200, "application/json", voices.into()),
-                        false => answer(200, "audio/wav", sound(words * LENGTH)),
+                        false => made(),
                     }
+                }
+                Comes::When(says_so) => {
+                    let _ = says_so.await;
+                    made()
                 }
                 Comes::Refused(status, code) => {
                     let refusal = json!({ "error": "No.", "code": code });

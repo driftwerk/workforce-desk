@@ -583,25 +583,68 @@ async fn aloud_desk_never_answers_itself_and_who_holds_over_it_is_heard() {
     test.sent(2).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn who_talks_as_the_answer_is_ready_is_heard_to_their_end() {
-    let desk = Desk::new();
+/// One whose agent's whole answer is ready, and waits for the person, who began
+/// to talk as it was made.
+async fn answer_waits(desk: &Arc<Desk>) -> (Test, Peer) {
     let says = ["How is the build?", "And the tests?"];
-    let (test, peer) = Test::talking_by(&desk, &says).await;
+    let (test, peer) = Test::talking_by(desk, &says).await;
     speaks_aloud(&test).await;
     test.says().await;
     let id = test.sent(1).await;
-    desk.next(Comes::After(Duration::from_millis(500)));
+    let (is_made, made) = oneshot::channel();
+    desk.next(Comes::When(made));
     peer.say(delta(id, "It is all green. ")).await;
+    // What they say next is sent only once the agent is done with this.
+    peer.say(turn_end(id)).await;
     until("its being made", || (desk.asked().len() == 1).then_some(())).await;
     // Enough to be known to talk, and too little to be known to be a person.
     test.phone.hears(LOUD, Duration::from_millis(300));
     until("being heard", || test.view().hears.then_some(())).await;
-    sleep(Duration::from_millis(900)).await;
+    is_made.send(()).unwrap();
+    sleep(Duration::from_millis(200)).await;
     assert_eq!(own(&test.phone), 0, "it is ready, and waits");
+    (test, peer)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_talks_as_the_answer_is_ready_is_heard_to_their_end() {
+    let (test, _peer) = answer_waits(&Desk::new()).await;
     test.says().await;
     test.sent(2).await;
     assert_eq!(own(&test.phone), 0, "and isn't said over them");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn muted_as_the_answer_waits_what_they_said_is_sent() {
+    let (test, _peer) = answer_waits(&Desk::new()).await;
+    test.talks.asks(Person::Mute(true)).unwrap();
+    test.sent(2).await;
+    assert_eq!(own(&test.phone), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_waited_as_a_call_came_is_read_out_once_after_it() {
+    let desk = Desk::new();
+    let (test, _peer) = answer_waits(&desk).await;
+    test.phone.pauses();
+    until("what they said being known", || {
+        test.view()
+            .heard
+            .filter(|heard| heard.is_final)
+            .filter(|heard| heard.text == "And the tests?")
+    })
+    .await;
+    assert_eq!(own(&test.phone), 0, "nothing is said on a call");
+    test.phone.is(aloud(Route::Phone));
+    until("its voice", || (own(&test.phone) > 0).then_some(())).await;
+    until("its end", || {
+        test.phone.plays_out();
+        (test.view().phase == Phase::Listening).then_some(())
+    })
+    .await;
+    assert_eq!(own(&test.phone), 1);
+    assert_eq!(test.read(), ["Where were we."]);
+    assert_eq!(test.place.said().len(), 1, "a call leaves it to them");
 }
 
 #[tokio::test(flavor = "multi_thread")]
