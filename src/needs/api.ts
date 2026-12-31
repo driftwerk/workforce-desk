@@ -1,5 +1,6 @@
 import { hubCall } from "../hub/client";
 import type { HubRef } from "../hub/net";
+import type { FormGiven, FormQuestion } from "../hub/types";
 
 // What waits on you, as the hub that keeps your boss's items lists it
 // (Needs you): each item its card, its state and its channel. A hub that
@@ -70,10 +71,12 @@ export interface Need {
   draft?: { id: string };
   /** Moves when what it asks does; absent from older hubs. */
   revision?: string;
+  /** A form: the questions it asks, answered together. */
+  questions?: FormQuestion[];
 }
 
 /** What can be done with an item. */
-export type NeedAct = { act: "answer"; answer: string } | { act: "snooze"; until: Snooze } | { act: "wake" | "dismiss" | "delegate" | "done" | "undo" };
+export type NeedAct = { act: "answer"; answer: string } | { act: "answer"; questions: readonly FormGiven[] } | { act: "snooze"; until: Snooze } | { act: "wake" | "dismiss" | "delegate" | "done" | "undo" };
 
 /** Your Needs you list on hub `hub`. */
 export const needsOf = (hub: HubRef) => ({

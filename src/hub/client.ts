@@ -4,6 +4,7 @@ import type { TerminalPalette } from "../theme/xterm";
 import type { Provider } from "./providers";
 import type { SearchFilters } from "../rooms/search";
 import type {
+  FormGiven,
   BossPauseWhy,
   BossResumed,
   BossPlan,
@@ -553,6 +554,9 @@ export const cardsVia = (call: <T>(method: string, path: string, body?: unknown)
     /** Answers what the boss asked you, from its buttons: settled on the
      *  hub in this request, and sent on to whoever asked. */
     answerItem: (id: string, answer: string): Promise<{ done: string }> => call("POST", item(id, "answer"), { answer }),
+    /** Answers every question of the form the boss asked you, together,
+     *  by each one's key. */
+    answerForm: (id: string, questions: readonly FormGiven[]): Promise<{ done: string }> => call("POST", item(id, "answer"), { questions }),
     /** "Always", once you've answered: your answer is kept as a preference
      *  for the kind of case the item settles, said back in the hub's
      *  words. `then`: the answer given, for a question whose answer went
@@ -1098,6 +1102,7 @@ export class DeskHub {
   readonly #cards = cardsVia(this.desk);
   undoDecision = this.#cards.undoDecision;
   answerItem = this.#cards.answerItem;
+  answerForm = this.#cards.answerForm;
   alwaysItem = this.#cards.alwaysItem;
   doneItem = this.#cards.doneItem;
   dropItem = this.#cards.dropItem;

@@ -9,11 +9,13 @@ import { useDesk, VIEWS } from "../hub/store";
 import type { ListedThread } from "./list";
 import { useUi } from "../shell/ui";
 import { selectThread, setThreadsOpen, stageWanted, useThreads } from "./store";
-import { helperChild } from "./testing";
-import { ThreadsDock, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
+import { helperChild, listed as listedThread } from "./testing";
+import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout, useThreadUnloaded } from "./ThreadsView";
+import { BAR_PX, stageMin, ThreadsPlace } from "./layout";
+import { SIDE_WIDTH } from "../shell/sideWidth";
 
-// The view between the sidebar and main: folded to its slim bar, open as a
-// list, and back, on whichever hub it lists from.
+// The view on the far right of an agent's chat: folded to its slim bar,
+// open as a list, and back, on whichever hub it lists from.
 
 vi.mock("@workforce/rich", () => ({
   RichHostProvider: ({ children }: { children: ReactNode }) => children,
@@ -47,21 +49,8 @@ vi.mock("../chat/channels", async (orig) => ({
 }));
 
 const at = new Date().toISOString();
-const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread => ({
-  parent,
-  replies: 3,
-  lastAt: at,
-  authors: ["agent"],
-  working: false,
-  name: `Name of ${parent}`,
-  snippet: { who: "agent", text: `Latest in ${parent}`, at },
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-  ...extra,
-});
+const thread = (parent: string, extra: Partial<ListedThread> = {}): ListedThread =>
+  listedThread(parent, { replies: 3, lastAt: at, name: `Name of ${parent}`, snippet: { who: "agent", text: `Latest in ${parent}`, at }, ...extra });
 
 /** A hub with `features` and its agent Kestrel, whose chat main shows. */
 const hub = (features: string[]) => {
@@ -75,16 +64,16 @@ const hub = (features: string[]) => {
   useDesk.setState({ view: "rooms", activeRoom: null });
 };
 
-/** The dock and the thread open on the stage's far right, with `columns`
- *  more open there, as Desk's window places them. */
+/** The thread open on the stage's far right, with `columns` more open
+ *  there, and the dock beyond them, as Desk's window places them. */
 function Dock({ columns = 0 }: { columns?: number }) {
-  const thread = useThreadPanel();
-  const layout = useThreadsLayout(columns + (thread ? 1 : 0));
+  const thread = useThreadPanel(columns);
+  const layout = useThreadsLayout(columns + (thread ? 1 : 0), !!thread);
   return (
-    <>
-      <ThreadsDock layout={layout} />
+    <ThreadsPlace.Provider value={layout}>
       {thread?.element}
-    </>
+      <ThreadsDock layout={layout} />
+    </ThreadsPlace.Provider>
   );
 }
 
@@ -281,6 +270,7 @@ describe("ThreadsDock", () => {
 
   it("gives the stage back when a column opens on it while it's covered, not when one shows late or comes back", async () => {
     hub([FEATURES.threads]);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
     listed.threads = [thread("a"), thread("b")];
     useDesk.setState({ view: "rooms", activeRoom: null, openId: null });
     useChat.setState({ activeAgent: "h/kestrel", panelAgent: "h/kestrel" });
@@ -301,6 +291,7 @@ describe("ThreadsDock", () => {
 
   it("gives the stage back when what it covers is asked for again", async () => {
     hub([FEATURES.threads]);
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 800 });
     listed.threads = [thread("a")];
     useThreads.setState({ open: true, selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
     render(<Dock columns={2} />);
@@ -351,6 +342,53 @@ describe("the one thread open, on the far right", () => {
     expect(useUi.getState().panelFocus).toBeNull();
   });
 
+  it("fills the stage where the thread would crowd main beside the folded bar or the other columns", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    useUi.setState({ panelFocus: null });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: SIDE_WIDTH + stageMin(1) + BAR_PX - 1 });
+    const { rerender } = render(<Dock />);
+    await screen.findByRole("complementary", { name: "Threads, closed" });
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    act(() => useUi.getState().unfocusPanel());
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: SIDE_WIDTH + stageMin(1) + BAR_PX });
+    act(() => window.dispatchEvent(new Event("resize")));
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "b" }));
+    expect(useUi.getState().panelFocus).toBeNull();
+    act(() => selectThread(null));
+    rerender(<Dock columns={1} />);
+    act(() => selectThread({ kind: "dm", hub: "h", agent: "kestrel", parent: "a" }));
+    expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+  });
+
+  it("fills the stage with a thread put back before the session beside it shows, counting the session from its id", async () => {
+    function Restored() {
+      const others = useOtherColumns();
+      const thread = useThreadPanel(others);
+      const layout = useThreadsLayout(others + (thread ? 1 : 0), !!thread);
+      return (
+        <ThreadsPlace.Provider value={layout}>
+          {thread?.element}
+          <ThreadsDock layout={layout} />
+        </ThreadsPlace.Provider>
+      );
+    }
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useUi.setState({ panelFocus: null });
+    useDesk.setState({ openId: "s1" });
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    useThreads.setState({ selected: { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } });
+    try {
+      render(<Restored />);
+      await screen.findByPlaceholderText("Reply in thread");
+      expect(useUi.getState().panelFocus).toMatchObject({ kind: "thread" });
+    } finally {
+      useDesk.setState({ openId: null });
+    }
+  });
+
   it("gives way to a thread opened beside a DM, and takes its place when picked again", async () => {
     hub([FEATURES.threads]);
     listed.threads = [thread("a")];
@@ -375,6 +413,114 @@ describe("the one thread open, on the far right", () => {
   });
 });
 
+describe("the thread in the list's place, where both don't fit", () => {
+  const middling = () => Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+  const resize = (w: number) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+    act(() => window.dispatchEvent(new Event("resize")));
+  };
+  const list = () => document.querySelector<HTMLElement>(".threads")!;
+  const a = { kind: "dm", hub: "h", agent: "kestrel", parent: "a" } as const;
+
+  it("swaps a row's thread in for the list, focus with it, and goes back to the list and its row", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a"), thread("b")];
+    middling();
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Name of a,/ });
+    row.focus();
+    fireEvent.click(row);
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(list().hidden).toBe(true);
+    const back = screen.getByRole("button", { name: "Back to Threads" });
+    expect(document.activeElement).toBe(back);
+    fireEvent.click(back);
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+    expect(document.querySelector(".thread-panel")).toBeNull();
+    expect(list().hidden).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Name of a,/ })));
+  });
+
+  it("keeps the list beside the thread in a wide window, with no way back", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    useThreads.setState({ open: true, selected: a });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(list().hidden).toBe(false);
+    expect(screen.queryByRole("button", { name: "Back to Threads" })).toBeNull();
+    resize(1200);
+    expect(list().hidden).toBe(true);
+    expect(screen.getByRole("button", { name: "Back to Threads" })).toBeTruthy();
+    resize(1440);
+    expect(list().hidden).toBe(false);
+    expect(useThreads.getState().selected).toMatchObject({ parent: "a" });
+  });
+
+  it("folds rather than cover the thread open as the window narrows, keeping the thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true, selected: a });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    resize(1000);
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "a" } });
+    expect(document.querySelector(".thread-panel")).not.toBeNull();
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
+  it("folds where it wouldn't fit beside the columns even without the thread, its bar the way back", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true });
+    render(<Dock columns={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Name of a,/ }));
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(useThreads.getState()).toMatchObject({ open: false, selected: { parent: "a" } });
+    expect(screen.queryByRole("button", { name: "Back to Threads" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close the thread" }));
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+  });
+
+  it("opens from its bar or its shortcut in the thread's place, closing the thread", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true, selected: a });
+    render(<Dock />);
+    await screen.findByPlaceholderText("Reply in thread");
+    expect(useThreads.getState().selected, "put back as it was left").toMatchObject({ parent: "a" });
+    const press = () => fireEvent.keyDown(window, { code: "Backslash", key: "\\", metaKey: true });
+    press();
+    expect(await screen.findByRole("complementary", { name: "Threads, closed" })).toBeTruthy();
+    expect(document.querySelector(".thread-panel")).not.toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open Threads/ })[0]!);
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+    expect(list().hidden).toBe(false);
+    act(() => selectThread(a));
+    press();
+    press();
+    expect(useThreads.getState()).toMatchObject({ open: true, selected: null });
+  });
+
+  it("swaps in a thread opened beside the DM too, its way back closing it", async () => {
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a")];
+    middling();
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    await screen.findByRole("button", { name: /^Name of a,/ });
+    act(() => useUi.getState().setDmThread("h/kestrel", "a"));
+    expect(list().hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back to Threads" }));
+    expect(useUi.getState().dmThreads).toEqual({});
+    expect(list().hidden).toBe(false);
+  });
+});
+
 describe("a row's full line", () => {
   const LONG = "Rotate the signing key tonight before the release goes out to every team";
   it("shows in a popup on hover, gone as the pointer leaves", async () => {
@@ -390,6 +536,24 @@ describe("a row's full line", () => {
     expect(row.getAttribute("aria-describedby")).toBe(tip.id);
     fireEvent.mouseLeave(row);
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("names a row by its hub's summary, its popup and its thread's header saying its whole first line", async () => {
+    const line = `rotate the signing key tonight, ${"then tell every team that ships on Friday ".repeat(8)}`.trim();
+    hub([FEATURES.threads]);
+    listed.threads = [thread("a", { summary: "Rotate the signing key", line })];
+    useThreads.setState({ open: true });
+    render(<Dock />);
+    const row = await screen.findByRole("button", { name: /^Rotate the signing key,/ });
+    expect(row.querySelector(".threads-name")!.textContent).toBe("Rotate the signing key");
+    fireEvent.mouseEnter(row);
+    expect((await screen.findByRole("tooltip")).textContent).toBe(line);
+    fireEvent.mouseLeave(row);
+    fireEvent.click(row);
+    await screen.findByPlaceholderText("Reply in thread");
+    const head = document.querySelector(".thread-panel h2")!;
+    expect(head.textContent).toBe("Rotate the signing key");
+    expect(head.getAttribute("title")).toBe(line);
   });
 
   it("shows on no focus a click gives", async () => {

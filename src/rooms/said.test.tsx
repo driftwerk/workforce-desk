@@ -11,7 +11,7 @@ import { useUi } from "../shell/ui";
 import { useBossUpdatesOf } from "./bossState";
 import { Message } from "./Message";
 import { settleHere, useSettled } from "./settled";
-import { shownOf, tallyOf } from "./Said";
+import { decidedIn, shownOf } from "./Said";
 
 vi.mock("@workforce/rich", () => ({
   RichMarkdown: ({ text }: { text: string }) => text,
@@ -59,6 +59,12 @@ const post = (desk: DeskExtras): ChatMessage => ({
   desk,
 });
 const show = (m: ChatMessage) => render(<Message message={m} author="Desk" onSubmitForm={() => true} />);
+/** Opens the line of the piece of work `name` in the part `part`. */
+const openWork = (part: string, name: string) => {
+  const head = within(screen.getByRole("region", { name: part })).getByRole("button", { name: new RegExp(`^${name}`) });
+  fireEvent.click(head);
+  return within(document.getElementById(head.getAttribute("aria-controls")!)!);
+};
 
 describe("an update written like a teammate's (shape A)", () => {
   const A: DeskExtras = {
@@ -211,12 +217,13 @@ describe("a roundup (shape C)", () => {
   it("leads with what matters most, then each section with its lines", () => {
     show(post(C));
     expect(screen.getByText("Two Mantis fixes are finished and merged; Cufflink is still paused.")).toBeTruthy();
-    for (const title of ["Needs you", "What happened", "Decided without you", "Finished"]) expect(screen.getByRole("region", { name: title })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Worth knowing" })).toBeNull();
-    const finished = screen.getByRole("region", { name: "Finished" });
-    expect(within(finished).getAllByText("MAN-636")).toHaveLength(1);
-    expect(within(finished).getByText(/A bad key file can no longer print the secret key into the logs\. Its test change/)).toBeTruthy();
-    fireEvent.click(within(finished).getByRole("button", { name: "Open the session (MAN-636, closed)" }));
+    for (const title of ["Needs you", "What happened", "Decided without you"]) expect(screen.getByRole("region", { name: title })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "What happened" })).getByText("1 finished", { selector: ".rnd-sec-count" })).toBeTruthy();
+    const fix = openWork("What happened", "MAN-636");
+    // Its id is its session's name: said once.
+    expect(fix.queryByText("MAN-636")).toBeNull();
+    expect(fix.getByText(/A bad key file can no longer print the secret key into the logs\. Its test change/)).toBeTruthy();
+    fireEvent.click(fix.getByRole("button", { name: "Open the session (MAN-636, closed)" }));
     expect(opened).toHaveBeenCalledWith("s2");
     expect(screen.getByText(/15 routine ones/)).toBeTruthy();
   });
@@ -236,7 +243,8 @@ describe("a roundup (shape C)", () => {
   it("leaves out a section with nothing in it", () => {
     const empty: DeskExtras = { update: { roundup: { since: "2026-11-16T07:00:00Z", sections: [{ key: "stillGoing", title: "Still going", lines: [] }] } } };
     show(post(empty));
-    expect(screen.queryByRole("region", { name: "Still going" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "What happened" })).toBeNull();
+    expect(screen.getByText("Nothing needs you")).toBeTruthy();
   });
 
   // An hour of ordinary approvals in one session: one line behind "16
@@ -295,10 +303,10 @@ describe("a roundup (shape C)", () => {
       },
     };
     show(post(going));
-    const still = screen.getByRole("region", { name: "Still going" });
-    expect(within(still).getByText(/Nothing changed since 08:00/)).toBeTruthy();
-    expect(within(still).getByText("MAN-650")).toBeTruthy();
-    expect(within(still).queryByRole("button", { name: "Show all ›" })).toBeNull();
+    const still = openWork("What happened", "Nightly");
+    expect(still.getByText(/Nothing changed since 08:00/)).toBeTruthy();
+    expect(still.getByText("MAN-650")).toBeTruthy();
+    expect(still.queryByRole("button", { name: "Show all ›" })).toBeNull();
   });
 
   // The 17:00 hour, its names changed: one entry a session, its decisions
@@ -442,27 +450,27 @@ describe("the roundup's card", () => {
   const showCard = (extras: DeskExtras = card) =>
     render(<Message message={{ ...post(extras), at }} author="Sarah" onSubmitForm={() => true} />);
 
-  it("says when it covers, when the next comes, its headline and its counts", () => {
+  it("says when it covers, when the next comes, its headline and how much is in each part", () => {
     showCard();
     const roundup = screen.getByRole("article", { name: `Roundup, ${clockOf(at)}` });
     expect(within(roundup).getByText(`${clockOf("2026-12-16T12:00:00Z")} – ${clockOf(at)}`)).toBeTruthy();
     expect(within(roundup).getByText(`next ${clockOf("2026-12-16T16:00:00Z")}`)).toBeTruthy();
     expect(within(roundup).getByText("Billing export is merged. Staging only needs your yes.")).toBeTruthy();
-    const counts = within(screen.getByRole("list", { name: "In this roundup" }))
-      .getAllByRole("listitem")
-      .map((li) => li.textContent);
-    expect(counts).toEqual(["1 needs you", "2 finished", "1 worth knowing", "3 working"]);
+    expect([...roundup.querySelectorAll(".rnd-sec-count")].map((c) => c.textContent)).toEqual(["1 waiting", "1 to know about · 2 finished · 3 in progress"]);
   });
 
   it("lays out what needs you with its answers, once, and stops counting it once settled", () => {
     const { container } = showCard();
+    expect(screen.queryByRole("button", { name: "Not yet" })).toBeNull();
+    const work = openWork("Needs you", "Billing export");
     expect(container.querySelectorAll(".rnd-needs .needs")).toHaveLength(1);
     expect(screen.getAllByText("Deploy the billing export to staging?")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: /Deploy/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Not yet/ })).toBeTruthy();
+    expect(work.getByRole("button", { name: /Deploy/ })).toBeTruthy();
+    expect(work.getByRole("button", { name: /Not yet/ })).toBeTruthy();
     act(() => settleHere("n1", "you"));
-    expect(screen.queryByText("1 needs you")).toBeNull();
-    expect(screen.getByText(/settled by you/)).toBeTruthy();
+    expect(screen.queryByText("1 waiting")).toBeNull();
+    expect(screen.getByText("All settled")).toBeTruthy();
+    expect(work.getByText(/settled by you/)).toBeTruthy();
   });
 
   it("says what waits in Needs you in its own words when needs-you is off", () => {
@@ -479,27 +487,22 @@ describe("the roundup's card", () => {
     const needs = screen.getByRole("region", { name: "Needs you" });
     expect(within(needs).getByText("2 things wait on you · in Needs you")).toBeTruthy();
     expect(within(needs).queryByRole("button")).toBeNull();
-    expect(screen.queryByRole("list", { name: "In this roundup" })).toBeNull();
+    expect(needs.querySelector(".rnd-sec-count")).toBeNull();
   });
 
-  it("says what happened a line a session, by its name, with its time, ids and link", () => {
+  it("says what happened a line a piece of work, what is worth knowing first, its items inside", () => {
     showCard();
-    const finished = screen.getByRole("region", { name: "Finished" });
-    const [billing] = within(finished).getAllByRole("listitem");
-    expect(within(billing!).getByText("Billing export")).toBeTruthy();
-    expect(within(billing!).getByText(clockOf("2026-12-16T13:12:00Z"))).toBeTruthy();
-    expect(within(billing!).getByText("Merged CSV and Parquet exports.")).toBeTruthy();
-    expect(within(billing!).getByText("PR #418")).toBeTruthy();
-    fireEvent.click(within(billing!).getByRole("button", { name: "Open the session (Billing export)" }));
+    const happened = screen.getByRole("region", { name: "What happened" });
+    const heads = within(happened).getAllByRole("button");
+    expect(heads.map((b) => b.querySelector(".rnd-work-name")!.textContent)).toEqual(["Docs sweep", "Billing export", "Flaky login test", "Search reindex", "Onboarding emails", "Search index"]);
+    expect(heads.every((b) => b.getAttribute("aria-expanded") === "false")).toBe(true);
+    const billing = openWork("What happened", "Billing export");
+    expect(billing.getByText(clockOf("2026-12-16T13:12:00Z"))).toBeTruthy();
+    expect(billing.getByText("Merged CSV and Parquet exports.")).toBeTruthy();
+    expect(billing.getByText("PR #418")).toBeTruthy();
+    fireEvent.click(billing.getByRole("button", { name: "Open the session (Billing export)" }));
     expect(opened).toHaveBeenCalledWith("s1");
-    const still = screen.getByRole("region", { name: "Still going" });
-    expect(within(still).getByText("Search index")).toBeTruthy();
-    expect(within(still).getByText("Finished a turn: rebuilt the shard map")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Worth knowing" })).toBeTruthy();
-    const order = within(screen.getByRole("region", { name: "What happened" }))
-      .getAllByRole("region")
-      .map((r) => r.getAttribute("aria-label"));
-    expect(order).toEqual(["Finished", "Worth knowing", "Still going"]);
+    expect(openWork("What happened", "Search index").getByText("Finished a turn: rebuilt the shard map")).toBeTruthy();
   });
 
   it("reads a roundup with only its sections, as a group's boss on another hub sends it", () => {
@@ -512,6 +515,7 @@ describe("the roundup's card", () => {
     showCard(plain);
     expect(screen.getByText("Docs sweep finished a turn: lint is green")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+    expect(screen.getByText("Nothing needs you")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Decided without you" })).toBeNull();
     expect(screen.queryByText(/^next /)).toBeNull();
   });
@@ -537,9 +541,9 @@ describe("the roundup's card", () => {
     };
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     showCard(twice);
-    const finished = screen.getByRole("region", { name: "Finished" });
-    expect(within(finished).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(finished).getByText("Moved the ticket to Done.")).toBeTruthy();
+    const billing = openWork("What happened", "Billing export 2 finished");
+    expect(billing.getAllByRole("listitem")).toHaveLength(2);
+    expect(billing.getByText("Moved the ticket to Done.")).toBeTruthy();
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
   });
@@ -586,8 +590,7 @@ describe("the roundup's card", () => {
         },
       ],
     };
-    expect(tallyOf(roundup, 0)).toEqual([{ key: "decided", n: 10, said: "decided for you" }]);
-    expect(tallyOf(roundup, 2).map((t) => t.n)).toEqual([2, 10]);
+    expect(decidedIn(roundup)).toBe(10);
   });
 
   it("ends, in a boss's one conversation, with how it reports and the way to change it", async () => {
@@ -611,7 +614,7 @@ describe("the roundup's card", () => {
     useChat.setState({ hubs: [{ id: "local", label: "This computer", url: "http://127.0.0.1:1", local: true, revision: "t" }] });
     try {
       render(<Message message={{ ...post(card), at }} author="Desk" bossChat="local/desk" onSubmitForm={() => true} />);
-      expect(await screen.findByText("Roundups every 2 h · working notes: off")).toBeTruthy();
+      expect(await screen.findByText("Roundups every 2 h")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Change how Desk reports" }));
       expect(useUi.getState().agentTabs["local/desk"]).toBe("settings");
     } finally {

@@ -15,6 +15,7 @@ import {
   dmRow,
   frontier,
   mergeLists,
+  needsWords,
   nextSource,
   oldestOf,
   readDown,
@@ -142,7 +143,7 @@ const readAnchors = async (key: string, threads: readonly ListedThread[]): Promi
   const at = reachedOf(key);
   const known = useThreads.getState().anchors;
   const loaded = useChats.getState().chats[key]?.read?.messages ?? [];
-  const wanted = threads.filter((t) => !t.name && !t.anchor && known[threadKeyOf(key, t.parent)] === undefined && !loaded.some((m) => isNamed(m, t.parent))).map((t) => t.parent);
+  const wanted = threads.filter((t) => needsWords(t) && !t.anchor && known[threadKeyOf(key, t.parent)] === undefined && !loaded.some((m) => isNamed(m, t.parent))).map((t) => t.parent);
   if (!at || !wanted.length) return;
   const page = await fetchHistory(hubOf(at.place), at.agent).catch(() => null);
   if (page) useThreads.setState((s) => ({ anchors: { ...s.anchors, ...anchorsIn(key, wanted, page.messages) } }));

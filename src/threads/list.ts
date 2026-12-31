@@ -52,12 +52,17 @@ export interface ListedThread {
   origin: Exclude<Origin, "room"> | null;
   unread: ConversationUnread | null;
   anchor: Said | null;
+  /** What its hub summed it up as, in a few words. */
+  summary: string | null;
+  /** The person's whole first line in it, as its hub has it. */
+  line: string | null;
 }
 
 const MARKS: readonly Mark[] = ["needs", "running", "stopped", "done"];
 const ORIGINS: readonly Exclude<Origin, "room">[] = ["main", "dm", "slack"];
 
-const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+const words = (v: unknown): string | null => text(v)?.trim() ?? null;
 const record = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 const saidOf = (v: unknown): Said | null => {
@@ -91,6 +96,8 @@ export const parseThread = (v: unknown): ListedThread | null => {
     origin: ORIGINS.find((o) => o === t.origin) ?? null,
     unread: conversationUnreadOf(t.unread),
     anchor: saidOf(t.anchor),
+    summary: words(t.summary),
+    line: words(t.line),
   };
 };
 
@@ -136,11 +143,17 @@ export const refOf = (v: unknown): ThreadRef | null => {
   return null;
 };
 
-export const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
-
 /** What a thread is about: the name its work was given, else the first of
  *  `words` that says something; null when none does. */
-export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name ? namedSummary(name) : firstSummary(words));
+export const summaryFor = (name: string | null, words: readonly (string | null | undefined)[]): Summary | null => (name?.trim() ? namedSummary(name) : firstSummary(words));
+
+/** What a thread is about as its hub sums it up, its words made into
+ *  `own` here where it doesn't: its summary, and its whole first line. */
+export const listedSummary = (t: Pick<ListedThread, "summary" | "line"> | undefined, own: Summary | null): Summary | null => {
+  const hub = t?.summary?.trim() ? namedSummary(t.summary) : null;
+  const short = hub?.short ?? own?.short;
+  return short ? { short, full: t?.line?.trim() || hub?.full || own?.full || short } : null;
+};
 
 /** What a thread is about from its words loaded: the name its work was
  *  given, else the message it is on unless that is a working note, else its
@@ -154,7 +167,7 @@ export const READING = "Reading…";
 export const WORDLESS = "No words yet";
 
 /** The words of row text: `summary`, else what's known of it so far. */
-const named = (summary: Summary | null, reading: boolean): Pick<ThreadRow, "name" | "line" | "reading"> =>
+export const named = (summary: Summary | null, reading: boolean): Pick<ThreadRow, "name" | "line" | "reading"> =>
   summary ? { name: summary.short, line: summary.full, reading: false } : { name: reading ? READING : WORDLESS, line: reading ? READING : WORDLESS, reading };
 
 /** Whether something newer than `lastAt` was read here. */
@@ -205,6 +218,15 @@ export const readRepliesOf = (messages: readonly ChatMessage[], whole: boolean):
   return { first: said.find((m) => m.content.trim())?.content ?? null, count: said.length, whole };
 };
 
+/** A thread's replies as far as they are known here, its listing's newest
+ *  at `lastAt`: from its own history once read, else from what was read of
+ *  it for that same newest reply; none when neither is. */
+export const knownReplies = (
+  history: { state: string; messages: readonly ChatMessage[]; more: boolean } | undefined,
+  cached: { lastAt: string; read: ReadReplies } | undefined,
+  lastAt: string,
+): ReadReplies | undefined => (history?.state === "ready" ? readRepliesOf(history.messages, !history.more) : cached?.lastAt === lastAt ? cached.read : undefined);
+
 /** What a DM thread's row knows of its words beyond its listing: the
  *  message it hangs on, its replies, its helper's title, and whether more is
  *  being read. */
@@ -215,9 +237,10 @@ export interface Words {
   reading?: boolean;
 }
 
-/** Whether a thread holds only working notes, as far as is known: its
- *  message is a note and every reply read is one too. */
-export const notesOnly = (w: Words): boolean => !!w.anchor?.note && !!w.replies?.whole && w.replies.count === 0;
+/** Whether a thread holds no conversation, as far as is known: every reply
+ *  was read and none is one, and none of its helper's answers in main can be
+ *  (`helped`) unless it hangs on a working note. */
+export const noConversation = (w: Words, helped: boolean): boolean => !!w.replies?.whole && w.replies.count === 0 && (!helped || !!w.anchor?.note);
 
 /** What `messages` of DM `key` hold of the messages threads `wanted` hang
  *  on, by thread key; null for one they don't hold. */
@@ -244,8 +267,20 @@ export interface DmOwner {
  *  words there may be a working note the listing doesn't mark. */
 export const yours = (s: Said | null): string | null => (s && (s.who === "user" || s.who === "you") ? s.text : null);
 
+/** Whether nothing listed of thread `t` names it, so its words are read:
+ *  no name, summary or first line from its hub, nor a start of yours. */
+export const needsWords = (t: ListedThread): boolean => !t.name && !t.summary && !t.line && !yours(t.anchor);
+
 /** The person's name for who said something in a DM thread. */
 const whoIn = (who: string, agent: string): string => (who === "user" || who === "you" ? "You" : who === "agent" ? agent : who);
+
+/** What DM thread `t` is about, as its row names it: its hub's summary,
+ *  else the name its work was given, else the first that says something of
+ *  its first line, your start of it, `anchor` the message it hangs on
+ *  unless that is a working note, its helper's title, its first reply and
+ *  your last word in it. */
+export const dmSummary = (t: ListedThread, anchor?: Anchor, words: Words = {}): Summary | null =>
+  listedSummary(t, summaryFor(t.name, [t.line, yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]));
 
 /** DM thread `t` of `owner` as its row, read here up to `read`, with
  *  `anchor` the message it hangs on where it is loaded, and the rest of
@@ -258,7 +293,7 @@ export const dmRow = (t: ListedThread, owner: DmOwner, read: ReadPoint | undefin
   return {
     ref,
     key: refKey(ref),
-    ...named(summaryFor(t.name, [yours(t.anchor), anchor && !anchor.note ? anchor.text : null, words.title, words.replies?.first, yours(t.snippet)]), !!words.reading),
+    ...named(dmSummary(t, anchor, words), !!words.reading),
     who: t.snippet ? whoIn(t.snippet.who, owner.name) : owner.name,
     snippet: t.snippet ? firstLine(t.snippet.text) : plural(replies, "reply", "replies"),
     lastAt: t.snippet?.at ?? t.lastAt,

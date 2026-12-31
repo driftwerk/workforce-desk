@@ -757,6 +757,32 @@ describe("the card", () => {
     expect(screen.getByRole("button", { name: "Answer" })).toBeTruthy();
   });
 
+  it("draws a form's questions and answers them together, by key, in place of one answer", async () => {
+    await shown(
+      need("f", {
+        choices: [],
+        questions: [
+          { key: "region", question: "Which region?", options: ["EU", "US"] },
+          { key: "name", question: "What is it called?" },
+        ],
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Answer" })).toBeNull();
+    expect(screen.queryByLabelText("Your own answer")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "US" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "What is it called?" }), { target: { value: "Billing export" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+    await settled();
+    expect(posted()).toEqual({
+      act: "answer",
+      questions: [
+        { key: "region", answer: "US" },
+        { key: "name", answer: "Billing export" },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+  });
+
   it("opens the session a session's dialog holds, for you to answer it in its terminal", async () => {
     const waiting = { id: "s-9", name: "infra-fix", state: "blocked" } as unknown as import("../hub/types").Session;
     useDesk.setState({ sessions: { "s-9": waiting }, openId: null });

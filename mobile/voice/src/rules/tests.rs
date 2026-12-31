@@ -4,10 +4,11 @@ use desk_voice::voices::Provider;
 
 use super::*;
 use crate::cloud::Why as Lack;
+use crate::scripted::aloud;
 
 fn running() -> State {
     State::Running {
-        route: Route::Phone,
+        route: Route::Wired,
         hears_desk: false,
         muted: false,
         music_stays_low: false,
@@ -171,6 +172,15 @@ fn it_says_that_it_listens_once_all_is_there() {
     assert_eq!(view.phase, Phase::Listening);
     assert_eq!(view.microphone, Microphone::On);
     assert_eq!(view.interrupts, Interrupts::ByVoice);
+}
+
+#[test]
+fn desk_is_cut_short_by_voice_only_where_the_microphone_doesnt_hear_it() {
+    let mut test = Test::that(false);
+    test.takes(Input::Sound(aloud(Route::Phone)));
+    assert_eq!(test.rules.view().interrupts, Interrupts::ByTap);
+    test.takes(Input::Sound(running()));
+    assert_eq!(test.rules.view().interrupts, Interrupts::ByVoice);
 }
 
 #[test]

@@ -161,9 +161,9 @@ function Stage() {
   const thread = useThreadPanel();
   return (
     <>
-      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0)} />
       <Rooms />
       {thread?.element}
+      <ThreadsDock layout={useThreadsLayout(thread ? 1 : 0, !!thread)} />
     </>
   );
 }

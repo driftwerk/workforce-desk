@@ -67,7 +67,6 @@ export const fromHub = (m: HubMessage): ChatMessage => {
     ...(m.mark?.steps?.length ? { steps: m.mark.steps } : {}),
     ...(m.mark?.note && m.from !== "user" ? { note: true } : {}),
     ...(m.mark?.told && m.from !== "user" ? { told: true } : {}),
-    ...(m.mark?.turn && m.from !== "user" ? { turn: m.mark.turn } : {}),
     ...(m.mark?.noticed && m.mark.notice && m.from !== "user" ? { notice: m.mark.notice } : {}),
     ...((m.mark?.weight === "important" || m.mark?.weight === "routine") && m.from !== "user" ? { weight: m.mark.weight } : {}),
     ...(m.mark?.reacts_to && m.from !== "user" ? { reactsTo: m.mark.reacts_to } : {}),

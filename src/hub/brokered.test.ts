@@ -188,6 +188,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   dismissSuggestion: (h) => h.dismissSuggestion("g1"),
   undoDecision: (h) => h.undoDecision("d1"),
   answerItem: (h) => h.answerItem("i1", "Wait for green"),
+  answerForm: (h) => h.answerForm("i1", [{ key: "region", answer: "EU" }]),
   dropItem: (h) => h.dropItem("i1"),
   alwaysItem: (h) => h.alwaysItem("i1", "Wait for green"),
   doneItem: (h) => h.doneItem("i1"),

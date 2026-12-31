@@ -34,8 +34,18 @@ pub const BREAKS: &str = "breaks";
 
 pub fn running() -> State {
     State::Running {
-        route: Route::Phone,
+        route: Route::Wired,
         hears_desk: false,
+        muted: false,
+        music_stays_low: false,
+    }
+}
+
+/// Desk speaks by `route`, where the microphone hears it.
+pub fn aloud(route: Route) -> State {
+    State::Running {
+        route,
+        hears_desk: true,
         muted: false,
         music_stays_low: false,
     }
@@ -229,7 +239,11 @@ impl Ears for ByLoudness {
 
     fn reset_spotter(&self) {}
 
-    fn transcribe(&mut self, _samples: &[f32], _hearing: Hearing) -> String {
+    /// Of silence it makes out nothing.
+    fn transcribe(&mut self, samples: &[f32], _hearing: Hearing) -> String {
+        if samples.iter().all(|sample| *sample == 0.0) {
+            return String::new();
+        }
         let says = match self.says.len() {
             0 | 1 => self.says.front().cloned().unwrap_or_default(),
             _ => self.says.pop_front().unwrap(),
@@ -298,6 +312,8 @@ pub fn loads(
 /// What the next sentence asked of a computer comes to.
 pub enum Comes {
     After(Duration),
+    /// Once a test says so.
+    When(oneshot::Receiver<()>),
     Refused(u16, &'static str),
     /// Sound that breaks off as it begins.
     Short,
@@ -531,13 +547,18 @@ impl Way for At {
                 content_type: Some(kind.to_owned()),
                 body: body.into(),
             };
+            let made = || answer(200, "audio/wav", sound(words * LENGTH));
             Ok(match comes {
                 Comes::After(after) => {
                     sleep(after).await;
                     match is_voices {
                         true => answer(200, "application/json", voices.into()),
-                        false => answer(200, "audio/wav", sound(words * LENGTH)),
+                        false => made(),
                     }
+                }
+                Comes::When(says_so) => {
+                    let _ = says_so.await;
+                    made()
                 }
                 Comes::Refused(status, code) => {
                     let refusal = json!({ "error": "No.", "code": code });

@@ -1,7 +1,7 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { hubOf, useChat } from "../chat/store";
 import { splitKey } from "../chat/thread";
-import { offeredBy, readUpdates, reportsOf } from "../crew/cadence";
+import { readUpdates, reportsOf } from "../crew/cadence";
 import { useDesk } from "../hub/store";
 import type {
   DirectivesOpen,
@@ -9,6 +9,7 @@ import type {
   BriefGroup,
   DecisionLine,
   DeskExtras,
+  FormQuestion,
   MentionedAway,
   MentionedItem,
   MentionedUpdate,
@@ -25,7 +26,10 @@ import { openLink } from "../shell/links";
 import { plainError } from "../ui/plainError";
 import { NeedsRoundup } from "../needs/NeedsRoundup";
 import { Brief } from "./Brief";
-import { RoundupBody, SaidList } from "./Said";
+import { InRoundup, useInRoundup } from "./inRoundup";
+import { RoundupBody, SaidList, type Need } from "./Said";
+import { plainWords } from "./roundup";
+import { Words } from "./Words";
 import { ClosedLines } from "./Closed";
 import { DirectivesCard, DirectivesOpenLine } from "../crew/Directives";
 import { openAgentSettings } from "./AgentPanel";
@@ -34,6 +38,7 @@ import { useSettled, useSettledBy } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Answers, settledHere } from "./Answers";
 import { settledAlready, useCards } from "./cards";
+import { FormCard } from "../needs/FormCard";
 
 // What the boss says in your chat with it, laid out as the agreed "Update"
 // board has it, in Desk's own tokens and never boxed:
@@ -423,17 +428,29 @@ function More({ n }: { n?: number }) {
   return <p className="faint small">{n === 1 ? "1 more" : `${n} more`}: ask “what else?”</p>;
 }
 
-/** The items that wait on you in `update`, laid out or listed, by id. */
-const waitingIn = (update: MentionedUpdate): string[] => [
-  ...new Set([...(update.waiting ?? []).map((w) => w.itemId), ...(update.needsYou ?? []).map((n) => n.itemId)]),
-];
-
-/** How many of what waits on you in `update` are still open: as it said, or
- *  as heard since. */
-function useStillWaiting(update: MentionedUpdate): number {
-  const ids = waitingIn(update);
-  const said = new Map((update.needsYou ?? []).map((n) => [n.itemId, n.settledBy]));
-  return useSettled((s) => ids.filter((id) => !(s.by[id] ?? said.get(id))).length);
+/** What waits on you in `update`, each as its card with its answers, and
+ *  whether it still does: as the update said, or as heard since. */
+function useNeeds(update: MentionedUpdate): Need[] {
+  const all = useMemo(() => waitingIn(update), [update]);
+  const open = useSettled((s) =>
+    all
+      .filter((w) => !(s.by[w.id] ?? w.settledBy))
+      .map((w) => w.id)
+      .join("\u0000"),
+  );
+  const names = useDesk((d) =>
+    all
+      .map(({ sessionId }) => {
+        const s = sessionId ? d.sessions[sessionId] : undefined;
+        return s ? s.displayName || s.name : "";
+      })
+      .join("\u0000"),
+  );
+  return useMemo(() => {
+    const still = new Set(open.split("\u0000"));
+    const named = names.split("\u0000");
+    return all.map(({ id, question, sessionId, card }, i) => ({ id, question, sessionId, session: named[i] || null, card, open: still.has(id) }));
+  }, [all, open, names]);
 }
 
 /** How the boss of conversation `chat` reports, as its hub says, and the
@@ -446,7 +463,7 @@ function HowItReports({ chat, boss }: { chat: string; boss?: string }) {
   if (!updates) return null;
   return (
     <>
-      <span>{reportsOf(readUpdates(updates.settings).cadence, offeredBy(updates.options))}</span>
+      <span>{reportsOf(readUpdates(updates.settings).cadence)}</span>
       <button type="button" className="btn btn-sm rnd-foot-change" onClick={() => openAgentSettings(agent)}>
         Change how {boss ?? "it"} reports
       </button>
@@ -471,23 +488,24 @@ function RoundupUpdate({
   boss?: string;
   bossChat?: string;
 }) {
-  const waiting = useStillWaiting(update);
+  const needs = useNeeds(update);
   return (
-    <div className="msg-text overseer is-said">
-      <RoundupBody
-        roundup={roundup}
-        headline={update.headline}
-        at={at}
-        boss={boss}
-        needs={waitingIn(update).length > 0 && <WaitingAll update={update} />}
-        waiting={waiting}
-        footer={bossChat && <HowItReports chat={bossChat} boss={boss} />}
-      >
-        <ClosedLines lines={update.closed} />
-        {update.footer && <p className="faint small">{update.footer}</p>}
-        {open && <DirectivesOpenLine open={open} />}
-      </RoundupBody>
-    </div>
+    <InRoundup.Provider value={true}>
+      <div className="msg-text overseer is-said">
+        <RoundupBody
+          roundup={roundup}
+          headline={update.headline}
+          at={at}
+          boss={boss}
+          needs={needs}
+          footer={bossChat && <HowItReports chat={bossChat} boss={boss} />}
+        >
+          <ClosedLines lines={update.closed} />
+          {update.footer && <p className="faint small">{update.footer}</p>}
+          {open && <DirectivesOpenLine open={open} />}
+        </RoundupBody>
+      </div>
+    </InRoundup.Provider>
   );
 }
 
@@ -531,11 +549,31 @@ function Update({ update, open, at, boss, bossChat }: { update: MentionedUpdate;
 
 // ── 2. What needs you ─────────────────────────────────────────────────────
 
+/** Words of a question's card: a short lead with the rest behind it in a
+ *  roundup, as they came anywhere else. */
+function Told({ text, className, label }: { text: string; className?: string; label?: ReactNode }) {
+  if (useInRoundup()) return <Words text={text} className={className} label={label} />;
+  return (
+    <p className={className}>
+      {label}
+      {label && " "}
+      {text}
+    </p>
+  );
+}
+
 function Items({ items }: { items: readonly NeedItem[] }) {
+  const inRoundup = useInRoundup();
   if (!items.length) return null;
   return (
     <ol className="needs-items">
       {items.map((it, i) => {
+        if (inRoundup)
+          return (
+            <li key={i}>
+              <Words className="needs-lead" text={typeof it === "string" ? it : [it.text, it.detail].filter(Boolean).join("\n\n")} />
+            </li>
+          );
         const [lead, rest] = typeof it === "string" ? firstSentence(it) : [it.text, it.detail ?? ""];
         return (
           <li key={i}>
@@ -554,18 +592,22 @@ function Needs({
   question,
   items,
   rest,
+  detail,
   recommendation,
   options,
   parked,
   notes,
   generalizes,
   told,
+  questions,
 }: {
   id: string;
   age?: string | null;
   question: string;
   items: readonly NeedItem[];
   rest?: string;
+  /** The longer reason, where the hub gives one. */
+  detail?: string | null;
   recommendation?: string | null;
   options: readonly AnswerOption[];
   parked?: boolean;
@@ -574,69 +616,85 @@ function Needs({
   /** Faint lines last: what isn't held up, what it holds up, the boss's
    *  notes. */
   notes: readonly (string | null | undefined)[];
+  /** A form's questions, answered together on this card in place of its
+   *  answers. */
+  questions?: readonly FormQuestion[];
 }) {
+  const inRoundup = useInRoundup();
+  const waited = age && (age === "just now" ? "just now" : `waiting ${age}`);
   return (
-    <section className="needs" aria-label="Needs you">
-      <span className="sec-label">
-        Needs you{age ? (age === "just now" ? " · just now" : ` · waiting ${age}`) : ""}
-      </span>
-      <p className="needs-q">{question}</p>
-      <Items items={items} />
-      {rest && <p className="muted">{rest}</p>}
-      {recommendation && (
-        <p className="muted">
-          <span className="needs-rec">I'd say:</span> {recommendation}
-        </p>
+    <section className="needs" aria-label={inRoundup ? plainWords(question) : "Needs you"}>
+      {inRoundup ? (
+        <>
+          <Words className="needs-q" text={question} />
+          {waited && <span className="faint small">{sentence(waited).replace(/\.$/, "")}</span>}
+        </>
+      ) : (
+        <>
+          <span className="sec-label">Needs you{waited ? ` · ${waited}` : ""}</span>
+          <p className="needs-q">{question}</p>
+        </>
       )}
-      <Answers
-        id={id}
-        label={question}
-        options={options}
-        recommendation={recommendation}
-        parked={parked}
-        generalizes={generalizes}
-        told={told}
-      />
+      <Items items={items} />
+      {rest && <Told className="muted" text={rest} />}
+      {inRoundup && detail && <Words className="muted" text={detail} />}
+      {recommendation && <Told className="muted" label={<span className="needs-rec">I'd say:</span>} text={recommendation} />}
+      {questions?.length ? (
+        <DmForm id={id} questions={questions} parked={parked} />
+      ) : (
+        <Answers
+          id={id}
+          label={inRoundup ? plainWords(question) : question}
+          options={options}
+          recommendation={recommendation}
+          parked={parked}
+          generalizes={generalizes}
+          told={told}
+        />
+      )}
       {notes
         .filter((n): n is string => !!n?.trim())
         .map((n, i) => (
-          <p key={i} className="faint small">
-            {n}
-          </p>
+          <Told key={i} className="faint small" text={n} />
         ))}
     </section>
   );
 }
 
-/** What still waits on you: as the hub lays each out when it does, else
- *  read out of its words. */
-function WaitingAll({ update }: { update: MentionedUpdate }) {
+/** A form in the chat, answered on the hub keeping its card; one set
+ *  aside, dropped there too. A form never generalizes: its questions carry
+ *  their own answers. */
+function DmForm({ id, questions, parked }: { id: string; questions: readonly FormQuestion[]; parked?: boolean }) {
+  const { cards, connected } = useCards();
+  return <FormCard id={id} questions={questions} connected={connected} send={(given) => cards().answerForm(id, given)} drop={parked ? () => cards().dropItem(id) : undefined} />;
+}
+
+/** What still waits on you in `update`, once each: as the hub lays it out
+ *  when it does, else read out of its words. */
+function waitingIn(update: MentionedUpdate): { id: string; question: string; sessionId?: string | null; settledBy?: NeedsYou["settledBy"]; card: ReactNode }[] {
   const laid = new Map((update.needsYou ?? []).map((n) => [n.itemId, n]));
-  const waiting = update.waiting ?? [];
-  const known = new Set(waiting.map((w) => w.itemId));
-  return (
-    <>
-      {waiting.map((w) => {
-        const n = laid.get(w.itemId);
-        return n ? <Laid key={w.itemId} n={n} holdingUp={w.holdingUp} /> : <Waiting key={w.itemId} w={w} />;
-      })}
-      {(update.needsYou ?? [])
-        .filter((n) => !known.has(n.itemId))
-        .map((n) => (
-          <Laid key={n.itemId} n={n} />
-        ))}
-    </>
-  );
+  const waiting = new Map((update.waiting ?? []).map((w) => [w.itemId, w]));
+  return [...new Set([...waiting.keys(), ...laid.keys()])].map((id) => {
+    const n = laid.get(id);
+    const w = waiting.get(id);
+    if (n) return { id, question: n.question, sessionId: n.sessionId, settledBy: n.settledBy, card: <Laid key={id} n={n} holdingUp={w?.holdingUp} /> };
+    return { id, question: w!.question?.trim() || readNeed(w!.text).question, card: <Waiting key={id} w={w!} /> };
+  });
+}
+
+function WaitingAll({ update }: { update: MentionedUpdate }) {
+  return <>{waitingIn(update).map((w) => w.card)}</>;
 }
 
 /** Something waiting on you, as the hub laid it out; one faint line once
  *  it is settled. */
 function Laid({ n, holdingUp }: { n: NeedsYou; holdingUp?: string | null }) {
   const by = useSettledBy(n.itemId, n.settledBy);
+  const question = useInRoundup() ? plainWords(n.question) : n.question;
   if (by)
     return (
       <p className="faint small brief-settled-need">
-        ✓ {n.question.replace(/[.?]+$/, "")} — {by === "you" ? "settled by you" : "settled in the session"}
+        ✓ {question.replace(/[.?]+$/, "")} — {by === "you" ? "settled by you" : "settled in the session"}
       </p>
     );
   return (
@@ -644,6 +702,7 @@ function Laid({ n, holdingUp }: { n: NeedsYou; holdingUp?: string | null }) {
       id={n.itemId}
       age={n.age}
       question={n.question}
+      detail={n.detail}
       items={n.items}
       recommendation={n.recommendation}
       options={n.options}
@@ -689,23 +748,40 @@ function ForYouPost({ item, content }: { item: MentionedItem; content: string })
   );
 }
 
-/** A needs-you or still-waiting message of its own. */
+/** What ends a form's listing its hub cut short: how many more questions
+ *  Desk shows. */
+const MORE_IN_DESK = /^…and (\d+) more questions? in Desk$/;
+
+/** Whether `p` is a form's `questions` in words, one to a line, as its
+ *  hub lists them where no form is drawn: all of them, or the first that
+ *  fit and how many more Desk shows. */
+export const listsForm = (p: string, questions: readonly FormQuestion[]): boolean => {
+  const lines = p.split("\n").map((l) => l.trim());
+  const more = Number(MORE_IN_DESK.exec(lines.at(-1) ?? "")?.[1] ?? 0);
+  const listed = more ? lines.slice(0, -1) : lines;
+  return lines.length > 0 && listed.length + more === questions.length && listed.every((l, i) => l.startsWith(`${i + 1}. ${questions[i]!.question}`));
+};
+
+/** A needs-you or still-waiting message of its own; a form's questions
+ *  drawn on it, never also read out of its words. */
 function NeedsYouPost({ item, content }: { item: MentionedItem; content: string }) {
   const post = readNeedsPost(content);
   const read = readNeed(post.text);
+  const form = !!item.questions?.length;
   return (
     <div className="msg-text overseer">
       <Needs
         id={item.itemId}
         age={post.age}
         question={item.question?.trim() || read.question}
-        items={item.items ?? read.items}
-        rest={item.question ? undefined : read.rest}
+        items={item.items ?? (form ? [] : read.items)}
+        rest={item.question || form ? undefined : read.rest}
+        questions={item.questions}
         recommendation={item.recommendation || post.recommendation}
         options={item.options ?? []}
         parked={item.parked}
         generalizes={item.generalizes}
-        notes={[item.notBlocking, post.holdingUp, ...post.notes]}
+        notes={[item.notBlocking, post.holdingUp, ...post.notes.filter((p) => !item.questions || !listsForm(p, item.questions))]}
       />
     </div>
   );

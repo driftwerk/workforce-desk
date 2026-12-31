@@ -77,7 +77,7 @@ export function StepsDrawer({
   const live = convo ? liveOf(convo, paused) : null;
   const message = target.kind === "message" ? shown.find((m) => m.id === target.id) : undefined;
   const done = message ? convo?.done?.[message.id] : undefined;
-  const answer = shown.findLast((m) => m.role === "assistant" && !m.note);
+  const answer = shown.findLast((m) => m.role === "assistant");
   const box = useRef<HTMLElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const used = useRef(false);

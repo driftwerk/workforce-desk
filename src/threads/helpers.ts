@@ -2,9 +2,10 @@ import type { WorkChannel } from "../chat/channels";
 import type { ThreadSummary } from "../chat/thread";
 import type { ChatMessage } from "../chat/types";
 import { firstLine, plural } from "../ui/glance";
+import { clip } from "../ui/graphemes";
 import { repliesOf } from "./answers";
 import { isWorkingNote } from "../chat/notes";
-import { clip, summaryFor, type ListedThread, type Mark } from "./list";
+import { summaryFor, type ListedThread, type Mark } from "./list";
 
 /** A PR as a fact says it: "PR #612" for `owner/repo#612` or a pull's
  *  address, else as the hub has it. */
@@ -94,10 +95,11 @@ export interface HelperChip {
 }
 
 /** How many replies a helper's thread has: the hub's count where it counts
- *  replies alone and main's answers with them (`repliesOnly`), else the
- *  helper's own words and yours, with its answers in main. */
+ *  replies alone and main's answers with them (`repliesOnly`), its answers
+ *  in main alone where that hub lists no thread, which it does while it has
+ *  no reply; else the helper's own words and yours, with its answers. */
 export const helperReplies = (c: WorkChannel, thread: Listed | undefined, answers: number, repliesOnly: boolean): number =>
-  thread && repliesOnly ? repliesOf(thread.replies, answers, true) : repliesOf(c.replies, answers, false);
+  repliesOnly ? (thread ? repliesOf(thread.replies, answers, true) : answers) : repliesOf(c.replies, answers, false);
 
 /** Helper `c`'s chip on the thread `thread` lists, on a message saying
  *  `anchor`, answered by `answers` in main; `live` while its turn runs
@@ -123,7 +125,7 @@ export const helperChip = ({
   return {
     name: helperName(c, anchor),
     state,
-    said: said ? clip(firstLine(said), SAID_MAX) || null : null,
+    said: said ? clip(firstLine(said), SAID_MAX, { fit: true }) || null : null,
     replies: helperReplies(c, thread, answers.length, repliesOnly),
     facts: [c.sessions.length ? plural(c.sessions.length, "session", "sessions") : null, c.pr ? prLabel(c.pr) : null].filter((f): f is string => f !== null),
     working: c.state === "open" && !c.paused && (c.running || c.queued || live),
