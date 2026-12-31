@@ -109,16 +109,14 @@ impl Route {
         )
     }
 
-    /// Whether the microphone can hear what goes out by it, given whether echo
-    /// is being cancelled. By Bluetooth, headphones can't be told from a
-    /// room's speaker, so they count as one; by [`Route::Wired`] a speaker is
-    /// rare, and counts as headphones.
-    pub fn is_heard(self, cancels_echo: bool) -> bool {
-        match self {
-            Self::Phone => !cancels_echo,
-            Self::Wired => false,
-            _ => true,
-        }
+    /// Whether the microphone can hear what goes out by it. It hears the
+    /// phone's own speaker even as echo is cancelled: enough of Desk's voice
+    /// is left for it to be taken for the person's, and answered. By
+    /// Bluetooth, headphones can't be told from a room's speaker, so they
+    /// count as one; by [`Route::Wired`] a speaker is rare, and counts as
+    /// headphones.
+    pub fn is_heard(self) -> bool {
+        self != Self::Wired
     }
 }
 
@@ -135,12 +133,8 @@ mod tests {
     }
 
     #[test]
-    fn the_microphone_hears_all_but_headphones_and_what_is_cancelled() {
-        let unheard = |cancels| {
-            let unheard = Route::ALL.into_iter().filter(move |r| !r.is_heard(cancels));
-            unheard.collect::<Vec<_>>()
-        };
-        assert_eq!(unheard(true), [Route::Phone, Route::Wired]);
-        assert_eq!(unheard(false), [Route::Wired]);
+    fn the_microphone_hears_all_but_headphones() {
+        let unheard = Route::ALL.into_iter().filter(|r| !r.is_heard());
+        assert_eq!(unheard.collect::<Vec<_>>(), [Route::Wired]);
     }
 }
