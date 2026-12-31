@@ -5420,6 +5420,31 @@ button.urow-open {
   padding: 0;
 }
 
+/* Under a held session's terminal: that what is written there may be
+   charged. Never pressed, so it takes no focus from the terminal. */
+.held-line {
+  flex: none;
+  margin: 0;
+  padding: 6px 14px;
+  color: var(--text);
+  background: var(--blocked-soft);
+  border-top: 1px solid color-mix(in srgb, var(--blocked) 40%, var(--border));
+}
+/* What can be done about a hold, beside why something waits on it. */
+.hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.hold-words,
+.approval-refused {
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 /* Under a terminal session: nothing while its line has nothing open; a slim
    bar saying what is; shown, a panel you drag taller or shorter. The
    terminal keeps a usable height whatever the panel asks for. */

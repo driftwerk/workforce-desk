@@ -19,6 +19,7 @@ import { plainError } from "../ui/plainError";
 import { Approval } from "../session/Approval";
 import { findEnded, resumeEnded } from "../session/ended";
 import { RemoveSession } from "../session/LifecycleDialogs";
+import { HeldLine } from "../session/ModelHeld";
 import { SessionBody } from "../session/SessionCard";
 import { LinePanel } from "../line/LinePanel";
 import { BreakerBanner } from "../spend/BreakerBanner";
@@ -618,6 +619,7 @@ function SessionPane({ id }: { id: string }) {
       <BreakerBanner sessionId={session.id} compact />
       <DriverBar session={session} />
       <SessionBody session={session} autoFocus={false} />
+      <HeldLine session={session} />
       <LinePanel session={session} />
     </>
   );

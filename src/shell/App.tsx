@@ -80,6 +80,8 @@ import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout } from "
 import { coversMain, ThreadsPlace } from "../threads/layout";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
+import { HoldDialog } from "../session/ModelHeld";
+import { CostDialog } from "../cost/CostDialog";
 import { Sidebar } from "./Sidebar";
 import { NoticesView } from "../notices/NoticesView";
 import { NeedsView } from "../needs/NeedsView";
@@ -548,6 +550,8 @@ export function App() {
         <HandoffDialog />
         <MachineHandoffDialog />
         <LifecycleDialogs />
+        <HoldDialog />
+        <CostDialog />
         <ShareAsk />
         <SetupLauncher />
         {newCrew && <NewCrew onClose={() => setNewCrew(false)} />}

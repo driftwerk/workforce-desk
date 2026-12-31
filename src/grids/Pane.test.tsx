@@ -387,6 +387,14 @@ describe("a session's pane", () => {
     expect(within(pane).getByText(/needs you · asked/)).toBeTruthy();
   });
 
+  it("says under its terminal, once, that what is written there may be charged, while its login is held", () => {
+    const said = "This may be charged: its login has run out for Fable, which this session uses or may be using.";
+    const pane = shown({ live: true, modelHeld: { model: "fable", until: null } });
+    expect(within(pane).getAllByText(said)).toHaveLength(1);
+    act(() => useDesk.setState((s) => ({ sessions: { ...s.sessions, s0: { ...s.sessions.s0!, modelHeld: undefined } } })));
+    expect(within(pane).queryByText(said)).toBeNull();
+  });
+
   it("offers this computer's sign-in as an account only where Claude Code is signed in by itself", () => {
     const work = { id: "a-w", engine: "claude" as const, name: "Work", isDefault: false, signedIn: true, sessions: ["s0"], createdAt: "2026-11-06T09:00:00Z" };
     const personal = { ...work, id: "a-p", name: "Personal", sessions: [] };

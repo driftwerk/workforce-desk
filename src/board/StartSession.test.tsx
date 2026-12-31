@@ -1,5 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useCost } from "../cost/ask";
+import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
+import { HubError } from "../hub/client";
 import { useSettings } from "../settings/store";
 import { useDesk } from "../hub/store";
 import { StartSession } from "./StartSession";
@@ -86,5 +89,98 @@ describe("Start a session on a ticket", () => {
     useBoard.setState({ boards: { [ACME.id]: { ...ACME, group: null } } });
     start();
     expect(chosen()).toBe("Side");
+  });
+});
+
+describe("Start a session on a ticket: one that may be charged", () => {
+  const WARNING = "Work is held for Fable until 18:00. Nothing was started. A turn there may be charged as extra usage.";
+  const to = { newSession: { path: "/w/repo", engine: "claude" } };
+  const given = { ...t, assignee: { kind: "session", id: "s-new", name: "x", engine: "claude" } };
+  let anyway: ReturnType<typeof vi.fn>;
+  let read: ReturnType<typeof vi.fn>;
+  const press = (name: string) => act(async () => void fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name })));
+  beforeEach(() => {
+    anyway = vi.fn(async () => given);
+    read = vi.fn(async () => t);
+  });
+  const engines = async () => [{ engine: "claude", views: ["chat"], installed: true }];
+  const begin = async () => {
+    const onClose = vi.fn();
+    useCost.setState({ asks: [] });
+    useDesk.setState({ hub: { engines, assignTicket: assign, assignTicketAnyway: anyway, ticket: read } as never, sessions: {} });
+    render(
+      <>
+        <StartSession ticket={t} onClose={onClose} />
+        <CostDialog />
+      </>,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Choose a folder, or type its path"), { target: { value: "/w/repo" } });
+    await screen.findByRole("radio", { name: "Claude Code" });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start session" })));
+    return onClose;
+  };
+
+  it("shows the hub's warning, and gives it to a new session once on the yes", async () => {
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    const onClose = await begin();
+    expect(within(screen.getByRole("dialog")).getByText(WARNING)).toBeTruthy();
+    expect(anyway).not.toHaveBeenCalled();
+    await press(GO_AHEAD);
+    expect(assign).toHaveBeenCalledExactlyOnceWith("t7", to);
+    expect(anyway).toHaveBeenCalledExactlyOnceWith("t7", to);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts nothing on Cancel, keeping the form and what the board remembers", async () => {
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    const onClose = await begin();
+    await press("Cancel");
+    expect(anyway).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`desk.board.start.${t.board}`)).toBeNull();
+    expect((screen.getByRole("button", { name: "Start session" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("asks nothing where the hub starts it at once", async () => {
+    const onClose = await begin();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(assign).toHaveBeenCalledExactlyOnceWith("t7", to);
+    expect(anyway).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts nothing where the hub turns the yes down, and says why whole in the form", async () => {
+    const over = `Work isn't held for Fable any more, so nothing was started. ${"Start it again and the hub will take it as any other. ".repeat(4)}`.trim();
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    anyway.mockRejectedValue(new HubError(409, over));
+    const onClose = await begin();
+    await press(GO_AHEAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(over);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(anyway).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Start session" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("reads the ticket when the answer to the yes never came: given, it is done", async () => {
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    anyway.mockRejectedValue(new HubError(504, "timed out"));
+    read.mockResolvedValue(given);
+    const onClose = await begin();
+    await press(GO_AHEAD);
+    expect(read).toHaveBeenCalledWith("t7");
+    expect(anyway).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("closes the question and says why when the yes failed and the ticket wasn't given", async () => {
+    assign.mockRejectedValue(new HubError(409, WARNING, "at_limit"));
+    anyway.mockRejectedValue(new HubError(504, "timed out"));
+    const onClose = await begin();
+    await press(GO_AHEAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

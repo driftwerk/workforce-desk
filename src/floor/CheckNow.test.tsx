@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import type { UsageCheck, UsageChecks } from "../hub/types";
+import { useCost } from "../cost/ask";
+import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
 import { CheckNow, SHOWN_MS } from "./CheckNow";
 import { SETTLE_MS, useFloor } from "./store";
 import { fakeFetch, fakeHub, hub, type FakeHub } from "./testing";
@@ -159,5 +161,81 @@ describe("Check now", () => {
     setUp({});
     render(<CheckNow hubIds={[]} />);
     expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+  });
+});
+
+describe("a full login, checked all the same", () => {
+  const FULL = { ...PERSONAL, askAnyway: { account: null } };
+  const EMPTY = check("Personal", { said: "Personal has room: 5-hour 3%, weekly 9%" });
+  const click = async (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
+  const show = async (over: Partial<FakeHub>) => {
+    useCost.setState({ asks: [] });
+    setUp({ local: over });
+    render(
+      <>
+        <CheckNow hubIds={["local"]} />
+        <CostDialog />
+      </>,
+    );
+    await press();
+  };
+  const texts = () => lines().map(([text]) => text);
+
+  it("is offered only for an entry that says it can be", async () => {
+    await show({ check: answering(WORK, PERSONAL, FULL) });
+    expect(screen.getAllByRole("button", { name: "Check anyway…" })).toHaveLength(1);
+  });
+
+  it("is asked about first, and its answer takes the entry's place", async () => {
+    const checkAnyway = vi.fn(async (_body: unknown) => EMPTY);
+    await show({ check: answering(WORK, FULL), checkAnyway });
+    await click("Check anyway…");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain(FULL.said);
+    expect(dialog.textContent).toContain("Checking it now may be charged as extra usage.");
+    await click("Cancel");
+    expect(checkAnyway).not.toHaveBeenCalled();
+    expect(routes()).not.toContain("POST local /api/desk/accounts/check");
+    await click("Check anyway…");
+    await click(GO_AHEAD);
+    expect(checkAnyway).toHaveBeenCalledExactlyOnceWith({ account: null, mayCost: true });
+    expect(texts()).toEqual([WORK.said, EMPTY.said]);
+  });
+
+  it("keeps what was found while its dialog is open, and for a minute after", async () => {
+    await show({ check: answering(FULL) });
+    await click("Check anyway…");
+    await act(() => vi.advanceTimersByTimeAsync(3 * SHOWN_MS));
+    expect(lines()).toHaveLength(1);
+    await click("Cancel");
+    await act(() => vi.advanceTimersByTimeAsync(SHOWN_MS - 1_000));
+    expect(lines()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(lines()).toEqual([]);
+  });
+
+  it("sends nothing to a hub paired again while its dialog was open, and says so", async () => {
+    const checkAnyway = vi.fn(async (_body: unknown) => EMPTY);
+    await show({ check: answering(FULL), checkAnyway });
+    await click("Check anyway…");
+    act(() => useChat.setState({ hubs: [hub("local", { revision: "t-again" })] }));
+    await click(GO_AHEAD);
+    expect(checkAnyway).not.toHaveBeenCalled();
+    expect(routes()).not.toContain("POST local /api/desk/accounts/check");
+    expect(screen.getByRole("dialog").textContent).toContain("The connection was set up again since that check. Nothing was sent. Press Check now first.");
+  });
+
+  it("shows why the hub refused, and leaves the entry as it was", async () => {
+    const checkAnyway = vi.fn((_body: unknown) => Promise.reject<UsageCheck>(new Error("Its sign-in changed just now.")));
+    await show({ check: answering(FULL), checkAnyway });
+    await click("Check anyway…");
+    await click(GO_AHEAD);
+    expect(screen.getByRole("dialog").textContent).toContain("Its sign-in changed just now.");
+    expect(checkAnyway).toHaveBeenCalledTimes(1);
+    await click("Cancel");
+    expect(texts()[0]).toContain(FULL.said);
   });
 });

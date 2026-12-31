@@ -1,6 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import type { DeskHub } from "../hub/client";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useCost } from "../cost/ask";
+import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
+import { HubError, type DeskHub } from "../hub/client";
 import type { Caps, EngineAccount, EngineInfo, View } from "../hub/types";
 import { useDesk } from "../hub/store";
 import { installCli } from "../platform";
@@ -372,4 +374,90 @@ it("keeps a folder's model only for the engine it was said for, and its default 
   expect(kept).toEqual(expect.objectContaining({ engine: "codex" }));
   expect("model" in kept).toBe(false);
   r.unmount();
+});
+
+describe("a start that may be charged", () => {
+  const WARNING = `Work is held for Fable until 18:00. Nothing was started. ${"Choose another login or engine, or wait. ".repeat(5)}A turn there may be charged as extra usage.`;
+  const heldHub = (more: Record<string, unknown> = {}) => ({
+    start: vi.fn(() => Promise.reject(new HubError(409, WARNING, "at_limit"))),
+    startAnyway: vi.fn(async (): Promise<unknown> => ({ id: "s-9" })),
+    sessions: vi.fn(async (): Promise<unknown[]> => []),
+    engines: vi.fn(async () => null),
+    ...more,
+  });
+  const begin = async (hub: ReturnType<typeof heldHub>) => {
+    useCost.setState({ asks: [] });
+    useDesk.setState({ hub: hub as unknown as DeskHub, openId: null, error: null });
+    const onClose = vi.fn();
+    render(
+      <>
+        <NewSession onClose={onClose} />
+        <CostDialog />
+      </>,
+    );
+    fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "/work/atlas" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start" })));
+    return onClose;
+  };
+  const press = (name: string) => act(async () => void fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name })));
+
+  it("shows the hub's warning whole and starts it once, with the same ask, on the yes", async () => {
+    const hub = heldHub();
+    const onClose = await begin(hub);
+    expect(within(screen.getByRole("dialog")).getByText(WARNING)).toBeTruthy();
+    expect(hub.startAnyway).not.toHaveBeenCalled();
+    await press(GO_AHEAD);
+    expect(hub.start).toHaveBeenCalledTimes(1);
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
+    expect(hub.startAnyway.mock.calls[0]).toEqual(hub.start.mock.calls[0]);
+    expect(JSON.stringify(hub.start.mock.calls)).not.toMatch(/mayCost|warnsOfCost/);
+    expect(useDesk.getState().openId).toBe("s-9");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts nothing on Cancel, and leaves the form as it was to be changed", async () => {
+    const hub = heldHub();
+    const onClose = await begin(hub);
+    await press("Cancel");
+    expect(hub.startAnyway).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useDesk.getState().openId).toBeNull();
+    expect((screen.getByLabelText("Folder") as HTMLInputElement).value).toBe("/work/atlas");
+    expect((screen.getByRole("button", { name: "Start" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("asks nothing where the hub starts it at once", async () => {
+    const hub = heldHub({ start: vi.fn(async () => ({ id: "s-1" })) });
+    await begin(hub);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hub.startAnyway).not.toHaveBeenCalled();
+    expect(useDesk.getState().openId).toBe("s-1");
+  });
+
+  it("starts nothing where the hub turns the yes down, says why whole, and asks as at first when tried again", async () => {
+    const over = `Work isn't held for Fable any more, so nothing was started. ${"Start it again and the hub will take it as any other. ".repeat(4)}`.trim();
+    const hub = heldHub({ startAnyway: vi.fn(() => Promise.reject(new HubError(409, over))) });
+    const onClose = await begin(hub);
+    await press(GO_AHEAD);
+    expect(over.length).toBeGreaterThan(200);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(over)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(useDesk.getState().openId).toBeNull();
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start" })));
+    expect(hub.start).toHaveBeenCalledTimes(2);
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks for the session when the answer to the yes never came, and starts no second", async () => {
+    const hub = heldHub({ startAnyway: vi.fn(() => Promise.reject(new HubError(504, "timed out"))) });
+    hub.sessions.mockResolvedValueOnce([]).mockResolvedValue([{ id: "s-9", name: "atlas", cwd: "/work/atlas" }]);
+    await begin(hub);
+    await press(GO_AHEAD);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(hub.startAnyway).toHaveBeenCalledTimes(1);
+    expect(useDesk.getState().openId).toBe("s-9");
+  });
 });

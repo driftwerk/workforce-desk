@@ -22,7 +22,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { brokered, BridgedSocket } from "./broker";
-import { DeskHub, HubError, OLDER_ENGINE, SILENT } from "./client";
+import { atLimit, DeskHub, HubError, OLDER_ENGINE, SILENT, turnedDown } from "./client";
+import { floorOf } from "./floor";
 import { useDesk } from "./store";
 import type { Body, DeskSocket, DeskTransport } from "./transport";
 
@@ -40,6 +41,7 @@ afterEach(() => vi.restoreAllMocks());
 const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   sessions: (h) => h.sessions(),
   start: (h) => h.start({ engine: "claude", cwd: "/w" } as never),
+  startAnyway: (h) => h.startAnyway({ engine: "claude", cwd: "/w" } as never),
   spend: (h) => h.spend("week" as never, "engine" as never, 10),
   engines: (h) => h.engines(),
   features: (h) => h.features(),
@@ -66,7 +68,9 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   sendEngineSignInToken: (h) => h.sendEngineSignInToken("dv1", "t"),
   dismissSignInProblem: (h) => h.dismissSignInProblem("a1"),
   switchAccount: (h) => h.switchAccount("s1", "a1"),
+  switchAccountAnyway: (h) => h.switchAccountAnyway("s1", "a1"),
   switchAll: (h) => h.switchAll("a1", "a2"),
+  switchAllAnyway: (h) => h.switchAllAnyway("a1", "a2"),
   putOffNeed: (h) => h.putOffNeed("limit:a1:a2"),
   setAutoSwitch: (h) => h.setAutoSwitch(true),
   setOwnSignIn: (h) => h.setOwnSignIn("a1"),
@@ -130,10 +134,12 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
       h.handoffPreview("s1", { engine: "claude", machine: "m1" }),
     ]),
   handoff: (h) => h.handoff("s1", { engine: "codex", source: "stop", egressConfirmed: true }),
+  handoffAnyway: (h) => h.handoffAnyway("s1", { engine: "claude", back: true }),
   handoffToMachine: (h) => h.handoffToMachine("s1", { engine: "claude", machine: "m1", folder: "/home/me/x", egressConfirmed: true }),
   handoffStarted: (h) => h.handoffStarted("s1", "s2", true),
   machineHandoffPreview: (h) => h.machineHandoffPreview("m1", "s1", { engine: "codex", goalOnly: true }),
   machineHandoff: (h) => h.machineHandoff("m1", "s1", { engine: "claude", folder: "/Users/me/x", egressConfirmed: true }),
+  machineHandoffAnyway: (h) => h.machineHandoffAnyway("m1", "s1", { engine: "claude", folder: "/Users/me/x", egressConfirmed: true }),
   lineage: (h) => h.lineage("s1"),
   memorySummary: (h) => h.memorySummary("a"),
   agentDocuments: (h) => h.agentDocuments("a"),
@@ -168,6 +174,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   moveTicket: (h) => h.moveTicket("t1", { state: "doing", before: "t2" }),
   needTicket: (h) => Promise.all([h.needTicket("t1", "t2", true), h.needTicket("t1", "t2", false)]),
   assignTicket: (h) => h.assignTicket("t1", { session: "s1" }),
+  assignTicketAnyway: (h) => h.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } }),
   ticketStartText: (h) => h.ticketStartText("t1", "devbox"),
   leftFilter: (h) => h.leftFilter("t1", true),
   ticketHistory: (h) => Promise.all([h.ticketHistory("t1"), h.ticketHistory("t1", "e1")]),
@@ -184,6 +191,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   manager: (h) => h.manager(),
   suggestions: (h) => h.suggestions(),
   acceptSuggestion: (h) => h.acceptSuggestion("g1"),
+  acceptCharged: (h) => h.acceptCharged("g1"),
   dismissSuggestion: (h) => h.dismissSuggestion("g1"),
   undoDecision: (h) => h.undoDecision("d1"),
   answerItem: (h) => h.answerItem("i1", "Wait for green"),
@@ -251,7 +259,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
 };
 
 /** The DeskHub members that aren't requests of their own. */
-const HELPERS = new Set(["t", "person", "asPerson", "request", "call", "desk", "text", "putText", "constructor"]);
+const HELPERS = new Set(["t", "person", "asPerson", "byPerson", "request", "call", "desk", "text", "putText", "constructor"]);
 
 const publicMembers = (h: DeskHub): string[] =>
   [...Object.keys(h), ...Object.getOwnPropertyNames(Object.getPrototypeOf(h))].filter((k) => !HELPERS.has(k)).sort();
@@ -339,6 +347,98 @@ describe("an engine's own sign-in", () => {
     const hub = new DeskHub(transport);
     await expect(hub.startEngineSignIn("devin")).rejects.toMatchObject({ status: 503 });
     expect(recorded).toEqual([]);
+  });
+});
+
+describe("the person's yes to a charge", () => {
+  const box = { id: "machine:box", url: "http://127.0.0.1:9" };
+  const answering = (body: unknown, status = 200) => {
+    const sent: { to: string; body: unknown }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      sent.push({ to: `${init?.method ?? "GET"} ${String(input)}`, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    });
+    return sent;
+  };
+
+  it("goes as the person, by their paired Desk, never through the broker", async () => {
+    const { transport, recorded } = recording();
+    const sent = answering({});
+    const hub = new DeskHub(transport, () => box);
+    await hub.switchAccountAnyway("s1", null);
+    await hub.switchAllAnyway("a1", "a2");
+    await hub.handoffAnyway("s1", { engine: "claude", account: "a2" });
+    await floorOf(box).checkAnyway(null);
+    await hub.startAnyway({ engine: "claude", name: "atlas", cwd: "/w" });
+    await hub.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } });
+    await hub.machineHandoffAnyway("devbox", "s7", { engine: "claude", folder: "/w" });
+    await hub.acceptCharged("g1");
+    expect(recorded).toEqual([]);
+    expect(sent).toEqual([
+      { to: "POST http://127.0.0.1:9/api/desk/sessions/s1/account", body: { account: null, mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/accounts/switch-all", body: { engine: "claude", from: "a1", to: "a2", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/sessions/s1/handoff", body: { engine: "claude", account: "a2", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/accounts/check", body: { account: null, mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/sessions", body: { engine: "claude", name: "atlas", cwd: "/w", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/tickets/t1/assign", body: { to: { newSession: { path: "/w", engine: "claude" } }, mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/machines/devbox/sessions/s7/handoff", body: { engine: "claude", folder: "/w", mayCost: true } },
+      { to: "POST http://127.0.0.1:9/api/desk/suggestions/g1/accept", body: undefined },
+    ]);
+  });
+
+  it("is never in a first try, which says this app can warn and goes the usual way", async () => {
+    const sent = answering({});
+    const bodies: unknown[] = [];
+    const transport = { ...recording().transport, fetch: async (_m: string, _p: string, body?: Body) => (bodies.push(body && JSON.parse(String(body.data))), Response.json({})) };
+    const hub = new DeskHub(transport, () => box);
+    await hub.switchAccount("s1", "a2");
+    await hub.switchAll("a1", "a2");
+    await hub.handoff("s1", { engine: "codex" });
+    await hub.restart("s1");
+    await hub.allowAsked("s1");
+    expect(sent).toEqual([]);
+    expect(bodies).toEqual([{ account: "a2", warnsOfCost: true }, { engine: "claude", from: "a1", to: "a2", warnsOfCost: true }, { engine: "codex" }, undefined, undefined]);
+  });
+
+  it("adds nothing to a first start, ticket or move here, which go as they always did", async () => {
+    const sent = answering({});
+    const bodies: unknown[] = [];
+    const transport = { ...recording().transport, fetch: async (_m: string, _p: string, body?: Body) => (bodies.push(body && JSON.parse(String(body.data))), Response.json({})) };
+    const hub = new DeskHub(transport, () => box);
+    await hub.start({ engine: "claude", name: "atlas", cwd: "/w" });
+    await hub.assignTicket("t1", { newSession: { path: "/w", engine: "claude" } });
+    await hub.machineHandoff("devbox", "s7", { engine: "claude", folder: "/w" });
+    await hub.acceptSuggestion("g1");
+    expect(sent).toEqual([]);
+    expect(bodies).toEqual([{ engine: "claude", name: "atlas", cwd: "/w" }, { to: { newSession: { path: "/w", engine: "claude" } } }, { engine: "claude", folder: "/w" }, undefined]);
+  });
+
+  it("is sent once, and a refusal keeps the hub's own words", async () => {
+    const { transport, recorded } = recording();
+    for (const [status, error] of [[403, "Only the person can agree to that."], [503, "Not just now."]] as const) {
+      const sent = answering({ error }, status);
+      const hub = new DeskHub(transport, () => box);
+      await expect(hub.switchAccountAnyway("s1", "a1")).rejects.toMatchObject({ status, message: error });
+      expect(sent).toHaveLength(1);
+      vi.restoreAllMocks();
+    }
+    expect(recorded).toEqual([]);
+  });
+
+  it("isn't sent at all until Desk has paired with that hub", async () => {
+    const { transport, recorded } = recording();
+    const sent = answering({});
+    const hub = new DeskHub(transport);
+    for (const yes of [hub.switchAccountAnyway("s1", null), hub.switchAllAnyway("a1", null), hub.handoffAnyway("s1", {}), hub.startAnyway({ engine: "claude", name: "a", cwd: "/w" }), hub.assignTicketAnyway("t1", { newSession: { path: "/w", engine: "claude" } }), hub.machineHandoffAnyway("m1", "s7", { folder: "/w" }), hub.acceptCharged("g1")])
+      await expect(yes).rejects.toMatchObject({ status: 503 });
+    expect([recorded, sent]).toEqual([[], []]);
+  });
+
+  it("is asked for only by a 409 with its own code", () => {
+    expect(atLimit(new HubError(409, "x", "at_limit"))).toBe(true);
+    for (const e of [new HubError(409, "x"), new HubError(409, "x", "worktree_taken"), new HubError(403, "x", "at_limit"), new Error("at_limit")]) expect(atLimit(e)).toBe(false);
+    expect(turnedDown(new HubError(409, "x"))).toBe(true);
+    for (const e of [new HubError(409, "x", "at_limit"), new HubError(403, "x"), new Error("x")]) expect(turnedDown(e)).toBe(false);
   });
 });
 

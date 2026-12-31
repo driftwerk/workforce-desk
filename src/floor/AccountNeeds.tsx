@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { accountsOf, needText, useAccounts } from "../engines/accounts";
+import { orAsk } from "../cost/ask";
 import { useDesk } from "../hub/store";
+import { failSaid } from "../ui/hubSaid";
 import { openSettingsAt } from "../ui/problem";
 import type { AccountNeed } from "../hub/types";
 import { dayClock } from "./time";
@@ -55,10 +57,13 @@ function Need({ need }: { need: AccountNeed }) {
     if (!hub) return;
     setBusy(true);
     try {
-      const done = await hub.switchAll(from, to);
-      useAccounts.setState({ leftInTerminals: done.inTerminals });
+      const went = await orAsk(
+        () => hub.switchAll(from, to),
+        () => hub.switchAllAnyway(from, to),
+      );
+      if (went) useAccounts.setState({ leftInTerminals: went.done.inTerminals });
     } catch (e) {
-      fail(e);
+      failSaid(e);
     } finally {
       setBusy(false);
     }

@@ -6,6 +6,9 @@ import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import type { AccountNeed } from "../hub/types";
 import { Plans } from "../settings/Plans";
+import { useCost } from "../cost/ask";
+import { CostDialog, GO_AHEAD } from "../cost/CostDialog";
+import { HubError } from "../hub/client";
 import { AccountNeeds } from "./AccountNeeds";
 
 
@@ -67,6 +70,29 @@ it("asks back once the account has reset, and switches back only when asked", as
   expect(screen.getByText("Work has reset — switch 7 sessions back from Personal?")).toBeTruthy();
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Switch back" })));
   expect(switchAll).toHaveBeenCalledWith("a-p", "a-w");
+});
+
+it("asks first where switching all may be charged, and switches on the yes alone", async () => {
+  useCost.setState({ asks: [] });
+  const switchAll = vi.fn(() => Promise.reject(new HubError(409, "Personal is full. What goes there may be charged.", "at_limit")));
+  const switchAllAnyway = vi.fn(async () => ({ now: [], afterTurn: [], nextStart: [], inTerminals: ["t1"] }));
+  withHub({ switchAll, switchAllAnyway });
+  useAccounts.setState({ needs: [{ kind: "limit", id: "l", engine: "claude", from: work, to: personal, sessions: seven, resetsAt: null }] });
+  render(
+    <>
+      <AccountNeeds />
+      <CostDialog />
+    </>,
+  );
+  const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+  await press("Switch all");
+  expect(screen.getByRole("dialog").textContent).toContain("Personal is full. What goes there may be charged.");
+  await press("Cancel");
+  expect(switchAllAnyway).not.toHaveBeenCalled();
+  await press("Switch all");
+  await press(GO_AHEAD);
+  expect(switchAllAnyway).toHaveBeenCalledExactlyOnceWith("a-w", "a-p");
+  expect(useAccounts.getState().leftInTerminals).toEqual(["t1"]);
 });
 
 it("shows nothing when no account needs the person", () => {

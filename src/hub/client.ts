@@ -55,6 +55,7 @@ import type {
   TicketMove,
   TicketState,
   AssignTo,
+  ToNewSession,
   TicketStartText,
   NewSession,
   NewTerminal,
@@ -341,6 +342,23 @@ export const WORKTREE_TAKEN = "worktree_taken";
  *  for the person, the fix included. */
 export const KEY_REFUSED = "key_refused";
 
+/** The hub's code for what may be charged as extra usage: its error is the
+ *  warning to show the person, and it goes ahead only on their yes. */
+export const AT_LIMIT = "at_limit";
+
+/** Whether `e` is the hub warning that this may be charged. */
+export const atLimit = (e: unknown): e is HubError => e instanceof HubError && e.status === 409 && e.code === AT_LIMIT;
+
+/** What the hub ends its warning with on a card whose yes may be charged. */
+const MAY_CHARGE = "A turn there may be charged as extra usage.";
+
+/** Whether a card that says `text` warns that doing it may be charged: the
+ *  hub takes that yes from the person alone. */
+export const warnsOfCharge = (text: string): boolean => text.includes(MAY_CHARGE);
+
+/** Whether `e` is the hub saying it didn't go ahead, with no name for why. */
+export const turnedDown = (e: unknown): e is HubError => e instanceof HubError && e.status === 409 && !e.code;
+
 /** Whether `e` is the hub refusing a change only a move may make. */
 export const crossesBoss = (e: unknown): boolean => e instanceof HubError && e.status === 409 && e.code === CROSSES_BOSS;
 
@@ -586,6 +604,9 @@ const NO_AGENT = ["There is no agent by that name here.", "There is no boss by t
  *  this Desk and refuses the person's paired Desk for it. */
 export const OLDER_ENGINE = "Desk on that computer is older and can’t sign its engines in this way yet. Update it, then try again.";
 
+/** What continuing a machine's session on this computer asks. */
+type MachineHandoffAsk = Omit<HandoffAsk, "mayCost"> & { folder: string; goal?: string };
+
 /** The local hub's admin surface: sessions, terminals, rooms, the crew and
  *  its agents. In the app `t` is `brokered`, which holds no token. */
 export class DeskHub {
@@ -598,16 +619,22 @@ export class DeskHub {
 
   /** A call only the person whose Desk this is may make: as them, by
    *  their paired Desk; refused here until Desk has paired with the hub. */
-  private asPerson = <T>(method: string, path: string, body?: unknown): Promise<T> => {
-    const hub = this.person();
-    if (!hub) return Promise.reject(new HubError(503, "Desk hasn’t connected to this engine as you yet. Try again in a moment."));
+  private asPerson = <T>(method: string, path: string, body?: unknown): Promise<T> =>
     // Desk's paired device is the person's, so a refusal means that hub is
     // older and still wants the hub's own token: said so, never retried
     // with that token.
-    return deskCall<T>(hub, method, path, body).catch((e: unknown) => {
+    this.byPerson<T>(method, path, body).catch((e: unknown) => {
       if (e instanceof HubError && e.status === 403) throw new HubError(403, OLDER_ENGINE);
       throw e;
     });
+
+  /** `asPerson`, a refusal left in the hub's own words. The only way the
+   *  person's yes to a charge (`mayCost`) goes: the hub takes it from no
+   *  one else. Never retried: each yes is for one press. */
+  private byPerson = <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const hub = this.person();
+    if (!hub) return Promise.reject(new HubError(503, "Desk hasn’t connected to this engine as you yet. Try again in a moment."));
+    return deskCall<T>(hub, method, path, body);
   };
 
   private request = async <T>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> =>
@@ -630,7 +657,11 @@ export class DeskHub {
   }
 
   sessions = (): Promise<Session[]> => this.call("GET", "/api/desk/sessions");
+  /** Starts a session. Refused (`atLimit`) where it may be charged. */
   start = (s: NewSession): Promise<Session> => this.call("POST", "/api/desk/sessions", s);
+  /** `start` on the person's yes to what it may be charged: called only by
+   *  the button that accepts the warning. */
+  startAnyway = (s: NewSession): Promise<Session> => this.byPerson("POST", "/api/desk/sessions", { ...s, mayCost: true });
   /** What sessions spent since `period` began, grouped `by`, the costliest
    *  first; null from a hub without a ledger. */
   spend = async (period: SpendPeriod, by: SpendBy, limit: number): Promise<SpendView | null> => {
@@ -744,9 +775,14 @@ export class DeskHub {
   /** "OK" on a sign-in problem the person has dealt with. */
   dismissSignInProblem = (account: string): Promise<void> => this.call("POST", `/api/desk/accounts/problems/${account}/dismiss`);
   cancelSignIn = (id: string): Promise<void> => this.call("DELETE", `/api/desk/accounts/sign-ins/${id}`);
-  /** Moves every session on one account to another: "Switch all". */
+  /** Moves every session on one account to another: "Switch all". Refused
+   *  (`atLimit`) where that may be charged. */
   switchAll = (from: string | null, to: string | null): Promise<SwitchedAll> =>
-    this.call("POST", "/api/desk/accounts/switch-all", { engine: "claude", from, to });
+    this.call("POST", "/api/desk/accounts/switch-all", { engine: "claude", from, to, warnsOfCost: true });
+  /** `switchAll` on the person's yes to what it may be charged: called only
+   *  by the button that accepts the warning. */
+  switchAllAnyway = (from: string | null, to: string | null): Promise<SwitchedAll> =>
+    this.byPerson("POST", "/api/desk/accounts/switch-all", { engine: "claude", from, to, mayCost: true });
   /** "Not now" on an account need. */
   putOffNeed = (id: string): Promise<void> => this.call("POST", `/api/desk/accounts/needs/${encodeURIComponent(id)}/put-off`);
   setAutoSwitch = (on: boolean): Promise<void> => this.call("PUT", "/api/desk/accounts/auto-switch", { on });
@@ -756,9 +792,15 @@ export class DeskHub {
   /** What the person's other computers know of their accounts' plans. */
   learnStanding = (accounts: StandingElsewhere[], sentAt: string): Promise<void> =>
     this.call("PUT", "/api/desk/accounts/standing", { accounts, sentAt });
-  /** Moves a session to another account (null: the CLI's own sign-in). */
+  /** Moves a session to another account (null: the CLI's own sign-in).
+   *  Refused (`atLimit`) where a turn there may be charged. */
   switchAccount = (id: string, account: string | null): Promise<Session> =>
-    this.call("POST", `/api/desk/sessions/${id}/account`, { account });
+    this.call("POST", `/api/desk/sessions/${id}/account`, { account, warnsOfCost: true });
+  /** `switchAccount` on the person's yes to what it may be charged; naming
+   *  the account it is on, lets it go on there. Called only by the button
+   *  that accepts the warning. */
+  switchAccountAnyway = (id: string, account: string | null): Promise<Session> =>
+    this.byPerson("POST", `/api/desk/sessions/${id}/account`, { account, mayCost: true });
   update = (id: string, patch: { name?: string; goal?: string; approvals?: "desk" | "terminal" }): Promise<Session> =>
     this.call("PATCH", `/api/desk/sessions/${id}`, patch);
   stop = (id: string): Promise<Session> => this.call("POST", `/api/desk/sessions/${id}/stop`);
@@ -1029,6 +1071,10 @@ export class DeskHub {
    *  (hubs with the `ticket-start-on` feature). */
   ticketStartText = (id: string, machine: string): Promise<TicketStartText> => this.call("GET", `/api/desk/tickets/${encodeURIComponent(id)}/start-text?machine=${encodeURIComponent(machine)}`);
   assignTicket = (id: string, to: AssignTo): Promise<Ticket> => this.call("POST", `/api/desk/tickets/${encodeURIComponent(id)}/assign`, { to });
+  /** `assignTicket` to a new session, on the person's yes to what that may
+   *  be charged: called only by the button that accepts the warning. */
+  assignTicketAnyway = (id: string, to: ToNewSession): Promise<Ticket> =>
+    this.byPerson("POST", `/api/desk/tickets/${encodeURIComponent(id)}/assign`, { to, mayCost: true });
   /** A ticket on its board's Left-the-filter shelf: kept here, unsynced
    *  for good, or dropped (its issue is never touched). */
   leftFilter = (id: string, keep: boolean): Promise<Ticket> => this.call("POST", `/api/desk/tickets/${encodeURIComponent(id)}/left-filter`, { keep });
@@ -1074,6 +1120,9 @@ export class DeskHub {
     (await this.desk<{ suggestions: Suggestion[] }>("GET", "/api/desk/suggestions")).suggestions;
   /** Does what the overseer suggested, as you. */
   acceptSuggestion = (id: string): Promise<unknown> => this.desk("POST", `/api/desk/suggestions/${encodeURIComponent(id)}/accept`);
+  /** Does what a card that warns of a charge (`warnsOfCharge`) suggested:
+   *  the person's yes to that, so as them. */
+  acceptCharged = (id: string): Promise<unknown> => this.byPerson("POST", `/api/desk/suggestions/${encodeURIComponent(id)}/accept`);
   dismissSuggestion = (id: string): Promise<unknown> => this.desk("POST", `/api/desk/suggestions/${encodeURIComponent(id)}/dismiss`);
   /** Your preferences for the bosses, active and paused, by boss then
    *  oldest first. */
@@ -1263,7 +1312,11 @@ export class DeskHub {
   handoffPreview = (id: string, ask: Pick<HandoffAsk, "engine" | "account" | "place" | "back" | "goalOnly" | "machine">, derive = false): Promise<HandoffPreview> =>
     this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/handoff${previewQuery(ask, derive)}`);
   /** Continues session `id` in another engine, or hands its work back. */
-  handoff = (id: string, ask: HandoffAsk): Promise<HandedOff> => this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff`, ask);
+  handoff = (id: string, ask: Omit<HandoffAsk, "mayCost">): Promise<HandedOff> => this.call("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff`, ask);
+  /** `handoff` on the person's yes to what it may be charged: called only
+   *  by the button that accepts the hub's warning. */
+  handoffAnyway = (id: string, ask: Omit<HandoffAsk, "mayCost">): Promise<HandedOff> =>
+    this.byPerson("POST", `/api/desk/sessions/${encodeURIComponent(id)}/handoff`, { ...ask, mayCost: true } satisfies HandoffAsk);
   /** Keeps session `id`'s brief for a session Desk then starts on
    *  `ask.machine` as `start` says (DW-857). */
   handoffToMachine = (id: string, ask: HandoffAsk & { machine: string; folder: string }): Promise<MachineHandoff> =>
@@ -1275,9 +1328,14 @@ export class DeskHub {
   /** What continuing `machine`'s session `id` on this computer would give. */
   machineHandoffPreview = (machine: string, id: string, ask: Pick<HandoffAsk, "engine" | "goalOnly">): Promise<HandoffPreview> =>
     this.call("GET", `/api/desk/machines/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(id)}/handoff${previewQuery(ask, false)}`);
-  /** Continues `machine`'s session `id` in a new session on this computer. */
-  machineHandoff = (machine: string, id: string, ask: HandoffAsk & { folder: string; goal?: string }): Promise<HandedOff> =>
+  /** Continues `machine`'s session `id` in a new session on this computer.
+   *  Refused (`atLimit`) where that may be charged. */
+  machineHandoff = (machine: string, id: string, ask: MachineHandoffAsk): Promise<HandedOff> =>
     this.call("POST", `/api/desk/machines/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(id)}/handoff`, ask);
+  /** `machineHandoff` on the person's yes to what it may be charged: called
+   *  only by the button that accepts the warning. */
+  machineHandoffAnyway = (machine: string, id: string, ask: MachineHandoffAsk): Promise<HandedOff> =>
+    this.byPerson("POST", `/api/desk/machines/${encodeURIComponent(machine)}/sessions/${encodeURIComponent(id)}/handoff`, { ...ask, mayCost: true });
   /** Session `id`'s place in its work: where it came from and went. */
   lineage = (id: string): Promise<LineageView> => this.call("GET", `/api/desk/sessions/${encodeURIComponent(id)}/lineage`);
 

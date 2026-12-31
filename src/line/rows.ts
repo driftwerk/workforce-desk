@@ -106,6 +106,8 @@ export const deliveryText = (m: LineMessage, now: number): string | null => {
           return "Waiting: its call takes this as its answer";
         case "behind":
           return "Waiting behind one on its way in";
+        case "held_model":
+          return "Waiting: its login has run out for its model";
         default:
           return "Waiting to go in";
       }

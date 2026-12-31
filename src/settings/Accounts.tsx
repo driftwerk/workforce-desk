@@ -1,14 +1,18 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useChat } from "../chat/store";
+import { orAsk } from "../cost/ask";
 import { useClaudeSignIn } from "../engines/signIn";
 import { CheckNow } from "../floor/CheckNow";
 import { accountsOf, accountsOn, freeName, ownSignInWorks, problemText, recheckText, sessionsText, useAccounts, type AccountsStore } from "../engines/accounts";
+import { holdsText } from "../engines/holds";
+import { useMinute } from "../floor/time";
 import { LOCAL, type MachineId } from "../hub/machines";
 import { useDesk, useHubOf } from "../hub/store";
 import type { EngineAccount, EngineInfo } from "../hub/types";
 import { native as realNative, type MachineNative, type Shared } from "../machines/native";
 import { useHost } from "../shell/host";
 import { Confirm } from "../ui/Confirm";
+import { failSaid } from "../ui/hubSaid";
 import { plainError } from "../ui/plainError";
 import { ProblemNote } from "../ui/ProblemNote";
 import { SwitchRow } from "../ui/SwitchRow";
@@ -327,6 +331,11 @@ function AutoSwitch({ machine, store }: { machine: MachineId; store: AccountsSto
 export const identityText = (i: EngineAccount["identity"]): string =>
   [i?.email, i?.orgName, i?.plan ? i.plan.charAt(0).toUpperCase() + i.plan.slice(1) : null].filter(Boolean).join(" · ");
 
+/** What switching to `to` came to when it stopped part way: the accounts
+ *  whose sessions were moved, and that the default is as it was. */
+export const stoppedText = (moved: readonly string[], to: string): string =>
+  `${moved.length ? `Sessions on ${moved.join(" and ")} were moved to ${to}, and it stopped there.` : "No sessions were moved."} The default wasn’t changed.`;
+
 function AccountRow({
   account,
   machine,
@@ -346,10 +355,15 @@ function AccountRow({
   const fail = useDesk((s) => s.fail);
   const [removing, setRemoving] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  // Its sign-in gone: signed in again, keeping the account as it is.
+  // Signed in again, keeping the account as it is: always offered, as only
+  // that ends a hold Desk has wrong.
   const [again, setAgain] = useState(false);
   const [switching, setSwitching] = useState(false);
+  /** What a "Switch to" that stopped part way came to. */
+  const [stoppedAt, setStoppedAt] = useState<string | null>(null);
   const who = identityText(account.identity);
+  const held = holdsText(account.standing, useMinute());
+  const wrong = !account.signedIn || !!account.refused;
   const makeDefault = async (isDefault: boolean) => {
     try {
       await hub?.updateAccount(account.id, { isDefault });
@@ -359,18 +373,39 @@ function AccountRow({
   };
   // Sessions on the engine's other accounts: "Switch to" moves them here.
   const elsewhere = others.filter((o) => o.id !== account.id && o.sessions.length > 0);
-  /** Every session on another account moves here, and new ones start here. */
+  /** Every session on another account moves here, and new ones start here.
+   *  Where a move may be charged the person is asked, for each account by
+   *  itself; at their no it stops: what has moved stays moved. */
   const switchHere = async () => {
     if (!hub) return;
     setSwitching(true);
+    setStoppedAt(null);
+    const left: string[] = [];
+    const moved: string[] = [];
+    let stopped = false;
     try {
-      const left: string[] = [];
-      for (const from of elsewhere) left.push(...(await hub.switchAll(from.id, account.id)).inTerminals);
-      if (!account.isDefault) await hub.updateAccount(account.id, { isDefault: true });
-      store.setState({ leftInTerminals: left });
+      for (const from of elsewhere) {
+        const went = await orAsk(
+          () => hub.switchAll(from.id, account.id),
+          () => hub.switchAllAnyway(from.id, account.id),
+        );
+        if (went) {
+          moved.push(from.name);
+          left.push(...went.done.inTerminals);
+        }
+        stopped = !went || went.closed;
+        if (stopped) break;
+      }
+      if (!stopped && !account.isDefault) await hub.updateAccount(account.id, { isDefault: true });
+      if (stopped) setStoppedAt(stoppedText(moved, account.name));
+      if (moved.length || !stopped) store.setState({ leftInTerminals: left });
       await store.getState().load();
     } catch (e) {
-      fail(e);
+      failSaid(e);
+      if (moved.length && moved.length < elsewhere.length) {
+        setStoppedAt(stoppedText(moved, account.name));
+        store.setState({ leftInTerminals: left });
+      }
     } finally {
       setSwitching(false);
     }
@@ -390,9 +425,14 @@ function AccountRow({
           Refused: {account.refused.reason}. {recheckText(account.refused.recheckAt)}
         </span>
       )}
+      {held && (
+        <span className="state-blocked small" role="status">
+          {held}
+        </span>
+      )}
       <span className="account-actions">
-        {(!account.signedIn || account.refused) && !again && (
-          <button type="button" className="btn btn-sm btn-signal" onClick={() => setAgain(true)}>
+        {!again && (
+          <button type="button" className={wrong ? "btn btn-sm btn-signal" : "btn btn-ghost"} onClick={() => setAgain(true)}>
             Sign in again
           </button>
         )}
@@ -411,6 +451,11 @@ function AccountRow({
           Remove…
         </button>
       </span>
+      {stoppedAt && (
+        <span className="small" role="status">
+          {stoppedAt}
+        </span>
+      )}
       {again &&
         (machine === LOCAL ? (
           <SignInHere first={false} again={account} onDone={() => setAgain(false)} />

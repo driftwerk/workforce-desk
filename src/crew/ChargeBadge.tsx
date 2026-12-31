@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { warnsOfCharge } from "../hub/client";
 import { useDesk } from "../hub/store";
 import type { ChargeView, Session } from "../hub/types";
 import { useOverview } from "../overview/store";
+import { hubSaid } from "../ui/hubSaid";
 import { plainError } from "../ui/plainError";
 import { badgeOf, called, chargeChoices, driving, howText, releasedText, takenBack, wheelText, type ChargeChoice } from "./charge";
 import { useBossOf, useCharge, useCharges, useTakenBack } from "./chargeStore";
@@ -203,11 +205,12 @@ function BossSuggestions({ sessionId, bossName }: { sessionId: string; bossName:
 function BossSuggestion({ id, text, bossName }: { id: string; text: string; bossName: string }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const charged = warnsOfCharge(text);
   const act = (what: "accept" | "dismiss") => {
     setBusy(true);
     setProblem(null);
     const s = useOverview.getState();
-    (what === "accept" ? s.accept(id) : s.dismiss(id)).catch((e: unknown) => setProblem(plainError(e))).finally(() => setBusy(false));
+    (what === "accept" ? s.accept(id, text) : s.dismiss(id)).catch((e: unknown) => setProblem(charged ? hubSaid(e) : plainError(e))).finally(() => setBusy(false));
   };
   return (
     <li className="charge-suggestion">
@@ -215,7 +218,7 @@ function BossSuggestion({ id, text, bossName }: { id: string; text: string; boss
         <b>{called(bossName, true)} suggests</b> {text}
       </span>
       <span className="charge-strip-buttons">
-        <button type="button" className="btn btn-sm btn-signal" disabled={busy} onClick={() => act("accept")}>
+        <button type="button" className="btn btn-sm btn-signal" disabled={busy} onClick={(e) => !(charged && e.detail > 1) && act("accept")}>
           Do it
         </button>
         <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => act("dismiss")}>

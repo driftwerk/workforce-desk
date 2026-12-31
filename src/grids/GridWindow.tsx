@@ -5,6 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ProblemNote } from "../ui/ProblemNote";
 import { setSettingsOpener } from "../ui/problem";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
+import { HoldDialog } from "../session/ModelHeld";
+import { CostDialog } from "../cost/CostDialog";
 import { useEffect, useRef, useState } from "react";
 import { useChat } from "../chat/store";
 import { useDesk } from "../hub/store";
@@ -221,6 +223,8 @@ export function GridWindow({ gridId }: { gridId: string }) {
         <GridCanvas grid={grid} />
       </ErrorBoundary>
       <LifecycleDialogs />
+      <HoldDialog />
+      <CostDialog />
       <ShareAsk />
       {layoutMenu && (
         <Menu

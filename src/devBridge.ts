@@ -1113,9 +1113,21 @@ function floorRoute(method: string, path: string, body: unknown): { answer: unkn
             ],
             until: null,
           },
+          {
+            kind: "claude",
+            name: "Personal",
+            state: "full",
+            said: "Personal is full until 18:00",
+            windows: [],
+            until: new Date(Date.now() + 90 * 60_000).toISOString(),
+            askAnyway: { account: "preview-personal" },
+          },
         ],
       },
     };
+  }
+  if (route === "POST /api/desk/accounts/check") {
+    return { answer: { kind: "claude", name: "Personal", state: "room", said: "Personal has room: 5-hour 4%, weekly 71%", windows: [], until: null } };
   }
   if (route === "POST /api/desk/needs/decide") {
     const at = JSON.stringify((body as { at?: unknown } | undefined)?.at);

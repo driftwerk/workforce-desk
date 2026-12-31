@@ -2,7 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDesk } from "../hub/store";
 import type { Choice } from "../hub/floor";
 import type { Session } from "../hub/types";
+import { sessionKey } from "../hub/machines";
 import { allowLabel } from "../session/Approval";
+import { HoldActions } from "../session/ModelHeld";
+import { one, useUnderWay } from "../session/underWay";
 import { openTarget, type Target } from "../shell/navigate";
 import { OptionChips } from "../ui/OptionChips";
 import { dismissQuestions } from "../line/LinePanel";
@@ -195,14 +198,26 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
   const [refused, setRefused] = useState<string | null>(null);
   const ours = sessionKeyOfItem(need);
   const line = isLineNeed(need) && !!ours;
-  const act = (what: "allowAsked" | "dismissAsked") => () => {
+  const key = asking ? sessionKey(asking) : "";
+  const doing = useUnderWay((s) => s.doing[key]);
+  const allowRefused = useUnderWay((s) => s.allow[key]);
+  const busy = acting || doing === "allow";
+  const dismiss = () => {
     const hub = asking ? hubFor(asking) : null;
-    if (!asking || !hub || acting) return;
+    if (!asking || !hub || busy) return;
     setActing(true);
     setRefused(null);
-    hub[what](asking.id)
+    hub
+      .dismissAsked(asking.id)
       .catch((e: unknown) => setRefused(plainError(e)))
       .finally(() => setActing(false));
+  };
+  const allow = () => {
+    const hub = asking ? hubFor(asking) : null;
+    if (!asking || !hub || busy) return;
+    setRefused(null);
+    // A refusal is kept by session, and said below.
+    one(key, "allow", () => hub.allowAsked(asking.id)).catch(() => undefined);
   };
   const denied = asking?.asked?.denied ?? null;
   const plan = planOf(need);
@@ -215,7 +230,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
   const decides = !plan || ask === "failing" || looked;
   const approvals = useApprovals(need);
   const deciding = useFloor((s) => s.deciding[need.key]);
-  const problem = useFloor((s) => s.problems[need.key]) ?? refused;
+  const problem = useFloor((s) => s.problems[need.key]) ?? refused ?? allowRefused?.said;
   const stale = useStaleNote(need);
   const name = useWhoName(need);
   const target = targetOf(need, rooms);
@@ -256,12 +271,12 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
         <button
           type="button"
           className={btn("btn btn-approve")}
-          aria-label={`${allowLabel(denied)}: ${name}`}
-          disabled={need.stale || acting}
+          aria-label={`${doing === "allow" ? "Allowing…" : allowLabel(denied)}: ${name}`}
+          disabled={need.stale || busy || !!doing}
           title={denied.detail ? `Only ${denied.detail}, until the session ends` : undefined}
-          onClick={act("allowAsked")}
+          onClick={allow}
         >
-          {allowLabel(denied)}
+          {doing === "allow" ? "Allowing…" : allowLabel(denied)}
         </button>
       )}
       {line && (
@@ -312,7 +327,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
         </button>
       )}
       {asking && (
-        <button type="button" className={btn("btn")} aria-label={`Dismiss what ${name} asked`} disabled={need.stale || acting} onClick={act("dismissAsked")}>
+        <button type="button" className={btn("btn")} aria-label={`Dismiss what ${name} asked`} disabled={need.stale || busy} onClick={dismiss}>
           Dismiss
         </button>
       )}
@@ -335,6 +350,7 @@ export function NeedAnswers({ need, compact = false }: { need: FloorNeed; compac
           {problem}
         </span>
       )}
+      {asking && allowRefused?.turnedDown && <HoldActions session={asking} />}
     </span>
   );
 }

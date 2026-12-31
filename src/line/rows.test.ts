@@ -42,6 +42,7 @@ describe("a line's rows", () => {
     expect(to({ delivery: "handed" })).toBe("On its way");
     expect(to({ delivery: "delivered" })).toMatch(/^Delivered /);
     expect(deliveryText(msg(), NOW)).toBeNull();
+    expect(to({ asked: null, delivery: "queued", waiting: "held_model", deliveredAt: null })).toBe("Waiting: its login has run out for its model");
   });
 
   it("hold only the boss's tells for the wheel, over a running turn too, and never over a reason the hub ranks first", () => {

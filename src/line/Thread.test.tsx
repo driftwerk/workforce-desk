@@ -145,6 +145,24 @@ describe("a session's line", () => {
     expect(within(rowOf("say main")).getByText(/its turn ended asking you something/)).toBeTruthy();
   });
 
+  it("reads why a message waits again as its login's hold starts and ends, with nothing else changed", async () => {
+    useDesk.setState({ hub: hub as never, sessions: { s1: lined() } });
+    const { rerender } = render(<Thread session={lined()} />);
+    await act(async () => {});
+    const read = hub.lineThread.mock.calls.length;
+    const held = lined({ modelHeld: { model: "fable", until: null } });
+    rerender(<Thread session={held} />);
+    await act(async () => {});
+    expect(hub.lineThread).toHaveBeenCalledTimes(read + 1);
+    // Another event of the same hold reads nothing.
+    rerender(<Thread session={{ ...held, modelHeld: { model: "fable", until: null } }} />);
+    await act(async () => {});
+    expect(hub.lineThread).toHaveBeenCalledTimes(read + 1);
+    rerender(<Thread session={lined()} />);
+    await act(async () => {});
+    expect(hub.lineThread).toHaveBeenCalledTimes(read + 2);
+  });
+
   it("offers only Send where the engine can't take a message mid-turn", async () => {
     await show({ state: "working", engine: "codex", terminalId: "t1", caps: { ...lined().caps!, line: "paste", steer: "none" } });
     expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
