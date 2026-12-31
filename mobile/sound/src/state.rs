@@ -96,7 +96,8 @@ impl Route {
     }
 
     /// Only the phone's own speaker is so near its microphone, and so prompt,
-    /// that iOS can take what it plays out of what is heard.
+    /// that iOS can take most of what it plays out of what is heard. What is
+    /// left is still too much to listen through ([`Self::is_heard`]).
     pub fn cancels_echo(self) -> bool {
         self == Self::Phone
     }
@@ -109,9 +110,9 @@ impl Route {
         )
     }
 
-    /// Whether the microphone can hear what goes out by it. It hears the
-    /// phone's own speaker even as echo is cancelled: enough of Desk's voice
-    /// is left for it to be taken for the person's, and answered. By
+    /// Whether the microphone can hear what goes out by it, once iOS has
+    /// cancelled what echo it can: of the phone's own speaker enough of Desk's
+    /// voice is left to be taken for the person's, and answered. By
     /// Bluetooth, headphones can't be told from a room's speaker, so they
     /// count as one; by [`Route::Wired`] a speaker is rare, and counts as
     /// headphones.

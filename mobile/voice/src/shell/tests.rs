@@ -2,14 +2,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{ThreadId, current};
 
-use desk_mobile_sound::State;
+use desk_mobile_sound::{Route, State};
 use desk_mobile_talk::place::{self, Peer, Place, typed};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::*;
 use crate::scripted::{
-    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running, voices,
+    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, aloud, loads, running,
+    voices,
 };
 use crate::view::{End, Microphone, Reason};
 
@@ -550,6 +551,57 @@ async fn held_to_talk_only_what_is_held_is_heard() {
     test.phone.hears(LOUD, WORD);
     test.talks.asks(Person::Hold(false)).unwrap();
     test.sent(1).await;
+}
+
+/// Has Desk speak by the phone's own speaker, and be long done with its tone.
+async fn speaks_aloud(test: &Test) {
+    test.phone.is(aloud(Route::Phone));
+    sleep(Duration::from_millis(500)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aloud_desk_never_answers_itself_and_who_holds_over_it_is_heard() {
+    let (test, peer) = Test::talking(&["How is the build?", "And the tests?"]).await;
+    speaks_aloud(&test).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    test.reads(&["It is all green."]).await;
+    test.says().await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(test.place.said().len(), 1);
+    assert_eq!(test.phone.still_plays(), 1, "nor does it cut itself short");
+    test.talks.asks(Person::Hold(true)).unwrap();
+    until("its silence", || {
+        (test.phone.still_plays() == 0).then_some(())
+    })
+    .await;
+    // Sooner than the whole tail is over.
+    sleep(Duration::from_millis(200)).await;
+    test.phone.hears(LOUD, WORD);
+    test.talks.asks(Person::Hold(false)).unwrap();
+    test.sent(2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_talks_as_the_answer_is_ready_is_heard_to_their_end() {
+    let desk = Desk::new();
+    let says = ["How is the build?", "And the tests?"];
+    let (test, peer) = Test::talking_by(&desk, &says).await;
+    speaks_aloud(&test).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    desk.next(Comes::After(Duration::from_millis(500)));
+    peer.say(delta(id, "It is all green. ")).await;
+    until("its being made", || (desk.asked().len() == 1).then_some(())).await;
+    // Enough to be known to talk, and too little to be known to be a person.
+    test.phone.hears(LOUD, Duration::from_millis(300));
+    until("being heard", || test.view().hears.then_some(())).await;
+    sleep(Duration::from_millis(900)).await;
+    assert_eq!(own(&test.phone), 0, "it is ready, and waits");
+    test.says().await;
+    test.sent(2).await;
+    assert_eq!(own(&test.phone), 0, "and isn't said over them");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use desk_mobile_sound::Route;
 
 use super::*;
-use crate::scripted::{BLOCK, LOUD, Phone, RATE, paused, running};
+use crate::scripted::{BLOCK, LOUD, Phone, RATE, aloud, paused, running};
 
 const ONE: Duration = Duration::from_millis(20);
 
@@ -70,19 +70,10 @@ impl Test {
     }
 }
 
-fn aloud() -> State {
-    State::Running {
-        route: Route::Bluetooth,
-        hears_desk: true,
-        muted: false,
-        music_stays_low: false,
-    }
-}
-
 #[test]
 fn where_it_would_hear_desk_the_microphone_gives_silence_through_the_tail() {
     let test = Test::listening();
-    test.phone.is(aloud());
+    test.phone.is(aloud(Route::Bluetooth));
     *test.phone.lag.lock().unwrap() = Duration::from_millis(600);
     assert!(test.hears());
     test.says();
@@ -105,10 +96,132 @@ fn by_headphones_it_is_always_heard_and_goes_by_the_route_there_is_now() {
     let test = Test::listening();
     test.says();
     assert!(test.hears());
-    test.phone.is(aloud());
+    test.phone.is(aloud(Route::Bluetooth));
     assert!(!test.hears(), "it goes out another way mid-sentence");
     test.phone.is(running());
     assert!(test.hears());
+}
+
+#[test]
+fn on_the_phones_own_speaker_desk_is_never_heard_though_echo_is_cancelled() {
+    let test = Test::listening();
+    test.phone.is(aloud(Route::Phone));
+    assert!(test.hears());
+    test.says();
+    assert!(!test.hears());
+    test.phone.plays_out();
+    std::thread::sleep(STOPS_WITHIN * 2);
+    assert!(!test.hears(), "it is in the room for longer than that");
+    std::thread::sleep(ECHO_TAIL);
+    assert!(test.hears());
+}
+
+/// Whether the person is heard by `route` well before the whole tail is over,
+/// who holds to talk once Desk has begun to speak and it then `ends`.
+fn hears_who_holds(route: Route, ends: impl FnOnce(&Test)) -> bool {
+    let test = Test::listening();
+    test.phone.is(aloud(route));
+    test.says();
+    test.ear.is_held(true);
+    assert!(!test.hears(), "Desk still speaks");
+    ends(&test);
+    assert!(!test.hears(), "it is on its way still");
+    std::thread::sleep(STOPS_WITHIN + ONE);
+    let hears = test.hears();
+    test.ear.is_held(false);
+    hears
+}
+
+#[test]
+fn who_holds_to_talk_over_desk_is_heard_as_soon_as_it_isnt() {
+    assert!(hears_who_holds(Route::Phone, |test| test.ear.stop()));
+    assert!(hears_who_holds(Route::Phone, |test| {
+        assert!(test.phone.plays_out());
+    }));
+}
+
+#[test]
+fn where_echo_isnt_cancelled_holding_shortens_nothing() {
+    assert!(!hears_who_holds(Route::Bluetooth, |test| test.ear.stop()));
+}
+
+#[test]
+fn who_holds_just_after_desk_spoke_is_heard_sooner_and_only_as_they_hold() {
+    let test = Test::listening();
+    test.phone.is(aloud(Route::Phone));
+    *test.phone.lag.lock().unwrap() = Duration::from_secs(60);
+    test.says();
+    test.phone.plays_out();
+    *test.phone.lag.lock().unwrap() = Duration::ZERO;
+    std::thread::sleep(STOPS_WITHIN + ONE);
+    assert!(!test.hears());
+    test.ear.is_held(true);
+    assert!(test.hears());
+    *test.phone.lag.lock().unwrap() = Duration::from_secs(60);
+    test.ear.is_held(false);
+    assert!(!test.hears());
+}
+
+/// How many sentences the phone was given to say of one that was ready while
+/// someone talked, before `then` was done.
+fn ready_as_they_talk(test: &Test, then: impl FnOnce()) -> usize {
+    test.ear.is_talked_to(true);
+    std::thread::scope(|scope| {
+        let says = scope.spawn(|| test.says());
+        std::thread::sleep(Duration::from_millis(200));
+        let given = test.phone.said().len();
+        let hears = test.hears();
+        then();
+        says.join().unwrap();
+        assert!(hears, "they are heard meanwhile");
+        given
+    })
+}
+
+#[test]
+fn desk_lets_whoever_talks_finish_and_then_speaks() {
+    let test = Test::listening();
+    test.phone.is(aloud(Route::Phone));
+    let given = ready_as_they_talk(&test, || test.ear.is_talked_to(false));
+    assert_eq!((given, test.phone.said().len()), (0, 1));
+    assert!(!test.hears());
+    test.ear.is_talked_to(true);
+    test.says();
+    assert_eq!(test.phone.still_plays(), 2, "it is shut to them already");
+}
+
+#[test]
+fn what_waits_for_someone_who_talks_is_dropped_as_desk_is_stopped() {
+    let test = Test::listening();
+    test.phone.is(aloud(Route::Phone));
+    let given = ready_as_they_talk(&test, || test.ear.stop());
+    assert_eq!((given, test.phone.said().len()), (0, 0));
+    assert_eq!(test.counts(), (1, 0));
+    assert!(test.hears(), "nothing was said that could be heard");
+}
+
+#[test]
+fn a_noise_that_goes_on_keeps_desk_from_speaking_only_for_so_long() {
+    let test = Test::listening();
+    test.phone.is(aloud(Route::Phone));
+    test.ear.is_talked_to(true);
+    let since = Instant::now();
+    test.says();
+    assert!(since.elapsed() >= HEARD_OUT_FOR - ONE);
+    assert_eq!(test.phone.said().len(), 1);
+}
+
+#[test]
+fn by_headphones_or_on_a_call_nothing_waits_for_whoever_talks() {
+    let test = Test::listening();
+    test.ear.is_talked_to(true);
+    let since = Instant::now();
+    test.says();
+    assert_eq!(test.phone.said().len(), 1);
+    test.phone.pauses();
+    test.says();
+    assert_eq!(test.counts(), (0, 2), "refused at once");
+    assert!(since.elapsed() < HEARD_OUT_FOR);
 }
 
 #[test]
@@ -136,7 +249,7 @@ fn what_a_pause_cuts_is_told_of_and_never_said_to_be_done() {
     test.ear.stop();
     assert_eq!(test.counts(), (2, 2), "one that is stopped is over");
     test.phone.is(paused());
-    test.phone.is(aloud());
+    test.phone.is(aloud(Route::Bluetooth));
     std::thread::sleep(ECHO_TAIL * 2);
     assert!(test.hears(), "none is thought to be said still");
 }

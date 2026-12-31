@@ -41,6 +41,16 @@ pub fn running() -> State {
     }
 }
 
+/// Desk speaks by `route`, where the microphone hears it.
+pub fn aloud(route: Route) -> State {
+    State::Running {
+        route,
+        hears_desk: true,
+        muted: false,
+        music_stays_low: false,
+    }
+}
+
 pub fn paused() -> State {
     State::Paused {
         why: Why::PhoneCall,
@@ -229,7 +239,11 @@ impl Ears for ByLoudness {
 
     fn reset_spotter(&self) {}
 
-    fn transcribe(&mut self, _samples: &[f32], _hearing: Hearing) -> String {
+    /// Of silence it makes out nothing.
+    fn transcribe(&mut self, samples: &[f32], _hearing: Hearing) -> String {
+        if samples.iter().all(|sample| *sample == 0.0) {
+            return String::new();
+        }
         let says = match self.says.len() {
             0 | 1 => self.says.front().cloned().unwrap_or_default(),
             _ => self.says.pop_front().unwrap(),

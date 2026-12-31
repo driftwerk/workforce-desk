@@ -684,8 +684,14 @@ impl Shell {
             Act::Speak(Say::Words(words), Whose::Agent(reply)) => self.reads(words, reply),
             Act::Hush => self.tells_voice(VoiceEngine::stop_speaking),
             Act::Mode(mode) => self.tells_voice(|voice| voice.set_mode(mode)),
-            Act::Hold(on) => self.tells_voice(|voice| voice.push_to_talk(on)),
-            Act::LetGo => self.tells_voice(Cascade::let_go),
+            Act::Hold(on) => {
+                self.ear.is_held(on);
+                self.tells_voice(|voice| voice.push_to_talk(on));
+            }
+            Act::LetGo => {
+                self.ear.is_held(false);
+                self.tells_voice(Cascade::let_go);
+            }
             Act::End => {}
         }
     }
