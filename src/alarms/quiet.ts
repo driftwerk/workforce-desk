@@ -1,6 +1,7 @@
 import { heldKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import { useNeedsYou } from "../needs/store";
+import { mutedNow } from "../session/muted";
 import { useSettings } from "../settings/store";
 import { bossDriving } from "../unread/bossHeld";
 import { dmOf, levelOf } from "../unread/prefs";
@@ -17,7 +18,7 @@ import type { Ringing } from "./alarm";
 // - "Pop up in Desk" of an agent's, unticked: the same, but for its jobs,
 //   which "Pop up X's reminders" says.
 // - A room's Off: what is said there.
-// - A session's Off, or your having written to it in the last few minutes:
+// - A session's Off, its own or its project's, until it runs out, or your having written to it in the last few minutes:
 //   that it needs you, from Desk or from the agent that runs it.
 //
 // A reminder is yours, not its agent's: it rings whatever its agent's switch
@@ -49,5 +50,5 @@ export const quieted = (r: Ringing, now = Date.now()): boolean => {
   if (agent && r.kind !== "job" && useSettings.getState().agentNotices[agent]?.ring === false) return true;
   if (r.place && levelOf(r.place) === "off") return true;
   const session = sessionOf(r);
-  return !!session && (levelOf({ kind: "session", session }) === "off" || wroteLately(session, now));
+  return !!session && (!!mutedNow(session, now) || wroteLately(session, now));
 };

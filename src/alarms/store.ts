@@ -292,7 +292,9 @@ export function restoreAlarms(now = Date.now()): () => void {
     takeDown((r) => !stillNeeds(r) || quieted(r) || shown.some((p) => givesWay(r, p)));
   });
   const quiet = () => takeDown((r) => quieted(r));
-  const unquiet = [onLevels(quiet), onWrote(quiet), useSettings.subscribe((s, was) => s.agentNotices !== was.agentNotices && quiet())];
+  // A session muted here, on another computer or by your boss for you.
+  const muted = useDesk.subscribe((s, was) => s.sessions !== was.sessions && useAlarms.getState().ringing.length > 0 && quiet());
+  const unquiet = [muted, onLevels(quiet), onWrote(quiet), useSettings.subscribe((s, was) => s.agentNotices !== was.agentNotices && quiet())];
   return () => {
     unsubscribe();
     settled();
