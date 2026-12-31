@@ -101,7 +101,7 @@ fn where_it_would_hear_desk_the_microphone_gives_silence_through_the_tail() {
 }
 
 #[test]
-fn where_the_phone_takes_desk_out_it_is_always_heard_as_the_route_is_now() {
+fn by_headphones_it_is_always_heard_and_goes_by_the_route_there_is_now() {
     let test = Test::listening();
     test.says();
     assert!(test.hears());

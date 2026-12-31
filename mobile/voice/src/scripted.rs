@@ -34,7 +34,7 @@ pub const BREAKS: &str = "breaks";
 
 pub fn running() -> State {
     State::Running {
-        route: Route::Phone,
+        route: Route::Wired,
         hears_desk: false,
         muted: false,
         music_stays_low: false,

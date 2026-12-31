@@ -247,13 +247,13 @@ fn is_reset(voice: &Arc<Voice>) -> Checked {
 fn changes_route(voice: &Arc<Voice>) -> Checked<Described> {
     let state = voice.state();
     let by = |wanted: Route| {
-        let heard = !matches!(wanted, Route::Phone | Route::Wired);
+        let heard = wanted != Route::Wired;
         move |state| {
             matches!(state, State::Running { route, hears_desk, .. }
                 if route == wanted && hears_desk == heard)
         }
     };
-    is(&state, "the speaker isn't heard", by(Route::Phone))?;
+    is(&state, "the speaker is heard", by(Route::Phone))?;
     // Letting music be after speech sets the mode again, and would hide another.
     std::thread::sleep(Duration::from_millis(2_500));
     pretend(Pretence::Routed, Some(HEADPHONES))?;

@@ -596,7 +596,7 @@ impl Keeper {
     fn runs(&mut self, seen: &Seen) {
         self.state = State::Running {
             route: seen.facts.route,
-            hears_desk: seen.facts.route.is_heard(seen.facts.cancels_echo),
+            hears_desk: seen.facts.route.is_heard(),
             muted: self.muted,
             music_stays_low: seen.facts.music_stays_low,
         };

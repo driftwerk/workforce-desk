@@ -149,7 +149,7 @@ fn it_starts_once_the_microphone_is_allowed_and_ends_when_closed() {
     phone.passes(30);
     assert_eq!(phone.keeper.state(), State::Starting);
     phone.says(Event::Allowed);
-    assert_eq!(phone.keeper.state(), running(Route::Phone, false));
+    assert_eq!(phone.keeper.state(), running(Route::Phone, true));
     phone.passes(600);
     assert_eq!(phone.acted(), [Act::Start], "one that goes is left alone");
     phone.keeper.close();
@@ -648,7 +648,7 @@ fn whether_the_microphone_hears_desk_is_never_out_of_date() {
     phone.heard = Heard::default();
     phone.says(INTERRUPTED);
     phone.says(MAY_RESUME);
-    assert_eq!(phone.keeper.state(), running(Route::Phone, false));
+    assert_eq!(phone.keeper.state(), running(Route::Phone, true));
     phone.facts.running = false;
     phone.says(Event::Changed);
     phone.reroutes(Route::Other);
