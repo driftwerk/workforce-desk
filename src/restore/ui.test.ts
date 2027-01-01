@@ -294,6 +294,20 @@ describe("through a hub restart", () => {
     expect(useDesk.getState().view).toBe("rooms");
   });
 
+  it("reads no more once it stops following the hub", async () => {
+    vi.useFakeTimers();
+    const store = new DeskStateStore(file());
+    const stateList = vi.fn(() => Promise.reject(new TypeError("Load failed")));
+    useDesk.setState({ hub: { stateList, statePut: vi.fn(), stateRemove: vi.fn() } as never, connected: true });
+    const stop = followHub(store);
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    const before = stateList.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(stateList).toHaveBeenCalledTimes(before);
+    vi.useRealTimers();
+  });
+
   it("asks the hub for Desk's state on every snapshot, one read at a time", async () => {
     const store = new DeskStateStore(file());
     let finish = () => {};

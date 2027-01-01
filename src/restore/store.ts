@@ -8,6 +8,7 @@
 // the hub has one, whatever the hub hasn't been told is sent to it.
 
 import { HubError } from "../hub/client";
+import { backoff } from "../hub/socket";
 
 export interface StateEntry {
   value: unknown;
@@ -83,6 +84,10 @@ export class DeskStateStore {
   /** Keys removed here that the hub still has. */
   private removed = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The wait to read the hub again, after a listing that failed. */
+  private rereading: ReturnType<typeof setTimeout> | undefined;
+  /** Counts connections, so that one replaced is not read again. */
+  private connection = 0;
   private sending: Promise<void> = Promise.resolve();
   /** Values `setSoon` is holding back, by key. */
   private soon = new Map<string, { value: unknown; timer: ReturnType<typeof setTimeout> }>();
@@ -228,17 +233,27 @@ export class DeskStateStore {
   }
 
   /** The hub is (again) there: asks it for its state store, and once it has
-   *  one, sends it what it hasn't been told and takes what it has newer. */
+   *  one, sends it what it hasn't been told and takes what it has newer.
+   *  A hub that can't be read is asked again, less and less often, until
+   *  the next connection (null: there is none). */
   async connect(hub: HubState | null): Promise<void> {
     this.hub = hub;
-    if (!hub) return;
+    clearTimeout(this.rereading);
+    this.connection += 1;
+    if (hub) await this.read(hub, this.connection, 0);
+  }
+
+  private async read(hub: HubState, connection: number, retry: number): Promise<void> {
     let remote: Awaited<ReturnType<HubState["list"]>>;
     try {
       remote = (await Promise.all([...STATE_PREFIXES].map((p) => hub.list(p)))).flat();
     } catch (e) {
       // No state store yet: the file keeps everything until there is one.
       if (routeMissing(e)) this.hubHas = "no";
-      else console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
+      else {
+        console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
+        if (connection === this.connection) this.rereading = setTimeout(() => void this.read(hub, connection, retry + 1), backoff(retry));
+      }
       return;
     }
     if (this.hub !== hub) return;
