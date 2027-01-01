@@ -248,14 +248,16 @@ fn what_came_of_an_interruption_decides_what_becomes_of_the_answer() {
     // what is said after a second and after ten.
     let goes_on = &["One of it here.", "Two of it here."][..];
     let nothing = &[][..];
+    // It was sent, and nothing has answered it by then.
+    let waits = &["Still on it."][..];
     for (text, knows_you, does, soon, later) in [
         ("um", false, "", goes_on, nothing),
         ("Wait.", false, "", nothing, goes_on),
         ("Be quiet.", false, "", nothing, nothing),
         ("Stop!", false, "stop", nothing, nothing),
         ("Never mind.", false, "stop", nothing, nothing),
-        ("And the tests?", false, "say", nothing, nothing),
-        ("And the tests?", true, "stop say", nothing, nothing),
+        ("And the tests?", false, "say", nothing, waits),
+        ("And the tests?", true, "stop say", nothing, waits),
     ] {
         let (mut test, first) = Test::answering(knows_you);
         assert_eq!(test.interrupts(), [], "{text}");
@@ -275,7 +277,7 @@ fn what_came_of_an_interruption_decides_what_becomes_of_the_answer() {
             "{text}"
         );
         // Of the message interrupted, nothing more is said once it is dropped.
-        if soon.is_empty() && later.is_empty() {
+        if soon != goes_on && later != goes_on {
             assert_eq!(said(test.sentence(first, "Four of it here.")), [""; 0]);
         }
     }
@@ -368,18 +370,15 @@ fn a_stop_is_told_of_once_and_not_to_one_who_saw_it_take() {
 }
 
 #[test]
-fn a_wait_is_filled_by_a_tone_and_then_by_what_the_agent_does() {
+fn a_wait_is_quiet_and_then_filled_by_what_the_agent_does() {
     let mut test = Test::that(false);
     test.says("How is the build?");
     test.tells(Event::Working {
         doing: "Read".into(),
     });
-    assert_eq!(test.after(SECOND * 14 / 10), []);
-    assert_eq!(test.after(SECOND / 5), [TONE]);
-    test.hears(Voice::Spoke);
-    assert_eq!(test.after(SECOND * 4), []);
+    assert_eq!(test.after(SECOND * 59 / 10), [], "no sound at every turn");
     assert_eq!(
-        test.after(SECOND),
+        test.after(SECOND / 5),
         [speak("Still on it. It's reading files.")]
     );
     test.hears(Voice::Spoke);
@@ -1026,7 +1025,7 @@ fn messages_in_a_row_are_waited_for_as_one() {
             acts.extend(test.after(SECOND));
             acts.extend(test.hears(Voice::Spoke));
         }
-        assert_eq!(acts, [TONE, speak("Still on it.")]);
+        assert_eq!(acts, [speak("Still on it.")]);
     }
 }
 

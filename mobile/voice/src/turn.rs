@@ -7,9 +7,9 @@ use crate::queue::Say;
 use crate::times::Timing;
 use crate::words;
 
-/// How long an answer may take before Desk makes a soft sound, and before it
-/// says that the agent is still on it.
-const SOUNDS_AFTER: Duration = Duration::from_millis(1_500);
+/// How long an answer may take before Desk says that the agent is still on it.
+/// Until then the wait is quiet: most answers take a second or two, and a sound
+/// at each of them is heard as a beep at every turn.
 const SAYS_AFTER: Duration = Duration::from_secs(6);
 
 /// How a message stands with its agent.
@@ -20,13 +20,6 @@ pub enum Stage {
     /// The agent has it and answers it later.
     Waits,
     Over,
-}
-
-/// The wait for the first of an answer.
-#[derive(Debug, Clone, Copy)]
-struct Wait {
-    since: Instant,
-    is_sounded: bool,
 }
 
 /// A message, from being sent until all of its answer was said.
@@ -41,7 +34,8 @@ pub struct Turn {
     pub is_known_stopped: bool,
     /// How long it took; none for a message that wasn't spoken.
     pub timing: Option<Timing>,
-    wait: Option<Wait>,
+    /// Since when the first of its answer is waited for.
+    waited_since: Option<Instant>,
 }
 
 impl Turn {
@@ -53,46 +47,35 @@ impl Turn {
             is_hushed: false,
             is_known_stopped: false,
             timing,
-            wait: None,
+            waited_since: None,
         }
     }
 
     /// Its answer is waited for from now on.
     pub fn waits_from(&mut self, now: Instant) {
         self.stage = Stage::Open;
-        self.wait = Some(Wait {
-            since: now,
-            is_sounded: false,
-        });
+        self.waited_since = Some(now);
     }
 
     /// Nothing more need fill the wait for its answer.
     pub fn is_heard_of(&mut self) {
-        self.wait = None;
+        self.waited_since = None;
     }
 
     pub fn comes_to(&mut self, stage: Stage) {
         self.stage = stage;
-        self.wait = None;
+        self.waited_since = None;
     }
 
     /// When the wait is next to be filled.
     pub fn due(&self) -> Option<Instant> {
-        let Wait { since, is_sounded } = self.wait?;
-        Some(match is_sounded {
-            false => since + SOUNDS_AFTER,
-            true => since + SAYS_AFTER,
-        })
+        self.waited_since.map(|since| since + SAYS_AFTER)
     }
 
-    /// What fills the wait by now, once each.
+    /// What fills the wait by now, once.
     pub fn fills(&mut self, now: Instant, doing: Option<&str>) -> Option<Say> {
-        let wait = self.wait.as_mut()?;
-        if now >= wait.since + SAYS_AFTER {
-            self.wait = None;
-            return Some(Say::Words(words::still_on_it(doing)));
-        }
-        let sounds = now >= wait.since + SOUNDS_AFTER;
-        (sounds && !std::mem::replace(&mut wait.is_sounded, true)).then_some(Say::Tone)
+        self.due().filter(|due| now >= *due)?;
+        self.waited_since = None;
+        Some(Say::Words(words::still_on_it(doing)))
     }
 }
