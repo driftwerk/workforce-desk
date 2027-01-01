@@ -376,3 +376,16 @@ async fn what_is_turned_off_is_sent_no_more_and_what_is_turned_on_counts_next_ti
     assert_eq!(test.hears().await, Err(Unheard::NotAsked));
     assert_eq!(test.sent(), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_language_that_no_model_of_the_phone_knows_is_told() {
+    for (code, unheard) in [("es", None), ("ja", Some(OnlyEnglish::NotFetched))] {
+        let desk = teaches();
+        desk.has(heard(true, json!(code)));
+        let test = Test::with(desk, true).await;
+        assert_eq!(test.only_english(), None, "the computer hears it: {code}");
+        test.desk.next_heard(Comes::Refused(502, "unavailable"));
+        assert!(test.hears().await.is_err());
+        assert_eq!(test.only_english(), unheard, "{code}");
+    }
+}

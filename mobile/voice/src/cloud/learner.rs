@@ -36,8 +36,8 @@ pub(super) const FEATURE: &str = "desk.phone_hearing";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OnlyEnglish {
-    /// The phone hasn't the model for it, and the computer doesn't hear them
-    /// either.
+    /// The phone hasn't the model for it, or none that it could have knows the
+    /// language, and the computer doesn't hear them either.
     NotFetched,
     /// It was chosen since the conversation began.
     Next,
@@ -171,10 +171,19 @@ impl Inside {
         match self.hearing(cloud) {
             Hearing::English => None,
             _ if begun.is_english() => Some(OnlyEnglish::Next),
-            _ if has_more || self.is_sent(cloud) && !self.learner.has_missed => None,
+            hearing if has_more && is_known(hearing) => None,
+            _ if self.is_sent(cloud) && !self.learner.has_missed => None,
             _ => Some(OnlyEnglish::NotFetched),
         }
     }
+}
+
+/// Whether the phone's model for more than English knows what is spoken.
+fn is_known(hearing: Hearing) -> bool {
+    let elsewhere = [Language::Japanese, Language::Mandarin, Language::Korean];
+    hearing
+        .learning()
+        .is_none_or(|language| !elsewhere.contains(&language))
 }
 
 impl Cloud {
