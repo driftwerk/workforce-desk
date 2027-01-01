@@ -1,18 +1,19 @@
 //! What the person attaches to a message, and the files that agents send: the
 //! page has an id of each, a name and a small picture, and never where it is.
 
-use std::ffi::OsStr;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use desk_mobile_core::{Places, Upload, framed};
+use desk_mobile_core::{Places, Upload, framed, shown_as};
 use serde::Serialize;
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Response;
 use tauri_plugin_desk_device::{Picked, Refused, Source};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::{Command, Phone, said};
@@ -44,6 +45,28 @@ pub enum Attaching {
     NoCamera,
 }
 
+/// The files on their way to be shown, by what the page calls each opening,
+/// and how to stop them.
+#[derive(Default)]
+pub struct Openings(Mutex<HashMap<Uuid, oneshot::Sender<()>>>);
+
+impl Openings {
+    fn begins(&self, opening: Uuid) -> oneshot::Receiver<()> {
+        let (stops, stopped) = oneshot::channel();
+        self.all().insert(opening, stops);
+        stopped
+    }
+
+    /// Lets go of `opening`, which stops it if it still goes on.
+    fn ends(&self, opening: Uuid) {
+        self.all().remove(&opening);
+    }
+
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, oneshot::Sender<()>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A folder for files on their way between iOS and here, gone with this.
 struct Passing(PathBuf);
 
@@ -64,38 +87,6 @@ impl Passing {
         fs::write(&path, bytes)?;
         Ok(path)
     }
-}
-
-/// The longest name a file can have, in bytes.
-const LONGEST_NAME: usize = 255;
-/// What would be drawn as a page, which may ask for things elsewhere: Apple
-/// doesn't say that its viewer won't let it.
-const PAGES: [&str; 8] = [
-    "html",
-    "htm",
-    "shtml",
-    "xhtml",
-    "xht",
-    "svg",
-    "svgz",
-    "webarchive",
-];
-
-/// What of `name` can be a file's, with its ending. A page is shown as the
-/// words it is written in.
-fn shown_as(name: &str) -> String {
-    let name = Path::new(name).file_name().and_then(OsStr::to_str);
-    let name = name.unwrap_or("File");
-    let ending = Path::new(name).extension().and_then(OsStr::to_str);
-    let ending = ending.map(str::to_lowercase).unwrap_or_default();
-    let (stem, ending) = match name.rfind('.') {
-        _ if PAGES.contains(&ending.as_str()) => (name, ".txt"),
-        Some(at) if name.len() - at <= 32 => name.split_at(at),
-        _ => (name, ""),
-    };
-    let most = stem.len().min(LONGEST_NAME - ending.len());
-    let at = (0..=most).rev().find(|at| stem.is_char_boundary(*at));
-    format!("{}{ending}", &stem[..at.unwrap_or_default()])
 }
 
 impl Drop for Passing {
@@ -196,6 +187,18 @@ pub async fn file_upload(
     places.upload(place, &agent, file, (&name, &kind)).await
 }
 
+/// Has `place` let go of `files` it was given for `agent`, on a message that
+/// doesn't go after all.
+#[tauri::command]
+pub async fn files_take_back(
+    places: Shared<'_>,
+    place: Uuid,
+    agent: String,
+    files: Vec<Uuid>,
+) -> Command {
+    Ok(places.take_back(place, &agent, &files).await?)
+}
+
 /// Shows the person what they attached, until they close it.
 #[tauri::command]
 pub async fn file_show(
@@ -224,50 +227,42 @@ pub async fn file_read(
     Ok(Response::new(framed(answer.status, kind, &answer.body)))
 }
 
-/// Shows the person a file of a conversation, until they close it.
+/// Shows the person a file of a conversation, until they close it, unless its
+/// `opening` is stopped while the file is on its way.
 #[tauri::command]
+#[expect(clippy::too_many_arguments, reason = "each is one the page names")]
 pub async fn file_open(
     device: Phone<'_>,
     places: Shared<'_>,
+    openings: State<'_, Openings>,
     place: Uuid,
     agent: String,
     artifact: String,
     name: String,
+    opening: Uuid,
 ) -> Command {
-    let answer = places.file(place, &agent, &artifact, MOST_OPENED).await?;
+    let stopped = openings.begins(opening);
+    let came = tokio::select! {
+        came = places.file(place, &agent, &artifact, MOST_OPENED) => Some(came),
+        _ = stopped => None,
+    };
+    openings.ends(opening);
+    let Some(answer) = came.transpose()? else {
+        return Ok(());
+    };
     match answer.status {
         200 => show(&device, &name, &answer.body).await,
         status => Err(format!("The file wasn't given: {status}.")),
     }
 }
 
+#[tauri::command]
+pub fn file_open_stop(openings: State<'_, Openings>, opening: Uuid) {
+    openings.ends(opening);
+}
+
 async fn show(device: &Phone<'_>, name: &str, bytes: &[u8]) -> Command {
     let passing = Passing::new().map_err(said)?;
     let path = passing.holds(name, bytes).map_err(said)?;
     device.show(&path).await.map_err(said)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_is_shown_by_a_name_it_can_have_and_a_page_as_words() {
-        for (name, shown) in [
-            ("Plan.pdf", "Plan.pdf"),
-            ("../../Plan.v2.pdf", "Plan.v2.pdf"),
-            ("..", "File"),
-            ("", "File"),
-            (".notes", ".notes"),
-            ("Report.HTML", "Report.HTML.txt"),
-            ("logo.svg", "logo.svg.txt"),
-        ] {
-            assert_eq!(shown_as(name), shown, "{name}");
-        }
-        for ending in [".pdf", ".html", ""] {
-            let shown = shown_as(&format!("{}{ending}", "\u{e9}".repeat(200)));
-            assert!((253..=255).contains(&shown.len()), "{ending}");
-        }
-        assert!(shown_as(&format!("{}.pdf", "a".repeat(300))).ends_with("a.pdf"));
-    }
 }

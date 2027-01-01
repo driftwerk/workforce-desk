@@ -10,7 +10,10 @@ use bytes::Bytes;
 use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
-use hyper::header::{CONNECTION, CONTENT_TYPE, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE};
+use hyper::header::{
+    CONNECTION, CONTENT_TYPE, RANGE, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE,
+};
+use hyper::http::request::Parts;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -47,6 +50,9 @@ pub enum Next {
     RemovedAndLost,
 }
 
+/// The files a computer was given, by their paths.
+pub type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+
 pub struct Computer {
     keys: LinkKeys,
     /// The keys of the phones it knows.
@@ -62,6 +68,10 @@ pub struct Computer {
     /// How many of what it was asked were let go of before it answered.
     pub cancelled: AtomicUsize,
     pub asked: Arc<Mutex<Vec<String>>>,
+    pub files: Files,
+    /// How much of a file it has when the connection next ends, before it says
+    /// so.
+    pub drops_at: Mutex<Option<usize>>,
     /// Ends the connection there is.
     pub hang_up: Notify,
     /// Said as each connection ends.
@@ -102,6 +112,8 @@ impl Computer {
             introduced: Mutex::default(),
             cancelled: AtomicUsize::new(0),
             asked: Arc::default(),
+            files: Arc::default(),
+            drops_at: Mutex::new(None),
             hang_up: Notify::new(),
             left: Notify::new(),
         })
@@ -168,7 +180,7 @@ impl Computer {
     }
 
     async fn answer(
-        &self,
+        self: &Arc<Self>,
         opening: &Opening,
         next: Next,
         to_phone: &mpsc::Sender<Result<Bytes, Reason>>,
@@ -228,7 +240,7 @@ impl Computer {
                 Some(Event::Opened { stream, .. }) => {
                     let (ours, theirs) = tokio::io::duplex(16 * 1024);
                     streams.add(stream, ours);
-                    tokio::spawn(serve(theirs, Arc::clone(&self.asked)));
+                    tokio::spawn(serve(theirs, Arc::clone(self)));
                 }
                 Some(Event::Erased) if hears => {
                     self.erased.store(true, Ordering::SeqCst);
@@ -252,8 +264,8 @@ impl Computer {
     }
 }
 
-async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>) {
-    let hub = service_fn(move |request| hub(request, Arc::clone(&asked)));
+async fn serve(io: DuplexStream, computer: Arc<Computer>) {
+    let hub = service_fn(move |request| hub(request, Arc::clone(&computer)));
     let _ = http1::Builder::new()
         .serve_connection(TokioIo::new(io), hub)
         .with_upgrades()
@@ -262,10 +274,15 @@ async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>) {
 
 async fn hub(
     request: Request<Incoming>,
-    asked: Arc<Mutex<Vec<String>>>,
+    computer: Arc<Computer>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = request.uri().path().to_owned();
-    asked.lock().unwrap().push(path.clone());
+    let is_filed = path.contains("/files/");
+    let what = match is_filed {
+        true => request.uri().to_string(),
+        false => path.clone(),
+    };
+    computer.asked.lock().unwrap().push(what);
     if let Some(key) = request.headers().get(SEC_WEBSOCKET_KEY).cloned() {
         return Ok(match path.as_str() {
             "/ws/echo" | "/ws/deaf" => {
@@ -285,6 +302,26 @@ async fn hub(
         .body(Full::default())
         .unwrap());
     }
+    if is_filed {
+        let (asked, piece) = request.into_parts();
+        let piece = piece.collect().await.unwrap().to_bytes();
+        let (answer, has) = {
+            let mut files = computer.files.lock().unwrap();
+            let answer = filed(&asked, &piece, &mut files);
+            (answer, files.get(&path).map_or(0, Vec::len))
+        };
+        let drops = computer
+            .drops_at
+            .lock()
+            .unwrap()
+            .take_if(|at| has >= *at)
+            .is_some();
+        if drops {
+            computer.hang_up.notify_one();
+            std::future::pending::<()>().await;
+        }
+        return Ok(answer);
+    }
     let sent = request.collect().await.unwrap().to_bytes();
     let (status, body) = match path.as_str() {
         "/echo" => (StatusCode::OK, sent),
@@ -298,6 +335,57 @@ async fn hub(
         .header(CONTENT_TYPE, "text/plain")
         .body(Full::new(body))
         .unwrap())
+}
+
+/// Takes and gives a file as a computer's hub does.
+fn filed(
+    asked: &Parts,
+    piece: &[u8],
+    files: &mut HashMap<String, Vec<u8>>,
+) -> Response<Full<Bytes>> {
+    let path = asked.uri.path();
+    let number = |name: &str| -> usize {
+        let query = asked.uri.query().unwrap_or_default();
+        let named = query.split('&').find_map(|pair| pair.strip_prefix(name));
+        named.unwrap().parse().unwrap()
+    };
+    let has = files.get(path).cloned();
+    let (status, body) = match (asked.method.as_str(), has) {
+        ("PUT", _) => {
+            let file = files.entry(path.to_owned()).or_default();
+            if number("at=") == file.len() {
+                file.extend_from_slice(piece);
+            }
+            let said = match file.len() == number("size=") {
+                true => r#"{"file":{"artifact_id":"f1"}}"#.to_owned(),
+                false => format!(r#"{{"had":{}}}"#, file.len()),
+            };
+            (StatusCode::OK, said.into())
+        }
+        ("DELETE", _) => {
+            files.remove(path);
+            (StatusCode::NO_CONTENT, Bytes::new())
+        }
+        (_, Some(file)) => {
+            let range = asked.headers[RANGE].to_str().unwrap();
+            let (first, last) = range["bytes=".len()..].split_once('-').unwrap();
+            let first: usize = first.parse().unwrap();
+            let end = file.len().min(last.parse::<usize>().unwrap() + 1);
+            match first < file.len() {
+                true => (
+                    StatusCode::PARTIAL_CONTENT,
+                    Bytes::copy_from_slice(&file[first..end]),
+                ),
+                false => (StatusCode::RANGE_NOT_SATISFIABLE, Bytes::new()),
+            }
+        }
+        _ => (StatusCode::NOT_FOUND, r#"{"error":"no such file"}"#.into()),
+    };
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, "application/json")
+        .body(Full::new(body))
+        .unwrap()
 }
 
 async fn deaf(request: Request<Incoming>) {

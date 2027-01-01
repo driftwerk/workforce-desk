@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import { partsOf, without } from "./keys";
 import { dropFiles, pickFiles, showAttached, type Attached, type AttachFrom, type Unfit } from "./native";
-import { isWorkspace, type Place } from "./places";
 
 // What the person attached and hasn't sent, by the key of where they write:
 // a conversation with an agent, or whatever else is written to at a place.
@@ -26,11 +25,6 @@ export const useAttaching = create<Record<string, Attaching>>(() => ({}));
 export const attachedTo = (key: string): readonly Attached[] => (useAttaching.getState()[key] ?? NOTHING).files;
 
 const patch = (key: string, change: Partial<Attaching>): void => useAttaching.setState((all) => ({ [key]: { ...(all[key] ?? NOTHING), ...change } }));
-
-/** Why nothing can be attached at `place`, in words to show; null when it
- *  can. */
-export const cannotAttach = (place: Place): string | null =>
-  isWorkspace(place) ? null : "Desk on your computer needs an update before it can take pictures and files from this phone.";
 
 const WHY: Record<Unfit["why"], string> = {
   tooBig: "is over 25 MB",

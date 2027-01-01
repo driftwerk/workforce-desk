@@ -12,7 +12,7 @@ import { appearanceOf, HAS_APPEARANCE, type Appearance } from "./appearance";
 import { agentOn, type Listed } from "./agents";
 import { DESK_DM, threadParent } from "../../src/chat/types";
 import { backoff } from "../../src/hub/socket";
-import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, useChats } from "./chat";
+import { followingTalk, forgetChats, giveBackAllOld, readChat, readGivenUp, restoreChat, resumeChats, sendFiles, useChats } from "./chat";
 import { computerOf, isOnline, paired, useComputers } from "./computers";
 import { said, unanswered } from "./errors";
 import { keyOf, without } from "./keys";
@@ -63,6 +63,9 @@ export interface Fresh {
   /** Whether its Desk has a session's conversation to read; null until it
    *  has said. */
   conversations: boolean | null;
+  /** The same of whether it takes files from a phone, and gives those of its
+   *  conversations. */
+  files: boolean | null;
   /** Whether a message to a session goes there under its id, and once; null
    *  until it has said. */
   lineIds: boolean | null;
@@ -75,7 +78,7 @@ export interface Fresh {
   features: ReadonlySet<string> | null;
 }
 
-export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, lineIds: null, questions: null, silent: false, features: null };
+export const STALE: Fresh = { sessions: false, needs: "unread", floor: "unread", agents: "unread", conversations: null, files: null, lineIds: null, questions: null, silent: false, features: null };
 
 /** How an answer the person gave stands: on its way, with what its computer
  *  `was` known to have as they gave it; one only their computer can take; or
@@ -95,6 +98,19 @@ interface Live {
 }
 
 export const useLive = create<Live>(() => ({ desks: {}, restored: {}, fresh: {}, answers: {}, news: null }));
+
+const TAKES_FILES = "desk.phone_files";
+
+const takesFilesIn = ({ fresh }: Live, id: string): boolean | null => {
+  const place = placeOf(id);
+  return (!!place && isWorkspace(place)) || (fresh[id]?.files ?? null);
+};
+
+/** Whether files go to and come from the place `id`; null while a computer
+ *  hasn't said. */
+export const takesFiles = (id: string): boolean | null => takesFilesIn(useLive.getState(), id);
+
+export const useTakesFiles = ({ id }: Place): boolean | null => useLive((s) => takesFilesIn(s, id));
 
 const NEEDS_EVERY_MS = 60_000;
 
@@ -298,7 +314,14 @@ const hearComputer = (computer: Computer): (() => void) => {
     hub,
     {
       hello: (features) => {
-        freshen(computer.id, { conversations: features.has(HAS_CONVERSATIONS), lineIds: features.has(HAS_LINE_IDS), questions: features.has(HAS_QUESTIONS), features });
+        freshen(computer.id, {
+          conversations: features.has(HAS_CONVERSATIONS),
+          files: features.has(TAKES_FILES),
+          lineIds: features.has(HAS_LINE_IDS),
+          questions: features.has(HAS_QUESTIONS),
+          features,
+        });
+        void sendFiles(computer.id);
         hearVoices(computer.id, features.has(MAKES_VOICES));
         moved();
         threadsMoved(computer.id);

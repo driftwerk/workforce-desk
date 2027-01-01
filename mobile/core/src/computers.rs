@@ -518,12 +518,11 @@ impl Computers {
                 self.saved.write(to.id, name, &to.key, &theirs)?;
             }
         }
-        let Some(parcels) = saved(Name::Parcels)? else {
-            return Ok(());
-        };
         self.saved
             .copy_files((from.id, &from.key), (to.id, &to.key))?;
-        self.saved.write(to.id, Name::Parcels, &to.key, &parcels)
+        saved(Name::Parcels)?.map_or(Ok(()), |parcels| {
+            self.saved.write(to.id, Name::Parcels, &to.key, &parcels)
+        })
     }
 
     pub fn read(&self, id: Uuid, name: Name) -> Result<Option<String>, String> {

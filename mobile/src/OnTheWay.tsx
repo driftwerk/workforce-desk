@@ -2,10 +2,10 @@ import { AttachedFace } from "./Attach";
 import { sendFilesAgain, takeFilesBack } from "./chat";
 import type { Parcel } from "./parcels";
 import { isReached, type Place } from "./places";
-import { asRead } from "./Unsent";
+import { asRead, STANDS } from "./Unsent";
 
-const standing = ({ files, why }: Parcel, online: boolean): string => {
-  if (why) return `Not sent: ${why}`;
+const standing = ({ files, why, isHandedOver }: Parcel, online: boolean): string => {
+  if (why) return `${STANDS[isHandedOver ? "unsure" : "refused"]}: ${why}`;
   if (!online) return "Waiting to send";
   const there = files.filter((f) => f.carried).length;
   if (files.length === 1) return files[0]!.preview ? "Sending the picture…" : "Sending the file…";
@@ -30,12 +30,12 @@ export const OnTheWay = ({ place, parcels, quiet = false }: { place: Place; parc
       </p>
       {p.why && (
         <button type="button" className="link" onClick={() => void sendFilesAgain(place.id, p.id)}>
-          Try again
+          {p.isHandedOver ? "Send again" : "Try again"}
         </button>
       )}
       {(p.why || !p.isHandedOver) && (
         <button type="button" className="link" onClick={() => void takeFilesBack(place.id, p.id)}>
-          Don’t send
+          {p.isHandedOver ? "Leave it" : "Don’t send"}
         </button>
       )}
     </div>

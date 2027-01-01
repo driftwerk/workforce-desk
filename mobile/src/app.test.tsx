@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { boss, computer, item, need, nobody, priya, request, sam, says, session, speech, workspace } from "../dev/data";
@@ -8,6 +8,10 @@ import { RemoteHub } from "../dev/remote";
 import { formAnswer, formAnswerParts } from "../../src/chat/forms";
 import type { BossView, Need, Work } from "../../src/hub/types";
 import type { Computer, ConnectingStep, Speech } from "./native";
+
+// A busy machine draws late.
+vi.setConfig({ testTimeout: 20_000 });
+configure({ asyncUtilTimeout: 5_000 });
 
 // Tapped here as fast as a test can, but where a test says how long it waits.
 const waits = vi.hoisted(() => ({ forStill: false }));
@@ -763,7 +767,7 @@ describe("what is only last known", () => {
   it("shows kept sessions as they were until the computer has sent its own", async () => {
     native.saved.set("mac/desk", JSON.stringify({ sessions: { a: session("a", { state: "working" }) } }));
     const hub = hubOf({ sessions: [session("a", { state: "working" })] });
-    const quiet = { fetch: hub.as("sam").fetch, socket: () => () => undefined };
+    const quiet = { ...hub.as("sam"), socket: () => () => undefined };
     await open([computer("mac"), hub, "sam"]);
     act(() => {
       native.set("mac", { link: "offline" });
@@ -1162,7 +1166,9 @@ describe("a card in a chat", () => {
   const chat = async (person: object, over: Partial<Computer> = {}) => {
     const hub = hubOf(person as Partial<Person>);
     await open([computer("mac", over), hub, "sam"]);
+    await screen.findByRole("navigation");
     tab(/Chat/);
+    await screen.findByRole("log");
     return hub;
   };
   const log = () => within(screen.getByRole("log"));

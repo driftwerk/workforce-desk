@@ -54,6 +54,7 @@ const SHARED = [
   "src/restore/store.ts",
   "src/rooms/time.ts",
   "src/session/pending.ts",
+  "src/shell/hubLinks.ts",
   "src/theme/builtin.ts",
   "src/theme/store.ts",
   "src/theme/tokens.ts",

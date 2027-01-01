@@ -25,7 +25,8 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // and with `&asks=1` what it asks; `&dialog=one`, or another of DIALOG, has the
 // `terminal` one, or the `held` one, answered here.
 // `?attach=picked`, or another of ATTACHES, has files go to a workspace's
-// agent, or be in its conversation; `?attach=sheet` asks where from.
+// agent, or be in its conversation; `?attach=sheet` asks where from, and
+// `?attach=old` has a computer that takes none.
 // `?sounds=own`, or another of SOUNDS, shows how the computer's boss sounds,
 // with `&at=default` the default voice, with `&at=add` adding one by its id,
 // and with `&at=voice` all of it in the settings; `&silent=no_credit`, or
@@ -41,6 +42,7 @@ const me = stands ? standsAt(sam(), stands) : needs === "many" ? many() : needs 
 if (asked.get("agent") === "long") me.bosses = [{ ...me.bosses[0]!, name: "Customer Support and Refunds Coordinator" }];
 if (asked.has("talk")) me.needs = me.needs.filter((n) => n.id === "receipts" || n.who.kind !== "agent");
 const hub = new SharedHub({ sam: me, priya: priya() });
+if (asked.get("attach") === "old") hub.features.delete("desk.phone_files");
 const dialog = asked.get("dialog");
 if (dialog) {
   hub.features.add("desk.questions");
