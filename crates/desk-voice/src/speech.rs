@@ -859,6 +859,14 @@ impl Listener {
         }
     }
 
+    /// Hears as much silence as is ever heard at once while someone talks: a
+    /// recogniser takes most of the memory it needs only with the first sound.
+    pub fn tries_out(&mut self) {
+        let silence = vec![0.0; MAX_ANEW as usize];
+        self.ears
+            .transcribe(&silence, self.claim_hearing.on_device());
+    }
+
     /// Ends the turns of a conversation held open at `pace`, on ears that end a
     /// stretch of speech at its `look`.
     pub fn with_pace(mut self, pace: Pace) -> Self {
@@ -2118,6 +2126,16 @@ mod tests {
         ]));
         hear(&mut listener, &told, named("Robin"));
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
+    }
+
+    #[test]
+    fn it_is_tried_out_on_as_much_as_is_heard_at_once() {
+        let (mut listener, told) = told_listener("");
+        listener.set_claim_hearing(LEARNING);
+        listener.tries_out();
+        let told = told.lock().unwrap();
+        assert_eq!(told.transcribed, [SPEECH_RATE as usize * 20]);
+        assert_eq!(told.heard_in, [Hearing::Multilingual]);
     }
 
     fn piece() -> Vec<Vec<Sound>> {
