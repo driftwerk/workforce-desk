@@ -77,8 +77,8 @@ export const hearingWords = ({ more, learning, isOnlyThere, isSent }: Hearing, n
 export const sentToHear = (name: string): string => `What you say to ${name} goes through your computer to OpenAI, which turns it into words.`;
 
 /** The same before a conversation, which a key may be added during. */
-export const maybeSentToHear = (name: string, { isSent }: Hearing): string =>
-  isSent ? sentToHear(name) : `Once your computer has your OpenAI key, what you say to ${name} goes through it to OpenAI, which turns it into words. Until then, this iPhone hears you itself.`;
+export const maybeSentToHear = (name: string, { isSent, isOnlyThere, learning }: Hearing): string =>
+  isSent ? sentToHear(name) : `Once your computer has your OpenAI key, what you say to ${name} goes through it to OpenAI, which turns it into words. ${isOnlyThere && learning !== null ? notHere(learning) : "Until then, this iPhone hears you itself."}`;
 
 /** What is understood until the model for more than English is here. */
 export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>

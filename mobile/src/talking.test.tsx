@@ -1091,6 +1091,10 @@ describe("while they talk", () => {
       press("Talk with Desk");
       expect(await over().findByText(/^Once your computer has your OpenAI key, what you say to Desk goes through it to OpenAI/)).toBeDefined();
       expect(over().getByRole("heading", { name: "OpenAI may hear what you say" })).toBeDefined();
+      expect(over().getByText(/Until then, this iPhone hears you itself\.$/)).toBeDefined();
+      learns("ja");
+      await act(async () => hub.tellAll("voices_changed"));
+      expect(await over().findByText(/This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
       await later();
       press("Start talking");
       await waitFor(() => expect(started()).toBe(1));
