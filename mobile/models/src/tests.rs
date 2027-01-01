@@ -796,6 +796,15 @@ fn fetching(set: Name) -> State {
 }
 
 #[test]
+fn what_comes_takes_up_space_as_it_does() {
+    let mut state = fetching(Name::Languages);
+    let (_, here) = &mut state.here[1];
+    (here.bytes, state.on_disk) = (1, 7);
+    state.gets(Name::Languages, 3, false);
+    assert_eq!(state.on_disk, 9, "what is left of it is the other set's");
+}
+
+#[test]
 fn only_what_has_all_come_is_no_longer_wanted() {
     let mut state = fetching(Name::Languages);
     state.came(Name::Talk, Came::Whole, Instant::now());

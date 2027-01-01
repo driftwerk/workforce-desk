@@ -203,6 +203,7 @@ impl State {
     /// More of `set` came.
     pub fn gets(&mut self, set: Name, bytes: u64, settling: bool) {
         if let Some((_, here)) = self.here.iter_mut().find(|(name, _)| *name == set) {
+            self.on_disk = (self.on_disk + bytes).saturating_sub(here.bytes);
             here.bytes = bytes;
         }
         self.settling = settling;
