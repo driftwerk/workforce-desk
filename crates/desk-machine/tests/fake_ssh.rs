@@ -480,10 +480,11 @@ fn reads_over_ssh_are_one_at_a_time_and_spaced_out() {
 /// rebuilds it to the new port, on the same socket here.
 #[test]
 fn a_moved_gateway_rebuilds_the_forward() {
-    let gone = {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
-    };
+    // Held, not let go: a test running beside this one could be given the
+    // port, and its hub would answer here.
+    let nothing = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gone = nothing.local_addr().unwrap().port();
+    std::thread::spawn(move || nothing.incoming().for_each(drop));
     let f = fake(json!([host("devbox", gone, ADMIN, DEVICE)]));
     let link = link(&f, "devbox");
     let before = link.read().unwrap().unwrap();
