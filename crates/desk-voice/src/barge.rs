@@ -120,6 +120,21 @@ fn words(text: &str) -> Vec<String> {
     spoken::without_joining_and(words)
 }
 
+/// The words of `heard` that mean stop, where it is short enough to mean it.
+fn stops(heard: &[String]) -> impl Iterator<Item = &String> {
+    let is_short = heard.len() <= 3;
+    heard
+        .iter()
+        .filter(move |w| is_short && STOPS.contains(&w.as_str()))
+}
+
+/// Whether `heard` means stop, and if so whether what's playing says it too.
+pub(crate) fn stop_is_playing(heard: &str, playing: &str) -> Option<bool> {
+    let (heard, said) = (words(heard), words(playing));
+    stops(&heard).next()?;
+    Some(stops(&heard).all(|w| said.contains(w)))
+}
+
 /// What transcribing it gave, against what was playing while it was heard: not
 /// the whole reply, since a long one has any short phrase somewhere in it.
 /// Numbers and symbols are compared as they're said, "3" as "three".
@@ -128,7 +143,7 @@ pub fn judge(heard: &str, playing: &str, cut: Cut) -> Verdict {
     if heard.iter().all(|w| FILLER.contains(&w.as_str())) {
         return Verdict::Noise;
     }
-    if heard.len() <= 3 && heard.iter().any(|w| STOPS.contains(&w.as_str())) {
+    if stops(&heard).next().is_some() {
         return Verdict::Person;
     }
     let said = words(playing);

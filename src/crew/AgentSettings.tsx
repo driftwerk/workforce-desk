@@ -37,6 +37,7 @@ import { SEALED_FEATURE } from "./sealed";
 import { ActsOnItsOwn } from "./ActsOnItsOwn";
 import { VoiceCard, VoiceDialog } from "./VoiceDialog";
 import { chooseVoice, forgetVoiceOf, useVoiceChoices } from "../voice/choices";
+import { forgetHearingOf } from "../voice/hearing";
 import { VoiceSpeed } from "./VoiceSpeed";
 import { AgentRoute } from "../hubs/RunMyWorkOn";
 import { SwitchRow } from "../ui/SwitchRow";
@@ -794,6 +795,7 @@ function Remove({ agent }: { agent: Agent }) {
     try {
       await desk.deleteAgent(agent.id);
       forgetVoiceOf(agent.id);
+      forgetHearingOf(agent.id);
       dropDrafts(agentKey(agent));
       forget(agentKey(agent));
       await refreshRoster();

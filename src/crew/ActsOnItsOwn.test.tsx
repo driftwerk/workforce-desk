@@ -206,6 +206,8 @@ describe("Whether an agent acts on its own", () => {
     const here: HubAccount = { ...hub, id: "local", local: true };
     render(<ActsOnItsOwn agent={{ ...scout, hubId: "local" }} hub={here} />);
     fireEvent.click(await screen.findByRole("radio", { name: "Asks first" }));
-    await waitFor(() => expect(asked.at(-1)).toEqual({ hub: "local", method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks: "risky" }) }));
+    await waitFor(() =>
+      expect(asked.filter((a) => a.method === "PUT")).toEqual([{ hub: "local", method: "PUT", path: "/api/agents/scout/sentinel-asks", body: JSON.stringify({ asks: "risky" }) }]),
+    );
   });
 });

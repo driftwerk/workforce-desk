@@ -88,7 +88,7 @@ export function useSessionMenu(session: Session | null | undefined, { onEditGoal
             },
           ]
         : []),
-      sessionNotifications([sessionKey(session)]),
+      sessionNotifications([session]),
     ],
     driver: charge.map((a): MenuEntry => ({ kind: "item", label: a.label, disabled: a.busy, onSelect: a.run })),
     lifecycle: [...stop, ...lifecycleActions(session)].map((a): MenuEntry => ({ kind: "item", label: a.label, onSelect: a.run })),

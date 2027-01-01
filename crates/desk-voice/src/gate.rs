@@ -1,19 +1,14 @@
-//! Whether Desk is speaking, for a microphone with no echo canceller: what
-//! it hears is replaced with silence while Desk speaks, and for a moment
-//! after, so Desk never hears itself.
+//! Whether Desk is speaking, for a microphone that hears it, with no echo
+//! canceller or with one that leaves too much of it: what it hears is replaced
+//! with silence while Desk speaks, and for a moment after, so Desk never hears
+//! itself.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 /// How long the microphone stays quiet after Desk stops speaking: the tail
 /// of the speech still in the room.
 pub const ECHO_TAIL: Duration = Duration::from_millis(400);
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, millis)
-}
 
 fn millis(time: Duration) -> u64 {
     time.as_millis() as u64
@@ -21,7 +16,9 @@ fn millis(time: Duration) -> u64 {
 
 pub struct Speaking {
     queued: AtomicUsize,
-    quiet_after: AtomicU64,
+    made: Instant,
+    /// When Desk last stopped speaking, by [`Self::clock`]; 0 before it has.
+    ended: AtomicU64,
     /// In milliseconds.
     tail: AtomicU64,
 }
@@ -37,12 +34,13 @@ impl Speaking {
     pub fn with_tail(tail: Duration) -> Self {
         Self {
             queued: AtomicUsize::default(),
-            quiet_after: AtomicU64::default(),
+            made: Instant::now(),
+            ended: AtomicU64::default(),
             tail: AtomicU64::new(millis(tail)),
         }
     }
 
-    /// The same, from the next time Desk stops speaking.
+    /// The same from now on, for speech that has just stopped too.
     pub fn set_tail(&self, tail: Duration) {
         self.tail.store(millis(tail), Ordering::SeqCst);
     }
@@ -54,21 +52,32 @@ impl Speaking {
 
     /// A queued buffer finished playing.
     pub fn finished(&self) {
+        // First, or there would be a moment with nothing queued and no tail.
+        self.fades();
         let _ = self
             .queued
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-        self.fades();
     }
 
     /// Playback was stopped, dropping whatever was queued.
     pub fn stopped(&self) {
-        self.queued.store(0, Ordering::SeqCst);
         self.fades();
+        self.queued.store(0, Ordering::SeqCst);
     }
 
     fn fades(&self) {
-        let quiet_after = now_ms() + self.tail.load(Ordering::SeqCst);
-        self.quiet_after.store(quiet_after, Ordering::SeqCst);
+        self.ended.store(self.clock(), Ordering::SeqCst);
+    }
+
+    /// In milliseconds, from 1.
+    fn clock(&self) -> u64 {
+        1 + millis(self.made.elapsed())
+    }
+
+    /// Whether what Desk said last may still be in the room.
+    fn lingers(&self) -> bool {
+        let ended = self.ended.load(Ordering::SeqCst);
+        ended > 0 && self.clock() < ended + self.tail.load(Ordering::SeqCst)
     }
 
     /// Whether anything queued is still to play.
@@ -78,7 +87,7 @@ impl Speaking {
 
     /// Whether the microphone should be quiet now.
     pub fn now(&self) -> bool {
-        self.queued.load(Ordering::SeqCst) > 0 || now_ms() < self.quiet_after.load(Ordering::SeqCst)
+        self.queued.load(Ordering::SeqCst) > 0 || self.lingers()
     }
 
     /// `heard`, or silence of its length while Desk speaks.
@@ -94,7 +103,7 @@ impl Speaking {
 
     #[cfg(test)]
     fn tail_over(&self) {
-        self.quiet_after.store(0, Ordering::SeqCst);
+        self.ended.store(0, Ordering::SeqCst);
     }
 }
 
@@ -139,6 +148,10 @@ mod tests {
         s.set_tail(Duration::from_secs(60));
         s.stopped();
         assert!(s.now());
+        s.set_tail(Duration::ZERO);
+        assert!(!s.now(), "one that has begun is as short as it is now");
+        s.started();
+        assert!(s.now(), "it is quiet while Desk speaks, whatever the tail");
     }
 
     #[test]

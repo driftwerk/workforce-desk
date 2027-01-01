@@ -14,7 +14,7 @@ use sherpa_onnx::{
     SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
-use crate::barge::{Barge, Cut, Verdict, judge, rms};
+use crate::barge::{Barge, Cut, Verdict, judge, rms, stop_is_playing};
 use crate::conversation::{Conversation, ListenMode, NotToThem, Phase, Timing, Transcript};
 use crate::decode::Audio;
 use crate::directions::without_directions;
@@ -56,6 +56,12 @@ const ECHO_MEMORY: u64 = SPEECH_RATE as u64 * 4;
 /// How long sound lingers once the microphone has heard the end of it, in
 /// samples: the room's tail, and how late a speaker reports a sentence finished.
 const LINGER: u64 = SPEECH_RATE as u64 * 3 / 10;
+/// The same for a learner, where the microphone is open all along: they say
+/// again at once what they heard, and an echo begins while Desk plays.
+const LEARNERS_LINGER: u64 = SPEECH_RATE as u64 * 15 / 100;
+/// A stretch of speech that begins so soon after the last, in samples, was split
+/// off it: no voice model ends one at so short a pause by itself.
+const SPLIT: u64 = SPEECH_RATE as u64 / 5;
 
 /// The longest a name may be heard before the speech it opens is marked.
 const NAME_LEAD: u64 = SPEECH_RATE as u64 * 3;
@@ -483,7 +489,8 @@ pub trait Ears: Send {
 struct OnDevice {
     wake: Wake,
     asr: OfflineRecognizer,
-    models: Models,
+    /// Where `multi` is loaded from; none where `asr` is all that is heard with.
+    models: Option<Models>,
     /// Parakeet v3, while an agent hears in more than English.
     multi: Option<OfflineRecognizer>,
 }
@@ -532,11 +539,14 @@ impl Ears for OnDevice {
             }
             return;
         }
-        if self.multi.is_some() || !self.models.installed(&ASR_MULTI) {
+        let Some(models) = self.models.as_ref().filter(|m| m.installed(&ASR_MULTI)) else {
+            return;
+        };
+        if self.multi.is_some() {
             return;
         }
         let started = Instant::now();
-        match recognizer(&self.models, &ASR_MULTI) {
+        match recognizer(models, &ASR_MULTI) {
             Ok(r) => {
                 tracing::info!(took = ?started.elapsed(), "voice: multilingual recognition loaded");
                 self.multi = Some(r);
@@ -577,6 +587,18 @@ impl Transcriber {
             .get_result()
             .map(|r| r.text.trim().to_string())
             .unwrap_or_default()
+    }
+}
+
+/// What a conversation held open is heard with, and in, and how its turns end,
+/// `pace` being how they do in English. [`ASR_MULTI`] hears English too, and
+/// without it only who learns a language needs the longer pauses.
+fn hears_with(hearing: Hearing, has_more: bool, pace: Pace) -> (&'static Model, Hearing, Pace) {
+    match (hearing, has_more) {
+        (Hearing::English, _) => (&ASR, hearing, pace),
+        (_, true) => (&ASR_MULTI, hearing, Pace::LEARNER),
+        (Hearing::Learning(_), false) => (&ASR, hearing, Pace::LEARNER),
+        (Hearing::Multilingual, false) => (&ASR, Hearing::English, pace),
     }
 }
 
@@ -677,6 +699,8 @@ struct Held {
     level: f32,
     /// It's known not to be Desk's own voice.
     is_someones: bool,
+    /// It's known by when it began.
+    is_after: bool,
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
@@ -714,6 +738,22 @@ fn joined(before: Option<&str>, words: &str) -> String {
     [before.unwrap_or_default(), words].join(" ").trim().into()
 }
 
+/// `text` with a space around each character of a language that writes none
+/// between words, or not as everyone does: a whole clause would be one word,
+/// and another with a character wrong.
+fn characters_apart(text: &str) -> String {
+    let stands_alone = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}');
+    let mut apart = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        if stands_alone(c) {
+            apart.extend([' ', c, ' ']);
+        } else {
+            apart.push(c);
+        }
+    }
+    apart
+}
+
 /// The stretch of speech going on.
 #[derive(Debug, Clone, Copy, Default)]
 struct Stretch {
@@ -724,6 +764,10 @@ struct Stretch {
     /// It's stopped a reply as someone talking: it isn't judged again.
     a_person: bool,
 }
+
+/// Whether the microphone is taken to hear what's played now, and is given
+/// silence meanwhile: not on a wire.
+pub type HearsDesk = Box<dyn Fn() -> bool + Send>;
 
 /// The cascade's listener: the wake path, the conversation, and Parakeet for
 /// the segments worth hearing.
@@ -741,7 +785,21 @@ pub struct Listener {
     lag: u64,
     /// How far what it's fed is behind the microphone.
     behind: Duration,
+    hears_desk: HearsDesk,
     stretch: Stretch,
+    /// Where the last stretch of speech ended.
+    stretch_ended: u64,
+    /// From when on speech is a learner's whatever it says, once a reply is over
+    /// that the microphone was open to.
+    learners_from: Option<u64>,
+    /// What learners say is made out only by [`Self::cloud`]: nothing here knows
+    /// their language.
+    only_cloud_knows: bool,
+    /// The cloud made out what was finished last.
+    cloud_heard: bool,
+    /// A reply was once cut short by itself: who talks over the next ones
+    /// interrupts only when it's known what they said.
+    has_mistaken: bool,
     /// A name heard in what's being judged over playback: it counts if that
     /// turns out to be someone talking.
     named: Option<String>,
@@ -780,22 +838,36 @@ impl Listener {
         let ears = OnDevice {
             wake: Wake::new(models)?,
             asr: recognizer(models, &ASR)?,
-            models: models.clone(),
+            models: Some(models.clone()),
             multi: None,
         };
         Ok(Self::with_ears(Box::new(ears), timing, now))
     }
 
-    /// A listener for conversations held open, whose turns end at `pace`. It
-    /// listens for no names, and needs no model for them.
-    pub fn held_open(models: &Models, pace: Pace, timing: Timing, now: Instant) -> Result<Self> {
+    /// A listener for conversations held open and heard in `hearing`, whose
+    /// turns end at `pace` where only English is understood, and wait as a
+    /// learner's do elsewhere and for a learner. It listens for no names, and
+    /// needs no model for them. Of the recognisers it loads one: [`ASR_MULTI`]
+    /// only where `has_more` says that it is there, without which only English
+    /// is understood here.
+    pub fn held_open(
+        models: &Models,
+        hearing: Hearing,
+        has_more: bool,
+        pace: Pace,
+        timing: Timing,
+        now: Instant,
+    ) -> Result<Self> {
+        let (asr, hearing, pace) = hears_with(hearing, has_more, pace);
         let ears = OnDevice {
             wake: Wake::nameless(models, pace.look)?,
-            asr: recognizer(models, &ASR)?,
-            models: models.clone(),
+            asr: recognizer(models, asr)?,
+            models: None,
             multi: None,
         };
-        Ok(Self::with_ears(Box::new(ears), timing, now).with_pace(pace))
+        let mut listener = Self::with_ears(Box::new(ears), timing, now).with_pace(pace);
+        listener.claim_hearing = hearing;
+        Ok(listener)
     }
 
     /// A listener on `ears`.
@@ -810,7 +882,13 @@ impl Listener {
             clock: 0,
             lag: 0,
             behind: Duration::ZERO,
+            hears_desk: Box::new(|| true),
             stretch: Stretch::default(),
+            stretch_ended: 0,
+            learners_from: None,
+            only_cloud_knows: false,
+            cloud_heard: false,
+            has_mistaken: false,
             named: None,
             named_at: None,
             hearings: HashMap::new(),
@@ -827,6 +905,15 @@ impl Listener {
         }
     }
 
+    /// Hears as much silence as is heard at once of a turn that ends at a pace: a
+    /// recogniser takes most of the memory it needs only with the first sound.
+    /// What is said with the key held may be longer.
+    pub fn tries_out(&mut self) {
+        let silence = vec![0.0; MAX_ANEW as usize];
+        self.ears
+            .transcribe(&silence, self.claim_hearing.on_device());
+    }
+
     /// Ends the turns of a conversation held open at `pace`, on ears that end a
     /// stretch of speech at its `look`.
     pub fn with_pace(mut self, pace: Pace) -> Self {
@@ -838,6 +925,18 @@ impl Listener {
     /// Desk, and speech is transcribed, only when it is theirs.
     pub fn with_judge(mut self, judge: Box<dyn Judge>) -> Self {
         self.judge = Some(judge);
+        self
+    }
+
+    /// Goes by `hears_desk`: by itself, the microphone hears what's played.
+    pub fn with_hears_desk(mut self, hears_desk: HearsDesk) -> Self {
+        self.hears_desk = hears_desk;
+        self
+    }
+
+    /// No model here knows the language that is learnt.
+    pub fn where_only_cloud_knows(mut self) -> Self {
+        self.only_cloud_knows = true;
         self
     }
 
@@ -933,13 +1032,18 @@ impl Listener {
     ) {
         let since = self.pace.map_or(PAUSE, |p| p.look) + self.behind;
         let ended = now.checked_sub(since).unwrap_or(now);
+        // What may be the reply, which can't be told yet, is heard apart from
+        // what isn't.
+        let is_after = self.hears_learner() && self.only_cloud_knows && self.stretch.after_quiet;
         let mut held = match self.held.take() {
+            Some(held) if is_after && !held.is_after => self.settled(held),
             Some(held) if span.1.saturating_sub(held.span.0) <= MAX_ANEW => held,
             Some(held) => self.settled(held),
             None => self.begun(self.stretch.start, false, ended),
         };
         let text = text.filter(|_| held.samples.is_empty());
         held.takes(samples, span, self.clock);
+        held.is_after |= self.stretch.after_quiet;
         held.is_someones |= self.stretch.after_quiet || self.stretch.a_person;
         held.words = text.unwrap_or_else(|| self.hear_text_as(&held.samples, held.hearing));
         held.times.ended = ended;
@@ -947,7 +1051,10 @@ impl Listener {
         tracing::debug!(text = held.words, "voice: heard so far");
         let is_echo = !held.is_someones
             && self.said.may_come_back(self.clock)
-            && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
+            && matches!(
+                self.verdict(&held.so_far(), held.start, Cut::Whole),
+                Verdict::Echo | Verdict::Fragment
+            );
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
             out(Heard::Unclear);
@@ -970,6 +1077,7 @@ impl Listener {
             span: (start, start),
             level: 0.0,
             is_someones: false,
+            is_after: false,
             is_unplaced: false,
             words: String::new(),
             settled: None,
@@ -989,6 +1097,7 @@ impl Listener {
             return held;
         }
         let ended = held.times.ended;
+        self.cloud_heard = false;
         let judged = self
             .judge
             .as_mut()
@@ -999,16 +1108,31 @@ impl Listener {
         };
         let theirs = match judged {
             Some(Judged::Someone) => None,
-            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing)),
+            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing, None)),
             None if held.hearing.learning().is_some() && self.cloud.is_some() => {
-                Some(self.final_text(&held.samples, held.hearing))
+                let here = Some(held.words.clone());
+                Some(self.final_text(&held.samples, held.hearing, here))
             }
             None => Some(held.words.clone()),
         };
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
+        let has_cut = held.is_someones && !held.is_after;
+        let is_reply = self.hears_learner()
+            && !held.is_after
+            && theirs
+                .as_ref()
+                .is_some_and(|words| self.may_be_reply(words, held.start));
+        let theirs = if is_reply {
+            tracing::info!("voice: heard our own reply; not sent");
+            self.has_mistaken |= has_cut && self.cloud_heard;
+            Some(String::new())
+        } else {
+            theirs
+        };
         Held {
             samples: Vec::new(),
             words: String::new(),
+            is_unplaced: held.is_unplaced && !is_reply,
             settled: match (held.settled, theirs) {
                 (before, Some(words)) => Some(joined(before.as_deref(), &words)),
                 (before, None) => before,
@@ -1023,6 +1147,27 @@ impl Listener {
             },
             ..held
         }
+    }
+
+    /// Whether `words`, which a learner finished saying and which began at
+    /// `start`, may be what Desk said: they match it, or nobody who knows the
+    /// language heard them. "Stop" is known by any model.
+    fn may_be_reply(&self, words: &str, start: u64) -> bool {
+        let playing = self.said.around(start);
+        if playing.trim().is_empty() || words.trim().is_empty() {
+            return false;
+        }
+        if let Some(is_playing) = stop_is_playing(words, &playing) {
+            return is_playing;
+        }
+        if self.only_cloud_knows && !self.cloud_heard {
+            return true;
+        }
+        let (words, playing) = (characters_apart(words), characters_apart(&playing));
+        matches!(
+            judge(&words, &playing, Cut::Whole),
+            Verdict::Echo | Verdict::Fragment
+        )
     }
 
     /// The turn is over: sent, if it's the person's and has words.
@@ -1127,19 +1272,24 @@ impl Listener {
     }
 
     /// What someone finished saying: a learner's heard in the cloud, or here
-    /// when it can't be.
-    fn final_text(&mut self, samples: &[f32], hearing: Hearing) -> String {
+    /// when it can't be, or nothing was. `here` is what they were heard to say
+    /// in `samples` already, if they were.
+    fn final_text(&mut self, samples: &[f32], hearing: Hearing, here: Option<String>) -> String {
         if let (Some(language), Some(cloud)) = (hearing.learning(), self.cloud.clone()) {
             let started = Instant::now();
             match cloud.transcribe(samples, language) {
                 Ok(text) => {
                     tracing::info!(took = ?started.elapsed(), "voice: heard by OpenAI");
-                    return self.respelled(text, hearing);
+                    self.cloud_heard = !text.trim().is_empty();
+                    return match self.cloud_heard {
+                        true => self.respelled(text, hearing),
+                        false => here.unwrap_or_default(),
+                    };
                 }
                 Err(e) => tracing::warn!("voice: heard here instead: {e:#}"),
             }
         }
-        self.hear_text_as(samples, hearing)
+        here.unwrap_or_else(|| self.hear_text_as(samples, hearing))
     }
 
     /// Listens for these names from now on. With none, only push-to-talk works.
@@ -1252,9 +1402,15 @@ impl Listener {
                     self.conversation.speech_started(now);
                     self.barge.begin();
                     let start = self.clock.saturating_sub(ONSET_LATE);
+                    let is_split = self.hears_learner()
+                        && self.stretch_ended > 0
+                        && start < self.stretch_ended + SPLIT;
                     self.stretch = Stretch {
                         start,
-                        after_quiet: self.said.quiet_at(start),
+                        after_quiet: match is_split {
+                            true => self.stretch.after_quiet,
+                            false => self.is_after_quiet(start),
+                        },
                         a_person: false,
                     };
                 }
@@ -1280,10 +1436,12 @@ impl Listener {
                         "voice: speech ended"
                     );
                     self.segment(&samples, span, who, now, out);
+                    self.stretch_ended = span.1;
                     // The voice model may go straight on, with no new report.
                     self.stretch = Stretch {
                         start: self.clock,
-                        ..Stretch::default()
+                        after_quiet: self.hears_learner() && self.stretch.after_quiet,
+                        a_person: false,
                     };
                 }
             }
@@ -1380,7 +1538,7 @@ impl Listener {
                 return;
             }
             if self.is_paced() {
-                let is_placed = self.is_yours(span);
+                let is_placed = !self.waits_to_know(&text) && self.is_yours(span);
                 if is_placed {
                     self.barged(now, out);
                 }
@@ -1395,7 +1553,7 @@ impl Listener {
             // Judged here; a learner's words are heard as they are otherwise.
             let hearing = self.hearing();
             let text = if hearing.learning().is_some() {
-                self.final_text(samples, hearing)
+                self.final_text(samples, hearing, Some(text))
             } else {
                 text
             };
@@ -1460,10 +1618,45 @@ impl Listener {
             self.said.around(since)
         };
         match judge(text, &playing, cut) {
+            Verdict::Person
+                if self.hears_learner() && stop_is_playing(text, &playing) == Some(true) =>
+            {
+                Verdict::Fragment
+            }
+            // A learner's are often the reply's, and so are a short reply's.
+            Verdict::Fragment if self.hears_learner() => Verdict::Fragment,
             Verdict::Fragment if self.barge.above_playback() => Verdict::Person,
             Verdict::Fragment => Verdict::Echo,
             verdict => verdict,
         }
+    }
+
+    /// Whether who talks learns a language, in a conversation whose turns end at
+    /// a pace.
+    fn hears_learner(&self) -> bool {
+        self.pace.is_some() && self.claim_hearing.learning().is_some()
+    }
+
+    /// Whether speech begun at `start` is someone's, whatever it says.
+    fn is_after_quiet(&self, start: u64) -> bool {
+        let is_learners =
+            self.said.queued.is_empty() && self.learners_from.is_some_and(|from| start >= from);
+        is_learners || self.said.quiet_at(start)
+    }
+
+    /// What was playing has stopped, as far as the speaker says.
+    fn notes_end(&mut self) {
+        let is_open = self.hears_learner() && !(self.hears_desk)();
+        self.learners_from = is_open.then_some(self.clock + LEARNERS_LINGER);
+    }
+
+    /// Whether the speech going on, heard here as `text`, may interrupt only once
+    /// it's known: not "stop".
+    fn waits_to_know(&self, text: &str) -> bool {
+        self.has_mistaken
+            && self.hears_learner()
+            && !self.stretch.after_quiet
+            && stop_is_playing(text, "").is_none()
     }
 
     /// Whether the speech going on over playback is someone talking, once
@@ -1485,6 +1678,8 @@ impl Listener {
         if verdict != Verdict::Person {
             tracing::debug!(why = verdict.name(), "voice: not a barge-in yet");
             self.barge.rejected(verdict);
+        } else if self.waits_to_know(&text) {
+            tracing::debug!("voice: not known yet; not a barge-in yet");
         } else if !self.is_you(audio.len()) {
             tracing::debug!("voice: not the person; not a barge-in yet");
             self.barge.rejected(Verdict::Noise);
@@ -1496,6 +1691,7 @@ impl Listener {
     fn barged(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
         if self.conversation.interrupted() {
             self.said.over(self.heard_until());
+            self.notes_end();
             self.stretch.a_person = true;
             out(Heard::BargeIn);
             if let Some(name) = self.named.take() {
@@ -1523,7 +1719,7 @@ impl Listener {
         self.transcribing = true;
         out(Heard::Transcribing);
         let hearing = hearing.unwrap_or_else(|| self.hearing());
-        let text = self.final_text(samples, hearing);
+        let text = self.final_text(samples, hearing, None);
         self.transcribing = false;
         tracing::info!(text, "voice: transcribed");
         text
@@ -1646,6 +1842,7 @@ impl Listener {
     /// `sentence` has gone to the speaker, after whatever it already has (empty
     /// for audio already made).
     pub fn playing(&mut self, sentence: &str) {
+        self.learners_from = None;
         self.said.playing(sentence);
     }
 
@@ -1670,6 +1867,7 @@ impl Listener {
     /// The speaker has finished the sentence it was on.
     pub fn played(&mut self) {
         self.said.finished(self.heard_until());
+        self.notes_end();
     }
 
     /// Playback ended, with a reply in it when `replied`; our own voice is
@@ -1677,6 +1875,7 @@ impl Listener {
     pub fn spoken(&mut self, now: Instant, replied: bool) {
         self.conversation.spoken(now, replied);
         self.said.over(self.heard_until());
+        self.notes_end();
         self.ears.reset_spotter();
     }
 
@@ -1824,6 +2023,25 @@ mod tests {
         for own_pace in [None, Some(0.0), Some(-1.0), Some(f32::NAN)] {
             assert_eq!(kokoro_speed(own_pace), 1.0, "{own_pace:?}");
         }
+    }
+
+    #[test]
+    fn a_conversation_held_open_is_heard_with_one_recogniser() {
+        let with = |hearing, has_more| {
+            let (asr, hearing, pace) = hears_with(hearing, has_more, Pace::TALK);
+            (asr.id, hearing, pace)
+        };
+        let as_in_english = (ASR.id, Hearing::English, Pace::TALK);
+        for has_more in [false, true] {
+            assert_eq!(with(Hearing::English, has_more), as_in_english);
+        }
+        for hearing in [Hearing::Multilingual, LEARNING] {
+            let more = (ASR_MULTI.id, hearing, Pace::LEARNER);
+            assert_eq!(with(hearing, true), more);
+        }
+        assert_eq!(with(Hearing::Multilingual, false), as_in_english);
+        let learnt = (ASR.id, LEARNING, Pace::LEARNER);
+        assert_eq!(with(LEARNING, false), learnt);
     }
 
     /// Ears that hear what they're told to, when they're told to.
@@ -2037,6 +2255,16 @@ mod tests {
         ]));
         hear(&mut listener, &told, named("Robin"));
         assert_eq!(told.lock().unwrap().heard_in, [Hearing::English]);
+    }
+
+    #[test]
+    fn it_is_tried_out_on_as_much_as_is_heard_at_once() {
+        let (mut listener, told) = told_listener("");
+        listener.set_claim_hearing(LEARNING);
+        listener.tries_out();
+        let told = told.lock().unwrap();
+        assert_eq!(told.transcribed, [SPEECH_RATE as usize * 20]);
+        assert_eq!(told.heard_in, [Hearing::Multilingual]);
     }
 
     fn piece() -> Vec<Vec<Sound>> {

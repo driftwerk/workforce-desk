@@ -42,6 +42,7 @@ import { badgeOfGroup, itemBadge, type Badge } from "../unread/badges";
 import { setSectionOpen, SideSection } from "../shell/SideSection";
 import { Marks, useBadgeData } from "../unread/Marks";
 import { setAgentLevel } from "../notices/mutes";
+import { MutedMark } from "../session/MutedMark";
 import { sessionNotifications } from "../session/notifications";
 import { levelOf, NOTIFY_LEVELS } from "../unread/prefs";
 import { useSessionNames } from "./names";
@@ -790,7 +791,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
             ...sessionActions(item.session).map((a): MenuEntry => ({ kind: "item", label: a.label, onSelect: a.run })),
             ...(canHandOff(item.session) ? [{ kind: "item" as const, label: "Continue in…", onSelect: () => askHandoff({ id: item.session.id }) }] : []),
             ...chargeOf(item.session).map((c): MenuEntry => ({ kind: "item", label: c.label, onSelect: c.run })),
-            sessionNotifications([sessionKey(item.session)]),
+            sessionNotifications([item.session]),
             { kind: "separator" as const },
             ...lifecycleActions(item.session).map(
               (a): MenuEntry => ({ kind: "item", label: a.label, kbd: a.label === "End session…" ? undefined : "⌫", onSelect: a.run }),
@@ -855,7 +856,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
             },
           ]
         : []),
-      ...(sessions.length ? [sessionNotifications(sessions.map(sessionKey), `Notifications for ${plural(sessions.length, "session")}`)] : []),
+      ...(sessions.length ? [sessionNotifications(sessions, `Notifications for ${plural(sessions.length, "session")}`)] : []),
       ...(removables.length
         ? [
             { kind: "separator" as const },
@@ -1429,6 +1430,7 @@ function ItemRowOf({
       onMenu={(at, from) => actions.menu(key, at, from)}
       onRemove={removable ? () => actions.remove(key) : undefined}
       onHover={(over) => actions.hover(key, over)}
+      aside={session && <MutedMark session={sessionKey(session)} name={name} className="gi-muted" />}
     >
       {/* One group, so the marks keep together at the row's end when they wrap. */}
       <span className="gi-trail">

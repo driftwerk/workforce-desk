@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { useDesk } from "../hub/store";
-import type { ThreadRow } from "./list";
+import { READING, WORDLESS, type ThreadRow } from "./list";
 import {
   afterOf,
   anyOf,
@@ -159,6 +159,13 @@ describe("merging every source", () => {
     const row = { key: "a1", mark: "done", origin: "slack", where: "Slack", name: "Invoice sync" } as ThreadRow;
     const [t] = withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: null })], new Map([["a1", row]]));
     expect(t).toMatchObject({ mark: "done", listed: true, origin: "slack", where: "Slack", name: "Invoice sync" });
+  });
+
+  it("names a thread as the list does, its hub's summary over the search's name, unless the list doesn't know its words", () => {
+    const named = (name: string, reading = false) => withRows([found("a1", 0.9, "2026-12-01T00:00:00Z", { name: "Invoice sync work" })], new Map([["a1", { key: "a1", name, reading } as ThreadRow]]))[0]!.name;
+    expect(named("Invoice date format")).toBe("Invoice date format");
+    expect(named(READING, true)).toBe("Invoice sync work");
+    expect(named(WORDLESS)).toBe("Invoice sync work");
   });
 
   it("leaves finished threads out when asked", () => {

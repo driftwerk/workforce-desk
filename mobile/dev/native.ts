@@ -1,4 +1,4 @@
-import type { Attached, AttachFrom, Chosen, Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkAsk, TalkListening, TalkRefusal, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
+import type { Attached, AttachFrom, Chosen, Computer, ConnectingStep, FetchOver, MissingModel, ModelSet, Pairing, Speech, SpeechModels, TalkAsk, TalkListening, TalkRefusal, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 import { silence } from "./voices";
 
@@ -76,7 +76,7 @@ export class StubNative {
   workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
   /** Whether it is kept from those of its workspaces alone. */
   workspacesLocked = false;
-  speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false };
+  speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false, cantLoad: false };
   /** The sets it was asked to fetch, and over what. */
   readonly fetched: [string, FetchOver][] = [];
   /** Whether what is asked to be removed can't be. */
@@ -134,6 +134,10 @@ export class StubNative {
   opensSample: Promise<void> = Promise.resolve();
   /** The computer that was asked for to speak in the last conversation. */
   speaker: string | undefined;
+  /** The person was told that OpenAI hears a learner, as a conversation began. */
+  maySend = false;
+  /** The page knew the agent to be heard in more than English as it began. */
+  inMore = false;
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
@@ -207,11 +211,18 @@ export class StubNative {
     this.tell();
   }
 
-  /** Changes what is told of the speech models, and of the set to talk with. */
-  setSpeech(change: Partial<Speech>, talk: Partial<SpeechModels> = {}): void {
+  /** Changes what is told of the speech models, and of the set `name`. */
+  setSpeech(change: Partial<Speech>, set: Partial<SpeechModels> = {}, name: ModelSet = "talk"): void {
     const speech = { ...this.speech, ...change };
-    this.speech = { ...speech, sets: speech.sets.map((s) => ({ ...s, ...talk })) };
+    this.speech = { ...speech, sets: speech.sets.map((s) => (s.name === name ? { ...s, ...set } : s)) };
     this.speechFollower?.(this.speech);
+  }
+
+  private removes(name: ModelSet): void {
+    const { sets } = this.speech;
+    const others = sets.filter((s) => s.name !== name && s.here > 0);
+    const { parts } = sets.find((s) => s.name === name)!;
+    this.setSpeech({ onDisk: others.reduce((all, s) => all + s.here, 0) }, { step: { type: "missing" }, here: 0, parts: parts.map((p) => ({ ...p, here: false })) }, name);
   }
 
   setWorkspace(id: string, change: Partial<Workspace>): void {
@@ -273,6 +284,7 @@ export class StubNative {
       isHeld: false,
       connection: "there",
       hears: false,
+      isHeardThere: false,
       interrupts: "byVoice",
       heard: null,
       saying: null,
@@ -281,6 +293,7 @@ export class StubNative {
       notice: null,
       why: null,
       lacks: null,
+      onlyEnglish: null,
       needsTap: false,
       messages,
     };
@@ -482,15 +495,17 @@ export class StubNative {
         const over = args.over as FetchOver;
         const { network } = this.speech;
         this.fetched.push([args.set as string, over]);
+        if (this.speech.sets.find((s) => s.name === args.set)?.step.type === "ready") return this.setSpeech({ cantLoad: false });
+        this.speech.sets.filter((s) => s.name !== args.set && s.step.type !== "ready").forEach((s) => this.setSpeech({}, { step: { type: "missing" } }, s.name));
         const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
-        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
+        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } }, args.set as ModelSet);
       }
       case "models_cancel":
-        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" });
+        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" }, this.speech.sets.find((s) => s.step.type !== "missing" && s.step.type !== "ready")?.name);
       case "models_remove":
         if (this.speech.inUse) return false;
         if (this.keepsModels) throw new Error("the folder stays");
-        this.setSpeech({ onDisk: 0 }, { step: { type: "missing" }, here: 0, parts: this.speech.sets[0]!.parts.map((p) => ({ ...p, here: false })) });
+        this.removes(args.set as ModelSet);
         return true;
       case "phone_name":
         return "iPhone 16 Pro";
@@ -518,6 +533,8 @@ export class StubNative {
       case "talk_start":
         this.talksStarted++;
         this.speaker = args.speaker as string | undefined;
+        this.maySend = args.maySend as boolean;
+        this.inMore = args.inMore as boolean;
         return this.begins(args.place as string, args.agent as string, args.held as Outbox, (args.listens ?? "open") as TalkListening);
       case "talk_typed":
         return this.typed(args.message as Outgoing);

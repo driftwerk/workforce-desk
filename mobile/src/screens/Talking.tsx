@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "
 import { thinkingLine } from "../../../src/chat/thinking";
 import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
+import { FetchLanguages } from "../FetchLanguages";
 import { FetchVoice } from "../FetchVoice";
+import { lacksWords, maybeSentToHear, onlyEnglishAhead, onlyEnglishWords, useHearing } from "../hearing";
 import { Icon, type IconName } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
@@ -13,7 +15,7 @@ import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
-import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
+import { asks, callOff, dropAttempt, end, hold, isOnlySentUntold, leave, listen, mute, seen, standOf, start, startTold, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
 import { DIDNT_END, endWords, isForSettings, lackWords, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
@@ -105,21 +107,29 @@ function Fetch({ at }: { at: string }) {
   );
 }
 
-/** What the microphone is for, once, before the iPhone asks for it. */
+/** What the microphone is for, once, before the iPhone asks for it; and that
+ *  OpenAI hears a learner, once too. */
 function Explain({ at }: { at: string }) {
   const { place, id } = partsOf(at);
-  const maker = useMaker(usePlaces().find((p) => p.id === place), id);
+  const its = usePlaces().find((p) => p.id === place);
+  const maker = useMaker(its, id);
+  const hearing = useHearing(its, id);
+  const learns = hearing !== null && hearing.learning !== null;
+  const speech = useSpeech((s) => s.speech);
+  const lacks = hearing && lacksWords(speech, hearing);
+  const isOnlySent = learns && isOnlySentUntold(at);
   const name = useAgentName(at);
   return (
     <Notice
-      title="Desk listens until you end it"
-      text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
+      title={isOnlySent ? `OpenAI ${hearing.isSent ? "hears" : "may hear"} what you say` : "Desk listens until you end it"}
+      text={`${learns ? maybeSentToHear(name, hearing) : "What you say is turned into words on this iPhone, and only the words are sent."}${isOnlySent ? "" : " Your iPhone asks for the microphone the first time."}`}
       foot={
-        <Button kind="main" onPress={() => start(at, true)}>
+        <Button kind="main" onPress={() => startTold(at, learns)}>
           Start talking
         </Button>
       }
     >
+      {lacks && <p className="muted">{lacks}</p>}
       {maker && <p className="muted">{sentWords(maker.name, `${name}’s`)}</p>}
       <p className="muted">{EVERYONE}</p>
     </Notice>
@@ -266,7 +276,8 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           {stand === "speaking" && !asksThem && <Cut name={name} view={view} />}
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
-          <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
+          {view?.onlyEnglish && stand !== "ending" && <OnlyEnglish at={at} place={place} why={view.onlyEnglish} asksThem={asksThem} />}
+          <Words name={name} view={view} isMadeOut={stand === "makingOut"} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         </div>
         {place && <Left at={at} place={place} />}
@@ -283,6 +294,44 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
       <p className="heard" role="status">
         {spokenUp(stand, hears, name, placeName)}
       </p>
+      <OnlyEnglishTold at={at} place={place} view={view} stand={stand} />
+    </>
+  );
+}
+
+/** The stands in which nobody is listened to, nor Desk speaks. */
+const QUIET: ReadonlySet<Stand> = new Set<Stand>(["starting", "muted", "paused", "resting"]);
+
+/** Has VoiceOver say once that only English is understood, as soon as the
+ *  microphone can't take that for the person's words. */
+function OnlyEnglishTold({ at, place, view, stand }: { at: string; place: Place | undefined; view: TalkView | null; stand: Stand }) {
+  const hearing = useHearing(place, partsOf(at).id);
+  const speech = useSpeech((s) => s.speech);
+  const isHere = setOf(speech, "languages")?.step.type === "ready";
+  const words = view?.onlyEnglish ? onlyEnglishWords(view.onlyEnglish, hearing, isHere).words : stand === "starting" ? onlyEnglishAhead(speech, hearing) : null;
+  const may = QUIET.has(stand) && !view?.saying && (stand !== "starting" || view?.microphone !== "on");
+  const [said, say] = useState<string | null>(null);
+  useEffect(() => {
+    if (!words) say(null);
+    else if (may) say(words);
+  }, [words, may]);
+  return (
+    <p className="heard" role="status">
+      {said}
+    </p>
+  );
+}
+
+/** That only English is understood, though the agent is to be heard in more,
+ *  and what the person can do about it, once nothing else waits for them. */
+function OnlyEnglish({ at, place, why, asksThem }: { at: string; place: Place | undefined; why: NonNullable<TalkView["onlyEnglish"]>; asksThem: boolean }) {
+  const hearing = useHearing(place, partsOf(at).id);
+  const isHere = setOf(useSpeech((s) => s.speech), "languages")?.step.type === "ready";
+  const { words, fetches } = onlyEnglishWords(why, hearing, isHere);
+  return (
+    <>
+      <p className="muted note">{words}</p>
+      {fetches && !asksThem && <FetchLanguages />}
     </>
   );
 }
@@ -352,7 +401,7 @@ interface Spoken {
 }
 
 /** What Desk says now or said last, and what it heard before that. */
-function Words({ name, view, isAsking }: { name: string; view: TalkView | null; isAsking: boolean }) {
+function Words({ name, view, isMadeOut, isAsking }: { name: string; view: TalkView | null; isMadeOut: boolean; isAsking: boolean }) {
   const [was, setWas] = useState<Spoken>({ heard: null, said: null });
   const heard = view?.heard?.text ?? null;
   const said = view?.saying ?? (heard === was.heard ? was.said : null);
@@ -362,7 +411,7 @@ function Words({ name, view, isAsking }: { name: string; view: TalkView | null; 
     <>
       <span className="muted">You: </span>
       {heard}
-      {early && "…"}
+      {early && !isMadeOut && "…"}
     </>
   );
   if (!said && !you) return null;

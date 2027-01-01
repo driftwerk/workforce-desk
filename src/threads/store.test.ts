@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import type { ListedThread, ThreadRow } from "./list";
+import { listed } from "./testing";
 import { act, renderHook } from "@testing-library/react";
 import { HubError } from "../hub/client";
 import { useDesk } from "../hub/store";
@@ -51,20 +52,7 @@ vi.mock("../chat/search", async (orig) => ({
 const said = (id: string, content: string, over: Record<string, unknown> = {}) => ({ id, role: "assistant", content, at: "", status: "complete", tools: [], ...over });
 
 const minute = (n: number) => new Date(Date.UTC(2026, 11, 26, 12) - n * 60_000).toISOString();
-const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread => ({
-  parent: `t-${i}`,
-  replies: 2,
-  lastAt: minute(i),
-  authors: ["agent"],
-  working: false,
-  name,
-  snippet: null,
-  mark: null,
-  helper: null,
-  origin: null,
-  unread: null,
-  anchor: null,
-});
+const thread = (i: number, name: string | null = `Thread ${i}`): ListedThread => listed(`t-${i}`, { lastAt: minute(i), name });
 
 const hubWith = (features: string[]) =>
   useChat.setState({
@@ -186,6 +174,20 @@ describe("readDm", () => {
     const { anchors } = useThreads.getState();
     expect(["t-0", "t-7", "t-8", "t-9"].map((p) => anchors[`h/kestrel#${p}`]?.text)).toEqual(["check the release notes", ...Object.values(words)]);
     expect(around.calls.sort()).toEqual(["t-7", "t-8", "t-9"]);
+  });
+
+  it("reads no words for a thread its hub sums up or gives the first line of, and takes a summary come on a thread unchanged since", async () => {
+    hubWith([FEATURES.dmThreads, FEATURES.threads]);
+    pages.threads = [thread(0, null), { ...thread(7, null), summary: "Signing key" }, { ...thread(8, null), line: "why is the nightly slow" }];
+    history.calls = 0;
+    around.calls = [];
+    await readDm("h/kestrel");
+    await vi.waitFor(() => expect(Object.keys(useThreads.getState().reading)).toEqual([]));
+    expect(history.calls).toBe(1);
+    expect(around.calls).toEqual([]);
+    pages.threads = pages.threads.map((t) => (t.parent === "t-0" ? { ...t, summary: "Release notes", line: "check the release notes" } : t));
+    await readDm("h/kestrel");
+    expect(useThreads.getState().dms["h/kestrel"]!.threads[0]).toMatchObject({ summary: "Release notes", line: "check the release notes" });
   });
 
   it("looks no more for a start its hub doesn't have, but again for one that couldn't be read", async () => {

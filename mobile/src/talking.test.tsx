@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecideRef } from "../../src/hub/types";
-import { boss, computer, item, need, nobody, speech, workspace } from "../dev/data";
+import { boss, computer, item, need, nobody, speech, withLanguages, workspace } from "../dev/data";
 import { SharedHub } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
@@ -94,6 +94,7 @@ beforeEach(async () => {
   vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
   localStorage.clear();
   localStorage.setItem("talk-known", "1");
+  localStorage.setItem("talk-openai-known", "1");
   vi.stubGlobal("ResizeObserver", class {
     observe(): void {}
     disconnect(): void {}
@@ -939,6 +940,11 @@ describe("while they talk", () => {
     ["speaking", { phase: "speaking", saying: "Two things.", microphone: "muted" }, "Desk is speaking", "Muted: Desk listens to nobody"],
     ["asking", { phase: "thinking", asks: [{ what: "signIn", words: "" }] }, "Desk is waiting for you", "Microphone on"],
     ["muted", { microphone: "muted" }, "You’re muted", "Desk listens to nobody"],
+    ["makingOut", { isHeardThere: true }, "Working out what you said…", "Microphone on"],
+    ["makingOut", { listens: "held", isHeardThere: true }, "Working out what you said…", "Microphone on, used only while you press"],
+    ["hearing", { isHeardThere: true, hears: true }, "Hearing you", "Microphone on"],
+    ["listening", { listens: "held", isHeld: true, isHeardThere: true }, "Listening", "Microphone on"],
+    ["muted", { microphone: "muted", isHeardThere: true }, "You’re muted", "Desk listens to nobody"],
     ["resting", { listens: "held" }, "Press and hold to talk", "Microphone on, used only while you press"],
     ["listening", { listens: "held", isHeld: true }, "Listening", "Microphone on"],
     ["starting", { microphone: "off" }, "Starting…", "Microphone off"],
@@ -954,7 +960,9 @@ describe("while they talk", () => {
     const large = () => document.querySelector(".talk-now")!;
     expect(large().textContent).toBe("You: What’s wai…");
     expect(large().hasAttribute("data-over")).toBe(true);
-    await goesOn({ phase: "speaking", heard: ASKED, saying: "Two things." });
+    await goesOn({ hears: false, isHeardThere: true });
+    expect(large().textContent).toBe("You: What’s wai");
+    await goesOn({ phase: "speaking", isHeardThere: false, heard: ASKED, saying: "Two things." });
     expect(large().textContent).toBe("Desk: Two things.");
     expect(document.querySelector(".talk-before")!.textContent).toBe("You: What’s waiting on me?");
     await goesOn({ phase: "listening", saying: null });
@@ -1015,6 +1023,145 @@ describe("while they talk", () => {
     expect(native.talk?.phase).toBe("starting");
   });
 
+  it("says that a learner’s words are heard by OpenAI, before they begin", async () => {
+    localStorage.clear();
+    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: "es" }];
+    hub.voices.hears = true;
+    await open();
+    await toChat();
+    press("Talk with Desk");
+    expect(await screen.findByText(/^What you say to Desk goes through your computer to OpenAI/)).toBeDefined();
+    expect(screen.queryByText(/only the words are sent/)).toBeNull();
+    await later();
+    press("Start talking");
+    await waitFor(() => expect(started()).toBe(1));
+  });
+
+  it("tells the iPhone, as they begin, of an agent heard in more than English", async () => {
+    await open();
+    await talks();
+    expect(native.inMore).toBe(false);
+    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: null }];
+    await act(async () => hub.tellAll("voices_changed"));
+    await later();
+    await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+    press("Talk again");
+    await waitFor(() => expect(started()).toBe(2));
+    expect(native.inMore).toBe(true);
+  });
+
+  describe("with OpenAI hearing a learner", () => {
+    const SENT = /^What you say to Desk goes through your computer to OpenAI/;
+    const learns = (learning: string | null) => (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }]);
+    beforeEach(() => {
+      hub.voices.hears = true;
+      localStorage.removeItem("talk-openai-known");
+    });
+
+    it("says so once to someone who knows what the microphone is for", async () => {
+      learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText(SENT)).toBeDefined();
+      expect(over().getByRole("heading", { name: "OpenAI hears what you say" })).toBeDefined();
+      expect([started(), over().queryByText(/asks for the microphone/)]).toEqual([0, null]);
+      await later();
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(1));
+      expect(native.maySend).toBe(true);
+      await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+      await reopen();
+      await toChat();
+      press("Talk with Desk");
+      await waitFor(() => expect(started()).toBe(2));
+      expect(native.maySend).toBe(true);
+    });
+
+    it("has nothing sent of someone who learns since, and wasn’t told", async () => {
+      learns(null);
+      await open();
+      await talks();
+      expect(native.maySend).toBe(false);
+      learns("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await goesOn({ onlyEnglish: "next" });
+      await waitFor(() => expect(over().queryByText(/^Only English is understood for now\. From your next conversation/)).not.toBeNull());
+      await goesOn({ phase: "ended", microphone: "off", onlyEnglish: null, why: "lost" });
+      press("Talk again");
+      expect(await over().findByText(SENT)).toBeDefined();
+      await later();
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(2));
+      expect(native.maySend).toBe(true);
+    });
+
+    it("says what the iPhone understands by itself, without the model for more", async () => {
+      native.speech = withLanguages(native.speech, { type: "missing" });
+      learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText("This iPhone itself understands only English until you fetch the model for more languages.")).toBeDefined();
+      await act(async () => native.setSpeech({ cantLoad: true }, { step: { type: "ready" } }, "languages"));
+      expect(await over().findByText("This iPhone couldn’t load the model for more languages, so by itself it understands only English.")).toBeDefined();
+      await act(async () => native.setSpeech({ cantLoad: false }));
+      await waitFor(() => expect(over().queryByText(/only English/)).toBeNull());
+    });
+
+    it("says so again to someone who left it", async () => {
+      learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      await over().findByText(SENT);
+      press("Back");
+      press("Talk with Desk");
+      expect(await over().findByText(SENT)).toBeDefined();
+      expect(started()).toBe(0);
+    });
+
+    it("says so before they talk again with an agent they have begun to learn with", async () => {
+      learns(null);
+      await open();
+      await talks();
+      await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+      learns("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await later();
+      press("Talk again");
+      expect(await over().findByText(SENT)).toBeDefined();
+      expect(started()).toBe(1);
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(2));
+    });
+
+    it("says that it may be so before there is a key, which can come while they talk", async () => {
+      hub.voices.hears = false;
+      learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText(/^Once your computer has your OpenAI key, what you say to Desk goes through it to OpenAI/)).toBeDefined();
+      expect(over().getByRole("heading", { name: "OpenAI may hear what you say" })).toBeDefined();
+      expect(over().getByText(/Until then, this iPhone hears you itself\.$/)).toBeDefined();
+      learns("ja");
+      await act(async () => hub.tellAll("voices_changed"));
+      expect(await over().findByText(/This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+      await later();
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(1));
+    });
+
+    it("says nothing of it of an agent that no language is learnt with", async () => {
+      learns(null);
+      await open();
+      await talks();
+      expect(started()).toBe(1);
+      expect(localStorage.getItem("talk-openai-known")).toBeNull();
+    });
+  });
+
   it("says that the connection is lost, and what else Desk has to say", async () => {
     await open();
     await talks({ phase: "listening", microphone: "on", connection: "lost", notice: "The phone is getting hot." });
@@ -1035,6 +1182,128 @@ describe("while they talk", () => {
     expect(over().getByText(words)).toBeDefined();
     await goesOn({ lacks: null });
     expect(over().queryByText(words)).toBeNull();
+  });
+
+  describe("where only English is understood", () => {
+    const isHeard = (learning: string | null) => {
+      native.speech = withLanguages(native.speech, { type: "missing" });
+      hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }];
+      hub.voices.hears = true;
+    };
+    const only = () => over().queryByText(/[Oo]nly English is understood/, { ignore: ".heard" });
+
+    it("says so until the model for more is fetched, by a button with its size", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "notFetched" });
+      expect(only()?.textContent).toBe("Only English is understood until you fetch the model for more languages.");
+      press(/^Fetch it: 671\sMB$/);
+      await waitFor(() => expect(native.fetched).toEqual([["languages", "free"]]));
+      expect(await over().findByRole("button", { name: /^Fetching, / })).toBeDefined();
+      await act(async () => native.setSpeech({}, { step: { type: "ready" } }, "languages"));
+      await waitFor(() => expect(only()?.textContent).toBe("Only English is understood for now. From your next conversation, more languages are."));
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+    });
+
+    it("says it of a learner for as long as the computer can’t hear them", async () => {
+      isHeard("es");
+      await open();
+      await talks();
+      expect(only()).toBeNull();
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(only()?.textContent).toMatch(/^Your computer can’t hear you just now\./);
+      expect(button(/^Fetch it: 671\sMB$/)).toBeDefined();
+      await goesOn({ onlyEnglish: null });
+      expect(only()).toBeNull();
+    });
+
+    it("says what no model of the phone knows", async () => {
+      isHeard("ja");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "notFetched" });
+      expect(over().getByText("Your computer can’t hear you just now. This iPhone doesn’t understand Japanese by itself.")).toBeDefined();
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      hub.voices.hears = false;
+      await act(async () => hub.tellAll("voices_changed"));
+      for (const onlyEnglish of ["notFetched", "next"] as const) {
+        await goesOn({ onlyEnglish });
+        expect(await over().findByText(/^Add your OpenAI key in Desk .* This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+        expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      }
+    });
+
+    it("says that the model couldn’t be loaded, with nothing to fetch", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "cantLoad" });
+      expect(only()?.textContent).toBe("This iPhone couldn’t load the model for more languages, so only English is understood.");
+      isHeard("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await waitFor(() => expect(only()?.textContent).toMatch(/^Your computer can’t hear you just now, and this iPhone couldn’t load/));
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      isHeard("ja");
+      await act(async () => hub.tellAll("voices_changed"));
+      expect(await over().findByText(/This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+    });
+
+    it("has no button for it among what waits for them", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "thinking", microphone: "on", onlyEnglish: "notFetched", asks: [{ what: "signIn", words: "sign in" }] });
+      expect(only()).not.toBeNull();
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      await goesOn({ phase: "listening", asks: [] });
+      expect(button(/^Fetch it: 671\sMB$/)).toBeDefined();
+    });
+
+    it("says so before the first conversation", async () => {
+      isHeard(null);
+      localStorage.clear();
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText("Only English is understood until you fetch the model for more languages.")).toBeDefined();
+    });
+
+    it("says that Japanese is understood from the next conversation, when chosen since", async () => {
+      isHeard("ja");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "next" });
+      expect(over().getByText("From your next conversation, Japanese is understood. This iPhone doesn’t understand Japanese by itself.")).toBeDefined();
+    });
+
+    it("has VoiceOver say so once, while nobody is listened to", async () => {
+      const told = "Only English is understood until you fetch the model for more languages.";
+      isHeard(null);
+      await open();
+      await talks({ microphone: "off" });
+      expect(spokenUp()).toContain(told);
+      await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+      press("Talk again");
+      await waitFor(() => expect(started()).toBe(2));
+      isHeard("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await goesOn({ phase: "listening", microphone: "on" });
+      await waitFor(() => expect(spokenUp()).toBe(""));
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(spokenUp()).toBe("");
+      await goesOn({ microphone: "muted" });
+      expect(spokenUp()).toMatch(/^You’re mutedYour computer can’t hear you just now\./);
+      await goesOn({ microphone: "on", listens: "held" });
+      expect(spokenUp()).toMatch(/^Your computer can’t hear you just now\./);
+      await goesOn({ onlyEnglish: null });
+      expect(spokenUp()).toBe("");
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(spokenUp()).toMatch(/only English is understood\.$/);
+    });
+
+    it("says when what was chosen since counts", async () => {
+      isHeard("es");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "next" });
+      expect(only()?.textContent).toMatch(/From your next conversation/);
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+    });
   });
 
   it("says that Desk hears everyone, but not while it hears nobody", async () => {
@@ -1403,7 +1672,7 @@ describe("the end", () => {
     ["lost", "The connection was lost"],
     ["refusesPhone", "no longer lets this phone in"],
     ["mayNotHear", "This phone may not listen to Desk"],
-    ["updateDesk", "is too old"],
+    ["updateDesk", "needs a newer Desk"],
     ["tooOld", "is too old to talk with"],
     ["noVoice", "Desk’s voice didn’t start"],
     ["failed", "Something went wrong"],

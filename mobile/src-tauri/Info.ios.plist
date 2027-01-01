@@ -13,7 +13,7 @@
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>Desk adds a picture to your photos when you save it.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Desk uses the microphone while you talk with an agent, until you end the conversation. Your voice is turned into words on this iPhone.</string>
+  <string>Desk uses the microphone while you talk with an agent, until you end the conversation. Your voice is turned into words on this iPhone, or by OpenAI through your computer if you chose a language you’re learning.</string>
   <key>UIBackgroundModes</key>
   <array>
     <string>audio</string>

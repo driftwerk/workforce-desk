@@ -1,7 +1,7 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
-import { computer, nobody, priya, sam, speech, workspace } from "./data";
+import { computer, nobody, priya, sam, speech, withLanguages, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
@@ -30,6 +30,13 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // with `&at=default` the default voice, with `&at=add` adding one by its id,
 // and with `&at=voice` all of it in the settings; `&silent=no_credit`, or
 // another code, keeps the next sample from coming.
+// `?sounds=more`, or `learning`, has the boss heard in more than English, and
+// `?languages=ready`, or another of SPEECH's steps, is how the model for that
+// stands; `?talk=onlyEnglish`, or `cantLoad`, is what talking says of it, with
+// `&learning=es`, or another code, of someone who learns that language.
+// `&cantLoad=1` has that model be here without the memory to load it.
+// `?talk=openai&learning=es` is before the first talk that OpenAI hears, or,
+// with `&keyless=1`, may hear.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 // `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
@@ -132,6 +139,10 @@ const SPEECH: Record<string, Speech> = {
   inUse: speech(3, { type: "ready" }, { inUse: true }),
 };
 const MINE = { provider: FISH, id: "fedcba9876543210fedcba9876543210", name: "My own voice", description: "Recorded at home" };
+const learns = (code: string): void => {
+  hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: code }];
+  hub.voices.hears = true;
+};
 const own = (voice: { provider: string; model?: string; voice?: string } | null, speed = 1) => () => {
   hub.voices.custom = [MINE];
   hub.voices.agents = [{ place: "computer", agent: "desk", voice, speed }];
@@ -142,6 +153,9 @@ const SOUNDS: Record<string, () => void> = {
   fixed: own({ provider: FISH, model: "s2.1-pro-free", voice: MINE.id }),
   unlisted: own({ provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }),
   here: own({ provider: "kokoro", voice: "bf_emma" }),
+  more: () => void (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: null }]),
+  learning: () => learns("es"),
+  oldHearing: () => void (hub.voices.hearing = undefined),
   noKey: () => hub.voices.keys.clear(),
   notMoved: () => void (hub.voices.movedOver = false),
   old: () => hub.features.delete("desk.phone_voices"),
@@ -153,11 +167,17 @@ const SOUNDS: Record<string, () => void> = {
 };
 const sounds = asked.get("sounds");
 SOUNDS[sounds ?? ""]?.();
+const learning = asked.get("learning");
+if (learning) learns(learning);
+if (asked.has("keyless")) hub.voices.hears = false;
 if (asked.get("silent")) hub.voices.refusals.push({ status: 409, body: { error: "It can’t.", code: asked.get("silent") } });
 const voice = asked.get("voice");
 const talk = asked.get("talk");
 native.times = asked.has("times") ? TIMES : [];
 native.speech = SPEECH[voice ?? asked.get("models") ?? (talk || sounds ? "ready" : "missing")] ?? SPEECH.missing!;
+const languages = asked.get("languages") ?? "missing";
+native.speech = withLanguages(native.speech, SPEECH[languages]?.sets[0]!.step ?? { type: "missing" }, languages === "missing" ? 0 : HALF);
+if (asked.has("cantLoad")) native.speech = { ...native.speech, cantLoad: true };
 
 Object.assign(window, { native, hub });
 
@@ -171,7 +191,9 @@ const talks = async (state: string): Promise<void> => {
     look();
   });
   await new Promise((resolve) => setTimeout(resolve, 900));
-  if (state !== "explain") localStorage.setItem("talk-known", "1");
+  const knows = (what: string, does: boolean): void => (does ? localStorage.setItem(what, "1") : localStorage.removeItem(what));
+  knows("talk-known", state !== "explain");
+  knows("talk-openai-known", state !== "explain" && state !== "openai");
   if (state === "elsewhere") talkWith("mac/juno");
   if (state === "refused") native.refuses = (asked.get("why") ?? "another") as TalkRefusal["code"];
   if (state === "elsewhere") await new Promise((resolve) => setTimeout(resolve, 300));

@@ -473,7 +473,8 @@ export interface DeskMark {
   /** What kind of report a boss's own words to you are, as your update
    *  settings weighed them (`problem`, `finished`, `progress`, `routine`,
    *  `stopped`, `needs_you`, `decision`, `roundup`): none on its answer to
-   *  your words, and from a hub that doesn't weigh them. */
+   *  your words, and from a hub that doesn't weigh them. `muted`: what a
+   *  session asked while you had it muted, put here since. */
   said?: string;
   /** Whether a boss's word to you notifies, as your update settings
    *  weighed it: unsaid by a hub that doesn't weigh them. */

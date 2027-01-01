@@ -8,6 +8,7 @@
 // the hub has one, whatever the hub hasn't been told is sent to it.
 
 import { HubError } from "../hub/client";
+import { backoff } from "../hub/socket";
 
 export interface StateEntry {
   value: unknown;
@@ -62,6 +63,9 @@ const refused = (e: unknown) => e instanceof HubError && (e.status === 400 || e.
 /** How long changes wait before going to the hub together. */
 export const HUB_DEBOUNCE_MS = 300;
 
+/** How often one connection's hub is read again after a listing that failed. */
+const REREADS = 6;
+
 /** Where a change came from: made here (this page, or Desk's native side
  *  for window frames), or taken from the hub. */
 export type ChangeOrigin = "local" | "native" | "hub";
@@ -89,6 +93,15 @@ export class DeskStateStore {
   /** Keys removed here that the hub still has. */
   private removed = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** The wait to read the hub again, after a listing that failed. */
+  private rereading: ReturnType<typeof setTimeout> | undefined;
+  /** Counts connections, so that one replaced is not read again. */
+  private connection = 0;
+  /** Reads of the hub, one at a time: two would send and take over each
+   *  other. */
+  private reads: Promise<void> = Promise.resolve();
+  /** Stops waiting for a listing in flight, its connection replaced. */
+  private abandon: () => void = () => {};
   private sending: Promise<void> = Promise.resolve();
   /** Values `setSoon` is holding back, by key. */
   private soon = new Map<string, { value: unknown; timer: ReturnType<typeof setTimeout> }>();
@@ -247,17 +260,43 @@ export class DeskStateStore {
   }
 
   /** The hub is (again) there: asks it for its state store, and once it has
-   *  one, sends it what it hasn't been told and takes what it has newer. */
+   *  one, sends it what it hasn't been told and takes what it has newer.
+   *  A hub that doesn't answer, or fails, is asked a few times more, less
+   *  and less often; one that refuses waits for the next connection (null:
+   *  there is none). */
   async connect(hub: HubState | null): Promise<void> {
     this.hub = hub;
-    if (!hub) return;
+    clearTimeout(this.rereading);
+    this.connection += 1;
+    this.abandon();
+    if (hub) await this.readNext(hub, this.connection, 0);
+  }
+
+  private readNext(hub: HubState, connection: number, retry: number): Promise<void> {
+    const next = this.reads.then(() => {
+      // Dropped once another connection is made: that one reads everything.
+      if (connection !== this.connection) return;
+      return this.read(hub, connection, retry);
+    });
+    this.reads = next.catch(() => undefined);
+    return next;
+  }
+
+  private async read(hub: HubState, connection: number, retry: number): Promise<void> {
     let remote: Awaited<ReturnType<HubState["list"]>>;
+    const replaced = new Promise<null>((done) => (this.abandon = () => done(null)));
     try {
-      remote = (await Promise.all([...STATE_PREFIXES].map((p) => hub.list(p)))).flat();
+      const listed = await Promise.race([Promise.all([...STATE_PREFIXES].map((p) => hub.list(p))), replaced]);
+      if (!listed) return;
+      remote = listed.flat();
     } catch (e) {
       // No state store yet: the file keeps everything until there is one.
       if (routeMissing(e)) this.hubHas = "no";
-      else console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
+      else {
+        console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
+        const refusal = e instanceof HubError && e.status < 500;
+        if (!refusal && retry < REREADS) this.rereading = setTimeout(() => void this.readNext(hub, connection, retry + 1), backoff(retry));
+      }
       return;
     }
     if (this.hub !== hub) return;

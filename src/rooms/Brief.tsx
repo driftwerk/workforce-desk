@@ -2,8 +2,11 @@ import { useId, useState } from "react";
 import type { BriefGroup, BriefItem } from "../hub/types";
 import { plainError } from "../ui/plainError";
 import { settledAlready, useCards } from "./cards";
+import { useInRoundup } from "./inRoundup";
+import { hasLink, plainWords } from "./roundup";
 import { settleHere, useSettled } from "./settled";
 import { UNDO_LABEL, useUndo } from "./undo";
+import { Rich } from "./Words";
 
 // The boss's update said briefly: the sessions it touched, each a small
 // label with its items under it, one line an item. A green ✓ is done, an
@@ -85,7 +88,13 @@ export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean 
   const { cards } = useCards();
   const [more, setMore] = useState(false);
   const panel = useId();
-  const what = clause(item.action);
+  // In a roundup no markdown shows raw, and where a link goes is kept
+  // behind "more".
+  const inRoundup = useInRoundup();
+  const words = (s: string) => clause(inRoundup ? plainWords(s) : s);
+  const what = words(item.action);
+  const linked = inRoundup ? [item.action, item.why ?? ""].filter(hasLink) : [];
+  const detail = [...linked, item.detail ?? ""].filter(Boolean).join("\n\n");
   const forYou = item.kind === "forYou";
   const { undone, isUndone, fixed, busy, problem, undo, connected } = useUndo(item.id, false);
   const [marking, setMarking] = useState(false);
@@ -116,8 +125,8 @@ export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean 
       </span>
       <span className="brief-text">
         <span className={`brief-action${isUndone ? " dec-undone" : ""}`}>{what}</span>
-        {item.why && <span className="brief-why"> — {clause(item.why)}</span>}
-        {item.detail && (
+        {item.why && <span className="brief-why"> — {words(item.why)}</span>}
+        {detail && (
           <button type="button" className="link brief-more" aria-expanded={more} aria-controls={panel} aria-label={`${more ? "Less" : "More"}: ${what}`} onClick={() => setMore((m) => !m)}>
             {more ? "less" : "more"}
           </button>
@@ -147,10 +156,10 @@ export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean 
           </button>
         )}
       </span>
-      {more && item.detail && (
-        <p className="brief-detail" id={panel}>
-          {item.detail}
-        </p>
+      {more && detail && (
+        <div className="brief-detail" id={panel}>
+          {inRoundup ? <Rich text={detail} /> : detail}
+        </div>
       )}
     </li>
   );

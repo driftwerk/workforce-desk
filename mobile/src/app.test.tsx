@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boss, computer, item, need, nobody, priya, request, sam, says, session, speech, workspace } from "../dev/data";
+import { boss, computer, item, need, nobody, priya, request, sam, says, session, speech, withLanguages, workspace } from "../dev/data";
 import { SharedHub, type Person } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
@@ -2589,5 +2589,36 @@ describe("Desk’s voice", () => {
     fireEvent.click(sheet.getByRole("button", { name: "Remove it" }));
     expect(await screen.findByRole("heading", { name: /^Desk needs to fetch its voice first: 257\sMB$/ })).toBeDefined();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("has the model for more languages apart, and each is removed without the other", async () => {
+    await openVoice(withLanguages(speech(3, { type: "ready" }), { type: "ready" }));
+    const more = () => within(over().getByRole("region", { name: "More languages" }));
+    expect(more().getByText(/^The model for them takes up 671\sMB on this phone\.$/)).toBeDefined();
+    expect(over().getByText("It takes up 286 MB on this phone.")).toBeDefined();
+    press("Remove the model");
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByRole("heading", { name: "Remove the model for more languages?" })).toBeDefined();
+    expect(sheet.getByText(/Without it, this iPhone understands only English\.$/)).toBeDefined();
+    fireEvent.click(sheet.getByRole("button", { name: "Remove it" }));
+    await waitFor(() => expect(over().queryByRole("region", { name: "More languages" })).toBeNull());
+    expect(over().getByRole("heading", { name: "Desk’s voice is on this phone" })).toBeDefined();
+  });
+
+  it("keeps the model for more languages as its voice is removed", async () => {
+    await openVoice(withLanguages(speech(3, { type: "ready" }), { type: "ready" }));
+    press("Remove it");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove it" }));
+    expect(await screen.findByRole("heading", { name: /^Desk needs to fetch its voice first/ })).toBeDefined();
+    expect(over().getByText(/^The model for them takes up 671\sMB/)).toBeDefined();
+  });
+
+  it("goes on with the model for more languages where that stopped", async () => {
+    await openVoice(withLanguages(speech(3, { type: "ready" }), { type: "stopped", why: { type: "refused" } }, 104_900_000));
+    expect(over().getByRole("heading", { name: "The model for more languages can’t be fetched now" })).toBeDefined();
+    expect(over().getByText(/^104 of 671\sMB$/)).toBeDefined();
+    press("Try again");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Fetching the model for more languages"));
+    expect(native.fetched).toEqual([["languages", "free"]]);
   });
 });

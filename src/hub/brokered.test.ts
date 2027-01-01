@@ -65,6 +65,7 @@ const SAMPLES: Record<string, (h: DeskHub) => unknown> = {
   cancelEngineSignIn: (h) => h.cancelEngineSignIn("cx1"),
   sendEngineSignInToken: (h) => h.sendEngineSignInToken("dv1", "t"),
   dismissSignInProblem: (h) => h.dismissSignInProblem("a1"),
+  mute: (h) => Promise.all([h.mute({ session: "s1" }, "hour"), h.mute({ project_of: "s1" }, "off")]),
   switchAccount: (h) => h.switchAccount("s1", "a1"),
   switchAll: (h) => h.switchAll("a1", "a2"),
   putOffNeed: (h) => h.putOffNeed("limit:a1:a2"),

@@ -1096,10 +1096,10 @@ a.ref {
   margin-top: 4px;
 }
 
-/* Shape C, the roundup: one card, as the agreed board has it. Its headline
-   and counts first, what needs you on the blocked colour's soft ground,
-   what happened a line a session with its state's dot, what it decided
-   folded, and the routine last. */
+/* Shape C, the roundup: one card, read at a glance. A short headline, what
+   needs you on the blocked colour's soft ground, then what happened: each a
+   count and a line for each piece of work, which opens on what it holds.
+   What it decided and the routine come folded, last. */
 .rnd-card {
   display: flex;
   flex-direction: column;
@@ -1144,29 +1144,58 @@ a.ref {
 }
 .msg-text.overseer .rnd-headline {
   font-family: var(--font-display);
-  font-size: 25px;
+  font-size: 19px;
   font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
   color: var(--text);
 }
-.rnd-tally {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.link.rnd-more {
+  align-self: flex-start;
+  font-size: 13px;
 }
-.rnd-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 12.5px;
+/* The rest of long words, laid out as they were written. */
+.rnd-rich {
+  padding-left: 14px;
+  border-left: 2px solid var(--border);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: normal;
   color: var(--muted);
+}
+.msg-text.overseer .rnd-rich p {
+  margin: 0 0 10px;
+}
+.rnd-rich :is(ul, ol) {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+.rnd-rich li + li {
+  margin-top: 4px;
+}
+.rnd-rich :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.brief-detail > .rnd-rich {
+  padding-left: 0;
+  border-left: none;
+}
+.rnd-rich .wf-md > :first-child {
+  margin-top: 0;
+}
+.msg-text.overseer .rnd-rich .wf-md > :last-child {
+  margin-bottom: 0;
+}
+.rnd-rich strong {
+  color: var(--text);
+}
+.rnd-text > .rnd-more,
+.needs .rnd-more {
+  align-self: flex-start;
 }
 .rnd-dot {
   flex: none;
@@ -1176,54 +1205,163 @@ a.ref {
   border-radius: 50%;
   background: var(--rnd-tone, var(--idle));
 }
-.rnd-count-upToYou,
-.rnd-item-upToYou {
+.rnd-tone-upToYou {
   --rnd-tone: var(--blocked);
 }
-.rnd-count-finished,
-.rnd-item-finished {
+.rnd-tone-finished,
+.rnd-tone-settled {
   --rnd-tone: var(--done);
 }
-.rnd-count-worthKnowing,
-.rnd-item-worthKnowing {
+.rnd-tone-worthKnowing {
   --rnd-tone: var(--ansi-red);
 }
-.rnd-count-stillGoing,
-.rnd-item-stillGoing {
+.rnd-tone-stillGoing {
   --rnd-tone: var(--working);
 }
-.rnd-count-decided {
-  --rnd-tone: var(--idle);
+.rnd-tone-stillGoing > :is(.rnd-item-head, .rnd-work-head) .rnd-dot {
+  border: 2px solid var(--rnd-tone);
+  background: none;
 }
-/* What needs you: on the blocked colour's soft ground, its answers as the
-   chat has them. */
+/* A part's name, and how much is in it. */
+.rnd-sec {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.rnd-sec-count {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+/* What needs you: on the blocked colour's soft ground. */
 .rnd-needs {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 6px;
   margin: 0 26px;
-  padding: 16px 18px;
+  padding: 14px 16px 8px;
   border-radius: var(--radius);
   background: var(--blocked-soft);
 }
-.msg-text.overseer .rnd-needs .sec-label {
+.msg-text.overseer .rnd-needs > .rnd-sec > * {
   color: var(--blocked);
+}
+.rnd-needs .rnd-sec-count {
+  font-weight: 600;
+}
+.rnd-needs.is-settled {
+  background: var(--sunken);
+}
+.msg-text.overseer .rnd-needs.is-settled > .rnd-sec > * {
+  color: var(--faint);
+}
+.rnd-elsewhere {
+  padding-bottom: 6px;
+}
+.rnd-calm {
+  margin: 0 26px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.msg-text.overseer .rnd-calm {
+  margin: 0 26px;
+}
+.rnd-calm > span {
+  margin-right: 4px;
+  color: var(--done);
+}
+.rnd-asks {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 .rnd-needs .needs {
   padding-left: 0;
   box-shadow: none;
 }
-/* What happened: a line a session, its dot, its name, its time at the
-   right, what it says muted under, its ids and session as small pills. */
+.msg-text.overseer .rnd-needs .needs-q {
+  font-size: 15px;
+}
 .rnd-happened {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px 26px 6px;
+  gap: 6px;
+  padding: 22px 26px 0;
 }
-.rnd-group + .rnd-group {
-  padding-top: 16px;
+.rnd-happened > .rnd-more {
+  margin: 6px 0 0 24px;
+}
+/* A line for each piece of work: its name, what there is of it at the
+   right, what sums it up under them; open, its items under its name. */
+.rnd-works {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rnd-work + .rnd-work {
   border-top: 1px solid var(--border);
+}
+.rnd-needs .rnd-work + .rnd-work {
+  border-top-color: color-mix(in srgb, var(--blocked) 22%, transparent);
+}
+.rnd-work-head {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: center;
+  box-sizing: border-box;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 11px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rnd-work-head:hover {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.rnd-work-head > .rnd-fold-chev {
+  color: var(--faint);
+}
+.rnd-work-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.rnd-work-ticket {
+  margin-left: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.rnd-work-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.rnd-work-sum {
+  grid-column: 2 / -1;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.rnd-work-body {
+  padding: 4px 0 18px 24px;
 }
 .rnd-items {
   display: flex;
@@ -1234,43 +1372,38 @@ a.ref {
   list-style: none;
 }
 .rnd-item {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  row-gap: 3px;
-  align-items: baseline;
-}
-.rnd-item > .rnd-dot {
-  width: 9px;
-  height: 9px;
-  align-self: center;
-}
-.rnd-item-stillGoing > .rnd-dot {
-  border: 2px solid var(--rnd-tone);
-  background: none;
-}
-.rnd-item-title {
-  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
-  font-size: 15px;
+}
+.rnd-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.rnd-item-kind {
   font-weight: 600;
-  color: var(--text);
+  color: var(--muted);
+}
+.rnd-item-session {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .rnd-item-at {
-  grid-column: 3;
+  margin-left: auto;
   font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--faint);
 }
 .msg-text.overseer .rnd-item-text {
-  grid-column: 2 / -1;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
 }
 .rnd-item-links {
-  grid-column: 2 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -1283,6 +1416,9 @@ a.ref {
 .chip.rnd-open:hover {
   border-color: var(--muted);
   color: var(--text);
+}
+.rnd-card [hidden] {
+  display: none;
 }
 /* What it decided for you: one line, open on a click. */
 .rnd-decided {
@@ -1314,7 +1450,12 @@ a.ref {
   flex: none;
   transition: transform 0.15s ease;
 }
-.rnd-fold[aria-expanded="true"] .rnd-fold-chev {
+@media (prefers-reduced-motion: reduce) {
+  .rnd-fold-chev {
+    transition: none;
+  }
+}
+[aria-expanded="true"] > .rnd-fold-chev {
   transform: rotate(90deg);
 }
 .rnd-fold-text {
@@ -1363,14 +1504,27 @@ a.ref {
     padding: 16px 16px 14px;
   }
   .msg-text.overseer .rnd-headline {
-    font-size: 20px;
+    font-size: 17px;
   }
   .rnd-needs {
-    margin: 0 12px;
-    padding: 14px;
+    margin: 0 8px;
+    padding: 12px 12px 6px;
+  }
+  .msg-text.overseer .rnd-calm {
+    margin: 0 16px;
   }
   .rnd-happened {
-    padding: 16px 16px 4px;
+    padding: 18px 16px 0;
+  }
+  /* What there is of a piece of work goes under its name. */
+  .rnd-work-head {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .rnd-work-count {
+    grid-column: 2;
+  }
+  .rnd-work-body {
+    padding-left: 0;
   }
   .rnd-decided {
     margin: 12px 16px 0;

@@ -2,14 +2,16 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{ThreadId, current};
 
-use desk_mobile_sound::State;
+use desk_mobile_sound::{Route, State};
 use desk_mobile_talk::place::{self, Peer, Place, typed};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::*;
+use crate::cloud::OnlyEnglish;
 use crate::scripted::{
-    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, loads, running, voices,
+    At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, TAKES_LONG, aloud,
+    loads, running, voices,
 };
 use crate::view::{End, Microphone, Reason};
 
@@ -62,6 +64,8 @@ struct Test {
     models: Arc<()>,
     /// The computer that makes the agent's voice.
     desk: Option<Arc<Desk>>,
+    /// They know that OpenAI hears a learner.
+    may_send: bool,
     begun: When,
     _folder: tempfile::TempDir,
 }
@@ -121,6 +125,7 @@ impl Test {
             id: Uuid::new_v4(),
             models: Arc::default(),
             desk: None,
+            may_send: true,
             begun: BEGUN,
             _folder: folder,
         }
@@ -136,6 +141,8 @@ impl Test {
                 let desk: Arc<dyn Computer> = Arc::new(At(Arc::clone(desk)));
                 (desk, "computer".to_owned())
             }),
+            may_send: self.may_send,
+            in_more: false,
             when: self.begun,
         };
         self.phone.is(running());
@@ -146,9 +153,9 @@ impl Test {
             start,
             place::way(&self.place),
             || Ok(sound),
-            move |events, opens| {
+            move |heard_in, events, opens| {
                 let says: Vec<_> = says.split('|').collect();
-                let voice = loads(&says, &reader, events, opens)?;
+                let voice = loads(&says, heard_in, &reader, events, opens)?;
                 Ok(Loaded::new(voice, models))
             },
         )
@@ -332,6 +339,178 @@ async fn an_agent_speaks_in_the_voice_of_the_phone_chosen_for_it() {
     assert_eq!(test.reader.last(), (Some("bf_emma".into()), Some(1.25)));
     assert!(desk.asked().is_empty());
     assert_eq!(test.view().lacks, None);
+}
+
+/// A computer where a language is learnt with `scout`.
+fn teaches() -> Arc<Desk> {
+    let desk = Desk::new();
+    let mut learns = voices();
+    learns["hears"] = json!(true);
+    learns["hearing"] =
+        json!([{ "place": "computer", "agent": "scout", "more": true, "learning": "pt-BR" }]);
+    desk.has(learns);
+    desk.hears_as("Eu não vou.");
+    desk
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_learner_is_heard_by_the_computer_or_else_here_and_is_told() {
+    let desk = teaches();
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo."]).await;
+    assert_eq!(test.view().only_english, None);
+    let heard = |text: &str| {
+        let heard = test.view().heard;
+        heard
+            .is_some_and(|heard| heard.is_final && heard.text == text)
+            .then_some(())
+    };
+    test.says().await;
+    until("what the computer heard", || heard("Eu não vou.")).await;
+    desk.next_heard(Comes::Refused(502, "unavailable"));
+    test.says().await;
+    until("what was heard here", || heard("You now vo.")).await;
+    let only_english = Some(OnlyEnglish::NotFetched);
+    until("being told", || {
+        (test.view().only_english == only_english).then_some(())
+    })
+    .await;
+    assert_eq!(desk.sounds().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_learner_says_again_just_after_a_reply_by_wire_is_sent_once() {
+    let sentence = "O trem sai da estação às oito.";
+    let desk = teaches();
+    desk.hears_as(sentence);
+    let (test, peer) = Test::talking_by(&desk, &["Oi, tudo bem?", sentence]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    // The phone's own voice says it, which a test can tell the end of.
+    desk.next(Comes::Refused(409, "no_credit"));
+    peer.say(delta(id, &format!("{sentence} "))).await;
+    peer.say(turn_end(id)).await;
+    test.reads(&[sentence]).await;
+    test.phone.plays_out();
+    // Sooner than is counted as theirs by the speaker.
+    test.phone.hears(0.0, Duration::from_millis(200));
+    test.says().await;
+    test.sent(2).await;
+    assert_eq!(test.view().heard.unwrap().text, sentence);
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(test.place.said().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_second_model_a_reply_that_openai_doesnt_hear_is_never_sent() {
+    let sentence = "O trem sai da estação às oito.";
+    let desk = teaches();
+    let (test, peer) = Test::talking_by(&desk, &["Hi.", "Oh trim sigh the stash own."]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    // The phone's own voice says it, which a test can tell the end of.
+    desk.next(Comes::Refused(409, "no_credit"));
+    peer.say(delta(id, &format!("{sentence} "))).await;
+    peer.say(turn_end(id)).await;
+    test.reads(&[sentence]).await;
+    desk.next_heard(Comes::Refused(502, "unavailable"));
+    // Its last words come back.
+    test.phone.hears(LOUD, Duration::from_millis(200));
+    test.phone.plays_out();
+    test.says().await;
+    let isnt_made_out = Some(crate::words::NOT_MADE_OUT.to_owned());
+    until("being told", || {
+        (test.view().notice == isnt_made_out).then_some(())
+    })
+    .await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!((test.saved().len(), desk.sounds().len()), (1, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_learner_who_wasnt_told_where_it_goes_is_heard_here() {
+    let desk = teaches();
+    let test = Test {
+        desk: Some(Arc::clone(&desk)),
+        may_send: false,
+        ..Test::new()
+    };
+    let (test, _peer) = test.talks_with(&["You now vo."]).await;
+    test.says().await;
+    test.sent(1).await;
+    assert_eq!(test.view().heard.unwrap().text, "You now vo.");
+    assert!(desk.sounds().is_empty());
+    assert_eq!(test.view().only_english, Some(OnlyEnglish::Next));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_learner_says_while_the_computer_hears_them_comes_after_it() {
+    let desk = teaches();
+    let (test, peer) = Test::talking_by(&desk, &["You now vo."]).await;
+    let (says_so, when) = oneshot::channel();
+    desk.next_heard(Comes::When(when));
+    test.says().await;
+    until("being given it", || {
+        (desk.sounds().len() == 1).then_some(())
+    })
+    .await;
+    until("being told so", || test.view().is_heard_there.then_some(())).await;
+    desk.hears_as("Eu fico.");
+    test.says().await;
+    sleep(Duration::from_millis(200)).await;
+    assert!(test.place.said().is_empty() && desk.sounds().len() == 1);
+    says_so.send(()).unwrap();
+    let first = test.sent(1).await;
+    until("being heard too", || {
+        let texts: Vec<_> = test.saved().into_iter().map(|(text, _)| text).collect();
+        (texts == ["Eu não vou.", "Eu fico."]).then_some(())
+    })
+    .await;
+    assert_eq!(desk.sounds().len(), 2);
+    // It is sent only once the agent is done with the first.
+    peer.say(turn_end(first)).await;
+    test.sent(2).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_ended_while_the_computer_hears_it_is_left_as_the_phone_heard_it() {
+    let desk = teaches();
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo."]).await;
+    test.talks.asks(Person::Listen(Listening::Held)).unwrap();
+    test.talks.asks(Person::Hold(true)).unwrap();
+    until("holding", || test.view().is_held.then_some(())).await;
+    test.phone.hears(LOUD, WORD);
+    desk.next_heard(Comes::Never);
+    test.talks.asks(Person::Hold(false)).unwrap();
+    until("being given it", || {
+        (desk.sounds().len() == 1).then_some(())
+    })
+    .await;
+    test.talks.end(Ending::default());
+    test.comes_to(Phase::Ended).await;
+    let left = ("You now vo.".to_owned(), Standing::Refused);
+    assert_eq!(test.saved(), [left]);
+}
+
+/// The computer's time is on top of the phone's own, which here takes most of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_said_while_the_computer_heard_them_isnt_lost_at_the_end() {
+    let desk = teaches();
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo.", TAKES_LONG]).await;
+    desk.next_heard(Comes::Never);
+    test.says().await;
+    until("being given it", || {
+        (desk.sounds().len() == 1).then_some(())
+    })
+    .await;
+    test.says().await;
+    test.talks.end(Ending::default());
+    test.comes_to(Phase::Ended).await;
+    let left: Vec<_> = test.saved().into_iter().map(|(text, _)| text).collect();
+    let left = left.join(" ");
+    assert!(
+        left.contains("You now vo.") && left.contains(TAKES_LONG),
+        "{left}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -552,6 +731,100 @@ async fn held_to_talk_only_what_is_held_is_heard() {
     test.sent(1).await;
 }
 
+/// Has Desk speak by the phone's own speaker, and be long done with its tone.
+async fn speaks_aloud(test: &Test) {
+    test.phone.is(aloud(Route::Phone));
+    sleep(Duration::from_millis(500)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn aloud_desk_never_answers_itself_and_who_holds_over_it_is_heard() {
+    let (test, peer) = Test::talking(&["How is the build?", "And the tests?"]).await;
+    speaks_aloud(&test).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    peer.say(delta(id, "It is all green. ")).await;
+    test.reads(&["It is all green."]).await;
+    test.says().await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(test.place.said().len(), 1);
+    assert_eq!(test.phone.still_plays(), 1, "nor does it cut itself short");
+    test.talks.asks(Person::Hold(true)).unwrap();
+    until("its silence", || {
+        (test.phone.still_plays() == 0).then_some(())
+    })
+    .await;
+    // Sooner than the whole tail is over.
+    sleep(Duration::from_millis(200)).await;
+    test.phone.hears(LOUD, WORD);
+    test.talks.asks(Person::Hold(false)).unwrap();
+    test.sent(2).await;
+}
+
+/// One whose agent's whole answer is ready, and waits for the person, who began
+/// to talk as it was made.
+async fn answer_waits(desk: &Arc<Desk>) -> (Test, Peer) {
+    let says = ["How is the build?", "And the tests?"];
+    let (test, peer) = Test::talking_by(desk, &says).await;
+    speaks_aloud(&test).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    let (is_made, made) = oneshot::channel();
+    desk.next(Comes::When(made));
+    peer.say(delta(id, "It is all green. ")).await;
+    // What they say next is sent only once the agent is done with this.
+    peer.say(turn_end(id)).await;
+    until("its being made", || (desk.asked().len() == 1).then_some(())).await;
+    // Enough to be known to talk, and too little to be known to be a person.
+    test.phone.hears(LOUD, Duration::from_millis(300));
+    until("being heard", || test.view().hears.then_some(())).await;
+    is_made.send(()).unwrap();
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(own(&test.phone), 0, "it is ready, and waits");
+    (test, peer)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_talks_as_the_answer_is_ready_is_heard_to_their_end() {
+    let (test, _peer) = answer_waits(&Desk::new()).await;
+    test.says().await;
+    test.sent(2).await;
+    assert_eq!(own(&test.phone), 0, "and isn't said over them");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn muted_as_the_answer_waits_what_they_said_is_sent() {
+    let (test, _peer) = answer_waits(&Desk::new()).await;
+    test.talks.asks(Person::Mute(true)).unwrap();
+    test.sent(2).await;
+    assert_eq!(own(&test.phone), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_waited_as_a_call_came_is_read_out_once_after_it() {
+    let desk = Desk::new();
+    let (test, _peer) = answer_waits(&desk).await;
+    test.phone.pauses();
+    until("what they said being known", || {
+        test.view()
+            .heard
+            .filter(|heard| heard.is_final)
+            .filter(|heard| heard.text == "And the tests?")
+    })
+    .await;
+    assert_eq!(own(&test.phone), 0, "nothing is said on a call");
+    test.phone.is(aloud(Route::Phone));
+    until("its voice", || (own(&test.phone) > 0).then_some(())).await;
+    until("its end", || {
+        test.phone.plays_out();
+        (test.view().phase == Phase::Listening).then_some(())
+    })
+    .await;
+    assert_eq!(own(&test.phone), 1);
+    assert_eq!(test.read(), ["Where were we."]);
+    assert_eq!(test.place.said().len(), 1, "a call leaves it to them");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_end_turns_the_microphone_off_at_once_and_gives_the_messages_back() {
     let (mut test, _peer) = Test::talking(&["How is the build?"]).await;
@@ -611,6 +884,8 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         listens: None,
         held: vec![typed("Held.")],
         speaker: None,
+        may_send: false,
+        in_more: false,
         when: BEGUN,
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
@@ -619,7 +894,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         start("scout"),
         place::way(&test.place),
         || Err("no microphone".to_owned()),
-        move |_, _| {
+        move |_, _, _| {
             loads.store(true, Ordering::SeqCst);
             Err(eyre::eyre!("no voice"))
         },
@@ -632,7 +907,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
     test.place.connects(Err(desk_mobile_core::Why::NeverLeft));
     let sound: SharedSound = test.phone.clone();
     let way = place::way(&test.place);
-    let loads = |_, _| Err(eyre::eyre!("no voice"));
+    let loads = |_, _, _| Err(eyre::eyre!("no voice"));
     test.talks
         .start(start("scout"), way, || Ok(sound), loads)
         .unwrap();
@@ -893,12 +1168,17 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         listens: None,
         held: vec![typed("Held.")],
         speaker: None,
+        may_send: false,
+        in_more: false,
         when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
     let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
     let reader = Arc::clone(&test.reader);
-    let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
+    let loads = move |heard_in, events, opens| {
+        let voice = loads(&["Hi"], heard_in, &reader, events, opens)?;
+        Ok(Loaded::new(voice, ()))
+    };
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
     test.comes_to(Phase::Listening).await;
@@ -951,11 +1231,13 @@ impl Test {
             listens: None,
             held: Vec::new(),
             speaker: None,
+            may_send: false,
+            in_more: false,
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
-        let loads = move |events, opens| {
-            let voice = loads(&["Hi"], &reader, events, opens)?;
+        let loads = move |heard_in, events, opens| {
+            let voice = loads(&["Hi"], heard_in, &reader, events, opens)?;
             Ok(Loaded::new(voice, Mutex::new(Slow(slow))))
         };
         let way = place::way(&self.place);
@@ -1149,9 +1431,11 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             listens,
             held: Vec::new(),
             speaker: None,
+            may_send: false,
+            in_more: false,
             when: BEGUN,
         };
-        let never = |_, _| -> Result<Loaded> { unreachable!() };
+        let never = |_, _, _| -> Result<Loaded> { unreachable!() };
         let way = place::way(&test.place);
         test.talks.start(start, way, || unreachable!(), never)
     };

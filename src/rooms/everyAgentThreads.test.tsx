@@ -89,12 +89,12 @@ const open = async (agent: typeof ordinary, features: string[] | null) => {
  *  window lays them out. */
 function ChatAndThread() {
   const thread = useThreadPanel();
-  const layout = useThreadsLayout(thread ? 1 : 0);
+  const layout = useThreadsLayout(thread ? 1 : 0, !!thread);
   return (
     <>
       <Rooms />
-      <ThreadsDock layout={layout} />
       {thread?.element}
+      <ThreadsDock layout={layout} />
     </>
   );
 }

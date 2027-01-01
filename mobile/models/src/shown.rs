@@ -58,6 +58,9 @@ pub struct Shown {
     pub on_disk: u64,
     /// Whether a conversation uses them, so that they can't be removed.
     pub in_use: bool,
+    /// The model for more languages is here and couldn't be loaded, and isn't
+    /// tried again before the person asks for it, or for a while.
+    pub cant_load: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -1,6 +1,4 @@
-/* The Threads view (DW-1231): between Desk's sidebar and an Agent's chat,
-   a list of its threads, a short line each; closed, a slim bar of its own with the
-   Threads icon. The thread open is the stage's far right column. */
+/* The Threads view (DW-1231): an Agent's threads, on the far right of its chat. */
 
 .threads {
   flex: none;
@@ -11,6 +9,9 @@
 .threads-alone {
   flex: 1;
 }
+.threads[hidden] {
+  display: none;
+}
 
 .threads-list {
   container: threads-list / inline-size;
@@ -18,13 +19,13 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   background: var(--bg);
 }
 .threads-alone .threads-list {
   flex: 1;
   min-width: 0;
-  border-right: 0;
+  border-left: 0;
 }
 .threads-head {
   display: flex;
@@ -97,14 +98,15 @@
 }
 
 .threads-tabs {
+  --fade: 20px;
   display: flex;
   gap: 11px;
   margin: 12px 14px 0 18px;
   border-bottom: 1px solid var(--border);
-  padding-right: 20px;
+  padding-right: var(--fade);
   overflow-x: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(to right, var(--text) calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, var(--text) calc(100% - var(--fade)), transparent);
 }
 .threads-tabs button {
   flex: none;
@@ -152,6 +154,14 @@
   .threads-total {
     display: none;
   }
+  .threads-tabs {
+    --fade: 12px;
+    gap: 8px;
+  }
+  .threads-tabs button {
+    font-size: 13px;
+  }
+  .threads-tab-running .threads-tab-count,
   .threads-tab-mine .threads-tab-count {
     display: none;
   }
@@ -470,7 +480,7 @@
   align-items: center;
   gap: 6px;
   padding: calc(var(--title-h) + 2px) 0 14px;
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   background: var(--sunken);
 }
 .threads-bar-open,

@@ -7,6 +7,8 @@
 mod asked;
 mod cloud;
 mod ear;
+#[cfg(test)]
+mod echo_tests;
 mod engine;
 mod hears;
 mod log;

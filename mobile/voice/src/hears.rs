@@ -28,7 +28,15 @@ impl Hears {
     }
 
     fn tells(&self, voice: Voice) {
+        let is_talked_to = match voice {
+            Voice::Hears(true) => Some(true),
+            Voice::Said(..) | Voice::Unclear | Voice::Nothing => Some(false),
+            _ => None,
+        };
         let _ = self.tells.send(voice);
+        if let Some(on) = is_talked_to {
+            self.ear.is_talked_to(on);
+        }
     }
 }
 
@@ -100,7 +108,11 @@ impl VoiceEvents for Hears {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scripted::Phone;
+    use std::time::Duration;
+
+    use desk_mobile_sound::Route;
+
+    use crate::scripted::{Phone, RATE, aloud};
 
     #[test]
     fn someone_else_heard_says_nothing_to_the_agent() {
@@ -110,5 +122,23 @@ mod tests {
         assert!(told.try_recv().is_err());
         hears.heard(Who::Someone);
         assert_eq!(told.try_recv(), Ok(Voice::Nothing));
+    }
+
+    #[test]
+    fn desk_waits_until_it_is_known_what_came_of_who_talks_not_for_a_pause() {
+        let phone = Phone::new();
+        phone.is(aloud(Route::Phone));
+        let ear = Ear::on(phone.clone(), || {});
+        let hears = Hears::new(mpsc::unbounded_channel().0, Arc::clone(&ear));
+        hears.hearing(true);
+        hears.hearing(false);
+        let given = std::thread::scope(|scope| {
+            scope.spawn(|| ear.play(&[1.0; 10], RATE, Box::new(|| {})));
+            std::thread::sleep(Duration::from_millis(200));
+            let given = phone.said().len();
+            hears.unclear();
+            given
+        });
+        assert_eq!((given, phone.said().len()), (0, 1));
     }
 }

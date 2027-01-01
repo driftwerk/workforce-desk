@@ -106,6 +106,15 @@ private struct ShowCheck {
     }
   }
 
+  /// Whether mobile-ios.yml says that it saw the picture, waited for a while
+  /// longer: a busy Mac can take many seconds over each look at the screen.
+  private func seen(tries: Int = 30, _ told: @escaping (Bool) -> Void) {
+    let said = folder.appendingPathComponent("show-check-seen.txt")
+    if FileManager.default.fileExists(atPath: said.path) { return told(true) }
+    guard tries > 0 else { return told(false) }
+    after(1) { seen(tries: tries - 1, told) }
+  }
+
   /// Shows a red picture, which mobile-ios.yml looks for on the screen.
   private func view(_ told: @escaping Told) {
     let size = CGSize(width: 600, height: 600)
@@ -125,19 +134,26 @@ private struct ShowCheck {
     front { viewer?.begin(over: $0) }
     after(12) {
       guard closed.isEmpty else { return told("the viewer was given up on") }
-      let center = NotificationCenter.default
-      center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-      let wasCovered = isCovered()
-      center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-      guard wasCovered, !isCovered() else {
-        return told("what is viewed isn't covered in the app switcher, or stays so")
-      }
-      front { top in
-        guard let shown = top as? QLPreviewController else { return told("the viewer isn't shown") }
-        // Nor is it told of closing: Desk is to see that for itself.
-        shown.delegate = nil
-        shown.dismiss(animated: true)
-        after(3) { told(closed == [true] ? nil : "the viewer, closed, came to \(closed)") }
+      seen { wasSeen in
+        guard wasSeen else {
+          front { $0?.dismiss(animated: true) }
+          return after(3) { told("the picture wasn't seen on the screen") }
+        }
+        let center = NotificationCenter.default
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        let wasCovered = isCovered()
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        guard wasCovered, !isCovered() else {
+          return told("what is viewed isn't covered in the app switcher, or stays so")
+        }
+        front { top in
+          guard let shown = top as? QLPreviewController
+          else { return told("the viewer isn't shown") }
+          // Nor is it told of closing: Desk is to see that for itself.
+          shown.delegate = nil
+          shown.dismiss(animated: true)
+          after(3) { told(closed == [true] ? nil : "the viewer, closed, came to \(closed)") }
+        }
       }
     }
   }

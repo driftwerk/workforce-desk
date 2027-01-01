@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { agentOn } from "./agents";
 import { CantTalk, choose, endTalking, FOLLOWS_AGAIN_MS, followingTalk, startTalking, useChats } from "./chat";
+import { isLearntWith, isTold, told } from "./hearing";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
 import { holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
@@ -30,8 +31,9 @@ export const isEnd = (why: TalkEnd | TalkPause | null): why is TalkEnd => why !=
 /** How a spoken conversation stands, for the person: one thing at a time, the
  *  microphone apart. `ending`, it takes in nothing more, though Desk may still
  *  say why it ends; `resting`, it waits for them to press, and `asking`, for
- *  their answer. A phase this page doesn't know is `unknown`. */
-export type Stand = "starting" | "listening" | "hearing" | "resting" | "thinking" | "asking" | "speaking" | "muted" | "paused" | "ending" | "ended" | "unknown";
+ *  their answer; `makingOut`, what they said is with OpenAI. A phase this page
+ *  doesn't know is `unknown`. */
+export type Stand = "starting" | "listening" | "hearing" | "makingOut" | "resting" | "thinking" | "asking" | "speaking" | "muted" | "paused" | "ending" | "ended" | "unknown";
 
 const PHASES: ReadonlySet<string> = new Set<TalkView["phase"]>(["starting", "listening", "thinking", "speaking", "paused", "ended"]);
 
@@ -45,7 +47,7 @@ export const waitsForThem = (view: TalkView | null, isAnswered: boolean): boolea
 export const standOf = (view: TalkView | null, isAnswered = false): Stand => {
   if (!view) return "starting";
   if (!PHASES.has(view.phase)) return "unknown";
-  const { phase, why, microphone, listens, isHeld, hears } = view;
+  const { phase, why, microphone, listens, isHeld, hears, isHeardThere } = view;
   if (phase === "ended") return "ended";
   if (isEnd(why)) return "ending";
   const heard = hears ? "hearing" : "listening";
@@ -54,6 +56,7 @@ export const standOf = (view: TalkView | null, isAnswered = false): Stand => {
   if (phase !== "listening") return phase;
   if (microphone === "muted") return "muted";
   if (microphone === "off") return "starting";
+  if (isHeardThere && !hears && !isHeld) return "makingOut";
   if (listens === "held" && !isHeld) return "resting";
   return heard;
 };
@@ -70,7 +73,8 @@ export const useStand = (view: TalkView | null, isAnswered = false): { stand: St
 export type Refusal = "unreached" | "notConnected" | "another" | "readOnly" | "gone" | "notOver" | "noSound" | "failed";
 
 /** Where beginning to talk stands: it is under way, waits for the person to
- *  have the voice fetched or to know what the microphone is for, or can't. */
+ *  have the voice fetched or to know what the microphone is for and where what
+ *  they say goes, or can't. */
 export type Step = { type: "begins" } | { type: "fetch" } | { type: "explain" } | { type: "refused"; why: Refusal };
 
 interface Talking {
@@ -88,6 +92,7 @@ interface Talking {
 const LISTENS = "talk-listens";
 /** Kept once the microphone has been on: the person knows what it's for. */
 const KNOWN = "talk-known";
+
 /** Kept while the person is still to be told of an end, over a reload. */
 const UNTOLD = "talk-untold";
 /** How long the last conversation is given to close. */
@@ -117,6 +122,18 @@ const comesTo = (is: () => boolean, within: number): Promise<boolean> =>
 
 /** Whether something the person can see to keeps the phone from `place`. */
 const isKeptFrom = (place: Place): boolean => (isWorkspace(place) ? workspaceTrouble(place.state) : troubleWith(place)) !== null;
+
+const isKnown = (): boolean => localStorage.getItem(KNOWN) !== null;
+
+/** Whether the person is still to be told that what they say to the agent at
+ *  `key` goes to OpenAI. */
+const isSentUntold = (key: string): boolean => {
+  const { place, id } = partsOf(key);
+  return !isTold() && isLearntWith(placeOf(place), id);
+};
+
+/** Whether that is all that the person is still to be told. */
+export const isOnlySentUntold = (key: string): boolean => isKnown() && isSentUntold(key);
 
 /** What keeps the person from talking with the agent at `key`, as far as the
  *  page knows. */
@@ -164,7 +181,7 @@ const begin = async (key: string, knows: boolean, go: Go): Promise<void> => {
   if (why) return steps(key, { type: "refused", why });
   const set = setOf(useSpeech.getState().speech, "talk");
   if (set && set.step.type !== "ready") return steps(key, { type: "fetch" });
-  if (!knows && !localStorage.getItem(KNOWN)) return steps(key, { type: "explain" });
+  if ((!knows && !isKnown()) || isSentUntold(key)) return steps(key, { type: "explain" });
   steps(key, { type: "begins" });
   await followingTalk();
   const isClosed = await comesTo(() => running() === null || go.isCalledOff, CLOSES_MS);
@@ -196,6 +213,13 @@ export const start = (key: string, knows = false): void => {
     .finally(() => {
       if (now === go) now = null;
     });
+};
+
+/** Begins it once the person was told what comes of what they say; `ofOpenAI`,
+ *  that it goes there. */
+export const startTold = (key: string, ofOpenAI: boolean): void => {
+  if (ofOpenAI) told();
+  start(key, true);
 };
 
 const ends = async (): Promise<void> => {

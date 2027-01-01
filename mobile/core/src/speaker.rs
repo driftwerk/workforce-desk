@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use desk_mobile_link::{Answer, State};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -73,6 +74,13 @@ impl Speaker {
         Ok(link.request(method, target, body).await?)
     }
 
+    /// Has it hear `sound`, a WAV file, of someone learning a language with
+    /// `agent` of the place.
+    pub async fn hear(&self, agent: &str, sound: Bytes) -> Result<Answer, Unanswered> {
+        let target = hears(&self.place, agent);
+        self.ask("POST", &target, Some(("audio/wav", sound))).await
+    }
+
     /// Its voices as they were last known.
     pub fn voices(&self) -> Result<Option<String>, String> {
         self.computers.read(self.id, Name::Voices)
@@ -90,5 +98,27 @@ impl Speaker {
 
     pub fn keep_voices(&self, voices: &str) -> Result<(), String> {
         self.computers.save(self.id, Name::Voices, voices)
+    }
+}
+
+fn hears(place: &str, agent: &str) -> String {
+    let [place, agent] = [place, agent].map(|of| utf8_percent_encode(of, NON_ALPHANUMERIC));
+    format!("/api/desk/voices/hear?place={place}&agent={agent}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_learner_is_heard_for_one_agent_of_one_place() {
+        assert_eq!(
+            hears("https://hub.example.com", "nova"),
+            "/api/desk/voices/hear?place=https%3A%2F%2Fhub%2Eexample%2Ecom&agent=nova"
+        );
+        assert_eq!(
+            hears("computer", "a&agent=b c"),
+            "/api/desk/voices/hear?place=computer&agent=a%26agent%3Db%20c"
+        );
     }
 }

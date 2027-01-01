@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
+import { BAR_PX, columnsOpen, coversMain, crowded, LIST_MAX, LIST_MIN, layoutOf, MAIN_MIN, stageMin } from "./layout";
 
-// Where the list sits: folded, beside main and the columns on its right (the
-// thread open among them), or in their place.
+// Where the list sits: folded, on the right of main and the columns beside
+// it (the thread open among them), put by for the thread, or in their place.
 
 describe("layoutOf", () => {
-  const at = (window: number, columns = 0, open = true) => layoutOf({ open, window, side: 280, columns });
+  const at = (window: number, columns = 0, open = true, thread = false) => layoutOf({ open, window, side: 280, columns, thread });
 
   it("folds to the bar while closed, whatever the width", () => {
     expect(at(1440, 1, false)).toEqual({ kind: "closed" });
@@ -17,11 +17,35 @@ describe("layoutOf", () => {
     expect(layoutOf({ open: true, window: 1200, side: 420 })).toEqual({ kind: "beside", list: 1200 - 420 - MAIN_MIN });
   });
 
-  it("lists at its narrowest beside the thread open and main while they fit, else takes their place", () => {
+  it("lists at its narrowest beside the columns and main while they fit, else takes their place", () => {
     expect(at(1440, 1)).toEqual({ kind: "beside", list: LIST_MIN });
     expect(at(280 + LIST_MIN + stageMin(1), 1)).toEqual({ kind: "beside", list: LIST_MIN });
     expect(at(280 + LIST_MIN + stageMin(1) - 1, 1)).toEqual({ kind: "alone" });
     expect(at(1440, 2)).toEqual({ kind: "alone" });
+  });
+
+  it("puts the list by for the thread open where they don't both fit, the thread showing in its place", () => {
+    expect(at(280 + LIST_MIN + stageMin(1), 1, true, true)).toEqual({ kind: "beside", list: LIST_MIN });
+    expect(at(280 + LIST_MIN + stageMin(1) - 1, 1, true, true)).toEqual({ kind: "swapped" });
+    expect(at(1440, 2, true, true)).toEqual({ kind: "swapped" });
+    expect(at(1100, 1, true, true)).toEqual({ kind: "swapped" });
+  });
+
+  it("puts the list by only where the stage holds main and the thread beside the bar it folds to", () => {
+    const side = 400;
+    const swaps = (window: number) => layoutOf({ open: true, window, side, columns: 1, thread: true }).kind;
+    expect(swaps(side + stageMin(1) + BAR_PX)).toBe("swapped");
+    expect(swaps(side + stageMin(1) + BAR_PX - 1)).toBe("alone");
+  });
+
+  it("takes the place of main and its columns where it wouldn't fit even without the thread", () => {
+    expect(at(280 + LIST_MIN + stageMin(1) - 1, 2, true, true)).toEqual({ kind: "alone" });
+    expect(at(1200, 2, true, true)).toEqual({ kind: "alone" });
+  });
+
+  it("covers main in a narrow window even with a thread open, and folds whatever is open", () => {
+    expect(at(1099, 1, true, true)).toEqual({ kind: "alone" });
+    expect(at(1200, 1, false, true)).toEqual({ kind: "closed" });
   });
 
   it("takes main's place in a narrow window", () => {
@@ -36,7 +60,7 @@ describe("layoutOf", () => {
   });
 
   it("says when main is out of sight", () => {
-    expect([at(1440), at(1440, 2), at(800), at(1440, 1, false)].map(coversMain)).toEqual([false, true, true, false]);
+    expect([at(1440), at(1440, 2), at(800), at(1440, 1, false), at(1200, 1, true, true)].map(coversMain)).toEqual([false, true, true, false, false]);
   });
 
   it("knows the least room main and its columns take", () => {
@@ -46,11 +70,20 @@ describe("layoutOf", () => {
 });
 
 describe("crowded", () => {
-  it("is a window where one column would leave main less than its least", () => {
-    expect(crowded(800, 260)).toBe(true);
-    expect(crowded(260 + stageMin(1) - 1, 260)).toBe(true);
-    expect(crowded(260 + stageMin(1), 260)).toBe(false);
-    expect(crowded(1100, 260)).toBe(false);
+  const at = (window: number, columns = 1, bar = false) => crowded({ window, side: 260, columns, bar });
+  it("is a window where the columns open would leave main less than its least", () => {
+    expect(at(800)).toBe(true);
+    expect(at(260 + stageMin(1) - 1)).toBe(true);
+    expect(at(260 + stageMin(1))).toBe(false);
+    expect(at(1100)).toBe(false);
+    expect(at(1200, 2)).toBe(true);
+    expect(at(260 + stageMin(2), 2)).toBe(false);
+  });
+
+  it("counts the folded view's bar, so main keeps its least beside it", () => {
+    expect(at(260 + stageMin(1), 1, true)).toBe(true);
+    expect(at(260 + stageMin(1) + BAR_PX, 1, true)).toBe(false);
+    expect(at(260 + stageMin(2) + BAR_PX - 1, 2, true)).toBe(true);
   });
 });
 

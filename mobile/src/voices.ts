@@ -28,6 +28,17 @@ export interface AgentVoice {
   speed: number;
 }
 
+/** What an agent is heard in, which is chosen in Desk on the computer. */
+export interface AgentHearing {
+  place: string;
+  agent: string;
+  /** More languages than English. */
+  more: boolean;
+  /** The one that the person learns with it, by its code: OpenAI hears them
+   *  then. */
+  learning: string | null;
+}
+
 export interface Listed {
   id: string;
   name: string;
@@ -57,6 +68,11 @@ export interface Voices {
   agents: AgentVoice[];
   custom: CustomVoice[];
   providers: Provider[];
+  /** What agents are heard in, but for those in English; an older Desk doesn't
+   *  say. */
+  hearing?: AgentHearing[];
+  /** Whether the computer has a key to have learners heard with. */
+  hears?: boolean;
 }
 
 /** An agent, by where the computer that speaks for it keeps its voice. */
@@ -156,10 +172,12 @@ export const useSpeaker = (place: Place | undefined): Speaker | null => {
   return place ? speakerAmong(place, computers, chosen) : null;
 };
 
-/** The computer that speaks for the agents at `place` in a conversation begun
- *  now: the one its voice screens show. */
-export const speakerFor = (place: Place | undefined): string | undefined =>
-  place && speakerAmong(place, paired(useComputers.getState().list), useVoices.getState().speaker)?.computer.id;
+/** Who makes the voices of the agents at `place` in a conversation begun now:
+ *  the one its voice screens show. */
+export const speakerNow = (place: Place | undefined): Speaker | null =>
+  place ? speakerAmong(place, paired(useComputers.getState().list), useVoices.getState().speaker) : null;
+
+export const speakerFor = (place: Place | undefined): string | undefined => speakerNow(place)?.computer.id;
 
 export const chooseSpeaker = (computer: string): void => {
   localStorage.setItem(SPEAKER, computer);
