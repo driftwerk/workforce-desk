@@ -47,7 +47,7 @@ export const endWords = (why: TalkEnd | null, name: string, place: string): Told
     case "mayNotHear":
       return { title: `This phone may not listen to ${name}`, text: "Allow it in Desk on your computer, then talk again." };
     case "updateDesk":
-      return { title: `Desk on ${place} is too old`, text: "Update Desk there, then talk again." };
+      return { title: `Talking needs a newer Desk on ${place}`, text: "Update Desk there, then talk again. You can still write to its agents." };
     case "tooOld":
       return { title: `${place} is too old to talk with`, text: "Ask its admin to update it. You can still write to its agents." };
     case "removed":
@@ -166,7 +166,7 @@ export const standWords = (stand: Stand, view: TalkView | null, name: string): s
 
 /** What VoiceOver says of itself. What it says aloud while the microphone
  *  listens could be taken for the person's words, and would run over Desk's
- *  voice: what goes on then, Desk's tone and voice say. */
+ *  voice: what goes on then, Desk's voice says. */
 export const spokenUp = (stand: Stand, view: TalkView | null, name: string, place: string): string | null => {
   if (view?.saying || view?.microphone === "on") return null;
   switch (stand) {

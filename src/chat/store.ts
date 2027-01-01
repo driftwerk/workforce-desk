@@ -95,6 +95,8 @@ interface ChatStore {
   hubFeatures: Record<string, ReadonlySet<string>>;
   learnFeatures: (hubId: string, features: ReadonlySet<string>) => void;
   setHubs: (hubs: HubAccount[]) => void;
+  /** Whether `hubs` is the list as read, not just empty so far. */
+  hubsRead: boolean;
   refreshRoster: () => Promise<void>;
   /** Agents being built again on their hub (a new name or instructions),
    *  by key: until they serve, the hub doesn't list them, and a roster read
@@ -828,6 +830,7 @@ export const useChat = create<ChatStore>((set, get) => ({
       return same ? s : { hubFeatures: { ...s.hubFeatures, [hubId]: features } };
     }),
   rosterRead: false,
+  hubsRead: false,
   setHubs: (hubs) => {
     const before = get().hubs;
     /** Conversations on a hub Desk now reaches with another token (paired
@@ -844,6 +847,7 @@ export const useChat = create<ChatStore>((set, get) => ({
     }
     set((s) => ({
       hubs,
+      hubsRead: true,
       histories: Object.fromEntries(Object.entries(s.histories).filter(([key]) => hubs.some((h) => key.startsWith(`${h.id}/`)))),
       // On a hub that isn't paired any more, the side panel's agent is gone.
       panelAgent: hubs.some((h) => s.panelAgent?.startsWith(`${h.id}/`)) ? s.panelAgent : null,
