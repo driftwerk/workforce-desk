@@ -483,7 +483,8 @@ pub trait Ears: Send {
 struct OnDevice {
     wake: Wake,
     asr: OfflineRecognizer,
-    models: Models,
+    /// Where `multi` is loaded from; none where `asr` is all that is heard with.
+    models: Option<Models>,
     /// Parakeet v3, while an agent hears in more than English.
     multi: Option<OfflineRecognizer>,
 }
@@ -532,11 +533,14 @@ impl Ears for OnDevice {
             }
             return;
         }
-        if self.multi.is_some() || !self.models.installed(&ASR_MULTI) {
+        let Some(models) = self.models.as_ref().filter(|m| m.installed(&ASR_MULTI)) else {
+            return;
+        };
+        if self.multi.is_some() {
             return;
         }
         let started = Instant::now();
-        match recognizer(&self.models, &ASR_MULTI) {
+        match recognizer(models, &ASR_MULTI) {
             Ok(r) => {
                 tracing::info!(took = ?started.elapsed(), "voice: multilingual recognition loaded");
                 self.multi = Some(r);
@@ -577,6 +581,16 @@ impl Transcriber {
             .get_result()
             .map(|r| r.text.trim().to_string())
             .unwrap_or_default()
+    }
+}
+
+/// What a conversation held open is heard with and how its turns end, `pace`
+/// being how they do in English. [`ASR_MULTI`] hears English too.
+fn hears_with(hearing: Hearing, has_more: bool, pace: Pace) -> (&'static Model, Pace) {
+    match (hearing.is_english(), has_more) {
+        (true, _) => (&ASR, pace),
+        (false, true) => (&ASR_MULTI, Pace::LEARNER),
+        (false, false) => (&ASR, Pace::LEARNER),
     }
 }
 
@@ -780,22 +794,35 @@ impl Listener {
         let ears = OnDevice {
             wake: Wake::new(models)?,
             asr: recognizer(models, &ASR)?,
-            models: models.clone(),
+            models: Some(models.clone()),
             multi: None,
         };
         Ok(Self::with_ears(Box::new(ears), timing, now))
     }
 
-    /// A listener for conversations held open, whose turns end at `pace`. It
-    /// listens for no names, and needs no model for them.
-    pub fn held_open(models: &Models, pace: Pace, timing: Timing, now: Instant) -> Result<Self> {
+    /// A listener for conversations held open and heard in `hearing`, whose
+    /// turns end at `pace` in English and wait as a learner's do in anything
+    /// else. It listens for no names, and needs no model for them. Of the
+    /// recognisers it loads one: [`ASR_MULTI`] only where `has_more` says that
+    /// it is there, without which only English is understood here.
+    pub fn held_open(
+        models: &Models,
+        hearing: Hearing,
+        has_more: bool,
+        pace: Pace,
+        timing: Timing,
+        now: Instant,
+    ) -> Result<Self> {
+        let (asr, pace) = hears_with(hearing, has_more, pace);
         let ears = OnDevice {
             wake: Wake::nameless(models, pace.look)?,
-            asr: recognizer(models, &ASR)?,
-            models: models.clone(),
+            asr: recognizer(models, asr)?,
+            models: None,
             multi: None,
         };
-        Ok(Self::with_ears(Box::new(ears), timing, now).with_pace(pace))
+        let mut listener = Self::with_ears(Box::new(ears), timing, now).with_pace(pace);
+        listener.claim_hearing = hearing;
+        Ok(listener)
     }
 
     /// A listener on `ears`.
@@ -1823,6 +1850,21 @@ mod tests {
         assert_eq!(kokoro_speed(Some(3.0)), 2.0);
         for own_pace in [None, Some(0.0), Some(-1.0), Some(f32::NAN)] {
             assert_eq!(kokoro_speed(own_pace), 1.0, "{own_pace:?}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_held_open_is_heard_with_one_recogniser() {
+        let with = |hearing, has_more| {
+            let (asr, pace) = hears_with(hearing, has_more, Pace::TALK);
+            (asr.id, pace)
+        };
+        for has_more in [false, true] {
+            assert_eq!(with(Hearing::English, has_more), (ASR.id, Pace::TALK));
+        }
+        for hearing in [Hearing::Multilingual, LEARNING] {
+            assert_eq!(with(hearing, true), (ASR_MULTI.id, Pace::LEARNER));
+            assert_eq!(with(hearing, false), (ASR.id, Pace::LEARNER));
         }
     }
 

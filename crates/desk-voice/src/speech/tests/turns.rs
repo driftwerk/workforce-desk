@@ -247,6 +247,17 @@ fn a_turn_in_another_language_waits_longer() {
 }
 
 #[test]
+fn a_conversation_at_a_learners_pace_goes_through_a_pause_to_think() {
+    let says = ["Bom dia,", "Bom dia, tudo bem?"];
+    let mut talk = Talk::with(&says, |listener| listener.with_pace(Pace::LEARNER));
+    talk.talks(1_000);
+    assert_eq!(talk.pauses(1_500), [early("Bom dia,")]);
+    talk.talks(1_000);
+    assert_eq!(talk.pauses(1_580), [early("Bom dia, tudo bem?")]);
+    assert_eq!(talk.pauses(40), [sent("Bom dia, tudo bem?")]);
+}
+
+#[test]
 fn a_long_turn_keeps_what_was_heard_of_it_and_hears_only_the_rest_again() {
     let mut talk = Talk::hearing(&["One.", "Two.", "Two and three."]);
     assert_eq!(talk.talks(21_000), [early("One.")]);
