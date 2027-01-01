@@ -461,14 +461,17 @@ pub fn save_settings(paths: &Paths, settings: &Settings) -> Result<Settings> {
     Ok(settings)
 }
 
-/// `settings` with the talking head's faces as the file has them: what a
-/// window other than the main one saves, which never chooses them and may
-/// not have heard of a choice made since it read the file.
-pub fn with_faces_on_file(paths: &Paths, settings: Settings) -> Settings {
+/// `settings` with the talking head's faces, and what agents are heard in, as
+/// the file has them: what a window other than the main one saves, which
+/// never chooses them and may not have heard of a choice made since it read
+/// the file.
+pub fn with_main_choices_on_file(paths: &Paths, settings: Settings) -> Settings {
     match load_settings(paths) {
         Ok(held) => Settings {
             talking_head_model: held.talking_head_model,
             talking_head_models: held.talking_head_models,
+            multilingual: held.multilingual,
+            learning: held.learning,
             ..settings
         },
         Err(_) => settings,
@@ -1057,10 +1060,31 @@ mod tests {
             emoticons: false,
             ..Settings::default()
         };
-        let kept = with_faces_on_file(&paths, stale);
+        let kept = with_main_choices_on_file(&paths, stale);
         assert!(!kept.emoticons);
         assert_eq!(kept.talking_head_model, chosen.talking_head_model);
         assert_eq!(kept.talking_head_models, chosen.talking_head_models);
+    }
+
+    #[test]
+    fn a_window_that_never_chooses_hearing_keeps_that_on_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let chosen = Settings {
+            multilingual: vec!["local/kai".into()],
+            ..Settings::default()
+        };
+        save_settings(&paths, &chosen).unwrap();
+        let stale = Settings {
+            emoticons: false,
+            multilingual: vec!["local/kai".into(), "local/sam".into()],
+            learning: std::collections::BTreeMap::from([("local/kai".into(), "pt-BR".into())]),
+            ..Settings::default()
+        };
+        let kept = with_main_choices_on_file(&paths, stale);
+        assert!(!kept.emoticons);
+        assert_eq!(kept.multilingual, chosen.multilingual);
+        assert_eq!(kept.learning, chosen.learning);
     }
 
     #[test]
