@@ -73,7 +73,7 @@ export const hearingWords = ({ more, learning, isOnlyThere, isSent }: Hearing, n
 };
 
 /** Where what the person says to `name` goes, while they learn a language. */
-export const sentToHear = (name: string): string => `What you say to ${name} goes to OpenAI through your computer, which turns it into words.`;
+export const sentToHear = (name: string): string => `What you say to ${name} goes through your computer to OpenAI, which turns it into words.`;
 
 /** What is understood until the model for more than English is here. */
 export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>

@@ -265,7 +265,7 @@ describe("what an agent is heard in", () => {
     isHeard("es");
     await open();
     expect((await hears()).getByText("You’re learning Spanish")).toBeDefined();
-    expect((await hears()).getByText(/goes to OpenAI through your computer, which turns it into words\./)).toBeDefined();
+    expect((await hears()).getByText(/goes through your computer to OpenAI, which turns it into words\./)).toBeDefined();
     expect((await hears()).getByText(/^This iPhone itself understands only English until/)).toBeDefined();
     hub.voices.hears = false;
     act(() => hub.tellAll("voices_changed"));

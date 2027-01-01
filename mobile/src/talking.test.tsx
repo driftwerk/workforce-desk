@@ -1023,7 +1023,7 @@ describe("while they talk", () => {
     await open();
     await toChat();
     press("Talk with Desk");
-    expect(await screen.findByText(/^What you say to Desk goes to OpenAI through your computer/)).toBeDefined();
+    expect(await screen.findByText(/^What you say to Desk goes through your computer to OpenAI/)).toBeDefined();
     expect(screen.queryByText(/only the words are sent/)).toBeNull();
     await later();
     press("Start talking");
@@ -1031,7 +1031,7 @@ describe("while they talk", () => {
   });
 
   describe("with OpenAI hearing a learner", () => {
-    const SENT = /^What you say to Desk goes to OpenAI through your computer/;
+    const SENT = /^What you say to Desk goes through your computer to OpenAI/;
     const learns = (learning: string | null) => (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }]);
     beforeEach(() => {
       hub.voices.hears = true;
@@ -1175,6 +1175,16 @@ describe("while they talk", () => {
       isHeard("ja");
       await act(async () => hub.tellAll("voices_changed"));
       expect(await over().findByText(/This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+    });
+
+    it("has no button for it among what waits for them", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "thinking", microphone: "on", onlyEnglish: "notFetched", asks: [{ what: "signIn", words: "sign in" }] });
+      expect(only()).not.toBeNull();
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      await goesOn({ phase: "listening", asks: [] });
+      expect(button(/^Fetch it: 671\sMB$/)).toBeDefined();
     });
 
     it("says when what was chosen since counts", async () => {

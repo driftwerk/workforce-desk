@@ -272,7 +272,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           {stand === "speaking" && !asksThem && <Cut name={name} view={view} />}
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
-          {view?.onlyEnglish && stand !== "ending" && <OnlyEnglish at={at} place={place} why={view.onlyEnglish} />}
+          {view?.onlyEnglish && stand !== "ending" && <OnlyEnglish at={at} place={place} why={view.onlyEnglish} asksThem={asksThem} />}
           <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         </div>
@@ -295,15 +295,15 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
 }
 
 /** That only English is understood, though the agent is to be heard in more,
- *  and what the person can do about it. */
-function OnlyEnglish({ at, place, why }: { at: string; place: Place | undefined; why: NonNullable<TalkView["onlyEnglish"]> }) {
+ *  and what the person can do about it, once nothing else waits for them. */
+function OnlyEnglish({ at, place, why, asksThem }: { at: string; place: Place | undefined; why: NonNullable<TalkView["onlyEnglish"]>; asksThem: boolean }) {
   const hearing = useHearing(place, partsOf(at).id);
   const isHere = setOf(useSpeech((s) => s.speech), "languages")?.step.type === "ready";
   const { words, fetches } = onlyEnglishWords(why, hearing, isHere);
   return (
     <>
       <p className="muted note">{words}</p>
-      {fetches && <FetchLanguages />}
+      {fetches && !asksThem && <FetchLanguages />}
     </>
   );
 }
