@@ -10,8 +10,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use desk_mobile_core::{Speaker, Wire};
-use desk_mobile_talk::Way;
+use desk_mobile_core::{Speaker, Unanswered, Wire};
+use desk_mobile_talk::{Answer, Way};
 use desk_voice::decode::decode;
 use desk_voice::directions::without_directions;
 use desk_voice::hub::{CloudSpeech, SpeechError};
@@ -26,6 +26,11 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::voices::{Choices, Voices};
+
+mod learner;
+
+use learner::Learner;
+pub use learner::{HeardIn, OnlyEnglish};
 
 /// How long the person may wait in silence for a sentence to be made, and how
 /// long one may take while they still hear those before it.
@@ -88,6 +93,9 @@ pub trait Computer: Way {
     fn choices(&self) -> Result<Option<String>, String>;
     /// Hears each time that may have changed.
     fn chosen(&self) -> watch::Receiver<()>;
+    /// Has it hear `sound`, a WAV file, of someone learning a language with
+    /// `agent`.
+    fn hear(&self, agent: &str, sound: Vec<u8>) -> Coming<Result<Answer, Unanswered>>;
 }
 
 impl Computer for Speaker {
@@ -121,6 +129,11 @@ impl Computer for Speaker {
 
     fn chosen(&self) -> watch::Receiver<()> {
         Self::chosen(self)
+    }
+
+    fn hear(&self, agent: &str, sound: Vec<u8>) -> Coming<Result<Answer, Unanswered>> {
+        let (speaker, agent) = (self.clone(), agent.to_owned());
+        Box::pin(async move { Self::hear(&speaker, &agent, sound.into()).await })
     }
 }
 
@@ -191,6 +204,23 @@ impl Rests {
     }
 }
 
+/// How long what couldn't be had is let be, `fails` being how often in a row it
+/// was so for a while.
+fn rests_for(why: Why, fails: &mut u32) -> Option<Rests> {
+    match why {
+        Why::NotConnected => None,
+        Why::ComputerSilent | Why::Slow | Why::Unavailable | Why::Busy => {
+            let doubled = 1 << (*fails).min(MOST_DOUBLED);
+            *fails += 1;
+            Some(Rests::Until(Instant::now() + RESTS_FOR * doubled))
+        }
+        Why::NoKey | Why::VoiceGone | Why::NoAccess | Why::NoCredit | Why::NotMoved => {
+            Some(Rests::Unchanged)
+        }
+        Why::PhoneRemoved | Why::PhoneNotAllowed | Why::DailyLimit => Some(Rests::Over),
+    }
+}
+
 /// How the connection stands over which a voice didn't come in time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stands {
@@ -232,22 +262,12 @@ struct Inside {
     heard_until: Option<Instant>,
     /// The last that were made, with what they say.
     sounds: VecDeque<(VoiceSpec, String, Audio)>,
+    learner: Learner,
 }
 
 impl Inside {
     fn rests_after(&mut self, why: Why) {
-        self.rests = match why {
-            Why::NotConnected => None,
-            Why::ComputerSilent | Why::Slow | Why::Unavailable | Why::Busy => {
-                let doubled = 1 << self.fails.min(MOST_DOUBLED);
-                self.fails += 1;
-                Some(Rests::Until(Instant::now() + RESTS_FOR * doubled))
-            }
-            Why::NoKey | Why::VoiceGone | Why::NoAccess | Why::NoCredit | Why::NotMoved => {
-                Some(Rests::Unchanged)
-            }
-            Why::PhoneRemoved | Why::PhoneNotAllowed | Why::DailyLimit => Some(Rests::Over),
-        };
+        self.rests = rests_for(why, &mut self.fails);
     }
 
     /// The voice wasn't to blame but the connection, which was lost. It isn't
@@ -285,16 +305,36 @@ impl Inside {
     }
 }
 
+/// What is known of the voices, and of what the agent is heard in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Known {
+    #[default]
+    Nothing,
+    /// What the computer said the last time, if it ever did.
+    Kept,
+    /// It said so since the conversation began, or can't be asked now.
+    Told,
+}
+
 pub struct Cloud {
     computer: Arc<dyn Computer>,
     /// What the agent's voice is kept under there.
     place: String,
     agent: String,
+    /// The person was told that OpenAI hears what they say as they learn a
+    /// language.
+    may_send: bool,
     runtime: Handle,
     inside: Mutex<Inside>,
     lacks: watch::Sender<Option<Lacks>>,
     /// What is known of the voices isn't so any more.
     is_stale: Notify,
+    known: watch::Sender<Known>,
+    only_english: watch::Sender<Option<OnlyEnglish>>,
+    /// The computer hears what the person said.
+    is_hearing: watch::Sender<bool>,
+    /// Until when it may, once the conversation is ending.
+    hears_until: watch::Sender<Option<Instant>>,
 }
 
 /// The agent's own voice while a conversation goes on.
@@ -311,11 +351,13 @@ impl Drop for Speaking {
 
 impl Speaking {
     /// Follows on `runtime` what `computer` says of the voice of `agent`, kept
-    /// there under `place`.
+    /// there under `place`. What a learner says is sent only if it `may_send`:
+    /// they know that OpenAI hears it.
     pub fn begins(
         computer: Arc<dyn Computer>,
         place: String,
         agent: String,
+        may_send: bool,
         runtime: Handle,
     ) -> Self {
         computer.reconnects(false);
@@ -323,10 +365,15 @@ impl Speaking {
             computer,
             place,
             agent,
+            may_send,
             runtime,
             inside: Mutex::default(),
             lacks: watch::Sender::default(),
             is_stale: Notify::new(),
+            known: watch::Sender::default(),
+            only_english: watch::Sender::default(),
+            is_hearing: watch::Sender::default(),
+            hears_until: watch::Sender::default(),
         });
         let follows = Arc::clone(&cloud);
         let follows = async move {
@@ -412,11 +459,7 @@ impl Cloud {
     }
 
     fn says(&self, lacks: Option<Lacks>) {
-        self.lacks.send_if_modified(|said| {
-            let differs = *said != lacks;
-            *said = lacks;
-            differs
-        });
+        tells(&self.lacks, lacks);
     }
 
     fn voice(&self) -> Option<VoiceSpec> {
@@ -686,11 +729,14 @@ impl Cloud {
             }
             Err(why) => tracing::warn!(error = %why, "the voices last known can't be read"),
         }
+        self.known.send_replace(Known::Kept);
         loop {
             match self.computer.connect(SOCKET.to_owned()).await {
                 Ok(wire) => self.hears(wire).await,
                 Err(why) => tracing::debug!(%why, "the voices' computer isn't connected"),
             }
+            self.offers_hearing(false);
+            self.known.send_replace(Known::Told);
             sleep(AGAIN_AFTER).await;
         }
     }
@@ -711,6 +757,9 @@ impl Cloud {
                     let Ok(Frame { kind, features }) = serde_json::from_str(&said) else {
                         continue;
                     };
+                    if kind == "hello" {
+                        self.offers_hearing(features.iter().any(|has| has == learner::FEATURE));
+                    }
                     match kind.as_str() {
                         "hello" if features.iter().any(|has| has == FEATURE) => {
                             reads = Some(self.reads(Duration::ZERO));
@@ -718,6 +767,7 @@ impl Cloud {
                         "hello" => {
                             reads = None;
                             self.knows(None);
+                            self.known.send_replace(Known::Told);
                         }
                         "voices_changed" => {
                             self.inside().are_changed = true;
@@ -765,6 +815,7 @@ impl Cloud {
         if is_none {
             self.says(None);
         }
+        self.tells_only_english();
     }
 
     /// The computer is there, and says what its voices are. Where something of
@@ -781,8 +832,12 @@ impl Cloud {
                 inside.choices = inside.untaken.clone();
             }
             inside.voices = Some(voices);
+            inside.learner.is_said = true;
             let is_new = inside.said.as_ref() != Some(&said);
             let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
+            if is_changed {
+                inside.learner.is_changed();
+            }
             let may_be_had = is_changed && inside.rests != Some(Rests::Over);
             if may_be_had {
                 (inside.rests, inside.fails) = (None, 0);
@@ -793,6 +848,8 @@ impl Cloud {
         if may_be_had || self.lacks.borrow().is_some_and(was_away) {
             self.says(None);
         }
+        self.tells_only_english();
+        self.known.send_replace(Known::Told);
         if is_new {
             self.inside().said = Some(said.clone());
             self.keeps(said);
@@ -807,6 +864,15 @@ impl Cloud {
             }
         });
     }
+}
+
+/// Says `now` of `what`, if that is new.
+fn tells<T: PartialEq>(what: &watch::Sender<T>, now: T) {
+    what.send_if_modified(|said| {
+        let differs = *said != now;
+        *said = now;
+        differs
+    });
 }
 
 fn read<T: DeserializeOwned>(voices: &str) -> Option<T> {

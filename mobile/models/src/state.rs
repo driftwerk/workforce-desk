@@ -75,6 +75,8 @@ pub struct State {
     pub clears: Vec<Clear>,
     /// How many conversations use the models.
     pub held: usize,
+    /// The model for more languages couldn't be loaded.
+    pub cant_load: bool,
     trouble: Option<Trouble>,
     /// How often the connection was lost since more was here than ever before,
     /// and how much that was.
@@ -97,6 +99,7 @@ impl State {
             network: Network::None,
             clears: Vec::new(),
             held: 0,
+            cant_load: false,
             trouble: None,
             tries: 0,
             most,
@@ -203,6 +206,7 @@ impl State {
     /// More of `set` came.
     pub fn gets(&mut self, set: Name, bytes: u64, settling: bool) {
         if let Some((_, here)) = self.here.iter_mut().find(|(name, _)| *name == set) {
+            self.on_disk = (self.on_disk + bytes).saturating_sub(here.bytes);
             here.bytes = bytes;
         }
         self.settling = settling;

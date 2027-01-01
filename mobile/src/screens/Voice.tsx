@@ -3,23 +3,25 @@ import { dayName } from "../../../src/floor/time";
 import { useChange } from "../change";
 import { FetchVoice, Parts } from "../FetchVoice";
 import { Icon } from "../icons";
-import { removeModels, talkTimes, type SpeechModels } from "../native";
+import { removeModels, talkTimes, type Speech, type SpeechModels } from "../native";
 import { push } from "../nav";
 import { setOf, useSpeech } from "../speech";
 import { MAKER_WORDS, PART_WORDS, seconds, usual, usualMakers, waitedIn, type Part, type Waited } from "../times";
 import { Bar, Button, Problem, Sheet } from "../ui";
-import { sizeWords } from "../words";
+import { useVoices } from "../voices";
+import { SET_WORDS, sizeWords } from "../words";
 import { AgentVoices } from "./AgentVoices";
 
 const NOT_REMOVED = "Desk couldn’t remove all of it. Try again.";
 const IN_USE = "A conversation is using it. You can remove it once that has ended.";
 
-/** Desk's voice on this phone: fetching it, the space it takes, and removing
- *  it. */
+/** Desk's voice on this phone, and the model for more languages: fetching
+ *  each, the space it takes, and removing it. */
 export function Voice() {
   const speech = useSpeech((s) => s.speech);
   const [removing, setRemoving] = useState(false);
   const set = setOf(speech, "talk");
+  const onDisk = (speech?.onDisk ?? 0) - (setOf(speech, "languages")?.here ?? 0);
   const isResting = set?.step.type === "ready" || set?.step.type === "missing";
   return (
     <main className="screen">
@@ -34,23 +36,50 @@ export function Voice() {
           <Parts set={set} />
         </section>
       )}
-      {speech && set && isResting && speech.onDisk > 0 && (
+      {speech && set && isResting && onDisk > 0 && (
         <section className="group">
           <h2 className="heading">Space</h2>
-          <p className="space">It takes up {sizeWords(speech.onDisk)} on this phone.</p>
+          <p className="space">It takes up {sizeWords(onDisk)} on this phone.</p>
           <Button kind="danger" disabled={speech.inUse} onPress={() => setRemoving(true)}>
             Remove it
           </Button>
           {speech.inUse && <p className="space muted">{IN_USE}</p>}
-          {removing && <RemoveSheet set={set} onDisk={speech.onDisk} inUse={speech.inUse} onClose={() => setRemoving(false)} />}
+          {removing && <RemoveSheet set={set} onDisk={onDisk} inUse={speech.inUse} onClose={() => setRemoving(false)} />}
         </section>
       )}
+      {speech && <Languages speech={speech} />}
       <AgentVoices />
       <Quickness />
       <button type="button" className="link" onClick={() => push({ page: "licences" })}>
         Licences
       </button>
     </main>
+  );
+}
+
+/** The model for more languages than English, once an agent is heard in them or
+ *  some of it is here. */
+function Languages({ speech }: { speech: Speech }) {
+  const isWanted = useVoices((s) => Object.values(s.voices).some(({ hearing }) => Array.isArray(hearing) && hearing.some((h) => h?.more === true)));
+  const [removing, setRemoving] = useState(false);
+  const set = setOf(speech, "languages");
+  if (!set || (!isWanted && set.step.type === "missing" && set.here === 0)) return null;
+  const isResting = set.step.type === "ready" || set.step.type === "missing";
+  return (
+    <section className="group" aria-label="More languages">
+      <h2 className="heading">More languages than English</h2>
+      <FetchVoice name="languages" />
+      {isResting && set.here > 0 && (
+        <>
+          <p className="space">The model for them takes up {sizeWords(set.here)} on this phone.</p>
+          <Button kind="danger" disabled={speech.inUse} onPress={() => setRemoving(true)}>
+            Remove the model
+          </Button>
+          {speech.inUse && <p className="space muted">{IN_USE}</p>}
+          {removing && <RemoveSheet set={set} onDisk={set.here} inUse={speech.inUse} onClose={() => setRemoving(false)} />}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -155,9 +184,9 @@ function RemoveSheet({ set, onDisk, inUse, onClose }: { set: SpeechModels; onDis
     if (!(await removeModels(set.name))) throw new Error("a conversation uses the speech models");
   };
   return (
-    <Sheet title="Remove Desk’s voice?" onClose={onClose}>
+    <Sheet title={`Remove ${SET_WORDS[set.name].within}?`} onClose={onClose}>
       <p>
-        It frees {sizeWords(onDisk)}. You can fetch it again: {sizeWords(set.bytes)}.
+        It frees {sizeWords(onDisk)}. You can fetch it again: {sizeWords(set.bytes)}.{set.name === "languages" && " Without it, this iPhone understands only English."}
       </p>
       <Problem>{inUse ? IN_USE : problem}</Problem>
       <Button kind="danger" busy={busy} disabled={inUse} onPress={() => void change(remove())}>

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::cloud::Lacks;
+use crate::cloud::{Lacks, OnlyEnglish};
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
@@ -51,6 +51,10 @@ pub enum Input {
     Heat(Heat),
     /// Why the built-in voice reads, or that it needn't any more.
     Lacks(Option<Lacks>),
+    /// Why they are understood only in English, or that they no longer are.
+    OnlyEnglish(Option<OnlyEnglish>),
+    /// The person's computer hears what they said, or no longer does.
+    HeardThere(bool),
     /// The voice is loaded.
     Ready,
     /// It can't be.
@@ -239,6 +243,8 @@ pub struct Loop {
     asks: Vec<Waits>,
     notice: Option<String>,
     lacks: Option<Lacks>,
+    only_english: Option<OnlyEnglish>,
+    is_heard_there: bool,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -275,6 +281,8 @@ impl Loop {
             asks: Vec::new(),
             notice: None,
             lacks: None,
+            only_english: None,
+            is_heard_there: false,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -314,6 +322,15 @@ impl Loop {
                 Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
             },
             Input::Lacks(lacks) => self.lacks = lacks,
+            Input::OnlyEnglish(why) => self.only_english = why,
+            Input::HeardThere(on) => {
+                self.is_heard_there = on;
+                // The phone has as long again to hear it itself.
+                let quiet_at = self.talking.as_mut().and_then(|t| t.quiet_at.as_mut());
+                if let Some(at) = quiet_at {
+                    *at = now;
+                }
+            }
             Input::Ready => {
                 self.is_ready = true;
                 self.sets_mode();
@@ -1008,10 +1025,11 @@ impl Loop {
         }
     }
 
-    /// When what someone said must have come to nothing.
+    /// When what someone said must have come to nothing. Their computer has as
+    /// long for it as its sound is given.
     fn heard_by(&self) -> Option<Instant> {
-        let is_held = self.held_since.is_some();
-        let talking = self.talking.as_ref().filter(|_| !is_held)?;
+        let may_come = self.held_since.is_some() || self.is_heard_there;
+        let talking = self.talking.as_ref().filter(|_| !may_come)?;
         talking.quiet_at.map(|at| at + HEARD_WITHIN)
     }
 
@@ -1152,6 +1170,7 @@ impl Loop {
             is_held: self.held_since.is_some(),
             connection: self.connection(),
             hears: self.hears && !is_over,
+            is_heard_there: self.is_heard_there && !is_over,
             interrupts: match (self.sound, self.mode) {
                 (
                     State::Running {
@@ -1173,6 +1192,7 @@ impl Loop {
             asks: self.asks.clone(),
             notice: self.notice.clone(),
             lacks: self.lacks.filter(|_| !is_over),
+            only_english: self.only_english.filter(|_| !is_over),
             why: match (self.course, self.sound) {
                 (Course::Over(why) | Course::Ends(why, _), _) => Some(Reason::Ended(why)),
                 (_, State::Paused { why, .. }) => Some(Reason::Paused(why)),

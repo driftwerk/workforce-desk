@@ -5,7 +5,7 @@ use percent_encoding::percent_decode_str;
 /// Whether the page may ask a computer to do `method` to `target`: only what Desk's own
 /// screens on the phone use, so that a fault in the page reaches no further.
 /// What this phone may do there is still the computer's to say. A voice
-/// session and speech, which cost the person money, are the native side's.
+/// session, speech and hearing, which cost the person money, are the native side's.
 pub fn asks_for_desk(method: &str, target: &str) -> bool {
     let path = target.split(['?', '#']).next().unwrap_or_default();
     let of_desk = |path: &str| {
@@ -57,7 +57,8 @@ fn is_spoken(path: &str) -> bool {
     is_one_of(path, |parts| {
         matches!(
             parts,
-            ["api", "desk", "voice", "session"] | ["api", "desk", "voices", "say" | "sample"]
+            ["api", "desk", "voice", "session"]
+                | ["api", "desk", "voices", "say" | "sample" | "hear"]
         )
     })
 }
@@ -180,6 +181,11 @@ mod tests {
             "/api/desk//Voices//say/",
             "/api/desk/voices/sample",
             "/api/desk/voices%2Fsample",
+            "/api/desk/voices/hear",
+            "/api/desk/voices/hear?place=computer&agent=scout",
+            "/api/desk/voices/%48ear?x=1",
+            "/api/desk//Voices//hear/",
+            "/api/desk/voices%2Fhear",
         ] {
             assert!(!asks_for_desk("GET", target), "{target}");
             assert!(!asks_for_desk("POST", target), "{target}");

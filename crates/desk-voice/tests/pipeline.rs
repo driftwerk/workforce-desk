@@ -18,8 +18,8 @@ use desk_voice::resample::{Resampler, SPEECH_RATE};
 use desk_voice::speech::{Heard, Listener, Speaker};
 use desk_voice::voices::{Member, Provider, VoiceSpec};
 use desk_voice::{
-    Audio, AudioIn, AudioOut, Cascade, ListenMode, Pace, Utterance, VoiceEngine, VoiceEvents,
-    VoiceState,
+    Audio, AudioIn, AudioOut, Cascade, Hearing, ListenMode, Pace, Utterance, VoiceEngine,
+    VoiceEvents, VoiceState,
 };
 
 fn models() -> &'static Models {
@@ -170,7 +170,15 @@ fn wakes_on_a_name_follows_up_and_stops_at_thanks() {
 #[ignore = "needs the speech models"]
 fn a_conversation_held_open_goes_through_a_pause_and_ends_a_turn_soon_after() {
     let now = Instant::now();
-    let mut listener = Listener::held_open(models(), Pace::TALK, Timing::default(), now).unwrap();
+    let mut listener = Listener::held_open(
+        models(),
+        Hearing::English,
+        false,
+        Pace::TALK,
+        Timing::default(),
+        now,
+    )
+    .unwrap();
     listener.set_mode(ListenMode::Open, now);
     let mut hear = |audio: Vec<f32>| {
         let mut heard = Vec::new();
@@ -217,8 +225,15 @@ fn a_turn_cut_off_is_heard_to_its_last_word_and_leaves_nothing_behind() {
         "How is the build today?",
     ] {
         let now = Instant::now;
-        let mut listener =
-            Listener::held_open(models(), Pace::TALK, Timing::default(), now()).unwrap();
+        let mut listener = Listener::held_open(
+            models(),
+            Hearing::English,
+            false,
+            Pace::TALK,
+            Timing::default(),
+            now(),
+        )
+        .unwrap();
         listener.set_mode(ListenMode::Open, now());
         let speech = spoken(text);
         let end = speech.iter().rposition(|s| s.abs() > 0.02).unwrap();

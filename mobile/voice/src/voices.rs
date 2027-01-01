@@ -1,5 +1,5 @@
-use desk_voice::VoiceSpec;
 use desk_voice::voices::Provider;
+use desk_voice::{Hearing, Language, VoiceSpec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -21,6 +21,24 @@ pub struct Voices {
     default: Option<VoiceSpec>,
     #[serde(default, deserialize_with = "all_readable")]
     agents: Vec<Agents>,
+    /// What the agents are heard in, whether or not the voices are handed over.
+    #[serde(default, deserialize_with = "all_readable")]
+    hearing: Vec<Heard>,
+    /// Whether what a learner says can be heard by OpenAI there.
+    #[serde(default, deserialize_with = "is_set")]
+    pub hears: bool,
+}
+
+/// What one agent is heard in. What can't be read counts as unset.
+#[derive(Debug, Clone, Deserialize)]
+struct Heard {
+    place: String,
+    agent: String,
+    /// More than English.
+    #[serde(default, deserialize_with = "is_set")]
+    more: bool,
+    #[serde(default, deserialize_with = "readable")]
+    learning: Option<Language>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -115,11 +133,19 @@ where
     Ok(serde_json::from_value(one).ok())
 }
 
+fn is_set<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(readable(from)?.unwrap_or_default())
+}
+
 /// Those that can be read.
-fn all_readable<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Agents>, D::Error> {
+fn all_readable<'de, D, T>(from: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
     let all = readable::<_, Vec<Value>>(from)?.unwrap_or_default();
-    let agents = all.into_iter().map(serde_json::from_value);
-    Ok(agents.filter_map(Result::ok).collect())
+    let all = all.into_iter().map(serde_json::from_value);
+    Ok(all.filter_map(Result::ok).collect())
 }
 
 /// None where none is kept. One that only live calls or a later Desk can speak
@@ -142,6 +168,20 @@ fn speaks_text(voice: &VoiceSpec) -> bool {
 }
 
 impl Voices {
+    /// What `agent` of `place` is heard in: a language is learnt with it only
+    /// while it is heard in more than English, as in Desk.
+    pub fn heard_in(&self, place: &str, agent: &str) -> Hearing {
+        let is_it = |of: &&Heard| of.place == place && of.agent == agent;
+        match self.hearing.iter().find(is_it) {
+            Some(Heard {
+                more: true,
+                learning,
+                ..
+            }) => learning.map_or(Hearing::Multilingual, Hearing::Learning),
+            _ => Hearing::English,
+        }
+    }
+
     /// The voice `agent` of `place` speaks in; none while there is none. What
     /// they changed counts at once where the phone can do it itself: until the
     /// computer has taken a voice that it is to make, the one before speaks.
@@ -337,6 +377,50 @@ mod tests {
             now.over(&before),
             choices(json!({ "default": emma, "agents": { "echo": echo, "nova": both } }))
         );
+    }
+
+    #[test]
+    fn each_agent_is_heard_in_what_was_chosen_for_it() {
+        let hub = "https://hub.example.com";
+        let voices = |hearing: Value| -> Voices {
+            serde_json::from_value(json!({ "movedOver": false, "hearing": hearing })).unwrap()
+        };
+        let of = |agent: &str, more: Value, learning: Value| json!({ "place": "computer", "agent": agent, "more": more, "learning": learning });
+        let some = voices(json!([
+            of("nova", json!(true), json!("pt-BR")),
+            of("echo", json!(true), Value::Null),
+            of("juno", json!(false), json!("pt-BR")),
+            of("iris", json!(true), json!("tlh")),
+            of("vera", json!("often"), json!("es")),
+            7,
+            { "agent": "scout", "more": true },
+            { "place": hub, "agent": "scout", "more": true },
+        ]));
+        let learning = Hearing::Learning(Language::BrazilianPortuguese);
+        for (place, agent, hearing) in [
+            ("computer", "nova", learning),
+            ("computer", "echo", Hearing::Multilingual),
+            ("computer", "juno", Hearing::English),
+            ("computer", "iris", Hearing::Multilingual),
+            ("computer", "vera", Hearing::English),
+            ("computer", "scout", Hearing::English),
+            (hub, "scout", Hearing::Multilingual),
+            (hub, "nova", Hearing::English),
+        ] {
+            assert_eq!(some.heard_in(place, agent), hearing, "{agent} of {place}");
+        }
+        for none in [Value::Null, json!("all"), json!({})] {
+            let heard_in = voices(none).heard_in("computer", "nova");
+            assert_eq!(heard_in, Hearing::English);
+        }
+    }
+
+    #[test]
+    fn a_computer_hears_learners_only_if_it_says_so() {
+        let hears = |said: Value| serde_json::from_value::<Voices>(said).unwrap().hears;
+        assert!(hears(json!({ "movedOver": true, "hears": true })));
+        assert!(!hears(json!({ "movedOver": true })));
+        assert!(!hears(json!({ "movedOver": true, "hears": null })));
     }
 
     #[test]

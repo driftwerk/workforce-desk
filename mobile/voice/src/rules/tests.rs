@@ -243,6 +243,32 @@ fn why_the_built_in_voice_reads_is_shown_for_as_long_as_it_does() {
 }
 
 #[test]
+fn why_they_are_understood_only_in_english_is_shown_until_it_is_over() {
+    let (mut test, _) = Test::answering(false);
+    let why = Some(OnlyEnglish::NotFetched);
+    assert_eq!(test.takes(Input::OnlyEnglish(why)), []);
+    assert_eq!(test.rules.view().only_english, why);
+    test.takes(Input::Person(Person::End));
+    assert_eq!(test.rules.view().only_english, None);
+}
+
+#[test]
+fn what_their_computer_hears_isnt_given_up_meanwhile() {
+    let mut test = Test::that(false);
+    test.hears(Voice::Hears(true));
+    test.hears(Voice::Early("Eu".into()));
+    test.hears(Voice::Hears(false));
+    test.takes(Input::HeardThere(true));
+    assert!(test.rules.view().is_heard_there);
+    assert_eq!(test.after(Duration::from_secs(29)), []);
+    test.takes(Input::HeardThere(false));
+    assert!(!test.rules.view().is_heard_there);
+    assert_eq!(test.after(HEARD_WITHIN - Duration::from_millis(1)), []);
+    let acts = test.after(Duration::from_millis(1));
+    assert_eq!(acts.first(), Some(&Act::Leave("Eu".into())));
+}
+
+#[test]
 fn what_came_of_an_interruption_decides_what_becomes_of_the_answer() {
     // What they say, whether it is known to be them, and what is done, then
     // what is said after a second and after ten.

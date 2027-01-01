@@ -430,16 +430,16 @@ mark { border-radius: 4px; background: var(--signal-soft); color: var(--signal-s
 .talk-stage [data-room]::before { content: attr(data-room); visibility: hidden; }
 .talk-stage [data-or]::after { content: attr(data-or); visibility: hidden; }
 .talk-stand[data-room] { align-items: end; }
-.talk-stage[data-stand="listening"] .talk-bars i, .talk-stage[data-stand="thinking"] .talk-bars i { max-height: 26%; }
+.talk-stage[data-stand="listening"] .talk-bars i, .talk-stage:is([data-stand="thinking"], [data-stand="makingOut"]) .talk-bars i { max-height: 26%; }
 .talk-stage[data-stand="hearing"] .talk-bars i, .talk-stage[data-stand="speaking"] .talk-bars i { max-height: none; }
 .talk-stage[data-stand="listening"] :is(.talk-bars, .talk-stand), .talk-stage[data-stand="hearing"] :is(.talk-bars, .talk-stand) { color: var(--signal-text); }
-.talk-stage[data-stand="speaking"] :is(.talk-bars, .talk-stand), .talk-stage[data-stand="thinking"] :is(.talk-bars, .talk-stand) { color: var(--working); }
+.talk-stage[data-stand="speaking"] :is(.talk-bars, .talk-stand), .talk-stage:is([data-stand="thinking"], [data-stand="makingOut"]) :is(.talk-bars, .talk-stand) { color: var(--working); }
 .talk-stage:is([data-stand="muted"], [data-stand="paused"], [data-stand="asking"]) .talk-stand { color: var(--blocked); }
 .talk-stage:is([data-stand="listening"], [data-stand="hearing"]) .mark { border-color: var(--signal-text); }
-.talk-stage:is([data-stand="thinking"], [data-stand="speaking"]) .mark { border-color: var(--working); }
+.talk-stage:is([data-stand="thinking"], [data-stand="makingOut"], [data-stand="speaking"]) .mark { border-color: var(--working); }
 .talk-stage:is([data-stand="muted"], [data-stand="paused"], [data-stand="asking"]) .mark { border-color: var(--blocked); }
 .talk-stage[data-stand="listening"] .talk-bars i { animation: talk-calm 3.2s ease-in-out infinite; }
-.talk-stage[data-stand="thinking"] .talk-bars i { animation: talk-fade 1.8s ease-in-out infinite; }
+.talk-stage:is([data-stand="thinking"], [data-stand="makingOut"]) .talk-bars i { animation: talk-fade 1.8s ease-in-out infinite; }
 .talk-stage:is([data-stand="hearing"], [data-stand="speaking"]) .talk-bars i { animation: talk-calm 1.5s ease-in-out infinite; }
 @keyframes talk-calm { 0%, 100% { transform: scaleY(.55); } 50% { transform: none; } }
 @keyframes talk-fade { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }

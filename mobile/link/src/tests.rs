@@ -148,6 +148,22 @@ mod asking {
     }
 
     #[tokio::test]
+    async fn an_answer_that_comes_before_all_was_sent_is_taken_at_once() {
+        const A_MINUTE_OF_SOUND: usize = 1_920_000;
+        let link = kept(&Computer::new([]));
+        let sound = Bytes::from(vec![1; A_MINUTE_OF_SOUND]);
+        for _ in 0..3 {
+            let asked = link.request("POST", "/busy", Some(("audio/wav", sound.clone())));
+            let came = timeout(Duration::from_secs(5), asked).await;
+            let answer = came.expect("it waited to send the rest").unwrap();
+            assert_eq!(answer.status, 429);
+            assert_eq!(answer.body, r#"{"code":"busy"}"#);
+        }
+        let answer = link.request("GET", "/echo", None).await.unwrap();
+        assert_eq!(answer.status, 200);
+    }
+
+    #[tokio::test]
     async fn more_than_a_connection_carries_at_once_take_turns() {
         let link = kept(&Computer::new([]));
         let answers = join_all((0..150).map(|n| {
