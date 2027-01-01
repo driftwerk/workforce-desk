@@ -21,6 +21,8 @@ pub struct View {
     pub connection: Connection,
     /// The person, or someone, is talking.
     pub hears: bool,
+    /// What they said is being made out by OpenAI, which takes a while.
+    pub is_heard_there: bool,
     pub interrupts: Interrupts,
     pub heard: Option<Heard>,
     pub saying: Option<String>,
@@ -138,6 +140,7 @@ impl View {
             microphone: Microphone::Off,
             is_held: false,
             hears: false,
+            is_heard_there: false,
             saying: None,
             doing: None,
             asks: Vec::new(),
@@ -172,6 +175,7 @@ mod tests {
             is_held: true,
             connection: Connection::Lost,
             hears: false,
+            is_heard_there: true,
             interrupts: Interrupts::ByVoice,
             heard: Some(Heard {
                 text: "And".into(),
@@ -198,7 +202,7 @@ mod tests {
             json!({
                 "place": Uuid::nil(), "agent": "scout", "phase": "paused", "microphone": "off",
                 "listens": "held", "isHeld": true, "connection": "lost",
-                "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
+                "hears": false, "isHeardThere": true, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
                 "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
                 "notice": null, "lacks": { "why": "noCredit", "provider": "Fish Audio" },
                 "onlyEnglish": "notFetched",

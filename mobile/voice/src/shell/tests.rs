@@ -403,6 +403,7 @@ async fn what_a_learner_says_while_the_computer_hears_them_comes_after_it() {
         (desk.sounds().len() == 1).then_some(())
     })
     .await;
+    until("being told so", || test.view().is_heard_there.then_some(())).await;
     test.says().await;
     sleep(Duration::from_millis(200)).await;
     assert!(test.place.said().is_empty() && desk.sounds().len() == 1);
@@ -412,9 +413,9 @@ async fn what_a_learner_says_while_the_computer_hears_them_comes_after_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ended_while_the_computer_hears_them_the_phone_has_as_long_as_ever_for_it() {
+async fn a_hold_ended_while_the_computer_hears_it_is_left_as_the_phone_heard_it() {
     let desk = teaches();
-    let (test, _peer) = Test::talking_by(&desk, &[TAKES_LONG]).await;
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo."]).await;
     test.talks.asks(Person::Listen(Listening::Held)).unwrap();
     test.talks.asks(Person::Hold(true)).unwrap();
     until("holding", || test.view().is_held.then_some(())).await;
@@ -427,7 +428,30 @@ async fn ended_while_the_computer_hears_them_the_phone_has_as_long_as_ever_for_i
     .await;
     test.talks.end(Ending::default());
     test.comes_to(Phase::Ended).await;
-    assert_eq!(test.saved(), [(TAKES_LONG.to_owned(), Standing::Refused)]);
+    let left = ("You now vo.".to_owned(), Standing::Refused);
+    assert_eq!(test.saved(), [left]);
+}
+
+/// The computer's time is on top of the phone's own, which here takes most of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_said_while_the_computer_heard_them_isnt_lost_at_the_end() {
+    let desk = teaches();
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo.", TAKES_LONG]).await;
+    desk.next_heard(Comes::Never);
+    test.says().await;
+    until("being given it", || {
+        (desk.sounds().len() == 1).then_some(())
+    })
+    .await;
+    test.says().await;
+    test.talks.end(Ending::default());
+    test.comes_to(Phase::Ended).await;
+    let left: Vec<_> = test.saved().into_iter().map(|(text, _)| text).collect();
+    let left = left.join(" ");
+    assert!(
+        left.contains("You now vo.") && left.contains(TAKES_LONG),
+        "{left}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

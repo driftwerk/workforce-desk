@@ -163,29 +163,31 @@ mod tests {
         assert!(has_failed);
     }
 
-    /// How much is heard at once as a voice is loaded that is heard in more than
-    /// English, on a phone that has `more`.
-    fn tried_out(more: Result<(), Unheld>) -> usize {
+    /// How much is heard at once as a voice is loaded that is heard in `hearing`,
+    /// on a phone that has `more`.
+    fn tried_out(hearing: Hearing, more: Result<(), Unheld>) -> usize {
         let most: Arc<AtomicUsize> = Arc::default();
         let ear = Ear::on(Phone::new(), || {});
         let events = Arc::new(Hears::new(mpsc::unbounded_channel().0, Arc::clone(&ear)));
-        let heard_in: Knows = Box::new(|| {
+        let heard_in: Knows = Box::new(move || {
             let mut heard_in = HeardIn::english();
-            heard_in.hearing = Hearing::Multilingual;
+            heard_in.hearing = hearing;
             heard_in
         });
         let ears = || ByLoudness::new(&[], &most);
         let opens: Opens = Box::new(move |_| Ok(ear));
         let reader = Arc::default();
         let made = loads_with(ears, more, heard_in, &reader, events, opens).unwrap();
-        assert_eq!(made.1, more.ok(), "it is known to fit once all is loaded");
+        let is_loaded = !hearing.is_english() && more.is_ok();
+        assert_eq!(made.1.is_some(), is_loaded);
         most.load(Ordering::SeqCst)
     }
 
     #[test]
     fn a_second_model_is_tried_out_while_it_is_loaded() {
-        assert_eq!(tried_out(Ok(())), RATE as usize * 20);
-        assert_eq!(tried_out(Err(Unheld::Missing)), 0);
+        assert_eq!(tried_out(Hearing::Multilingual, Ok(())), RATE as usize * 20);
+        assert_eq!(tried_out(Hearing::Multilingual, Err(Unheld::Missing)), 0);
+        assert_eq!(tried_out(Hearing::English, Ok(())), 0, "nothing is loaded");
     }
 
     struct Needs(Weak<Reader>, Sender<bool>);

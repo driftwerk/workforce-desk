@@ -259,8 +259,10 @@ fn what_their_computer_hears_isnt_given_up_meanwhile() {
     test.hears(Voice::Early("Eu".into()));
     test.hears(Voice::Hears(false));
     test.takes(Input::HeardThere(true));
-    assert_eq!(test.after(Duration::from_secs(22)), []);
+    assert!(test.rules.view().is_heard_there);
+    assert_eq!(test.after(Duration::from_secs(29)), []);
     test.takes(Input::HeardThere(false));
+    assert!(!test.rules.view().is_heard_there);
     assert_eq!(test.after(HEARD_WITHIN - Duration::from_millis(1)), []);
     let acts = test.after(Duration::from_millis(1));
     assert_eq!(acts.first(), Some(&Act::Leave("Eu".into())));

@@ -1170,6 +1170,7 @@ impl Loop {
             is_held: self.held_since.is_some(),
             connection: self.connection(),
             hears: self.hears && !is_over,
+            is_heard_there: self.is_heard_there && !is_over,
             interrupts: match (self.sound, self.mode) {
                 (
                     State::Running {
