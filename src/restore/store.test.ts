@@ -357,15 +357,68 @@ describe("a hub whose first listing fails", () => {
 
   it("isn't read again for a listing that fails after its connection was replaced", async () => {
     const { hub, s } = await away();
-    let fail = (_: Error) => {};
-    vi.mocked(hub.list).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    const fails: ((e: Error) => void)[] = [];
+    vi.mocked(hub.list).mockImplementation(() => new Promise((_, reject) => fails.push(reject)));
     const slow = s.connect(hub);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fails.length).toBeGreaterThan(0);
     await s.connect(null);
-    fail(new TypeError("Load failed"));
+    fails.forEach((fail) => fail(new TypeError("Load failed")));
     await slow;
     const before = vi.mocked(hub.list).mock.calls.length;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(hub.list).toHaveBeenCalledTimes(before);
+  });
+
+  it("is not read by two at once: what a retry is sending isn't sent again", async () => {
+    const { hub, s } = await away();
+    hub.setDown(false);
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    let release = () => {};
+    vi.mocked(hub.put).mockImplementationOnce(async (k, v) => {
+      await new Promise<void>((r) => (release = r));
+      return put(k, v);
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const again = s.connect(hub);
+    await vi.advanceTimersByTimeAsync(1000);
+    release();
+    await again;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hub.put).toHaveBeenCalledTimes(1);
+    expect(hub.kept.get("ui.main")?.value).toBe("queued");
+    expect(s.get("ui.main")).toBe("queued");
+  });
+
+  it("lists again only once what a retry is sending has landed, so an older value never comes back", async () => {
+    const { hub, s } = await away();
+    hub.kept.set("ui.main", { value: "older", updatedAt: "t0" });
+    hub.setDown(false);
+    const put = vi.mocked(hub.put).getMockImplementation()!;
+    let release = () => {};
+    vi.mocked(hub.put).mockImplementationOnce(async (k, v) => {
+      await new Promise<void>((r) => (release = r));
+      return put(k, v);
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    // The next listing answers what the hub held when it was asked, later.
+    const list = vi.mocked(hub.list).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    vi.mocked(hub.list).mockImplementation(async (p) => {
+      const rows = await list(p);
+      await held;
+      return rows;
+    });
+    const again = s.connect(hub);
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    answer();
+    await again;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(s.get("ui.main")).toBe("queued");
+    expect(hub.kept.get("ui.main")?.value).toBe("queued");
   });
 
   it("isn't read again if it has no state store", async () => {

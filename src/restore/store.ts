@@ -88,6 +88,9 @@ export class DeskStateStore {
   private rereading: ReturnType<typeof setTimeout> | undefined;
   /** Counts connections, so that one replaced is not read again. */
   private connection = 0;
+  /** Reads of the hub, one at a time: two would send and take over each
+   *  other. */
+  private reads: Promise<void> = Promise.resolve();
   private sending: Promise<void> = Promise.resolve();
   /** Values `setSoon` is holding back, by key. */
   private soon = new Map<string, { value: unknown; timer: ReturnType<typeof setTimeout> }>();
@@ -240,7 +243,18 @@ export class DeskStateStore {
     this.hub = hub;
     clearTimeout(this.rereading);
     this.connection += 1;
-    if (hub) await this.read(hub, this.connection, 0);
+    if (hub) await this.readNext(hub, this.connection, 0);
+  }
+
+  private readNext(hub: HubState, connection: number, retry: number): Promise<void> {
+    const next = this.reads.then(() => {
+      // A retry is dropped once another connection is made; a read asked for
+      // still happens, as `register` waits on its keys.
+      if (this.hub !== hub || (retry && connection !== this.connection)) return;
+      return this.read(hub, connection, retry);
+    });
+    this.reads = next.catch(() => undefined);
+    return next;
   }
 
   private async read(hub: HubState, connection: number, retry: number): Promise<void> {
@@ -252,7 +266,7 @@ export class DeskStateStore {
       if (routeMissing(e)) this.hubHas = "no";
       else {
         console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
-        if (connection === this.connection) this.rereading = setTimeout(() => void this.read(hub, connection, retry + 1), backoff(retry));
+        this.rereading = setTimeout(() => void this.readNext(hub, connection, retry + 1), backoff(retry));
       }
       return;
     }
