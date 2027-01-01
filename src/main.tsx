@@ -127,7 +127,8 @@ else void Promise.all([
     // counts every window, for an update to wait until they've stepped away
     // from all of them, and every window shows how agents sound. Rooms'
     // order, the machines' sessions and handing the hub how agents sound and
-    // what they're heard in are the main window's; files dropped come from the system's drag and drop.
+    // what they're heard in are the main window's; files dropped come from
+    // the system's drag and drop.
     follow([keepFileDrafts, followInput, followVoiceChoices, ...(grid ? [] : [followRooms, followMachineSessions, moveVoicesToHub, shareHearing, followAgentConfigs]), followDrops]);
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
