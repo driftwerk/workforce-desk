@@ -25,7 +25,7 @@ const AGENTS = "voice.agent.";
 const CUSTOM = "voice.custom.";
 const COMPUTER = "computer";
 /** This computer's own hub, by the id Desk has for it. */
-const LOCAL = "local";
+export const LOCAL = "local";
 const LOCAL_AGENTS = `${AGENTS}${COMPUTER}/`;
 
 export interface VoiceChoices {
@@ -58,7 +58,7 @@ export const placeOf = (address: string): string | null => {
   }
 };
 
-const placeOfHub = (hubId: string, hubs: Hubs): string | null => {
+export const placeOfHub = (hubId: string, hubs: Hubs): string | null => {
   if (hubId === LOCAL) return COMPUTER;
   const hub = hubs.find((h) => h.id === hubId);
   return hub ? placeOf(hub.url) : null;
@@ -66,11 +66,12 @@ const placeOfHub = (hubId: string, hubs: Hubs): string | null => {
 
 const hubIdOf = (agent: string): string => agent.slice(0, agent.indexOf("/"));
 
-/** Where agent `key`'s choice is kept; null while its hub isn't known. */
-const agentEntry = (key: string, hubs: Hubs): string | null => {
+/** Where agent `key`'s choice (under `prefix`) is kept; null while its hub
+ *  isn't known. */
+export const agentEntry = (key: string, hubs: Hubs, prefix = AGENTS): string | null => {
   const hubId = hubIdOf(key);
   const place = placeOfHub(hubId, hubs);
-  return place && `${AGENTS}${place}/${key.slice(hubId.length + 1)}`;
+  return place && `${prefix}${place}/${key.slice(hubId.length + 1)}`;
 };
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});

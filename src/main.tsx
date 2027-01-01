@@ -32,6 +32,7 @@ import { followInput } from "./updates/away";
 import { DeskRichHost } from "./shell/richHost";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { followAgentConfigs, followVoiceChoices, moveVoicesToHub, VOICE_PREFIX } from "./voice/choices";
+import { shareHearing } from "./voice/hearing";
 import { followSelectAll } from "./shell/selectAll";
 import "./styles/app.css";
 import "./styles/crew.css";
@@ -81,8 +82,8 @@ const OWN_WINDOWS: Readonly<Record<string, ComponentType | undefined>> = {
 const Own = isAlarmWindow(thisWindow()) ? AlarmWindow : OWN_WINDOWS[thisWindow()];
 
 // Grids, the rooms' order (and the boards', under the sidebar's), how far each conversation has been drained,
-// the machines' sessions in the sidebar and how agents sound are kept with
-// the rest of what Desk restores.
+// the machines' sessions in the sidebar and how agents sound and what they're
+// heard in are kept with the rest of what Desk restores.
 if (!Own) {
   void deskState.register(GRID_PREFIX);
   void deskState.register(ROOMS_PREFIX);
@@ -125,9 +126,9 @@ else void Promise.all([
     // hold a room's or an agent's composer. Whether the person is at Desk
     // counts every window, for an update to wait until they've stepped away
     // from all of them, and every window shows how agents sound. Rooms'
-    // order, the machines' sessions and handing the hub how agents sound are
-    // the main window's; files dropped come from the system's drag and drop.
-    follow([keepFileDrafts, followInput, followVoiceChoices, ...(grid ? [] : [followRooms, followMachineSessions, moveVoicesToHub, followAgentConfigs]), followDrops]);
+    // order, the machines' sessions and handing the hub how agents sound and
+    // what they're heard in are the main window's; files dropped come from the system's drag and drop.
+    follow([keepFileDrafts, followInput, followVoiceChoices, ...(grid ? [] : [followRooms, followMachineSessions, moveVoicesToHub, shareHearing, followAgentConfigs]), followDrops]);
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
         <ErrorBoundary name="window" whole>
