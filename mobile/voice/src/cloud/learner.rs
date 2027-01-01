@@ -11,6 +11,7 @@ use desk_mobile_talk::Answer;
 use desk_voice::decode::wav;
 use desk_voice::learner::CloudEars;
 use desk_voice::resample::SPEECH_RATE as RATE;
+use desk_voice::speech::HearsDesk;
 use desk_voice::{Hearing, Language};
 use eyre::eyre;
 use serde::{Deserialize, Serialize};
@@ -53,15 +54,22 @@ pub enum OnlyEnglish {
 /// What the conversation is heard in.
 pub struct HeardIn {
     pub hearing: Hearing,
+    /// Whether the microphone hears Desk speak: it does, unless it is said.
+    pub hears_desk: HearsDesk,
     cloud: Option<Arc<Cloud>>,
 }
 
 impl HeardIn {
     /// As it is where no computer keeps the choice.
     pub fn english() -> Self {
+        Self::new(Hearing::English, None)
+    }
+
+    fn new(hearing: Hearing, cloud: Option<Arc<Cloud>>) -> Self {
         Self {
-            hearing: Hearing::English,
-            cloud: None,
+            hearing,
+            hears_desk: Box::new(|| true),
+            cloud,
         }
     }
 
@@ -145,10 +153,7 @@ impl Speaking {
             };
             let _ = timeout_at(until, knows).await;
             let hearing = cloud.inside().hearing(&cloud);
-            HeardIn {
-                hearing,
-                cloud: Some(cloud),
-            }
+            HeardIn::new(hearing, Some(cloud))
         })
     }
 

@@ -253,10 +253,23 @@ impl Talks {
         });
         let heard_in = speaking.as_ref().map(Speaking::heard_in);
         let runtime = self.runtime.clone();
+        let state = sound.state();
         let loading = spawn_blocking(move || {
-            let knows: Knows = Box::new(move || match heard_in {
-                Some(heard_in) => runtime.block_on(heard_in),
-                None => HeardIn::english(),
+            let knows: Knows = Box::new(move || {
+                let mut heard_in = match heard_in {
+                    Some(heard_in) => runtime.block_on(heard_in),
+                    None => HeardIn::english(),
+                };
+                heard_in.hears_desk = Box::new(move || {
+                    !matches!(
+                        *state.borrow(),
+                        State::Running {
+                            hears_desk: false,
+                            ..
+                        }
+                    )
+                });
+                heard_in
             });
             let opens: Opens = Box::new(move |input| {
                 out.gives(input);

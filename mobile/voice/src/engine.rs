@@ -87,6 +87,7 @@ pub(crate) fn assembles<M>(
         Some(cloud) => listener.with_cloud(cloud),
         None => listener,
     };
+    let listener = listener.with_hears_desk(heard_in.hears_desk);
     let voices = Voices {
         kokoro,
         cloud: None,

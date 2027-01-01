@@ -377,6 +377,31 @@ async fn a_learner_is_heard_by_the_computer_or_else_here_and_is_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_a_learner_says_again_by_headphones_is_sent_once() {
+    let sentence = "O trem sai da estação às oito.";
+    let desk = teaches();
+    desk.hears_as(sentence);
+    let (test, peer) = Test::talking_by(&desk, &["Oi, tudo bem?", sentence]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    // The phone's own voice says it, which a test can tell the end of.
+    desk.next(Comes::Refused(409, "no_credit"));
+    peer.say(delta(id, &format!("{sentence} "))).await;
+    peer.say(turn_end(id)).await;
+    test.reads(&[sentence]).await;
+    // It is too loud around them for how loud they are to tell.
+    test.phone.hears(LOUD * 0.45, Duration::from_secs(1));
+    test.phone.hears(LOUD * 0.6, Duration::from_millis(200));
+    test.phone.plays_out();
+    test.phone.hears(LOUD * 0.6, WORD);
+    test.phone.hears(0.0, Duration::from_millis(1_300));
+    test.sent(2).await;
+    assert_eq!(test.view().heard.unwrap().text, sentence);
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(test.place.said().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_learner_who_wasnt_told_where_it_goes_is_heard_here() {
     let desk = teaches();
     let test = Test {
