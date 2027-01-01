@@ -401,6 +401,32 @@ async fn what_a_learner_says_again_just_after_a_reply_by_wire_is_sent_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn without_the_second_model_a_reply_that_openai_doesnt_hear_is_never_sent() {
+    let sentence = "O trem sai da estação às oito.";
+    let desk = teaches();
+    let (test, peer) = Test::talking_by(&desk, &["Hi.", "Oh trim sigh the stash own."]).await;
+    test.says().await;
+    let id = test.sent(1).await;
+    // The phone's own voice says it, which a test can tell the end of.
+    desk.next(Comes::Refused(409, "no_credit"));
+    peer.say(delta(id, &format!("{sentence} "))).await;
+    peer.say(turn_end(id)).await;
+    test.reads(&[sentence]).await;
+    desk.next_heard(Comes::Refused(502, "unavailable"));
+    // Its last words come back.
+    test.phone.hears(LOUD, Duration::from_millis(200));
+    test.phone.plays_out();
+    test.says().await;
+    let isnt_made_out = Some(crate::words::NOT_MADE_OUT.to_owned());
+    until("being told", || {
+        (test.view().notice == isnt_made_out).then_some(())
+    })
+    .await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!((test.saved().len(), desk.sounds().len()), (1, 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_learner_who_wasnt_told_where_it_goes_is_heard_here() {
     let desk = teaches();
     let test = Test {
