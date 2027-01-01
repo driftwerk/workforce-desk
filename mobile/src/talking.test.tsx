@@ -1037,6 +1037,19 @@ describe("while they talk", () => {
     await waitFor(() => expect(started()).toBe(1));
   });
 
+  it("tells the iPhone, as they begin, of an agent heard in more than English", async () => {
+    await open();
+    await talks();
+    expect(native.inMore).toBe(false);
+    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: null }];
+    await act(async () => hub.tellAll("voices_changed"));
+    await later();
+    await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+    press("Talk again");
+    await waitFor(() => expect(started()).toBe(2));
+    expect(native.inMore).toBe(true);
+  });
+
   describe("with OpenAI hearing a learner", () => {
     const SENT = /^What you say to Desk goes through your computer to OpenAI/;
     const learns = (learning: string | null) => (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }]);

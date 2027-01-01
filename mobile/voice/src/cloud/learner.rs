@@ -27,7 +27,8 @@ use super::{
 const LAST_FOR: Duration = Duration::from_secs(2);
 /// How long a conversation waits to know what it is heard in from the computer
 /// itself, before it goes by what was last known. An agent last known to be
-/// heard in English waits for nothing: a choice made since counts next time.
+/// heard in English waits for nothing, unless the page knows of more: a choice
+/// made since counts next time.
 const KNOWN_WITHIN: Duration = Duration::from_millis(1_500);
 /// How long the sound may be that the computer takes, in samples.
 const SHORTEST: usize = RATE as usize / 10;
@@ -138,15 +139,17 @@ impl Learner {
 
 impl Speaking {
     /// What the agent is heard in, once the computer has said so, or by what was
-    /// last known of it. The time for that runs from now.
-    pub fn heard_in(&self) -> Coming<HeardIn> {
+    /// last known of it. The time for that runs from now. Where the page knows
+    /// that it is `in_more` than English, the computer is waited for all the
+    /// same: what it is heard in, the computer says itself.
+    pub fn heard_in(&self, in_more: bool) -> Coming<HeardIn> {
         let cloud = Arc::clone(&self.cloud);
         let until = Instant::now() + KNOWN_WITHIN;
         Box::pin(async move {
             let mut known = cloud.known.subscribe();
             let knows = async {
                 let _ = known.wait_for(|known| *known != Known::Nothing).await;
-                let is_english = cloud.inside().is_english(&cloud);
+                let is_english = !in_more && cloud.inside().is_english(&cloud);
                 if !is_english {
                     let _ = known.wait_for(|known| *known == Known::Told).await;
                 }

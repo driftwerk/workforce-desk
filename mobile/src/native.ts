@@ -457,11 +457,12 @@ export interface TalkRefusal {
 
 /** Begins to talk with `agent`, handing over the messages `held` for them.
  *  Listens all the while, unless it is said how. Nothing said goes to OpenAI
- *  unless it `maySend`: the person was told so. Rejects with a
+ *  unless it `maySend`: the person was told so. Known to be heard `inMore` than
+ *  English, the agent is waited for as its computer says so. Rejects with a
  *  {@link TalkRefusal}. */
-export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening, speaker?: string, maySend = false): Promise<void> => {
+export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening, speaker?: string, maySend = false, inMore = false): Promise<void> => {
   forgetsAsked();
-  return invoke("talk_start", { place, agent, held, listens, speaker, maySend, page: PAGE, at: count });
+  return invoke("talk_start", { place, agent, held, listens, speaker, maySend, inMore, page: PAGE, at: count });
 };
 
 /** Ends the conversation begun last, and never one begun after this. What they

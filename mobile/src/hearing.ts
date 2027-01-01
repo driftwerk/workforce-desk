@@ -49,14 +49,19 @@ export const useHearing = (place: Place | undefined, agent: string): Hearing | n
   return speaker && voices ? heardIn(voices, { place: speaker.place, agent }) : null;
 };
 
+const hearingNow = (place: Place | undefined, agent: string): Hearing | null => {
+  const speaker = speakerNow(place);
+  const voices = speaker && useVoices.getState().voices[speaker.computer.id];
+  return voices ? heardIn(voices, { place: speaker.place, agent }) : null;
+};
+
 /** Whether the person learns a language with `agent` of `place`, as far as its
  *  computer has said: what they say then goes to OpenAI, or does as soon as
  *  there is a key. */
-export const isLearntWith = (place: Place | undefined, agent: string): boolean => {
-  const speaker = speakerNow(place);
-  const voices = speaker && useVoices.getState().voices[speaker.computer.id];
-  return !!voices && heardIn(voices, { place: speaker.place, agent }).learning !== null;
-};
+export const isLearntWith = (place: Place | undefined, agent: string): boolean => (hearingNow(place, agent)?.learning ?? null) !== null;
+
+/** Whether `agent` of `place` is heard in more than English, in the same way. */
+export const isHeardInMore = (place: Place | undefined, agent: string): boolean => hearingNow(place, agent)?.more === true;
 
 /** Kept once the person was told that OpenAI hears what they say while they
  *  learn a language. */

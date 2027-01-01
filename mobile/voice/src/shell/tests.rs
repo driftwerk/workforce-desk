@@ -142,6 +142,7 @@ impl Test {
                 (desk, "computer".to_owned())
             }),
             may_send: self.may_send,
+            in_more: false,
             when: self.begun,
         };
         self.phone.is(running());
@@ -851,6 +852,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         held: vec![typed("Held.")],
         speaker: None,
         may_send: false,
+        in_more: false,
         when: BEGUN,
     };
     let is_loaded = Arc::new(AtomicBool::new(false));
@@ -1134,6 +1136,7 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
         held: vec![typed("Held.")],
         speaker: None,
         may_send: false,
+        in_more: false,
         when: BEGUN,
     };
     let (breaks, at) = std::sync::mpsc::channel();
@@ -1196,6 +1199,7 @@ impl Test {
             held: Vec::new(),
             speaker: None,
             may_send: false,
+            in_more: false,
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
@@ -1395,6 +1399,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             held: Vec::new(),
             speaker: None,
             may_send: false,
+            in_more: false,
             when: BEGUN,
         };
         let never = |_, _, _| -> Result<Loaded> { unreachable!() };

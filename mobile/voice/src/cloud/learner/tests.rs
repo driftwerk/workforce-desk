@@ -62,7 +62,7 @@ impl Test {
     }
 
     async fn of(desk: Arc<Desk>, speaking: Speaking, lacks: Option<OnlyEnglish>) -> Self {
-        let has_ears = speaking.heard_in().await.begins(lacks).is_some();
+        let has_ears = speaking.heard_in(false).await.begins(lacks).is_some();
         Self {
             desk,
             speaking,
@@ -421,6 +421,34 @@ async fn an_agent_last_known_to_be_heard_in_english_waits_for_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_computer_is_waited_for_where_the_page_knows_of_more_than_english() {
+    let waits_for = |desk: &Arc<Desk>| {
+        desk.keeps(&heard(false, Value::Null));
+        let speaking = begins(desk);
+        async move {
+            let from = Instant::now();
+            let hearing = speaking.heard_in(true).await.hearing;
+            (hearing, from.elapsed())
+        }
+    };
+    let desk = teaches();
+    desk.answers_after(Some(SECOND));
+    let (hearing, took) = waits_for(&desk).await;
+    assert!(hearing.learning().is_some());
+    assert!(took >= SECOND && took < KNOWN_WITHIN, "{took:?}");
+
+    let desk = Desk::new();
+    desk.has(heard(false, Value::Null));
+    let (hearing, _) = waits_for(&desk).await;
+    assert!(hearing.is_english(), "as the computer says itself");
+
+    let desk = teaches();
+    desk.answers_after(None);
+    let (hearing, took) = waits_for(&desk).await;
+    assert!(hearing.is_english() && took <= KNOWN_WITHIN, "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn nothing_is_sent_by_what_was_last_known() {
     let desk = teaches();
     desk.keeps(&learns());
@@ -437,7 +465,7 @@ async fn the_time_to_know_runs_from_the_beginning() {
     let desk = teaches();
     desk.answers_after(None);
     let speaking = begins(&desk);
-    let heard_in = speaking.heard_in();
+    let heard_in = speaking.heard_in(false);
     sleep(KNOWN_WITHIN).await;
     let from = Instant::now();
     assert!(heard_in.await.hearing.is_english());
@@ -453,13 +481,13 @@ async fn what_was_last_known_counts_while_the_computer_is_away_or_silent() {
         desk.keeps(&learns());
         cant(&desk);
         let from = Instant::now();
-        let heard_in = begins(&desk).heard_in().await;
+        let heard_in = begins(&desk).heard_in(false).await;
         assert!(heard_in.hearing.learning().is_some());
         assert!(from.elapsed() <= KNOWN_WITHIN);
     }
     let desk = Desk::new();
     desk.keeps(&learns());
-    let heard_in = begins(&desk).heard_in().await;
+    let heard_in = begins(&desk).heard_in(false).await;
     assert!(heard_in.hearing.is_english(), "as the computer says now");
 }
 

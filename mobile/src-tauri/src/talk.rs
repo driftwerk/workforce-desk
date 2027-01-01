@@ -40,6 +40,7 @@ pub fn talk_start(
     listens: Option<Listening>,
     speaker: Option<Uuid>,
     may_send: Option<bool>,
+    in_more: Option<bool>,
     page: Uuid,
     at: u64,
 ) -> Result<(), Refusal> {
@@ -64,6 +65,7 @@ pub fn talk_start(
         held,
         speaker,
         may_send: may_send.unwrap_or_default(),
+        in_more: in_more.unwrap_or_default(),
         when: When { page, at },
     };
     app.state::<Arc<Talks>>().start(

@@ -136,6 +136,8 @@ export class StubNative {
   speaker: string | undefined;
   /** The person was told that OpenAI hears a learner, as a conversation began. */
   maySend = false;
+  /** The page knew the agent to be heard in more than English as it began. */
+  inMore = false;
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
@@ -532,6 +534,7 @@ export class StubNative {
         this.talksStarted++;
         this.speaker = args.speaker as string | undefined;
         this.maySend = args.maySend as boolean;
+        this.inMore = args.inMore as boolean;
         return this.begins(args.place as string, args.agent as string, args.held as Outbox, (args.listens ?? "open") as TalkListening);
       case "talk_typed":
         return this.typed(args.message as Outgoing);

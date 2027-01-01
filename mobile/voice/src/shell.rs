@@ -152,6 +152,9 @@ pub struct Start {
     pub speaker: Option<(Arc<dyn Computer>, String)>,
     /// They were told that OpenAI hears what they say as they learn a language.
     pub may_send: bool,
+    /// The page knows the agent to be heard in more than English, which may not
+    /// have come here yet.
+    pub in_more: bool,
     pub when: When,
 }
 
@@ -216,6 +219,7 @@ impl Talks {
             held,
             speaker,
             may_send,
+            in_more,
             when,
         } = start;
         let mut open = locked(&self.open);
@@ -251,7 +255,7 @@ impl Talks {
             let runtime = self.runtime.clone();
             Speaking::begins(computer, place, agent.clone(), may_send, runtime)
         });
-        let heard_in = speaking.as_ref().map(Speaking::heard_in);
+        let heard_in = speaking.as_ref().map(|speaking| speaking.heard_in(in_more));
         let runtime = self.runtime.clone();
         let state = sound.state();
         let loading = spawn_blocking(move || {
