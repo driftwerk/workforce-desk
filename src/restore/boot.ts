@@ -104,6 +104,7 @@ export function followHub(store: DeskStateStore): () => void {
   return () => {
     deskListeners.delete(onEvent);
     stop();
+    void store.connect(null);
   };
 }
 
