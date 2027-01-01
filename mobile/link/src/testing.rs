@@ -285,6 +285,19 @@ async fn hub(
         .body(Full::default())
         .unwrap());
     }
+    if path == "/busy" {
+        // It says so at once, and never takes the rest of what is sent.
+        tokio::spawn(async move {
+            let _unread = request;
+            std::future::pending::<()>().await;
+        });
+        return Ok(Response::builder()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .header(CONNECTION, "close")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Full::from(r#"{"code":"busy"}"#))
+            .unwrap());
+    }
     let sent = request.collect().await.unwrap().to_bytes();
     let (status, body) = match path.as_str() {
         "/echo" => (StatusCode::OK, sent),
