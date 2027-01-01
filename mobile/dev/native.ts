@@ -1,4 +1,4 @@
-import type { Attached, AttachFrom, Chosen, Computer, ConnectingStep, FetchOver, MissingModel, Pairing, Speech, SpeechModels, TalkAsk, TalkListening, TalkRefusal, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
+import type { Attached, AttachFrom, Chosen, Computer, ConnectingStep, FetchOver, MissingModel, ModelSet, Pairing, Speech, SpeechModels, TalkAsk, TalkListening, TalkRefusal, TalkTimes, TalkView, Workspace, Workspaces } from "../src/native";
 import { leftIn, type Outbox, type Outgoing } from "../src/outbox";
 import { silence } from "./voices";
 
@@ -207,11 +207,18 @@ export class StubNative {
     this.tell();
   }
 
-  /** Changes what is told of the speech models, and of the set to talk with. */
-  setSpeech(change: Partial<Speech>, talk: Partial<SpeechModels> = {}): void {
+  /** Changes what is told of the speech models, and of the set `name`. */
+  setSpeech(change: Partial<Speech>, set: Partial<SpeechModels> = {}, name: ModelSet = "talk"): void {
     const speech = { ...this.speech, ...change };
-    this.speech = { ...speech, sets: speech.sets.map((s) => ({ ...s, ...talk })) };
+    this.speech = { ...speech, sets: speech.sets.map((s) => (s.name === name ? { ...s, ...set } : s)) };
     this.speechFollower?.(this.speech);
+  }
+
+  private removes(name: ModelSet): void {
+    const { sets } = this.speech;
+    const others = sets.filter((s) => s.name !== name && s.here > 0);
+    const { parts } = sets.find((s) => s.name === name)!;
+    this.setSpeech({ onDisk: others.reduce((all, s) => all + s.here, 0) }, { step: { type: "missing" }, here: 0, parts: parts.map((p) => ({ ...p, here: false })) }, name);
   }
 
   setWorkspace(id: string, change: Partial<Workspace>): void {
@@ -281,6 +288,7 @@ export class StubNative {
       notice: null,
       why: null,
       lacks: null,
+      onlyEnglish: null,
       needsTap: false,
       messages,
     };
@@ -483,14 +491,14 @@ export class StubNative {
         const { network } = this.speech;
         this.fetched.push([args.set as string, over]);
         const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
-        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } });
+        return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } }, args.set as ModelSet);
       }
       case "models_cancel":
-        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" });
+        return this.setSpeech({}, { step: { type: "missing" }, here: 0, over: "free" }, this.speech.sets.find((s) => s.step.type !== "missing" && s.step.type !== "ready")?.name);
       case "models_remove":
         if (this.speech.inUse) return false;
         if (this.keepsModels) throw new Error("the folder stays");
-        this.setSpeech({ onDisk: 0 }, { step: { type: "missing" }, here: 0, parts: this.speech.sets[0]!.parts.map((p) => ({ ...p, here: false })) });
+        this.removes(args.set as ModelSet);
         return true;
       case "phone_name":
         return "iPhone 16 Pro";

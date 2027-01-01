@@ -39,6 +39,8 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   computerSilent: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "computerSilent", provider: "Fish Audio" } },
   phoneNotAllowed: { phase: "speaking", heard: ASKED, saying: ANSWER, lacks: { why: "phoneNotAllowed", provider: "Fish Audio" } },
   notMoved: { phase: "listening", heard: ASKED, lacks: { why: "notMoved", provider: null } },
+  onlyEnglish: { phase: "listening", heard: ASKED, onlyEnglish: "notFetched" },
+  onlyEnglishYet: { phase: "listening", heard: ASKED, onlyEnglish: "next" },
   hot: { phase: "listening", notice: "The phone is getting hot." },
   speakingApproval: { phase: "speaking", microphone: "on", saying: "I’d like to archive 12 emails. Is that all right?", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },
   approval: { phase: "thinking", heard: { text: "Tidy up the inbox", isFinal: true }, asks: [{ what: "approval", words: "archive 12 emails" }] },

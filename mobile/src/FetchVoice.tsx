@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import type { NetworkKind, SpeechModels } from "./native";
+import type { ModelSet, NetworkKind, SpeechModels } from "./native";
 import { cancelFetch, fetchSet, setOf, useSpeech } from "./speech";
 import { Button, readHeading } from "./ui";
-import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, sizeWords, toFetch } from "./words";
+import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, SET_WORDS, sizeWords, toFetch } from "./words";
 
-/** What a spoken conversation needs and this phone lacks: its size, fetching
- *  it, and how that goes. Nothing once it's all here. */
-export function FetchVoice() {
+/** What this phone lacks of a set, what a spoken conversation needs if none is
+ *  named: its size, fetching it, and how that goes. Nothing once it's all
+ *  here. */
+export function FetchVoice({ name = "talk" }: { name?: ModelSet }) {
   const speech = useSpeech((s) => s.speech);
-  const set = setOf(speech, "talk");
+  const set = setOf(speech, name);
   return speech && set ? <Stand set={set} network={speech.network} /> : null;
 }
 
@@ -31,22 +32,23 @@ const FOLLOWS_MS = 2_000;
 
 const titleOf = (set: SpeechModels, network: NetworkKind): string => {
   const { step } = set;
+  const { starts, within, needs, needsRest } = SET_WORDS[set.name];
   switch (step.type) {
     case "missing":
-      return set.here > 0 ? `Desk needs the rest of its voice: ${toFetch(set)}` : `Desk needs to fetch its voice first: ${toFetch(set)}`;
+      return `${set.here > 0 ? needsRest : needs}: ${toFetch(set)}`;
     case "ready":
-      return "Desk’s voice is on this phone";
+      return `${starts} is on this phone`;
     case "fetching":
     case "settling":
-      return "Fetching Desk’s voice";
+      return `Fetching ${within}`;
     default:
-      return pausedWords(step, network, set.over).title;
+      return pausedWords(set, step, network).title;
   }
 };
 
 /** Has VoiceOver go to each step that follows the person's own tap, and only
  *  speak of one that came by itself: they may be on a button. */
-const useSteps = (step: string, title: string): { told: string | null; taps: () => void } => {
+const useSteps = (name: ModelSet, step: string, title: string): { told: string | null; taps: () => void } => {
   const was = useRef(step);
   const tappedAt = useRef(-Infinity);
   const [told, tell] = useState<string | null>(null);
@@ -55,21 +57,21 @@ const useSteps = (step: string, title: string): { told: string | null; taps: () 
     was.current = step;
     const isTheirs = performance.now() - tappedAt.current < FOLLOWS_MS;
     tappedAt.current = -Infinity;
-    if (isTheirs) readHeading(".fetch h2");
+    if (isTheirs) readHeading(`.fetch[data-set="${name}"] h2`);
     tell(isTheirs ? null : title);
-  }, [step, title]);
+  }, [name, step, title]);
   return { told, taps: () => void (tappedAt.current = performance.now()) };
 };
 
 function Stand({ set, network }: { set: SpeechModels; network: NetworkKind }) {
-  const { told, taps } = useSteps(stepOf(set), titleOf(set, network));
+  const { told, taps } = useSteps(set.name, stepOf(set), titleOf(set, network));
   return (
     <>
       <p className="heard" role="status">
         {told}
       </p>
       {set.step.type !== "ready" && (
-        <section className="card fetch" onClickCapture={taps}>
+        <section className="card fetch" data-set={set.name} onClickCapture={taps}>
           {set.step.type === "missing" ? <Offer set={set} network={network} /> : <Under set={set} network={network} />}
         </section>
       )}
@@ -112,7 +114,7 @@ function Offer({ set, network }: { set: SpeechModels; network: NetworkKind }) {
 /** A fetching under way, or held up. */
 function Under({ set, network }: { set: SpeechModels; network: NetworkKind }) {
   const { step } = set;
-  const paused = step.type === "waiting" || step.type === "stopped" ? pausedWords(step, network, set.over) : null;
+  const paused = step.type === "waiting" || step.type === "stopped" ? pausedWords(set, step, network) : null;
   const { anyway } = fetchChoices(network);
   const isCostly = step.type === "waiting" && step.why === "costly";
   return (

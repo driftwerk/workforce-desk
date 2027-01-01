@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { asSpeed, FASTEST, GRID, NORMAL, PRESETS, SLOWEST, speedLabel } from "../../../src/voice/speed";
 import { useComputer } from "../computers";
+import { FetchLanguages } from "../FetchLanguages";
+import { heardIn, hearingWords, unfetchedWords } from "../hearing";
 import { Icon } from "../icons";
 import { partsOf } from "../keys";
 import { push } from "../nav";
 import { PlaceTrouble } from "../Place";
 import { nameOf, placeOf, usePlaces } from "../places";
 import { stopSample } from "../sample";
+import { setOf, useSpeech } from "../speech";
 import { useAgentName } from "../talking";
 import { Bar, Button, Empty, Problem } from "../ui";
 import type { Computer } from "../native";
@@ -24,6 +27,14 @@ export function Sounds({ at }: { at: string }) {
     <main className="screen">
       <Bar title={`How ${name} sounds`} note={place && nameOf(place)} />
       {speaker ? <VoicesOf computer={speaker.computer}>{(voices) => <OfAgent key={agentKey({ place: speaker.place, agent })} computer={speaker.computer.id} voices={voices} place={speaker.place} agent={agent} name={name} at={at} />}</VoicesOf> : <NoSpeaker />}
+      {speaker && (
+        <>
+          <Heard computer={speaker.computer.id} whose={{ place: speaker.place, agent }} name={name} />
+          <button type="button" className="link" onClick={() => push({ page: "voice" })}>
+            Voice settings
+          </button>
+        </>
+      )}
     </main>
   );
 }
@@ -94,10 +105,35 @@ function OfAgent({ computer, voices, place, agent, name, at }: { computer: strin
       <Choices computer={computer} voices={voices} voice={voice} speed={own.speed} whose={at} onChoose={(v) => chooses({ voice: !isOwn && sameVoice(voices, v, voice) ? own.voice : v })} />
       <Speed name={name} voices={voices} voice={voice} speed={own.speed} onChoose={(speed) => chooses({ speed })} />
       {isOwn && <Button onPress={() => chooses({ voice: null })}>Use the default voice</Button>}
-      <button type="button" className="link" onClick={() => push({ page: "voice" })}>
-        Voice settings
-      </button>
     </>
+  );
+}
+
+/** What the agent is heard in, which is chosen on the computer, whether or not
+ *  that has its voice. */
+function Heard({ computer, whose, name }: { computer: string; whose: Whose; name: string }) {
+  const voices = useVoicesOf(computer);
+  const makes = useVoices((s) => s.makes[computer]);
+  const isHere = setOf(useSpeech((s) => s.speech), "languages")?.step.type === "ready";
+  if (!voices || makes === false) return null;
+  const hearing = heardIn(voices, whose);
+  const { title, text } = hearingWords(hearing, name, voices.hearing === undefined);
+  return (
+    <section className="group" aria-label="What it understands">
+      <h2 className="heading">What {name} understands</h2>
+      <div className="card fetch">
+        <div>
+          <h3>{title}</h3>
+          <p className="muted">{text}</p>
+        </div>
+        {hearing.more && !hearing.isOnlyThere && !isHere && (
+          <>
+            <p>{unfetchedWords(hearing)}</p>
+            <FetchLanguages />
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

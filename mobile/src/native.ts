@@ -164,9 +164,9 @@ export const disconnectWorkspace = (id: string): Promise<void> => invoke("worksp
 
 export const untoldSeen = (address: string): Promise<void> => invoke("workspace_untold_seen", { address });
 
-/** What the person fetches and removes as one; so far, what any spoken
- *  conversation needs. */
-export type ModelSet = "talk";
+/** What the person fetches and removes as one: what any spoken conversation
+ *  needs, and what understands more languages than English. */
+export type ModelSet = "talk" | "languages";
 
 /** What the phone is online over: `limited` is a personal hotspot or a
  *  network in Low Data Mode. */
@@ -351,6 +351,10 @@ export interface TalkView {
   notice: string | null;
   /** For as long as it is so, with whose voice it would be. */
   lacks: { why: TalkLack; provider: string | null } | null;
+  /** Why only English is understood, for as long as it is so, of an agent that
+   *  is to be heard in more: the model for it isn't here, or that was chosen
+   *  since the conversation began. */
+  onlyEnglish: "notFetched" | "next" | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
   /** Its agent's part of the outbox, but for all but the last that were

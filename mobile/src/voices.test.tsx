@@ -2,13 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import places from "../../src/voice/cases/place_cases.json";
 import speaks from "../../src/voice/cases/voice_for_cases.json";
-import { boss, computer, nobody, workspace } from "../dev/data";
+import { boss, computer, nobody, speech, withLanguages, workspace } from "../dev/data";
 import { SharedHub } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
 import { FISH, HubVoices, LIGHTHOUSE } from "../dev/voices";
+import { heardIn } from "./hearing";
 import type { Page } from "./nav";
-import { ownOf, placeAt, spokenIn, type AgentVoice, type Voice } from "./voices";
+import { ownOf, placeAt, spokenIn, type AgentVoice, type Voice, type Voices } from "./voices";
 
 // Each loads the whole app anew.
 vi.setConfig({ testTimeout: 20_000 });
@@ -207,6 +208,89 @@ describe("how an agent sounds", () => {
     expect((await now()).getByText("Energetic Male")).toBeDefined();
     await press(/^Sarah/);
     expect(hub.voices.agents).toEqual([mine(1.25), { place: "https://works.example", agent: "desk", voice: { provider: FISH, model: "s2.1-pro", voice: SARAH }, speed: 1 }]);
+  });
+});
+
+describe("what an agent is heard in", () => {
+  const hears = async () => within(await screen.findByRole("region", { name: "What it understands" }));
+  const isHeard = (learning: string | null, more = true) => {
+    hub.voices.hearing = [{ ...DESK, more, learning }];
+    hub.voices.hears = true;
+  };
+  beforeEach(() => void (native.speech = withLanguages(speech(3, { type: "ready" }), { type: "missing" })));
+
+  it("is what was chosen for it, and what isn’t known counts as not set", () => {
+    const voices = (hearing: unknown, hears: unknown = true) => ({ ...new HubVoices().shown(), hearing, hears }) as Voices;
+    const english = { more: false, learning: null, isOnlyThere: false, isSent: false };
+    const more = { ...english, more: true };
+    const cases: [unknown, unknown][] = [
+      [undefined, english],
+      ["all", english],
+      [[null, { ...DESK, agent: "juno", more: true }], english],
+      [[{ ...DESK, more: false, learning: "es" }], english],
+      [[{ ...DESK, more: "yes" }], english],
+      [[{ ...DESK, more: true, learning: null }], more],
+      [[{ ...DESK, more: true, learning: "tlh" }], more],
+      [[{ ...DESK, more: true, learning: "es" }], { ...more, learning: "Spanish", isSent: true }],
+      [[{ ...DESK, more: true, learning: "ja" }], { ...more, learning: "Japanese", isOnlyThere: true, isSent: true }],
+    ];
+    for (const [hearing, is] of cases) expect(heardIn(voices(hearing), DESK)).toEqual(is);
+    expect(heardIn(voices([{ ...DESK, more: true, learning: "es" }], false), DESK)).toEqual({ ...more, learning: "Spanish" });
+  });
+
+  it("is English unless something else was chosen, which is done on the computer", async () => {
+    await open();
+    expect((await hears()).getByText("English")).toBeDefined();
+    expect((await hears()).getByText(/^You can choose more languages in Desk on your computer/)).toBeDefined();
+    expect((await hears()).queryByRole("button")).toBeNull();
+  });
+
+  it("says that only English is understood until the model for more is fetched, by a button with its size", async () => {
+    isHeard(null);
+    await open();
+    expect((await hears()).getByText("More than English")).toBeDefined();
+    expect((await hears()).getByText(/You chose this in Desk on your computer\.$/)).toBeDefined();
+    expect((await hears()).getByText("Only English is understood until you fetch the model for more languages.")).toBeDefined();
+    expect(native.fetched).toEqual([]);
+    await press(/^Fetch it: 671\sMB$/);
+    expect(native.fetched).toEqual([["languages", "free"]]);
+    await act(async () => native.setSpeech({}, { here: 104_900_000 }, "languages"));
+    expect((await hears()).getByRole("button", { name: /^Fetching, 104 of 671\sMB$/ })).toBeDefined();
+    await act(async () => native.setSpeech({}, { step: { type: "ready" } }, "languages"));
+    expect((await hears()).queryByText(/Only English/)).toBeNull();
+    expect((await hears()).queryByRole("button")).toBeNull();
+  });
+
+  it("says where a learner’s words go", async () => {
+    isHeard("es");
+    await open();
+    expect((await hears()).getByText("You’re learning Spanish")).toBeDefined();
+    expect((await hears()).getByText(/goes to OpenAI through your computer, which turns it into words\./)).toBeDefined();
+    expect((await hears()).getByText(/^This iPhone itself understands only English until/)).toBeDefined();
+    hub.voices.hears = false;
+    act(() => hub.tellAll("voices_changed"));
+    expect(await screen.findByText(/^Add your OpenAI key in Desk on your computer/)).toBeDefined();
+    expect((await hears()).getByText(/^Only English is understood until/)).toBeDefined();
+  });
+
+  it("offers no model for a language that none of them knows", async () => {
+    isHeard("ja");
+    await open();
+    expect((await hears()).getByText(/This iPhone doesn’t understand Japanese by itself\./)).toBeDefined();
+    expect((await hears()).queryByRole("button")).toBeNull();
+  });
+
+  it("is told though Desk hasn’t handed its voices over", async () => {
+    isHeard(null);
+    hub.voices.movedOver = false;
+    await open();
+    expect((await hears()).getByText("More than English")).toBeDefined();
+  });
+
+  it("asks for a newer Desk where that doesn’t share it", async () => {
+    hub.voices.hearing = undefined;
+    await open();
+    expect((await hears()).getByText(/^Update Desk on your computer to talk with .* in more languages here\.$/)).toBeDefined();
   });
 });
 

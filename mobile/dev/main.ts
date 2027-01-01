@@ -1,7 +1,7 @@
 import { BUILTIN, DAY, NIGHT } from "../../src/theme/builtin";
 import type { LicencesOf } from "../src/licences";
 import type { ConnectingEnd, ConnectingStep, LinkState, Pairing, Speech, TalkRefusal, WorkspaceState } from "../src/native";
-import { computer, nobody, priya, sam, speech, workspace } from "./data";
+import { computer, nobody, priya, sam, speech, withLanguages, workspace } from "./data";
 import { SharedHub } from "./hub";
 import { StubNative } from "./native";
 import { many, waitsAt } from "./needs";
@@ -30,6 +30,9 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // with `&at=default` the default voice, with `&at=add` adding one by its id,
 // and with `&at=voice` all of it in the settings; `&silent=no_credit`, or
 // another code, keeps the next sample from coming.
+// `?sounds=more`, or `learning`, has the boss heard in more than English, and
+// `?languages=ready`, or another of SPEECH's steps, is how the model for that
+// stands; `?talk=onlyEnglish` is what talking says of it.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 // `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
@@ -142,6 +145,12 @@ const SOUNDS: Record<string, () => void> = {
   fixed: own({ provider: FISH, model: "s2.1-pro-free", voice: MINE.id }),
   unlisted: own({ provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }),
   here: own({ provider: "kokoro", voice: "bf_emma" }),
+  more: () => void (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: null }]),
+  learning: () => {
+    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: "es" }];
+    hub.voices.hears = true;
+  },
+  oldHearing: () => void (hub.voices.hearing = undefined),
   noKey: () => hub.voices.keys.clear(),
   notMoved: () => void (hub.voices.movedOver = false),
   old: () => hub.features.delete("desk.phone_voices"),
@@ -158,6 +167,8 @@ const voice = asked.get("voice");
 const talk = asked.get("talk");
 native.times = asked.has("times") ? TIMES : [];
 native.speech = SPEECH[voice ?? asked.get("models") ?? (talk || sounds ? "ready" : "missing")] ?? SPEECH.missing!;
+const languages = asked.get("languages") ?? "missing";
+native.speech = withLanguages(native.speech, SPEECH[languages]?.sets[0]!.step ?? { type: "missing" }, languages === "missing" ? 0 : HALF);
 
 Object.assign(window, { native, hub });
 

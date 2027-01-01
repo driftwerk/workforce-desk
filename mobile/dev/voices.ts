@@ -1,5 +1,5 @@
 import catalogue from "../../src/voice/cases/catalogue.json";
-import type { AgentVoice, CustomVoice, Lookup, Provider, Voice, Voices } from "../src/voices";
+import type { AgentHearing, AgentVoice, CustomVoice, Lookup, Provider, Voice, Voices } from "../src/voices";
 import type { Reply } from "./native";
 
 export const FISH = "fish_audio";
@@ -34,6 +34,10 @@ export class HubVoices {
   default: Voice | null = { provider: FISH, model: "s2.1-pro", voice: "802e3bc2b27e49c2995d23ef70e6ac89" };
   agents: AgentVoice[] = [];
   custom: CustomVoice[] = [];
+  /** What agents are heard in, and whether there is a key to hear learners
+   *  with; an older Desk says neither. */
+  hearing: AgentHearing[] | undefined = [];
+  hears = false;
   /** The providers there is a key for. */
   readonly keys = new Set([FISH]);
   /** What a provider says of an id, by the id. */
@@ -43,7 +47,7 @@ export class HubVoices {
 
   shown(): Voices {
     const providers = (catalogue as Omit<Provider, "hasKey">[]).map((p) => ({ ...p, hasKey: this.keys.has(p.id) }));
-    return { movedOver: this.movedOver, default: this.default, agents: this.agents, custom: this.custom, providers };
+    return { movedOver: this.movedOver, default: this.default, agents: this.agents, custom: this.custom, providers, ...(this.hearing && { hearing: this.hearing, hears: this.hears }) };
   }
 
   private lookup({ provider, id }: { provider: string; id: string }): Lookup {

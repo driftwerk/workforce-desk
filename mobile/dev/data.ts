@@ -247,3 +247,14 @@ export const speech = (whole: number, step: SpeechModels["step"], over: Partial<
   const parts = VOICE_PARTS.map((p, i) => ({ ...p, here: i < whole }));
   return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
 };
+
+const LANGUAGES_BYTES = 670_576_784;
+
+/** `speech` with the model for more languages than English: here once `step`
+ *  is ready, else with `here` bytes of it. */
+export const withLanguages = (speech: Speech, step: SpeechModels["step"], here = 0): Speech => {
+  const isHere = step.type === "ready";
+  const had = isHere ? LANGUAGES_BYTES : here;
+  const parts = [{ does: "understands", bytes: LANGUAGES_BYTES, here: isHere }] as const;
+  return { ...speech, sets: [...speech.sets, { name: "languages", bytes: LANGUAGES_BYTES, here: had, parts: [...parts], over: "free", step }], onDisk: speech.onDisk + had };
+};

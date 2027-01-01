@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecideRef } from "../../src/hub/types";
-import { boss, computer, item, need, nobody, speech, workspace } from "../dev/data";
+import { boss, computer, item, need, nobody, speech, withLanguages, workspace } from "../dev/data";
 import { SharedHub } from "../dev/hub";
 import { StubNative } from "../dev/native";
 import { RemoteHub } from "../dev/remote";
@@ -1015,6 +1015,17 @@ describe("while they talk", () => {
     expect(native.talk?.phase).toBe("starting");
   });
 
+  it("says that a learner’s words are heard by OpenAI, before they begin", async () => {
+    localStorage.clear();
+    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: "es" }];
+    hub.voices.hears = true;
+    await open();
+    await toChat();
+    press("Talk with Desk");
+    expect(await screen.findByText(/^What you say to Desk goes to OpenAI through your computer/)).toBeDefined();
+    expect(screen.queryByText(/only the words are sent/)).toBeNull();
+  });
+
   it("says that the connection is lost, and what else Desk has to say", async () => {
     await open();
     await talks({ phase: "listening", microphone: "on", connection: "lost", notice: "The phone is getting hot." });
@@ -1035,6 +1046,56 @@ describe("while they talk", () => {
     expect(over().getByText(words)).toBeDefined();
     await goesOn({ lacks: null });
     expect(over().queryByText(words)).toBeNull();
+  });
+
+  describe("where only English is understood", () => {
+    const isHeard = (learning: string | null) => {
+      native.speech = withLanguages(native.speech, { type: "missing" });
+      hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }];
+      hub.voices.hears = true;
+    };
+    const only = () => over().queryByText(/[Oo]nly English is understood/);
+
+    it("says so until the model for more is fetched, by a button with its size", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "notFetched" });
+      expect(only()?.textContent).toBe("Only English is understood until you fetch the model for more languages.");
+      press(/^Fetch it: 671\sMB$/);
+      await waitFor(() => expect(native.fetched).toEqual([["languages", "free"]]));
+      expect(await over().findByRole("button", { name: /^Fetching, / })).toBeDefined();
+      await act(async () => native.setSpeech({}, { step: { type: "ready" } }, "languages"));
+      expect(only()?.textContent).toBe("Only English is understood for now. From your next conversation, more languages are.");
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+    });
+
+    it("says it of a learner for as long as the computer can’t hear them", async () => {
+      isHeard("es");
+      await open();
+      await talks();
+      expect(only()).toBeNull();
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(only()?.textContent).toMatch(/^Your computer can’t hear you just now\./);
+      expect(button(/^Fetch it: 671\sMB$/)).toBeDefined();
+      await goesOn({ onlyEnglish: null });
+      expect(only()).toBeNull();
+    });
+
+    it("says what no model of the phone knows", async () => {
+      isHeard("ja");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "notFetched" });
+      expect(over().getByText(/this iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+    });
+
+    it("says when what was chosen since counts", async () => {
+      isHeard("es");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "next" });
+      expect(only()?.textContent).toMatch(/From your next conversation/);
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+    });
   });
 
   it("says that Desk hears everyone, but not while it hears nobody", async () => {

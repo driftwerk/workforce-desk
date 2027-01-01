@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "
 import { thinkingLine } from "../../../src/chat/thinking";
 import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
+import { FetchLanguages } from "../FetchLanguages";
 import { FetchVoice } from "../FetchVoice";
+import { onlyEnglishWords, sentToHear, useHearing } from "../hearing";
 import { Icon, type IconName } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
@@ -108,12 +110,14 @@ function Fetch({ at }: { at: string }) {
 /** What the microphone is for, once, before the iPhone asks for it. */
 function Explain({ at }: { at: string }) {
   const { place, id } = partsOf(at);
-  const maker = useMaker(usePlaces().find((p) => p.id === place), id);
+  const its = usePlaces().find((p) => p.id === place);
+  const maker = useMaker(its, id);
+  const isSent = useHearing(its, id)?.isSent;
   const name = useAgentName(at);
   return (
     <Notice
       title="Desk listens until you end it"
-      text="What you say is turned into words on this iPhone, and only the words are sent. Your iPhone asks for the microphone the first time."
+      text={`${isSent ? sentToHear(name) : "What you say is turned into words on this iPhone, and only the words are sent."} Your iPhone asks for the microphone the first time.`}
       foot={
         <Button kind="main" onPress={() => start(at, true)}>
           Start talking
@@ -266,6 +270,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           {stand === "speaking" && !asksThem && <Cut name={name} view={view} />}
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
+          {view?.onlyEnglish && stand !== "ending" && <OnlyEnglish at={at} place={place} why={view.onlyEnglish} />}
           <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         </div>
@@ -283,6 +288,20 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
       <p className="heard" role="status">
         {spokenUp(stand, hears, name, placeName)}
       </p>
+    </>
+  );
+}
+
+/** That only English is understood, though the agent is to be heard in more,
+ *  and what the person can do about it. */
+function OnlyEnglish({ at, place, why }: { at: string; place: Place | undefined; why: NonNullable<TalkView["onlyEnglish"]> }) {
+  const hearing = useHearing(place, partsOf(at).id);
+  const isHere = setOf(useSpeech((s) => s.speech), "languages")?.step.type === "ready";
+  const { words, fetches } = onlyEnglishWords(why, hearing, isHere);
+  return (
+    <>
+      <p className="muted note">{words}</p>
+      {fetches && <FetchLanguages />}
     </>
   );
 }
