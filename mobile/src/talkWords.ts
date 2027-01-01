@@ -53,7 +53,7 @@ export const endWords = (why: TalkEnd | null, name: string, place: string): Told
     case "removed":
       return { title: `${place} is no longer on this phone`, text: "So the conversation ended. The microphone is off." };
     case "noVoice":
-      return { title: "Desk’s voice didn’t start", text: "Try again. If it keeps happening, remove Desk’s voice in Settings, then fetch it again." };
+      return { title: "Desk’s voice didn’t start", text: "Try again. If it keeps happening, remove the speech models in Settings, then fetch them again." };
     case "failed":
       return { title: "Something went wrong", text: "So this conversation ended. What got there is in the chat." };
     default:

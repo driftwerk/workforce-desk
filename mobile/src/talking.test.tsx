@@ -1085,8 +1085,15 @@ describe("while they talk", () => {
       isHeard("ja");
       await open();
       await talks({ phase: "listening", microphone: "on", onlyEnglish: "notFetched" });
-      expect(over().getByText(/this iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+      expect(over().getByText("Your computer can’t hear you just now. This iPhone doesn’t understand Japanese by itself.")).toBeDefined();
       expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      hub.voices.hears = false;
+      await act(async () => hub.tellAll("voices_changed"));
+      for (const onlyEnglish of ["notFetched", "next"] as const) {
+        await goesOn({ onlyEnglish });
+        expect(await over().findByText(/^Add your OpenAI key in Desk .* This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+        expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      }
     });
 
     it("says when what was chosen since counts", async () => {

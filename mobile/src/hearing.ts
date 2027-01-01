@@ -48,6 +48,8 @@ export const useHearing = (place: Place | undefined, agent: string): Hearing | n
   return speaker && voices ? heardIn(voices, { place: speaker.place, agent }) : null;
 };
 
+const notHere = (language: string): string => `This iPhone doesn’t understand ${language} by itself.`;
+
 const CHOSEN = "You chose this in Desk on your computer.";
 
 /** What `name` is heard in, and what that means; `isOld`, by a computer that
@@ -56,9 +58,9 @@ export const hearingWords = ({ more, learning, isOnlyThere, isSent }: Hearing, n
   if (learning !== null)
     return {
       title: `You’re learning ${learning}`,
-      text: `${isSent ? sentToHear(name) : addKey({ name: "OpenAI" })} ${isOnlyThere ? `This iPhone doesn’t understand ${learning} by itself.` : isSent ? "When it can’t, this iPhone does." : "Until then this iPhone does its best by itself."} ${CHOSEN}`,
+      text: `${isSent ? sentToHear(name) : addKey({ name: "OpenAI" })} ${isOnlyThere ? notHere(learning) : `${isSent ? "If your computer can’t" : "Until then"}, this iPhone hears you itself.`} ${CHOSEN}`,
     };
-  if (more) return { title: "More than English", text: `${name} also understands Portuguese, Spanish, French and other European languages. ${CHOSEN}` };
+  if (more) return { title: "More than English", text: `Portuguese, Spanish, French and other European languages too. ${CHOSEN}` };
   return { title: "English", text: isOld ? `Update Desk on your computer to talk with ${name} in more languages here.` : "You can choose more languages in Desk on your computer, in the agent’s settings." };
 };
 
@@ -74,7 +76,8 @@ export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>
 /** Why only English is understood in a conversation now; `fetches`, the model
  *  for more is still to be fetched for it. */
 export const onlyEnglishWords = (why: NonNullable<TalkView["onlyEnglish"]>, hearing: Hearing | null, isHere: boolean): { words: string; fetches: boolean } => {
-  if (why === "notFetched" && hearing?.isOnlyThere) return { words: `Your computer can’t hear you just now, and this iPhone doesn’t understand ${hearing.learning} by itself.`, fetches: false };
+  if (hearing?.isOnlyThere && hearing.learning !== null && (why === "notFetched" || !hearing.isSent))
+    return { words: `${hearing.isSent ? "Your computer can’t hear you just now." : addKey({ name: "OpenAI" })} ${notHere(hearing.learning)}`, fetches: false };
   if (isHere || (why === "next" && hearing?.isSent)) return { words: "Only English is understood for now. From your next conversation, more languages are.", fetches: false };
   return {
     words: hearing?.isSent ? "Your computer can’t hear you just now. Until it can, or you fetch the model for more languages, only English is understood." : unfetchedWords({ isSent: false }),
