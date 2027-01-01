@@ -111,18 +111,11 @@ impl Fetches {
     pub fn fetch(&self, set: Name, over: Over) {
         let bytes = self.set(set).size();
         self.change(|state| {
-            if set == Name::Languages {
-                self.may_load(state);
+            if set == Name::Languages && std::mem::take(&mut state.cant_load) {
+                let _ = std::fs::remove_file(&self.trial);
             }
             state.wants(Wish { set, over, bytes });
         });
-    }
-
-    /// Forgets that the model for more languages couldn't be loaded.
-    fn may_load(&self, state: &mut State) {
-        if std::mem::take(&mut state.cant_load) {
-            let _ = std::fs::remove_file(&self.trial);
-        }
     }
 
     /// Ends the fetching. The models that are whole stay.
@@ -301,7 +294,8 @@ impl Fetches {
             self.models.keep_only(&others).map_err(said)?;
         }
         if all && set.name == Name::Languages {
-            self.change(|state| self.may_load(state));
+            let _ = std::fs::remove_file(&self.trial);
+            self.change(|state| state.cant_load = false);
         }
         Ok(())
     }
