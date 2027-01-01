@@ -126,7 +126,9 @@ impl Fetches {
             if state.held > 0 {
                 return false;
             }
-            state.unwants();
+            if state.wish.as_ref().is_some_and(|wish| wish.set == set) {
+                state.unwants();
+            }
             state.clears.push(Clear {
                 set,
                 all: true,
@@ -146,9 +148,9 @@ impl Fetches {
     pub fn hold(self: &Arc<Self>, set: Name) -> Result<Held, Vec<Missing>> {
         let wanted = self.set(set).models();
         self.change(|state| {
-            let missing = match state.clears.is_empty() {
-                true => self.models.missing(&wanted),
-                false => wanted,
+            let missing = match state.clears.iter().any(|clear| clear.set == set) {
+                true => wanted,
+                false => self.models.missing(&wanted),
             };
             if missing.is_empty() {
                 state.held += 1;

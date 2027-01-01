@@ -1,4 +1,4 @@
-use desk_voice::models::{ASR, Model, TTS, VAD};
+use desk_voice::models::{ASR, ASR_MULTI, Model, TTS, VAD};
 use serde::{Deserialize, Serialize};
 
 /// What the person fetches, and removes, as one.
@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 pub enum Name {
     /// What any spoken conversation needs.
     Talk,
-    #[cfg(test)]
-    Another,
+    /// What more languages than English are understood with.
+    Languages,
 }
 
 /// What a model is for.
@@ -35,14 +35,20 @@ impl Set {
     }
 }
 
-pub const SETS: &[Set] = &[Set {
-    name: Name::Talk,
-    parts: &[
-        (Does::Notices, &VAD),
-        (Does::Understands, &ASR),
-        (Does::Speaks, &TTS),
-    ],
-}];
+pub const SETS: &[Set] = &[
+    Set {
+        name: Name::Talk,
+        parts: &[
+            (Does::Notices, &VAD),
+            (Does::Understands, &ASR),
+            (Does::Speaks, &TTS),
+        ],
+    },
+    Set {
+        name: Name::Languages,
+        parts: &[(Does::Understands, &ASR_MULTI)],
+    },
+];
 
 #[cfg(test)]
 mod tests {
@@ -54,5 +60,12 @@ mod tests {
     fn what_is_fetched_to_talk_is_what_a_conversation_runs_on() {
         let ids = |models: &[&Model]| models.iter().map(|m| m.id).collect::<Vec<_>>();
         assert_eq!(ids(&SETS[0].models()), ids(&PHONE));
+    }
+
+    #[test]
+    fn other_languages_are_fetched_by_themselves() {
+        let ids: Vec<_> = SETS[1].models().iter().map(|m| m.id).collect();
+        assert_eq!((SETS[1].name, ids), (Name::Languages, vec![ASR_MULTI.id]));
+        assert_eq!(SETS[1].size(), 670_576_784);
     }
 }
