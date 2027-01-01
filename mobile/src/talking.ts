@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { agentOn } from "./agents";
 import { CantTalk, choose, endTalking, FOLLOWS_AGAIN_MS, followingTalk, startTalking, useChats } from "./chat";
-import { isSentNow } from "./hearing";
+import { isLearntWith } from "./hearing";
 import { partsOf } from "./keys";
 import { useLive } from "./live";
 import { holdToTalk, listenAs, muteTalk, type TalkListening, type TalkEnd, type TalkPause, type TalkView } from "./native";
@@ -129,7 +129,7 @@ const isKnown = (): boolean => localStorage.getItem(KNOWN) !== null;
  *  `key` goes to OpenAI. */
 const isSentUntold = (key: string): boolean => {
   const { place, id } = partsOf(key);
-  return localStorage.getItem(KNOWN_SENT) === null && isSentNow(placeOf(place), id);
+  return localStorage.getItem(KNOWN_SENT) === null && isLearntWith(placeOf(place), id);
 };
 
 /** Whether that is all that the person is still to be told. */
@@ -215,10 +215,10 @@ export const start = (key: string, knows = false): void => {
     });
 };
 
-/** Begins it once the person was told what comes of what they say; `isSent`,
- *  that it goes to OpenAI. */
-export const startTold = (key: string, isSent: boolean): void => {
-  if (isSent) localStorage.setItem(KNOWN_SENT, "1");
+/** Begins it once the person was told what comes of what they say; `ofOpenAI`,
+ *  that it goes there. */
+export const startTold = (key: string, ofOpenAI: boolean): void => {
+  if (ofOpenAI) localStorage.setItem(KNOWN_SENT, "1");
   start(key, true);
 };
 

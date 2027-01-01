@@ -34,7 +34,8 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // `?languages=ready`, or another of SPEECH's steps, is how the model for that
 // stands; `?talk=onlyEnglish`, or `cantLoad`, is what talking says of it, with
 // `&learning=es`, or another code, of someone who learns that language.
-// `?talk=openai&learning=es` is before the first talk that OpenAI hears.
+// `?talk=openai&learning=es` is before the first talk that OpenAI hears, or,
+// with `&keyless=1`, may hear.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 // `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
@@ -167,6 +168,7 @@ const sounds = asked.get("sounds");
 SOUNDS[sounds ?? ""]?.();
 const learning = asked.get("learning");
 if (learning) learns(learning);
+if (asked.has("keyless")) hub.voices.hears = false;
 if (asked.get("silent")) hub.voices.refusals.push({ status: 409, body: { error: "It can’t.", code: asked.get("silent") } });
 const voice = asked.get("voice");
 const talk = asked.get("talk");

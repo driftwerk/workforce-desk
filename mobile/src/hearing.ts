@@ -48,12 +48,13 @@ export const useHearing = (place: Place | undefined, agent: string): Hearing | n
   return speaker && voices ? heardIn(voices, { place: speaker.place, agent }) : null;
 };
 
-/** Whether what the person says to `agent` of `place` goes to OpenAI in a
- *  conversation begun now, as far as its computer has said. */
-export const isSentNow = (place: Place | undefined, agent: string): boolean => {
+/** Whether the person learns a language with `agent` of `place`, as far as its
+ *  computer has said: what they say then goes to OpenAI, or does as soon as
+ *  there is a key. */
+export const isLearntWith = (place: Place | undefined, agent: string): boolean => {
   const speaker = speakerNow(place);
   const voices = speaker && useVoices.getState().voices[speaker.computer.id];
-  return !!voices && heardIn(voices, { place: speaker.place, agent }).isSent;
+  return !!voices && heardIn(voices, { place: speaker.place, agent }).learning !== null;
 };
 
 const notHere = (language: string): string => `This iPhone doesn’t understand ${language} by itself.`;
@@ -74,6 +75,10 @@ export const hearingWords = ({ more, learning, isOnlyThere, isSent }: Hearing, n
 
 /** Where what the person says to `name` goes, while they learn a language. */
 export const sentToHear = (name: string): string => `What you say to ${name} goes through your computer to OpenAI, which turns it into words.`;
+
+/** The same before a conversation, which a key may be added during. */
+export const maybeSentToHear = (name: string, { isSent }: Hearing): string =>
+  isSent ? sentToHear(name) : `Once your computer has your OpenAI key, what you say to ${name} goes through it to OpenAI, which turns it into words. Until then, this iPhone hears you itself.`;
 
 /** What is understood until the model for more than English is here. */
 export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>

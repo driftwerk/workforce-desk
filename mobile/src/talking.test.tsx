@@ -1083,9 +1083,21 @@ describe("while they talk", () => {
       await waitFor(() => expect(started()).toBe(2));
     });
 
-    it("says nothing of it where the phone hears them itself", async () => {
+    it("says that it may be so before there is a key, which can come while they talk", async () => {
       hub.voices.hears = false;
       learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText(/^Once your computer has your OpenAI key, what you say to Desk goes through it to OpenAI/)).toBeDefined();
+      expect(over().getByRole("heading", { name: "OpenAI may hear what you say" })).toBeDefined();
+      await later();
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(1));
+    });
+
+    it("says nothing of it of an agent that no language is learnt with", async () => {
+      learns(null);
       await open();
       await talks();
       expect(started()).toBe(1);

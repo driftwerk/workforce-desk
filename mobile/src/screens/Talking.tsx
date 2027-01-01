@@ -4,7 +4,7 @@ import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
 import { FetchLanguages } from "../FetchLanguages";
 import { FetchVoice } from "../FetchVoice";
-import { onlyEnglishWords, sentToHear, useHearing } from "../hearing";
+import { maybeSentToHear, onlyEnglishWords, useHearing } from "../hearing";
 import { Icon, type IconName } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
@@ -113,15 +113,16 @@ function Explain({ at }: { at: string }) {
   const { place, id } = partsOf(at);
   const its = usePlaces().find((p) => p.id === place);
   const maker = useMaker(its, id);
-  const isSent = useHearing(its, id)?.isSent ?? false;
-  const isOnlySent = isSent && isOnlySentUntold(at);
+  const hearing = useHearing(its, id);
+  const learns = hearing !== null && hearing.learning !== null;
+  const isOnlySent = learns && isOnlySentUntold(at);
   const name = useAgentName(at);
   return (
     <Notice
-      title={isOnlySent ? "OpenAI hears what you say" : "Desk listens until you end it"}
-      text={`${isSent ? sentToHear(name) : "What you say is turned into words on this iPhone, and only the words are sent."}${isOnlySent ? "" : " Your iPhone asks for the microphone the first time."}`}
+      title={isOnlySent ? `OpenAI ${hearing.isSent ? "hears" : "may hear"} what you say` : "Desk listens until you end it"}
+      text={`${learns ? maybeSentToHear(name, hearing) : "What you say is turned into words on this iPhone, and only the words are sent."}${isOnlySent ? "" : " Your iPhone asks for the microphone the first time."}`}
       foot={
-        <Button kind="main" onPress={() => startTold(at, isSent)}>
+        <Button kind="main" onPress={() => startTold(at, learns)}>
           Start talking
         </Button>
       }
