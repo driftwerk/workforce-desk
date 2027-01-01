@@ -589,8 +589,8 @@ fn who_talks_over_a_reply_in_other_words_interrupts_it() {
 }
 
 #[test]
-fn a_reply_only_the_cloud_knows_interrupts_once_and_is_never_sent() {
-    for hears in [Ok(SENTENCE), Err("502")] {
+fn a_reply_only_the_cloud_knows_is_never_sent_and_interrupts_once_if_it_is_there() {
+    for (hears, cuts) in [(Ok(SENTENCE), 1), (Err("no key"), 3)] {
         let mut talk = by_wire(&[GARBLED], cloud(hears.map_err(|why| eyre!(why)))).garbles();
         let mut heard = Vec::new();
         for _ in 0..3 {
@@ -600,9 +600,69 @@ fn a_reply_only_the_cloud_knows_interrupts_once_and_is_never_sent() {
             heard.extend(talk.pauses(2_000));
         }
         let count = |of: fn(&Heard) -> bool| heard.iter().filter(|&h| of(h)).count();
-        assert_eq!(count(|h| matches!(h, Heard::BargeIn)), 1);
+        assert_eq!(count(|h| matches!(h, Heard::BargeIn)), cuts);
         assert_eq!(count(|h| matches!(h, Heard::Utterance(_))), 0);
         assert_eq!(count(|h| matches!(h, Heard::Unclear)), 3);
+    }
+}
+
+#[test]
+fn stop_over_a_reply_always_counts_unless_that_says_it() {
+    for has_mistaken in [false, true] {
+        let mut talk = by_wire(&["Stop."], cloud(Err(eyre!("no key")))).garbles();
+        talk.listener.has_mistaken = has_mistaken;
+        for _ in 0..3 {
+            talk.begins_to_say(SENTENCE);
+            talk.pauses(500);
+            let mut heard = talk.talks(500);
+            heard.extend(talk.pauses(2_000));
+            assert_eq!(heard, [Heard::BargeIn, early("Stop."), sent("Stop.")]);
+        }
+        talk.begins_to_say("O autocarro vai para o stop.");
+        talk.pauses(500);
+        talk.talks(500);
+        assert_eq!(talk.pauses(400), [Heard::Unclear]);
+    }
+}
+
+#[test]
+fn who_said_a_reply_again_too_soon_interrupts_the_next_as_fast_as_ever() {
+    let mut talk = by_wire(&[GARBLED], cloud(Ok(SENTENCE))).garbles();
+    talk.begins_to_say(SENTENCE);
+    talk.pauses(1_000);
+    talk.talks(200);
+    talk.has_said();
+    talk.talks(800);
+    assert_eq!(talk.pauses(2_000), [early(GARBLED), Heard::Unclear]);
+    talk.script.lock().unwrap().says = ["Espera, não entendi.".into()].into();
+    talk.begins_to_say("O próximo sai às nove.");
+    talk.pauses(300);
+    assert_eq!(talk.talks(700), [Heard::BargeIn]);
+}
+
+#[test]
+fn a_number_is_the_word_the_reply_has_in_its_place() {
+    let may_be = |playing: &str, words: &str| {
+        let mut talk = by_wire(&[""], cloud(Ok("")));
+        talk.begins_to_say(playing);
+        talk.listener.may_be_reply(words, 0)
+    };
+    for (playing, words) in [
+        ("Às oito.", "Às 8."),
+        ("Às 8.", "Às oito."),
+        ("Oito.", "8."),
+        ("Oito horas.", "8 horas."),
+        ("O trem sai às oito.", "sai às 8."),
+        ("Às oito.", "Às oito."),
+    ] {
+        assert!(may_be(playing, words), "{words}");
+    }
+    for (playing, words) in [
+        ("Às 8.", "Não."),
+        ("Às 8.", "Não, agora."),
+        ("O trem sai às oito.", "8."),
+    ] {
+        assert!(!may_be(playing, words), "{words}");
     }
 }
 

@@ -14,7 +14,7 @@ use sherpa_onnx::{
     SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
-use crate::barge::{Barge, Cut, Verdict, judge, rms};
+use crate::barge::{Barge, Cut, Verdict, judge, rms, stop_is_playing};
 use crate::conversation::{Conversation, ListenMode, NotToThem, Phase, Timing, Transcript};
 use crate::decode::Audio;
 use crate::directions::without_directions;
@@ -754,6 +754,41 @@ fn characters_apart(text: &str) -> String {
     apart
 }
 
+/// `text` with each number as `other` has it beside the same word: what is said
+/// as "às oito" may be written "às 8".
+fn with_numbers_as(text: &str, other: &str) -> String {
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let (mut mine, theirs) = (words(text), words(other));
+    let are_alone = mine.len() == 1 && theirs.len() == 1;
+    let mut is_changed = false;
+    for i in 0..mine.len() {
+        if !mine[i].starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let beside = |j: usize| {
+            let is_before = i > 0 && j > 0 && mine[i - 1] == theirs[j - 1];
+            let is_after = mine
+                .get(i + 1)
+                .is_some_and(|w| theirs.get(j + 1) == Some(w));
+            usize::from(is_before) + usize::from(is_after) + usize::from(are_alone)
+        };
+        let best = (0..theirs.len()).max_by_key(|j| beside(*j));
+        if let Some(j) = best.filter(|j| beside(*j) > 0) {
+            mine[i].clone_from(&theirs[j]);
+            is_changed = true;
+        }
+    }
+    match is_changed {
+        true => mine.join(" "),
+        false => text.to_owned(),
+    }
+}
+
 /// The stretch of speech going on.
 #[derive(Debug, Clone, Copy, Default)]
 struct Stretch {
@@ -797,7 +832,7 @@ pub struct Listener {
     only_cloud_knows: bool,
     /// The cloud made out what was finished last.
     cloud_heard: bool,
-    /// A reply was once taken for a learner: who talks over the next ones
+    /// A reply was once cut short by itself: who talks over the next ones
     /// interrupts only when it's known what they said.
     has_mistaken: bool,
     /// A name heard in what's being judged over playback: it counts if that
@@ -1116,6 +1151,7 @@ impl Listener {
             None => Some(held.words.clone()),
         };
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
+        let has_cut = held.is_someones && !held.is_after;
         let is_reply = self.hears_learner()
             && !held.is_after
             && theirs
@@ -1123,7 +1159,7 @@ impl Listener {
                 .is_some_and(|words| self.may_be_reply(words, held.start));
         let theirs = if is_reply {
             tracing::info!("voice: heard our own reply; not sent");
-            self.has_mistaken = true;
+            self.has_mistaken |= has_cut && self.cloud_heard;
             Some(String::new())
         } else {
             theirs
@@ -1150,22 +1186,25 @@ impl Listener {
 
     /// Whether `words`, which a learner finished saying and which began at
     /// `start`, may be what Desk said: they match it, or nobody who knows the
-    /// language heard them.
+    /// language heard them. "Stop" is known by any model.
     fn may_be_reply(&self, words: &str, start: u64) -> bool {
         let playing = self.said.around(start);
         if playing.trim().is_empty() || words.trim().is_empty() {
             return false;
         }
-        let is_unknown = self.only_cloud_knows && !self.cloud_heard;
-        is_unknown
-            || matches!(
-                judge(
-                    &characters_apart(words),
-                    &characters_apart(&playing),
-                    Cut::Whole
-                ),
-                Verdict::Echo | Verdict::Fragment
-            )
+        if let Some(is_playing) = stop_is_playing(words, &playing) {
+            return is_playing;
+        }
+        if self.only_cloud_knows && !self.cloud_heard {
+            return true;
+        }
+        let (words, playing) = (characters_apart(words), characters_apart(&playing));
+        let heard = with_numbers_as(&words, &playing);
+        let playing = with_numbers_as(&playing, &words);
+        matches!(
+            judge(&heard, &playing, Cut::Whole),
+            Verdict::Echo | Verdict::Fragment
+        )
     }
 
     /// The turn is over: sent, if it's the person's and has words.
@@ -1536,7 +1575,7 @@ impl Listener {
                 return;
             }
             if self.is_paced() {
-                let is_placed = !self.waits_to_know() && self.is_yours(span);
+                let is_placed = !self.waits_to_know(&text) && self.is_yours(span);
                 if is_placed {
                     self.barged(now, out);
                 }
@@ -1616,6 +1655,11 @@ impl Listener {
             self.said.around(since)
         };
         match judge(text, &playing, cut) {
+            Verdict::Person
+                if self.hears_learner() && stop_is_playing(text, &playing) == Some(true) =>
+            {
+                Verdict::Fragment
+            }
             // A learner's are often the reply's, and so are a short reply's.
             Verdict::Fragment if self.hears_learner() => Verdict::Fragment,
             Verdict::Fragment if self.barge.above_playback() => Verdict::Person,
@@ -1643,9 +1687,13 @@ impl Listener {
         self.learners_from = is_open.then_some(self.clock + LEARNERS_LINGER);
     }
 
-    /// Whether the speech going on may interrupt only once it's known.
-    fn waits_to_know(&self) -> bool {
-        self.has_mistaken && self.hears_learner() && !self.stretch.after_quiet
+    /// Whether the speech going on, heard here as `text`, may interrupt only once
+    /// it's known: not "stop".
+    fn waits_to_know(&self, text: &str) -> bool {
+        self.has_mistaken
+            && self.hears_learner()
+            && !self.stretch.after_quiet
+            && stop_is_playing(text, "").is_none()
     }
 
     /// Whether the speech going on over playback is someone talking, once
@@ -1654,7 +1702,7 @@ impl Listener {
     /// anything ("the nightly build" came out "the night we did"), so it takes
     /// two looks at it in a row.
     fn weigh(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
-        if !self.conversation.is_speaking() || self.waits_to_know() || !self.barge.due() {
+        if !self.conversation.is_speaking() || !self.barge.due() {
             return;
         }
         let audio = self.ears.since_onset(JUDGED);
@@ -1667,6 +1715,8 @@ impl Listener {
         if verdict != Verdict::Person {
             tracing::debug!(why = verdict.name(), "voice: not a barge-in yet");
             self.barge.rejected(verdict);
+        } else if self.waits_to_know(&text) {
+            tracing::debug!("voice: not known yet; not a barge-in yet");
         } else if !self.is_you(audio.len()) {
             tracing::debug!("voice: not the person; not a barge-in yet");
             self.barge.rejected(Verdict::Noise);
