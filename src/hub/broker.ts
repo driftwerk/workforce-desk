@@ -4,7 +4,7 @@
 // Its sockets, and every paired hub's (./net.ts), are `BridgedSocket`s.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Body, DeskSocket, DeskTransport } from "./transport";
+import { answeredBy, type Body, type DeskSocket, type DeskTransport } from "./transport";
 
 interface Answer {
   status: number;
@@ -203,16 +203,16 @@ export class BridgedSocket implements DeskSocket {
 }
 
 /** The local hub, in the app. */
-export const brokered: DeskTransport = {
+export const brokered: DeskTransport = answeredBy({ id: "local" }, {
   fetch: (method, path, body) => fetchVia((bytes, headers) => invoke<Answer>("local_hub_fetch", bytes, { headers }), method, path, body),
   socket: (path) => new BridgedSocket((events) => invoke<number>("local_hub_socket_open", { path, events })),
-};
+});
 
 /** A machine's engine, in the app: the same admin surface and allowlist as
  *  the local hub's, through the machine's own broker on the native side,
  *  which it picks by `x-desk-machine` (designs/desk-remote-machines-design.md
  *  §6.1). The page names only the machine's id. */
-export const machineTransport = (machine: string): DeskTransport => ({
+export const machineTransport = (machine: string): DeskTransport => answeredBy({ id: `machine:${machine}` }, {
   fetch: (method, path, body) =>
     fetchVia(
       (bytes, headers) => invoke<Answer>("machine_fetch", bytes, { headers: { ...headers, "x-desk-machine": encodeURIComponent(machine) } }),

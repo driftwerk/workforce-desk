@@ -20,7 +20,7 @@ use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody};
 
 use crate::CommandResult;
 use crate::broker::socket::{self, Dial, Legacy, LegacyHubs, Pool, Sockets};
-use crate::broker::{BODY_TYPES, MAX_BODY, header};
+use crate::broker::{BODY_TYPES, MAX_BODY, header, log_refused};
 use crate::pair_gate::PairGate;
 use crate::paired::Paired;
 
@@ -46,6 +46,9 @@ pub struct HubIo {
     paired: Arc<Paired>,
     sockets: Arc<Sockets>,
     legacy: Arc<LegacyHubs>,
+    /// One board-sync key made at a time: a key made after another ends it,
+    /// so each is kept before the next is made.
+    minting: tokio::sync::Mutex<()>,
 }
 
 /// A hub's answer, as the page is told of it before its body.
@@ -62,6 +65,7 @@ impl HubIo {
             paired,
             sockets,
             legacy: Arc::default(),
+            minting: tokio::sync::Mutex::default(),
         }
     }
 
@@ -115,6 +119,7 @@ impl HubIo {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string),
         };
+        log_refused(hub, method.as_str(), target, meta.status);
         let bytes = read_capped(&mut response, MAX_ANSWER)
             .await
             .map_err(|e| e.to_string())?;
@@ -313,6 +318,7 @@ impl HubIo {
         // hub checks it, before anything is minted.
         sync_hub_url_ok(&there.base)?;
         let url = there.base.as_str().trim_end_matches('/').to_string();
+        let _one = self.minting.lock().await;
         let (meta, bytes) = self.fetch(remote, "POST", MINT_PATH, None).await?;
         if !(200..300).contains(&meta.status) {
             return Ok(Minted::NotAllowed {
@@ -1243,6 +1249,91 @@ pub(crate) mod tests {
             body,
             serde_json::json!({ "name": "Atlas", "url": remote, "token": "wfr_SENTINEL_MINTED_0123456789" })
         );
+    }
+
+    /// A workspace that turns Desk away leaves one line in Desk's log: which,
+    /// and what was asked, never the query, a token or a body.
+    #[tokio::test]
+    async fn a_workspace_s_refusal_is_logged_without_its_query_or_any_body() {
+        let no = || status("401 Unauthorized", r#"{"error":"SENTINEL-ANSWER"}"#);
+        // Asked again once with the token as read again.
+        let (url, _seen) = hub(vec![no(), no(), ok("application/json", "{}")]).await;
+        let io = io_for(vec![account("atlas", &url, false, "SENTINEL-DEVICE")]);
+        let (logged, _on) = crate::broker::logged::here();
+        let (meta, _) = io
+            .fetch(
+                "atlas",
+                "POST",
+                "/api/desk/library/find?q=SENTINEL-QUERY",
+                Some((
+                    "application/json".into(),
+                    b"{\"x\":\"SENTINEL-ASKED\"}".to_vec(),
+                )),
+            )
+            .await
+            .unwrap();
+        assert_eq!(meta.status, 401);
+        io.fetch("atlas", "GET", "/api/agents", None).await.unwrap();
+        let said = logged.text();
+        let refused: Vec<&str> = said
+            .lines()
+            .filter(|l| l.contains("a hub refused a request"))
+            .collect();
+        assert_eq!(refused.len(), 1, "{said}");
+        for part in [
+            "hub=atlas",
+            "method=POST",
+            "path=/api/desk/library/find ",
+            "status=401",
+        ] {
+            assert!(refused[0].contains(part), "{part}: {said}");
+        }
+        assert!(!said.contains("SENTINEL"), "{said}");
+    }
+
+    /// Two keys asked for at once are made one after the other, each kept
+    /// before the next: the later ends the earlier, so the one kept last is
+    /// the one that works.
+    #[tokio::test]
+    async fn two_keys_are_never_made_at_once() {
+        let order: Arc<std::sync::Mutex<Vec<&'static str>>> = Arc::default();
+        // Made up, and built so no scanner takes it for a real one.
+        let token = format!("{}_SENTINEL_{}", concat!("wf", "r"), "0".repeat(16));
+        let made = status(
+            "201 Created",
+            &serde_json::json!({ "id": "t1", "token": token }).to_string(),
+        );
+        let serve = |what: &'static str, answer: String, wait: u64| {
+            let order = Arc::clone(&order);
+            async move {
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let url = format!("http://{}", listener.local_addr().unwrap());
+                tokio::spawn(async move {
+                    while let Ok((mut s, _)) = listener.accept().await {
+                        let (order, answer) = (Arc::clone(&order), answer.clone());
+                        tokio::spawn(async move {
+                            let mut buf = [0u8; 4096];
+                            let _ = s.read(&mut buf).await;
+                            order.lock().unwrap().push(what);
+                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            let _ = s.write_all(answer.as_bytes()).await;
+                            let _ = s.shutdown().await;
+                        });
+                    }
+                });
+                url
+            }
+        };
+        let remote = serve("made", made, 0).await;
+        let local = serve("kept", ok("application/json", "{}"), 50).await;
+        let io = io_for(vec![
+            account("local", &local, true, "l"),
+            account("atlas", &remote, false, "a"),
+        ]);
+        let mint = || io.mint_for_sync("atlas", "local", "atlas", "Atlas");
+        let (one, two) = tokio::join!(mint(), mint());
+        assert!(one.is_ok() && two.is_ok());
+        assert_eq!(*order.lock().unwrap(), ["made", "kept", "made", "kept"]);
     }
 
     /// A token this computer's hub couldn't keep is revoked on the hub that

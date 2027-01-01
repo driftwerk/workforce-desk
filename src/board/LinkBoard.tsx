@@ -6,6 +6,8 @@ import { useDesk } from "../hub/store";
 import { inSentence, isGithubProject, looksLikeToken, mintSyncToken, ownerOk, SYSTEM_TITLE, targetOk, targetWords, THIS_COMPUTER, type Checked } from "../hub/boardSync";
 import type { Board, LinkCheck, SyncAssignee, SyncFilter, SyncSystem, SyncVia, TicketState } from "../hub/types";
 import { openUrl, reportOpenFailure } from "../platform";
+import { deskKeyKept, handKeyOver, NotNoted, turnOf } from "../talks/keyRecord";
+import { changeKey } from "../talks/store";
 import { makesNoKey } from "../talks/words";
 import { CloseButton, Dialog } from "../ui/Dialog";
 import { STATE_TITLE } from "./board";
@@ -1158,6 +1160,7 @@ function ThisComputer({ name, system, probe, hubOffers, picked, disabled, onPick
 /** Why a pasted `word` wasn't kept, by what this computer's hub answered
  *  once it had tried it on `there`: never in either hub's own words. */
 const notKept = (e: unknown, there: string, word: string): string => {
+  if (e instanceof NotNoted) return `Desk couldn’t write to its own file on this computer, so it didn’t keep that ${word}. Check the disk has space, then paste it again.`;
   const status = e instanceof HubError ? e.status : 0;
   if (status === 422) return `${there} didn’t take that ${word}, or has no agent you can reach. Make a new ${word} there, or ask whoever runs it.`;
   if (status === 502) return `${there} can’t be reached right now, so the ${word} wasn’t tried. Paste it again in a few minutes.`;
@@ -1209,10 +1212,12 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
       setFailed(true);
       setPhase("paste");
     };
+    const turn = turnOf(choice.paired);
     mintSyncToken(choice.paired, local.id, choice.id, choice.name)
       .then((m) => {
         if (m.kind === "kept") {
           setPhase("made");
+          void deskKeyKept(choice.paired, turn);
           kept();
         } else if (m.kind === "notAllowed" && makesNoKey(m.status)) {
           setProblem(`${choice.name} has no way for Desk to make its own ${word}. Make one there and paste it here if it lets you, or ask whoever runs it to turn that on.`);
@@ -1240,14 +1245,20 @@ export function TokenPanel({ choice, again, word = "token", pasted = false, onKe
     setTyped("");
     setPhase("saving");
     setProblem(null);
-    try {
-      await sync.putHub(choice.id, { name: choice.name, url: choice.url, token });
+    // After any key Desk is making for it by itself: the last one kept is
+    // the person's.
+    await changeKey(choice.id, async () => {
+      try {
+        await handKeyOver(choice.paired, () => sync.putHub(choice.id, { name: choice.name, url: choice.url, token }));
+      } catch (err) {
+        console.warn(`couldn’t keep a ${word} for ${choice.name}:`, err);
+        setProblem(notKept(err, choice.name, word));
+        setPhase("paste");
+        return false;
+      }
       kept();
-    } catch (err) {
-      console.warn(`couldn’t keep a ${word} for ${choice.name}:`, err);
-      setProblem(notKept(err, choice.name, word));
-      setPhase("paste");
-    }
+      return true;
+    });
   };
 
   if (phase === "minting" || phase === "made")

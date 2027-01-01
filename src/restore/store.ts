@@ -39,6 +39,12 @@ export interface HubState {
 /** The key families Desk keeps; another kind of state registers its own. */
 export const STATE_PREFIXES = new Set(["ui.", "window.", "draft."]);
 
+/** Keys kept in Desk's file alone, never sent to a hub nor taken from one:
+ *  what Desk remembers of the workspaces' keys (`talks/keyRecord.ts`) is this
+ *  computer's, and each window's copy but the main one's may be old. */
+const FILE_ONLY = "hub.key.";
+const fileOnly = (key: string): boolean => key.startsWith(FILE_ONLY);
+
 /** JSON with keys sorted, so equal values compare equal. */
 export const stable = (v: unknown): string =>
   JSON.stringify(v, (_k, x: unknown) =>
@@ -123,7 +129,7 @@ export class DeskStateStore {
         // Changed or heard of while the file was read: that's newer.
         if (this.entries.has(key) || this.removed.has(key)) continue;
         this.entries.set(key, e);
-        if (e.dirty) this.pending.add(key);
+        if (e.dirty) this.owe(key);
       }
       if (this.pending.size) this.schedule();
     } finally {
@@ -162,6 +168,11 @@ export class DeskStateStore {
     return () => this.readers.delete(f);
   }
 
+  /** `key` is to be sent to the hub, unless it is the file's alone. */
+  private owe(key: string): void {
+    if (!fileOnly(key)) this.pending.add(key);
+  }
+
   private changed(key: string, value: unknown, origin: ChangeOrigin) {
     for (const s of this.subscribers) if (key.startsWith(s.prefix)) s.f(key, value, origin);
   }
@@ -174,9 +185,17 @@ export class DeskStateStore {
     this.entries.set(key, { value, updatedAt: was?.updatedAt ?? null, dirty: true });
     this.removed.delete(key);
     this.local.put(key, value).catch((e: unknown) => console.warn(`couldn't keep ${key}:`, e));
-    this.pending.add(key);
+    this.owe(key);
     this.schedule();
     this.changed(key, value, "local");
+  }
+
+  /** `set`, done once the file on disk has it: throws when it couldn't be
+   *  written, for what mustn't go on unless it outlives Desk. */
+  async setWritten(key: string, value: unknown): Promise<void> {
+    this.set(key, value);
+    await this.local.put(key, value);
+    await this.local.flush();
   }
 
   /** `set`, for values that change with every keystroke (drafts): held
@@ -206,7 +225,7 @@ export class DeskStateStore {
   native(changes: [string, StateEntry][]): void {
     for (const [key, e] of changes) {
       this.entries.set(key, { ...e, dirty: true });
-      this.pending.add(key);
+      this.owe(key);
       this.changed(key, e.value, "native");
     }
     if (changes.length) this.schedule();
@@ -286,7 +305,7 @@ export class DeskStateStore {
     // What only this computer has (everything, the first time) goes to the hub.
     for (const [key, e] of this.entries) {
       const r = theirs.get(key);
-      if (e.dirty || !r) this.pending.add(key);
+      if (e.dirty || !r) this.owe(key);
     }
     for (const r of remote) {
       if (this.removed.has(r.key) || this.pending.has(r.key)) continue;
@@ -336,6 +355,7 @@ export class DeskStateStore {
   }
 
   private async take(key: string, value: unknown, updatedAt: string | null) {
+    if (fileOnly(key)) return;
     const mine = this.entries.get(key);
     if (value === null || value === undefined) {
       if (!mine) return;
@@ -367,7 +387,7 @@ export class DeskStateStore {
   private async sendNow(prefix = ""): Promise<boolean> {
     const hub = this.hub;
     if (!hub || this.hubHas !== "yes") return false;
-    const waiting = (keys: ReadonlySet<string>) => [...keys].filter((key) => key.startsWith(prefix));
+    const waiting = (keys: ReadonlySet<string>) => [...keys].filter((key) => key.startsWith(prefix) && !fileOnly(key));
     for (const key of waiting(this.removed)) {
       try {
         await hub.remove(key);

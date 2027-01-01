@@ -17,6 +17,7 @@ import {
   type Paired,
   type PendingPairing,
 } from "./pairing";
+import { signedInAgain } from "../talks/keyRecord";
 import { ProblemNote } from "../ui/ProblemNote";
 import { explain, type Problem } from "../ui/problem";
 
@@ -45,9 +46,10 @@ type Step =
 
 const host = (url: string) => url.replace(/^https?:\/\//, "");
 
-/** Shows a hub just paired (kept, with its token, by Desk's native side)
- *  and its agents. */
-export const savePairedHub = async (): Promise<void> => {
+/** Shows hub `hub`, just paired (kept, with its token, by Desk's native
+ *  side), and its agents; the key kept for it may be replaced once more. */
+export const savePairedHub = async (hub: string): Promise<void> => {
+  signedInAgain(hub);
   useChat.getState().setHubs(await hubAccounts());
 };
 

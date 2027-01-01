@@ -26,3 +26,7 @@ aa5916ef01f40ca8a75377e3029e233fdbd2d47f:src-tauri/src/hub_io.rs:generic-api-key
 cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:187
 cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:190
 cc5d1bfc9a91e6099c86d145b03a9e4eb8e13306:mobile/core/src/record.rs:generic-api-key:192
+# Test fixtures: two made-up `wfr_SENTINEL…` keys a commit already pushed wrote
+# out in its tests; later commits build them so nothing reads as one. Never real.
+c8c37721f57e633722765802a4fcb43ffe7912a4:src-tauri/src/hub_io.rs:generic-api-key:1302
+c8c37721f57e633722765802a4fcb43ffe7912a4:src/talks/keys.test.tsx:generic-api-key:64

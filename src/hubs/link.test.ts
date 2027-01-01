@@ -26,6 +26,8 @@ const calendarsMoved = vi.hoisted(() => [] as string[]);
 vi.mock("../calendars/store", () => ({ calendarsMoved: async (h: HubAccount) => void calendarsMoved.push(h.id) }));
 const talksMoved = vi.hoisted(() => [] as string[]);
 vi.mock("../talks/store", () => ({ talksMoved: async (h: HubAccount) => void talksMoved.push(h.id) }));
+const keysMoved = vi.hoisted(() => [] as string[]);
+vi.mock("../talks/keys", () => ({ keysMoved: async (h: HubAccount) => void keysMoved.push(h.id) }));
 const floor = vi.hoisted(() => ({ heard: [] as [string, string[]][], unheard: [] as string[], asked: [] as string[][] }));
 vi.mock("../floor/store", () => ({
   floorHeard: (hubId: string, features: ReadonlySet<string>) => void floor.heard.push([hubId, [...features]]),
@@ -309,6 +311,14 @@ describe("a hub link", () => {
     themed.length = 0;
     followHubs([{ ...here, revision: "another" }]);
     expect(themed).toEqual(["unwanted"]);
+  });
+
+  it("has the key kept for a hub looked at each time its link opens", async () => {
+    keysMoved.length = 0;
+    const s = await link();
+    expect(keysMoved).toEqual([]);
+    s.receive({ type: "hello", features: [] });
+    expect(keysMoved).toEqual(["dw"]);
   });
 
   it("looks back a little before when it last looked", () => {

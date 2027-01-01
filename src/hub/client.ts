@@ -91,7 +91,7 @@ import type {
   PreferencePatch,
 } from "./types";
 import { pairedHub, type HubRef } from "./net";
-import type { Body, DeskSocket, DeskTransport } from "./transport";
+import { askedOf, type Asked, type Body, type DeskSocket, type DeskTransport } from "./transport";
 import { agentPicturePath, pictureOf, type Picture } from "../pictures/pictures";
 
 /** Where an agent's documents folder stands: made; missing until the agent
@@ -329,7 +329,18 @@ export class HubError extends Error {
   ) {
     super(message);
   }
+  /** Whose refusal it is and of what, for a 401: a paired workspace, this
+   *  computer's own hub or a machine's each mean another thing by it. */
+  declare from?: Asked;
 }
+
+/** Reads whether the sign-in to who answered 401 still works, before the
+ *  refusal is thrown, so that whatever says it in words says the right one.
+ *  Desk's store registers it (`./store.ts`); it never throws. */
+let whenTurnedAway: ((from: Asked) => Promise<void>) | null = null;
+export const onTurnedAway = (read: (from: Asked) => Promise<void>): void => {
+  whenTurnedAway = read;
+};
 
 /** The hub's code for a change only a move may make: the sidebar's own
  *  routes would put a session in another boss's group. Never retried; the
@@ -374,7 +385,13 @@ export const refusal = async (res: Response): Promise<HubError> => {
   } catch {
     /* a plain-text body */
   }
-  return new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn, reason);
+  const refused = new HubError(res.status, message || res.statusText || NO_REASON, code, hubs, holder, retryIn, reason);
+  const from = res.status === 401 ? askedOf(res) : undefined;
+  if (from) {
+    refused.from = from;
+    await whenTurnedAway?.(from);
+  }
+  return refused;
 };
 
 /** Chooses `image` as the picture at `path` on a hub (null: chooses none,

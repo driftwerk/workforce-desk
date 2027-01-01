@@ -5,7 +5,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => {
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
@@ -72,6 +72,7 @@ import { SyncBar } from "./SyncBar";
 import { useBoard } from "./store";
 import { useSyncHubs } from "./syncStore";
 import { useBoardViews } from "./views";
+import { deskState } from "../restore/boot";
 import { useAgentConfigs } from "../crew/agentBrain";
 import { useUi } from "../shell/ui";
 import { ACME, ticket } from "./testing";
@@ -121,6 +122,9 @@ const localRoutes = (method: string, path: string, body: Record<string, unknown>
 };
 
 const sealed = (): string => document.body.innerHTML + JSON.stringify(useSyncHubs.getState()) + JSON.stringify(useBoard.getState().boards);
+
+// Read before the shell shows, as Desk does (here there is no file).
+beforeAll(() => deskState.load().catch(() => undefined));
 
 beforeEach(() => {
   native.asked.length = 0;

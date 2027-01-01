@@ -132,6 +132,17 @@ pub struct Broker {
     sockets: Arc<socket::Sockets>,
 }
 
+/// Logs that hub `hub` refused Desk's sign-in for `method target`: the only
+/// trace of a refusal the page shows in words. Never the query, which may
+/// say what was looked for, nor any body or token.
+pub(crate) fn log_refused(hub: &str, method: &str, target: &str, status: u16) {
+    if status != StatusCode::UNAUTHORIZED.as_u16() {
+        return;
+    }
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    tracing::warn!(%hub, %method, %path, status, "a hub refused a request");
+}
+
 /// The hub's answer, as the page reads it.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -489,6 +500,7 @@ impl Broker {
                 .map_err(unreachable)?;
         }
         let status = response.status().as_u16();
+        log_refused(hub, allowed.method, &allowed.path, status);
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -727,6 +739,44 @@ pub fn socket_close(
     sockets.close(webview.label(), id);
 }
 
+/// What is logged on this thread, for the tests that say what is.
+#[cfg(test)]
+pub(crate) mod logged {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Logged(Arc<Mutex<Vec<u8>>>);
+
+    impl Logged {
+        pub(crate) fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl Write for Logged {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Keeps what Desk logs as it is set by default, until the guard is dropped.
+    pub(crate) fn here() -> (Logged, tracing::subscriber::DefaultGuard) {
+        let logged = Logged::default();
+        let writer = logged.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish();
+        (logged, tracing::subscriber::set_default(subscriber))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -839,6 +889,40 @@ mod tests {
         assert!(got.headers.contains("content-type: application/json"));
         assert_eq!(got.body, br#"{"name":"x"}"#);
         assert!(!serde_json::to_string(&answer).unwrap().contains(SENTINEL));
+    }
+
+    /// What this computer's hub turns away leaves one line in Desk's log:
+    /// never the query, the token, or what either side said.
+    #[tokio::test]
+    async fn a_refusal_by_this_computer_s_hub_is_logged_without_its_query() {
+        const NO: &str = "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: 25\r\nconnection: close\r\n\r\n{\"error\":\"SENTINEL-BODY\"}";
+        let (url, _seen) = hub(vec![NO, NO, OK_JSON]).await;
+        let broker = broker_at(&url, vec![]);
+        let (logged, _on) = logged::here();
+        let answer = broker
+            .fetch("GET", "/api/desk/rooms/search?q=SENTINEL-QUERY", None)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 401);
+        broker
+            .fetch("GET", "/api/desk/sessions", None)
+            .await
+            .unwrap();
+        let said = logged.text();
+        let refused: Vec<&str> = said
+            .lines()
+            .filter(|l| l.contains("a hub refused a request"))
+            .collect();
+        assert_eq!(refused.len(), 1, "{said}");
+        for part in [
+            "hub=Desk's helper",
+            "method=GET",
+            "path=/api/desk/rooms/search ",
+            "status=401",
+        ] {
+            assert!(refused[0].contains(part), "{part}: {said}");
+        }
+        assert!(!said.contains("SENTINEL"), "{said}");
     }
 
     #[tokio::test]
