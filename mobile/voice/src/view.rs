@@ -272,6 +272,8 @@ mod tests {
         );
         let lacks = [
             Lack::NotConnected,
+            Lack::ComputerSilent,
+            Lack::PhoneUnchecked,
             Lack::Slow,
             Lack::Unavailable,
             Lack::Busy,
@@ -286,6 +288,8 @@ mod tests {
             named(&lacks),
             json!([
                 "notConnected",
+                "computerSilent",
+                "computerSilent",
                 "slow",
                 "unavailable",
                 "busy",

@@ -297,7 +297,6 @@ async fn a_sound_that_breaks_off_is_none() {
 async fn a_computer_that_is_connected_and_doesnt_answer_isnt_called_away() {
     for (comes, after) in [
         (Comes::Lost, GONE_WITHIN),
-        (Comes::Refused(503, "phone_unavailable"), Duration::ZERO),
         (Comes::Refused(500, ""), Duration::ZERO),
     ] {
         let test = Test::new().await;
@@ -306,6 +305,51 @@ async fn a_computer_that_is_connected_and_doesnt_answer_isnt_called_away() {
         assert_eq!(test.says(Uuid::new_v4()).await, silent);
         assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
     }
+}
+
+/// It can't look up just now what the phone may do, and soon can again.
+const UNCHECKED: fn() -> Comes = || Comes::Refused(503, "phone_unavailable");
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_couldnt_check_the_phone_is_asked_once_more_for_the_sentence() {
+    let test = Test::new().await;
+    test.desk.next(UNCHECKED());
+    assert_eq!(test.says(Uuid::new_v4()).await, (None, SECOND * 3 / 10));
+    assert_eq!((test.lacks(), test.asked()), (None, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_is_let_be_for_seconds_only_where_the_phone_cant_be_checked() {
+    let test = Test::new().await;
+    for time in 1..6 {
+        test.desk.next(UNCHECKED());
+        test.desk.next(UNCHECKED());
+        let (made, after) = test.says(Uuid::new_v4()).await;
+        assert!(made.is_some(), "{time}");
+        assert_eq!(after, SECOND * 3 / 10, "{time}");
+        assert_eq!(test.asked(), time * 2);
+        assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN, "{time}");
+        sleep(SECOND * 5).await;
+    }
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.lacks(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_is_slow_once_the_phone_couldnt_be_checked_is_let_be_for_seconds_too() {
+    let test = Test::new().await;
+    test.desk.next(UNCHECKED());
+    test.desk.next(Comes::Never);
+    let (made, after) = test.says(Uuid::new_v4()).await;
+    assert!(made.is_some());
+    assert_eq!(after, SILENT_FOR);
+    test.desk.next(UNCHECKED());
+    test.desk.next(Comes::Never);
+    sleep(SECOND * 5).await;
+    test.makes_for(SECOND * 3, "One more of it.").await;
+    sleep(SECOND * 5).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.desk.reconnects(), [false]);
 }
 
 #[tokio::test(start_paused = true)]
