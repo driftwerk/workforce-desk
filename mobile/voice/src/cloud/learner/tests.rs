@@ -175,7 +175,8 @@ enum Again {
 #[tokio::test(start_paused = true)]
 async fn each_failure_is_heard_here_in_time_and_the_computer_let_be() {
     use Again::*;
-    let cases: [(fn() -> Comes, Unheard, Again); 16] = [
+    type Case = (fn() -> Comes, Unheard, Again);
+    let cases: [Case; 16] = [
         (|| Comes::Never, Unheard::Lacks(Why::Slow), AtOnce),
         (
             || Comes::Lost,
