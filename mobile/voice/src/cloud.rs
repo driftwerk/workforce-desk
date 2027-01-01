@@ -318,6 +318,8 @@ pub struct Cloud {
     /// The computer said how its voices are, or can't be asked now.
     is_told: watch::Sender<bool>,
     only_english: watch::Sender<Option<OnlyEnglish>>,
+    /// The computer hears what the person said.
+    is_hearing: watch::Sender<bool>,
     is_ending: watch::Sender<bool>,
 }
 
@@ -353,6 +355,7 @@ impl Speaking {
             is_stale: Notify::new(),
             is_told: watch::Sender::default(),
             only_english: watch::Sender::default(),
+            is_hearing: watch::Sender::default(),
             is_ending: watch::Sender::default(),
         });
         let follows = Arc::clone(&cloud);

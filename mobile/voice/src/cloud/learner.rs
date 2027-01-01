@@ -18,9 +18,8 @@ use tokio::time::{sleep, timeout};
 
 use super::{Cloud, Coming, GONE_WITHIN, Inside, Rests, Speaking, Stands, Why, rests_for, tells};
 
-/// How long the person's words may take to come back before the phone hears them
-/// itself, and how long they may once the conversation is ending.
-const HEARD_FOR: Duration = Duration::from_secs(5);
+/// How long the person's words may take to come back once the conversation is
+/// ending.
 const LAST_FOR: Duration = Duration::from_secs(2);
 /// How long a conversation waits to know what it is heard in from the computer
 /// itself, before it goes by what was last known.
@@ -141,6 +140,12 @@ impl Speaking {
         only_english
     }
 
+    /// Whether the computer is hearing now what the person said, and each time
+    /// that changes.
+    pub fn hears(&self) -> watch::Receiver<bool> {
+        self.cloud.is_hearing.subscribe()
+    }
+
     /// The conversation is ending, and what was said last isn't waited for long.
     pub fn ends(&self) {
         self.cloud.is_ending.send_replace(true);
@@ -176,6 +181,14 @@ impl Inside {
             _ => Some(OnlyEnglish::NotFetched),
         }
     }
+}
+
+/// How long the computer has for `samples`: what it gives OpenAI, which is paid
+/// for meanwhile, and a little for the sound to get there.
+fn heard_for(samples: usize) -> Duration {
+    let seconds = (samples / RATE as usize) as u64;
+    let hears = Duration::from_secs(4 + seconds / 5).min(Duration::from_secs(15));
+    hears + Duration::from_secs(1 + seconds / 10)
 }
 
 /// Whether the phone's model for more than English knows what is spoken.
@@ -252,11 +265,12 @@ impl Cloud {
             let _ = is_ending.wait_for(|is_ending| *is_ending).await;
             sleep(LAST_FOR).await;
         };
-        tokio::select! {
+        self.is_hearing.send_replace(true);
+        let heard = tokio::select! {
             biased;
             () = self.computer.left() => Err(Unheard::Away),
             () = too_late => Err(Unheard::Lacks(Why::Slow)),
-            answer = timeout(HEARD_FOR, asked) => match answer {
+            answer = timeout(heard_for(samples.len()), asked) => match answer {
                 Ok(Ok(answer)) => words_of(&answer),
                 Ok(Err(_)) => match timeout(GONE_WITHIN, self.computer.left()).await {
                     Ok(()) => Err(Unheard::Away),
@@ -264,7 +278,9 @@ impl Cloud {
                 },
                 Err(_) => Err(Unheard::Lacks(Why::Slow)),
             }
-        }
+        };
+        self.is_hearing.send_replace(false);
+        heard
     }
 }
 

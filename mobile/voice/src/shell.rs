@@ -540,6 +540,7 @@ impl Shell {
         let mut state = self.sound.0.state();
         let mut lacks = self.speaking.as_ref().map(Speaking::lacks);
         let mut only_english = self.speaking.as_ref().map(Speaking::only_english);
+        let mut heard_there = self.speaking.as_ref().map(Speaking::hears);
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -571,6 +572,7 @@ impl Shell {
                 Some(event) = told.recv() => Input::Talk(event),
                 lacks = next(&mut lacks) => Input::Lacks(lacks),
                 why = next(&mut only_english) => Input::OnlyEnglish(why),
+                on = next(&mut heard_there) => Input::HeardThere(on),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())

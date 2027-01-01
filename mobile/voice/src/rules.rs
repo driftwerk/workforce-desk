@@ -26,7 +26,7 @@ const WAITS_FOR: Duration = Duration::from_secs(10);
 const LOST_AFTER: Duration = Duration::from_secs(5);
 const LOST_FOR: Duration = Duration::from_secs(5 * 60);
 /// How long what someone said may take to come to anything.
-pub(crate) const HEARD_WITHIN: Duration = Duration::from_secs(10);
+const HEARD_WITHIN: Duration = Duration::from_secs(10);
 /// How long the person may hold to talk.
 const HOLD_FOR: Duration = Duration::from_secs(60);
 /// How long neither the person nor Desk need say anything.
@@ -53,6 +53,8 @@ pub enum Input {
     Lacks(Option<Lacks>),
     /// Why they are understood only in English, or that they no longer are.
     OnlyEnglish(Option<OnlyEnglish>),
+    /// The person's computer hears what they said, or no longer does.
+    HeardThere(bool),
     /// The voice is loaded.
     Ready,
     /// It can't be.
@@ -242,6 +244,7 @@ pub struct Loop {
     notice: Option<String>,
     lacks: Option<Lacks>,
     only_english: Option<OnlyEnglish>,
+    is_heard_there: bool,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -279,6 +282,7 @@ impl Loop {
             notice: None,
             lacks: None,
             only_english: None,
+            is_heard_there: false,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -319,6 +323,14 @@ impl Loop {
             },
             Input::Lacks(lacks) => self.lacks = lacks,
             Input::OnlyEnglish(why) => self.only_english = why,
+            Input::HeardThere(on) => {
+                self.is_heard_there = on;
+                // The phone has as long again to hear it itself.
+                let quiet_at = self.talking.as_mut().and_then(|t| t.quiet_at.as_mut());
+                if let Some(at) = quiet_at {
+                    *at = now;
+                }
+            }
             Input::Ready => {
                 self.is_ready = true;
                 self.sets_mode();
@@ -1013,10 +1025,11 @@ impl Loop {
         }
     }
 
-    /// When what someone said must have come to nothing.
+    /// When what someone said must have come to nothing. Their computer has as
+    /// long for it as its sound is given.
     fn heard_by(&self) -> Option<Instant> {
-        let is_held = self.held_since.is_some();
-        let talking = self.talking.as_ref().filter(|_| !is_held)?;
+        let may_come = self.held_since.is_some() || self.is_heard_there;
+        let talking = self.talking.as_ref().filter(|_| !may_come)?;
         talking.quiet_at.map(|at| at + HEARD_WITHIN)
     }
 

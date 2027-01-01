@@ -5,7 +5,6 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::cloud::{AGAIN_AFTER, RESTS_FOR};
-use crate::rules::HEARD_WITHIN;
 use crate::scripted::{At, Comes, Computer as Desk, voices};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -241,7 +240,7 @@ async fn each_failure_is_heard_here_in_time_and_the_computer_let_be() {
             test.desk.next_heard(comes());
             let from = Instant::now();
             assert_eq!(test.hears().await, Err(why));
-            assert!(from.elapsed() <= HEARD_FOR + SECOND / 2, "{why:?}");
+            assert!(from.elapsed() <= SECOND * 6, "{why:?}");
             assert_eq!(test.only_english(), Some(OnlyEnglish::NotFetched));
             match when {
                 AfterAMinute => sleep(RESTS_FOR).await,
@@ -278,10 +277,28 @@ async fn one_that_goes_on_failing_is_let_be_for_longer_each_time() {
     assert!(test.hears().await.is_ok());
 }
 
-/// Words that come to nothing by then are given up.
-#[test]
-fn there_is_as_long_again_to_hear_it_here() {
-    assert!(HEARD_FOR * 2 <= HEARD_WITHIN);
+/// As long as the computer gives OpenAI for it, and a little to get there.
+#[tokio::test(start_paused = true)]
+async fn a_long_turn_is_waited_for_longer_than_a_short_one() {
+    for (sound, openai_has, waits_for) in [(3, 4, 5), (30, 10, 14), (60, 15, 22)] {
+        let samples = sound * RATE as usize;
+        let test = Test::new().await;
+        let is_heard = test.speaking.hears();
+        test.desk.next_heard(Comes::After(SECOND * openai_has));
+        let hears = async {
+            sleep(SECOND).await;
+            *is_heard.borrow()
+        };
+        let (heard, is_heard_there) = tokio::join!(test.hears_for(samples), hears);
+        assert_eq!((heard, is_heard_there), (Ok(SAID.to_owned()), true));
+        assert!(!*is_heard.borrow());
+        test.desk.next_heard(Comes::Never);
+        let from = Instant::now();
+        let heard = test.hears_for(samples).await;
+        assert_eq!(heard, Err(Unheard::Lacks(Why::Slow)));
+        assert_eq!(from.elapsed().as_secs(), waits_for, "{sound} s of sound");
+        assert!(!*is_heard.borrow(), "the phone hears it now");
+    }
 }
 
 #[tokio::test(start_paused = true)]
