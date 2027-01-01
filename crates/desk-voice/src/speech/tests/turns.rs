@@ -607,6 +607,30 @@ fn a_reply_only_the_cloud_knows_interrupts_once_and_is_never_sent() {
 }
 
 #[test]
+fn a_reply_written_without_spaces_is_known_by_part_of_it_or_nearly_all() {
+    let as_heard = ["電車は九時に駅を出ます。", "駅を出ます。"];
+    for hears in as_heard {
+        let mut talk = by_wire(&["Then shower."], cloud(Ok(hears))).garbles();
+        let learning = Hearing::Learning(crate::voices::Language::Japanese);
+        talk.listener.set_claim_hearing(learning);
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            talk.begins_to_say("電車は八時に駅を出ます。");
+            heard.extend(talk.echoes());
+            talk.has_said();
+            heard.extend(talk.pauses(2_000));
+        }
+        assert!(!heard.iter().any(|h| matches!(h, Heard::Utterance(_))));
+    }
+    let mut talk = by_wire(&["What ashy."], cloud(Ok("私は行きません。"))).garbles();
+    talk.begins_to_say("電車は八時に駅を出ます。");
+    talk.pauses(500);
+    talk.talks(1_000);
+    let heard = talk.pauses(2_000);
+    assert_eq!(heard.last(), Some(&sent("私は行きません。")));
+}
+
+#[test]
 fn once_a_reply_was_mistaken_who_talks_over_one_interrupts_when_they_are_known() {
     let mut talk = by_wire(&[GARBLED], cloud(Ok("Eu não vou."))).garbles();
     talk.listener.has_mistaken = true;

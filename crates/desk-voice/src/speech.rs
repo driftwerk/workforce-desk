@@ -738,6 +738,22 @@ fn joined(before: Option<&str>, words: &str) -> String {
     [before.unwrap_or_default(), words].join(" ").trim().into()
 }
 
+/// `text` with a space around each character of a language that writes none
+/// between words, or not as everyone does: a whole clause would be one word,
+/// and another with a character wrong.
+fn characters_apart(text: &str) -> String {
+    let stands_alone = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}');
+    let mut apart = String::with_capacity(text.len() * 2);
+    for c in text.chars() {
+        if stands_alone(c) {
+            apart.extend([' ', c, ' ']);
+        } else {
+            apart.push(c);
+        }
+    }
+    apart
+}
+
 /// The stretch of speech going on.
 #[derive(Debug, Clone, Copy, Default)]
 struct Stretch {
@@ -1143,7 +1159,11 @@ impl Listener {
         let is_unknown = self.only_cloud_knows && !self.cloud_heard;
         is_unknown
             || matches!(
-                judge(words, &playing, Cut::Whole),
+                judge(
+                    &characters_apart(words),
+                    &characters_apart(&playing),
+                    Cut::Whole
+                ),
                 Verdict::Echo | Verdict::Fragment
             )
     }
