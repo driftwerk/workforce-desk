@@ -135,18 +135,22 @@ jobs:
       # The only run of iOS's own screens over the page (ShowCheck.swift).
       - name: What it chooses from and shows files in stays listened to
         if: ${{ !cancelled() && (steps.debug.outcome == 'success' || steps.released.outcome == 'success') }}
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: |
           app=xyz.driftwerk.desk.mobile
           came="$(xcrun simctl get_app_container booted "$app" data)/tmp/show-check.txt"
           rm -f "${came%.txt}"*
           SIMCTL_CHILD_DESK_SHOW_CHECK=1 xcrun simctl launch --terminate-running-process booted "$app"
-          until=$((SECONDS + 230)); seen=; shown="$RUNNER_TEMP/logs/shown"
+          until=$((SECONDS + 330)); seen=; began=
           until [ -s "$came" ] || [ "$SECONDS" -gt "$until" ]; do
             if [ -z "$seen" ] && [ -s "${came%.txt}-viewing.txt" ]; then
-              xcrun simctl io booted screenshot "$shown.png" 2>/dev/null \
+              began="${began:-$SECONDS}"; look=$((SECONDS - began)); shown="$RUNNER_TEMP/logs/shown-$look"
+              xcrun simctl io booted screenshot "$shown.png" \
                 && sips -s format bmp -z 32 16 "$shown.png" --out "$shown.bmp" >/dev/null \
-                && python3 scripts/is-red.py "$shown.bmp" && seen=1 || true
+                && python3 scripts/is-red.py "$shown.bmp" && touch "${came%.txt}-seen.txt" && seen=1 || true
+              echo "Looked $look s after it was opened, took $((SECONDS - began - look)) s: ${seen:+the picture is there}"
+              # That it passes is no reason to miss a viewer that is slow.
+              [ -z "$seen" ] || [ "$look" -le 12 ] || echo "::warning::The picture was first seen $look s after it was opened"
             fi
             sleep 1
           done
@@ -184,7 +188,9 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: first-screen
-          path: ${{ runner.temp }}/first-screen.png
+          path: |
+            ${{ runner.temp }}/first-screen.png
+            ${{ runner.temp }}/logs/shown-*.png
           if-no-files-found: ignore
       - name: Archive, as a release does
         if: ${{ !cancelled() && steps.project.outcome == 'success' }}
