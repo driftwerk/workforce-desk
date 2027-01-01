@@ -55,7 +55,8 @@ pub enum OnlyEnglish {
 /// What the conversation is heard in.
 pub struct HeardIn {
     pub hearing: Hearing,
-    /// Whether the microphone hears Desk speak: it does, unless it is said.
+    /// Whether the microphone is taken to hear Desk speak: it is, unless it is
+    /// said.
     pub hears_desk: HearsDesk,
     cloud: Option<Arc<Cloud>>,
 }
@@ -72,6 +73,11 @@ impl HeardIn {
             hears_desk: Box::new(|| true),
             cloud,
         }
+    }
+
+    /// Whether the phone's model for more than English knows what is spoken.
+    pub fn is_known(&self) -> bool {
+        is_known(self.hearing)
     }
 
     /// The conversation is heard so from now on, and by the phone in more than

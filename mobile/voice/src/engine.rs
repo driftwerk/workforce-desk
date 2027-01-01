@@ -2,11 +2,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use desk_mobile_models::{Held, Trying, Unheld};
+use desk_mobile_sound::State;
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
-use desk_voice::speech::{Listener, LocalSpeech, Speaker};
+use desk_voice::speech::{HearsDesk, Listener, LocalSpeech, Speaker};
 use desk_voice::{AudioIn, Cascade, Hearing, Pace, SharedAudioOut, VoiceEvents};
 use eyre::Result;
+use tokio::sync::watch;
 
 use crate::cloud::{HeardIn, OnlyEnglish};
 
@@ -87,6 +89,10 @@ pub(crate) fn assembles<M>(
         Some(cloud) => listener.with_cloud(cloud),
         None => listener,
     };
+    let listener = match more.is_some() && heard_in.is_known() {
+        true => listener,
+        false => listener.where_only_cloud_knows(),
+    };
     let listener = listener.with_hears_desk(heard_in.hears_desk);
     let voices = Voices {
         kokoro,
@@ -94,6 +100,20 @@ pub(crate) fn assembles<M>(
     };
     let voice = Cascade::with_listener(listener, voices, events, opens)?;
     Ok((voice, more))
+}
+
+/// Whether the microphone hears Desk speak, and so is given silence meanwhile
+/// ([`crate::ear`]), as `state` is each time.
+pub(crate) fn hears_desk(state: watch::Receiver<State>) -> HearsDesk {
+    Box::new(move || {
+        !matches!(
+            *state.borrow(),
+            State::Running {
+                hears_desk: false,
+                ..
+            }
+        )
+    })
 }
 
 /// Has `listens` load the recogniser for more than English, if `more` is that,

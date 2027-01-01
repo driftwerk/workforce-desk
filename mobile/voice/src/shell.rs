@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::asked::{Asked, Ending, Page, When};
 use crate::cloud::{Computer, HeardIn, Speaking};
 use crate::ear::Ear;
-use crate::engine::{Knows, Loaded, Opens};
+use crate::engine::{Knows, Loaded, Opens, hears_desk};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
 use crate::queue::{Say, Whose};
@@ -264,15 +264,7 @@ impl Talks {
                     Some(heard_in) => runtime.block_on(heard_in),
                     None => HeardIn::english(),
                 };
-                heard_in.hears_desk = Box::new(move || {
-                    !matches!(
-                        *state.borrow(),
-                        State::Running {
-                            hears_desk: false,
-                            ..
-                        }
-                    )
-                });
+                heard_in.hears_desk = hears_desk(state);
                 heard_in
             });
             let opens: Opens = Box::new(move |input| {

@@ -378,7 +378,7 @@ async fn a_learner_is_heard_by_the_computer_or_else_here_and_is_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_a_learner_says_again_by_headphones_is_sent_once() {
+async fn what_a_learner_says_again_just_after_a_reply_by_wire_is_sent_once() {
     let sentence = "O trem sai da estação às oito.";
     let desk = teaches();
     desk.hears_as(sentence);
@@ -390,12 +390,10 @@ async fn what_a_learner_says_again_by_headphones_is_sent_once() {
     peer.say(delta(id, &format!("{sentence} "))).await;
     peer.say(turn_end(id)).await;
     test.reads(&[sentence]).await;
-    // It is too loud around them for how loud they are to tell.
-    test.phone.hears(LOUD * 0.45, Duration::from_secs(1));
-    test.phone.hears(LOUD * 0.6, Duration::from_millis(200));
     test.phone.plays_out();
-    test.phone.hears(LOUD * 0.6, WORD);
-    test.phone.hears(0.0, Duration::from_millis(1_300));
+    // Sooner than is counted as theirs by the speaker.
+    test.phone.hears(0.0, Duration::from_millis(200));
+    test.says().await;
     test.sent(2).await;
     assert_eq!(test.view().heard.unwrap().text, sentence);
     sleep(Duration::from_millis(300)).await;
