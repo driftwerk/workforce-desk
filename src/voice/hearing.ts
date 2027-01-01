@@ -20,10 +20,11 @@ interface Shared {
 const OFF: Shared = { more: false, learning: null };
 
 /** What each entry should say: the agents heard in more than English, and off
- *  for any other that has an entry. A workspace that isn't connected is left
- *  as it is, its place not being known. */
+ *  for any other that has an entry, a former address or a disconnected
+ *  workspace's among them. Until the list of hubs has been read, one whose
+ *  place isn't in it is left as it is. */
 const wanted = (store: DeskStateStore): Map<string, Shared> => {
-  const { hubs } = useChat.getState();
+  const { hubs, hubsRead } = useChat.getState();
   const { multilingual, learning } = useSettings.getState();
   const places = [LOCAL, ...hubs.map((h) => h.id)].flatMap((id) => {
     const place = placeOfHub(id, hubs);
@@ -32,7 +33,7 @@ const wanted = (store: DeskStateStore): Map<string, Shared> => {
   const entries = new Map<string, Shared>(
     store
       .list(HEARING)
-      .filter(({ key }) => places.some((p) => key.startsWith(p)))
+      .filter(({ key }) => hubsRead || places.some((p) => key.startsWith(p)))
       .map(({ key }) => [key, OFF]),
   );
   for (const agent of multilingual) {
@@ -42,13 +43,24 @@ const wanted = (store: DeskStateStore): Map<string, Shared> => {
   return entries;
 };
 
-/** Keeps the hub's copy what the settings hold, once both have been read. One
- *  window does this: the main one, where these are chosen. */
+/** `value` without what it would turn on beyond what `held` says. */
+const onlyOff = (value: Shared, held: unknown): Shared => {
+  const { more, learning } = held as Shared;
+  return { more: value.more && more, learning: value.learning === learning ? learning : null };
+};
+
+/** Keeps the hub's copy what the settings hold, once they and Desk's file have
+ *  been read: what is off is written at once, to go to the hub when it can,
+ *  and what is on once the hub has been read. One window does this: the main
+ *  one, where these are chosen. */
 export const shareHearing = (store: DeskStateStore = deskState): (() => void) => {
   let live = true;
-  const share = (onlyOff = false) => {
-    if (!live || !useSettings.getState().loaded || !store.fileRead || store.hubHas !== "yes") return;
-    for (const [key, value] of wanted(store)) if (!onlyOff || !value.more) store.set(key, value);
+  const share = (offAlone = store.hubHas !== "yes") => {
+    if (!live || !useSettings.getState().loaded || !store.fileRead) return;
+    for (const [key, value] of wanted(store)) {
+      if (!offAlone) store.set(key, value);
+      else if (store.get(key) !== undefined) store.set(key, onlyOff(value, store.get(key)));
+    }
   };
   void store.loaded.then(() => share());
   const stops = [
@@ -56,7 +68,7 @@ export const shareHearing = (store: DeskStateStore = deskState): (() => void) =>
     // Off is never left on; answering the rest could go back and forth with
     // another writer for ever.
     store.subscribe(HEARING, (_key, _value, origin) => origin === "hub" && share(true)),
-    useChat.subscribe((s, before) => s.hubs !== before.hubs && share()),
+    useChat.subscribe((s, before) => (s.hubs !== before.hubs || s.hubsRead !== before.hubsRead) && share()),
     useSettings.subscribe(
       (s, before) => (s.loaded !== before.loaded || s.multilingual !== before.multilingual || s.learning !== before.learning) && share(),
     ),

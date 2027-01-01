@@ -61,7 +61,7 @@ const choose = (more: Partial<ReturnType<typeof useSettings.getState>>) => useSe
 beforeEach(() => {
   vi.useFakeTimers();
   settings();
-  useChat.setState({ hubs: [acme] });
+  useChat.setState({ hubs: [acme], hubsRead: true });
 });
 afterEach(() => {
   quit();
@@ -133,7 +133,46 @@ describe("sharing what agents are heard in", () => {
   it("turns off what the hub has on and Desk's file knows nothing of", async () => {
     choose({ multilingual: [], learning: {} });
     const { hub } = await connected(fakeFile(), fakeHub({ [NOVA]: PT, [KIT]: PT }));
-    expect(hearing(hub)).toEqual({ [NOVA]: OFF, [KIT]: PT });
+    expect(hearing(hub)).toEqual({ [NOVA]: OFF, [KIT]: OFF });
+  });
+
+  it("keeps an off chosen while the hub is away from Desk's start, over what the hub says then", async () => {
+    const { file, hub } = await connected();
+    quit();
+    choose({ multilingual: ["local/nova"] });
+    hub.setDown(true);
+    const store = await open(file);
+    await store.connect(hub);
+    await settle();
+    expect(file.entries[THEIRS]).toMatchObject({ value: OFF, dirty: true });
+    quit();
+    hub.setDown(false);
+    hub.kept.set(THEIRS, { value: ON, updatedAt: "t99" });
+    await connected(file, hub);
+    expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: OFF });
+  });
+
+  it("keeps a language taken away before the hub is read, and leaves a new one until then", async () => {
+    const { file, hub } = await connected();
+    quit();
+    choose({ learning: { "local/nova": "es" } });
+    const store = await open(file);
+    await settle();
+    expect(file.entries[THEIRS]).toMatchObject({ value: ON, dirty: true });
+    expect(file.entries[NOVA]).toMatchObject({ value: ON, dirty: false });
+    await store.connect(hub);
+    await settle();
+    expect(hearing(hub)).toEqual({ [NOVA]: { more: true, learning: "es" }, [THEIRS]: ON });
+  });
+
+  it("takes away a language put back on at the hub", async () => {
+    const { hub, store } = await connected();
+    choose({ learning: {} });
+    await settle();
+    await hub.put(THEIRS, PT);
+    await store.heard(THEIRS, PT);
+    await settle();
+    expect(hearing(hub)).toMatchObject({ [THEIRS]: ON });
   });
 
   it("gives a workspace's agents once it is connected", async () => {
@@ -144,12 +183,31 @@ describe("sharing what agents are heard in", () => {
     expect(hearing(hub)).toMatchObject({ [KIT]: ON });
   });
 
-  it("leaves a workspace that isn't connected as it is", async () => {
-    const { hub, store } = await connected();
-    useChat.setState({ hubs: [] });
-    await store.connect(hub);
+  it("turns off a workspace that is disconnected, and shares it again once it is back", async () => {
+    const { hub } = await connected();
+    useChat.getState().setHubs([]);
+    await settle();
+    expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: OFF });
+    useChat.setState({ hubs: [acme] });
     await settle();
     expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: PT });
+  });
+
+  it("turns off a workspace's former address", async () => {
+    const { hub } = await connected();
+    useChat.setState({ hubs: [{ ...acme, url: "https://new.example.com" }] });
+    await settle();
+    expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: OFF, "voice.hearing.https://new.example.com/nova": PT });
+  });
+
+  it("turns no workspace off before the list of hubs has been read", async () => {
+    useChat.setState({ hubs: [], hubsRead: false });
+    const { hub, store } = await connected(fakeFile(), fakeHub({ [THEIRS]: PT }));
+    expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: PT });
+    useChat.getState().setHubs([]);
+    await store.connect(hub);
+    await settle();
+    expect(hearing(hub)).toEqual({ [NOVA]: ON, [THEIRS]: OFF });
   });
 
   it("forgets a removed agent's, which doesn't come back", async () => {

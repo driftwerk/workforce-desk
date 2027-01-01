@@ -226,12 +226,15 @@ describe("How they sound", () => {
 
   it("forgets how they sounded once they're removed", async () => {
     const deleteAgent = vi.fn(() => Promise.resolve());
-    show(fakeHub({ deleteAgent }));
+    show(fakeHub({ deleteAgent, vaultPaths: () => Promise.resolve([]) }));
     act(() => setSpeed("local/ledger", 0.75));
+    act(() => useSettings.setState({ multilingual: ["local/ledger"], learning: { "local/ledger": "fr" } }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Remove" })));
     expect(deleteAgent).toHaveBeenCalledWith("ledger");
     expect(speedOfLedger()).toBeUndefined();
+    expect(useSettings.getState().multilingual).not.toContain("local/ledger");
+    expect(useSettings.getState().learning).not.toHaveProperty(["local/ledger"]);
   });
 
   it("speaks in the voice picked, for voice notes too", async () => {
