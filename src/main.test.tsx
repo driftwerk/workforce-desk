@@ -22,6 +22,10 @@ vi.mock("./voice/choices", async (actual) => ({
   moveVoicesToHub: () => void started.push("moved"),
   followAgentConfigs: () => void started.push("told"),
 }));
+vi.mock("./voice/hearing", async (actual) => ({
+  ...(await actual<typeof import("./voice/hearing")>()),
+  shareHearing: () => void started.push("heard"),
+}));
 
 beforeEach(() => {
   started.length = 0;
@@ -30,7 +34,7 @@ beforeEach(() => {
 });
 
 it.each([
-  ["the main window shows how agents sound, hands it to the hub and tells the agents", null, ["voice.", "shown", "moved", "told"]],
+  ["the main window shows how agents sound, hands it to the hub with what they're heard in and tells the agents", null, ["voice.", "shown", "moved", "heard", "told"]],
   ["a grid's own window only shows it", "g1", ["voice.", "shown"]],
 ])("%s", async (_, id, expected) => {
   grid.id = id;
@@ -40,5 +44,5 @@ it.each([
     await import("./main");
     await vi.waitFor(() => expect(started).toContain("shown"));
   });
-  expect(started.filter((s) => ["voice.", "shown", "moved", "told"].includes(s))).toEqual(expected);
+  expect(started.filter((s) => ["voice.", "shown", "moved", "heard", "told"].includes(s))).toEqual(expected);
 });

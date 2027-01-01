@@ -240,7 +240,7 @@ async fn settings_save(
         let settings = if from_main {
             settings
         } else {
-            files::with_faces_on_file(&paths, settings)
+            files::with_main_choices_on_file(&paths, settings)
         };
         let written = files::save_settings(&paths, &settings).map_err(text)?;
         app_handle.state::<voice::Voice>().follow_face(&written);
