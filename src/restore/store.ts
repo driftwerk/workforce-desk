@@ -57,6 +57,9 @@ const refused = (e: unknown) => e instanceof HubError && (e.status === 400 || e.
 /** How long changes wait before going to the hub together. */
 export const HUB_DEBOUNCE_MS = 300;
 
+/** How often one connection's hub is read again after a listing that failed. */
+const REREADS = 6;
+
 /** Where a change came from: made here (this page, or Desk's native side
  *  for window frames), or taken from the hub. */
 export type ChangeOrigin = "local" | "native" | "hub";
@@ -239,8 +242,9 @@ export class DeskStateStore {
 
   /** The hub is (again) there: asks it for its state store, and once it has
    *  one, sends it what it hasn't been told and takes what it has newer.
-   *  A hub that can't be read is asked again, less and less often, until
-   *  the next connection (null: there is none). */
+   *  A hub that doesn't answer, or fails, is asked a few times more, less
+   *  and less often; one that refuses waits for the next connection (null:
+   *  there is none). */
   async connect(hub: HubState | null): Promise<void> {
     this.hub = hub;
     clearTimeout(this.rereading);
@@ -271,7 +275,8 @@ export class DeskStateStore {
       if (routeMissing(e)) this.hubHas = "no";
       else {
         console.warn("couldn't read the hub's Desk state; keeping it in Desk's file:", e);
-        this.rereading = setTimeout(() => void this.readNext(hub, connection, retry + 1), backoff(retry));
+        const refusal = e instanceof HubError && e.status < 500;
+        if (!refusal && retry < REREADS) this.rereading = setTimeout(() => void this.readNext(hub, connection, retry + 1), backoff(retry));
       }
       return;
     }

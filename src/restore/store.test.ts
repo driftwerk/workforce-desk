@@ -320,15 +320,17 @@ describe("a hub whose first listing fails", () => {
     expect(lists(hub)).toBe(2);
   });
 
-  it("is read again after waits that grow to a limit", async () => {
+  it("is read again after waits that grow to a limit, six times and no more", async () => {
     const { hub } = await away();
     let reads = 1;
-    for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {
+    for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000]) {
       await vi.advanceTimersByTimeAsync(wait - 1);
       expect(lists(hub)).toBe(reads);
       await vi.advanceTimersByTimeAsync(1);
       expect(lists(hub)).toBe(++reads);
     }
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(lists(hub)).toBe(reads);
   });
 
   it("isn't read again once another connection is made, whose waits start over", async () => {
@@ -440,6 +442,23 @@ describe("a hub whose first listing fails", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(s.get("ui.main")).toBe("queued");
     expect(hub.put).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [401, 1],
+    [403, 1],
+    [405, 1],
+    [500, 7],
+    [502, 7],
+  ])("asks a hub that answers %i %i times for one connection", async (status, times) => {
+    const hub = fakeHub();
+    vi.mocked(hub.list).mockRejectedValue(new HubError(status, "no"));
+    const s = new DeskStateStore(fakeFile());
+    await s.connect(hub);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(lists(hub)).toBe(times);
+    await s.connect(hub);
+    expect(lists(hub)).toBe(times + 1);
   });
 
   it("isn't read again if it has no state store", async () => {
