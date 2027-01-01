@@ -107,10 +107,22 @@ impl Fetches {
 
     /// Fetches what is missing of `set`, by the person's choice and at the size
     /// they were shown, over what they chose. Of two sets, the last asked for is
-    /// fetched.
+    /// fetched. A model that is here and couldn't be loaded is tried again.
     pub fn fetch(&self, set: Name, over: Over) {
         let bytes = self.set(set).size();
-        self.change(|state| state.wants(Wish { set, over, bytes }));
+        self.change(|state| {
+            if set == Name::Languages {
+                self.may_load(state);
+            }
+            state.wants(Wish { set, over, bytes });
+        });
+    }
+
+    /// Forgets that the model for more languages couldn't be loaded.
+    fn may_load(&self, state: &mut State) {
+        if std::mem::take(&mut state.cant_load) {
+            let _ = std::fs::remove_file(&self.trial);
+        }
     }
 
     /// Ends the fetching. The models that are whole stay.
@@ -173,7 +185,7 @@ impl Fetches {
     }
 
     /// The model for more languages, to be loaded. One that couldn't be isn't
-    /// tried again until the app is opened anew, or it is fetched again.
+    /// tried again until the app is opened anew, or the person asks for it.
     pub fn tries_languages(self: &Arc<Self>) -> Result<Trying, Unheld> {
         let held = self
             .hold(Name::Languages)
@@ -289,8 +301,7 @@ impl Fetches {
             self.models.keep_only(&others).map_err(said)?;
         }
         if all && set.name == Name::Languages {
-            let _ = std::fs::remove_file(&self.trial);
-            self.change(|state| state.cant_load = false);
+            self.change(|state| self.may_load(state));
         }
         Ok(())
     }
@@ -498,6 +509,7 @@ fn shown(sets: &[Set], state: &State) -> Shown {
         network: state.network,
         on_disk: state.on_disk,
         in_use: state.held > 0,
+        cant_load: state.cant_load,
     }
 }
 

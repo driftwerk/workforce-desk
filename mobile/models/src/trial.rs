@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use super::Held;
 
-/// How long the model is let be after the app ended while it was being loaded.
-/// The person may have closed it themselves, so not for good.
+/// How often in a row the app may end while the model is being loaded before
+/// that is let be, and for how long. The person may have closed it themselves,
+/// so not at once, and not for good.
+const MAY_END: u32 = 2;
 const LET_BE_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Why there is no model for more languages to load.
@@ -40,12 +42,14 @@ impl Trying {
     }
 }
 
-/// A file that is there for as long as this is.
+/// A file that is there for as long as this is. It says how often in a row the
+/// app will have ended with it there, should it end now.
 pub(super) struct Mark(PathBuf);
 
 impl Mark {
     pub fn leaves(at: &Path) -> Self {
-        if let Err(why) = std::fs::write(at, "1") {
+        let count = ended_with(at).saturating_add(1);
+        if let Err(why) = std::fs::write(at, count.to_string()) {
             tracing::warn!(error = %why, "an app opened anew won't know if loading ended this one");
         }
         Self(at.to_owned())
@@ -58,8 +62,18 @@ impl Drop for Mark {
     }
 }
 
-/// Whether the app ended not long ago while `mark` was there.
+fn ended_with(mark: &Path) -> u32 {
+    let count = std::fs::read_to_string(mark).ok();
+    count
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether the app ended too often while `mark` was there, and not long ago.
 pub(super) fn was_cut_short(mark: &Path) -> bool {
+    if ended_with(mark) < MAY_END {
+        return false;
+    }
     let left = std::fs::metadata(mark).and_then(|mark| mark.modified());
     let age = left.ok().and_then(|at| at.elapsed().ok());
     age.is_some_and(|age| age < LET_BE_FOR)

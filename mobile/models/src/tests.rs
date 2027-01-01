@@ -947,33 +947,103 @@ fn a_model_that_cant_be_loaded_is_tried_once_each_time_the_app_is_opened() {
     });
 }
 
+/// The app ends while the model is being loaded, as it does where the phone
+/// hasn't the memory for it.
+fn ends_as_it_loads(test: &Test) {
+    runs(async {
+        std::mem::forget(test.opens().tries_languages().unwrap());
+    });
+}
+
+fn cant_load(test: &Test) -> bool {
+    runs(async {
+        let fetches = test.opens();
+        let cant_load = fetches.shown().borrow().cant_load;
+        assert_eq!(
+            fetches.tries_languages().err(),
+            cant_load.then_some(Unheld::CantLoad)
+        );
+        cant_load
+    })
+}
+
 #[test]
-fn a_model_that_ended_the_app_is_let_be_for_a_day() {
+fn a_model_that_ended_the_app_twice_in_a_row_is_let_be_for_a_day() {
     let test = Test::with_languages();
     let mark = test.voice.path().join("loading");
-    runs(async {
-        let fetches = test.over_wifi();
-        gets(&fetches, Name::Languages).await;
-        let trying = fetches.tries_languages().ok().unwrap();
-        assert!(mark.exists());
-        drop(trying);
-        assert!(!mark.exists(), "the app is still here");
-        std::mem::forget(fetches.tries_languages());
-    });
-    for _ in 0..2 {
-        runs(async {
-            let why = test.opens().tries_languages().err();
-            assert_eq!(why, Some(Unheld::CantLoad));
-        });
-    }
+    runs(async { gets(&test.over_wifi(), Name::Languages).await });
+    ends_as_it_loads(&test);
+    assert!(mark.exists());
+    assert!(!cant_load(&test), "the person may have closed it");
+    assert!(!mark.exists(), "it was loaded after all");
+    ends_as_it_loads(&test);
+    ends_as_it_loads(&test);
+    assert!(cant_load(&test));
+    assert!(cant_load(&test), "it isn't forgotten by opening the app");
     let yesterday = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
     let file = std::fs::File::options().write(true).open(&mark).unwrap();
     file.set_modified(yesterday).unwrap();
+    ends_as_it_loads(&test);
+    assert!(cant_load(&test), "it ended the app again");
+}
+
+#[test]
+fn a_model_that_couldnt_be_loaded_is_tried_again_when_the_person_asks() {
+    let test = Test::with_languages();
+    runs(async { gets(&test.over_wifi(), Name::Languages).await });
+    ends_as_it_loads(&test);
+    ends_as_it_loads(&test);
     runs(async {
-        std::mem::forget(test.opens().tries_languages());
+        let fetches = test.opens();
+        fetches.fetch(Name::Talk, Over::Free);
+        assert!(fetches.shown().borrow().cant_load);
+        fetches.fetch(Name::Languages, Over::Free);
+        assert!(!fetches.shown().borrow().cant_load);
+        assert_eq!(
+            step_of(&fetches.shown().borrow(), Name::Languages),
+            Step::Ready
+        );
+        assert!(fetches.tries_languages().is_ok());
     });
-    runs(async {
-        let why = test.opens().tries_languages().err();
-        assert_eq!(why, Some(Unheld::CantLoad), "it ended the app again");
-    });
+    ends_as_it_loads(&test);
+    assert!(!cant_load(&test), "it is counted anew");
+}
+
+/// What it takes in memory to hear with it is taken before this.
+#[test]
+fn a_model_that_was_loaded_isnt_blamed_for_an_app_that_ends_later() {
+    let test = Test::with_languages();
+    runs(async { gets(&test.over_wifi(), Name::Languages).await });
+    for _ in 0..3 {
+        runs(async {
+            let held = test.opens().tries_languages().ok().unwrap().loaded();
+            std::mem::forget(held);
+        });
+    }
+    assert!(!cant_load(&test));
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_two_sets_asked_for_the_last_is_fetched_and_the_other_keeps_its_part() {
+    let test = Test::with_languages();
+    test.server.will([Act::Cut(1)]);
+    let fetches = test.over_wifi();
+    fetches.fetch(Name::Talk, Over::Free);
+    until(&fetches, |shown| step_of(shown, Name::Talk) == lost()).await;
+    fetches.fetch(Name::Languages, Over::Free);
+    let shown = until(&fetches, |shown| {
+        step_of(shown, Name::Languages) == Step::Ready
+    })
+    .await;
+    assert_eq!(step_of(&shown, Name::Talk), Step::Missing);
+    let here = |shown: &Shown| {
+        shown
+            .sets
+            .iter()
+            .find(|set| set.name == Name::Talk)
+            .unwrap()
+            .here
+    };
+    assert!(here(&shown) > 0);
+    gets(&fetches, Name::Talk).await;
 }
