@@ -172,10 +172,12 @@ export const useSpeaker = (place: Place | undefined): Speaker | null => {
   return place ? speakerAmong(place, computers, chosen) : null;
 };
 
-/** The computer that speaks for the agents at `place` in a conversation begun
- *  now: the one its voice screens show. */
-export const speakerFor = (place: Place | undefined): string | undefined =>
-  place && speakerAmong(place, paired(useComputers.getState().list), useVoices.getState().speaker)?.computer.id;
+/** Who makes the voices of the agents at `place` in a conversation begun now:
+ *  the one its voice screens show. */
+export const speakerNow = (place: Place | undefined): Speaker | null =>
+  place ? speakerAmong(place, paired(useComputers.getState().list), useVoices.getState().speaker) : null;
+
+export const speakerFor = (place: Place | undefined): string | undefined => speakerNow(place)?.computer.id;
 
 export const chooseSpeaker = (computer: string): void => {
   localStorage.setItem(SPEAKER, computer);

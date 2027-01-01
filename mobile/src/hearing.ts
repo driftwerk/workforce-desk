@@ -1,7 +1,7 @@
 import type { LearnLanguage } from "../../src/voice/api";
 import type { TalkView } from "./native";
 import type { Place } from "./places";
-import { useSpeaker, useVoicesOf, type Voices, type Whose } from "./voices";
+import { speakerNow, useSpeaker, useVoices, useVoicesOf, type Voices, type Whose } from "./voices";
 import { addKey } from "./voiceWords";
 
 const LANGUAGES: Record<LearnLanguage, string> = {
@@ -46,6 +46,14 @@ export const useHearing = (place: Place | undefined, agent: string): Hearing | n
   const speaker = useSpeaker(place);
   const voices = useVoicesOf(speaker?.computer.id ?? "");
   return speaker && voices ? heardIn(voices, { place: speaker.place, agent }) : null;
+};
+
+/** Whether what the person says to `agent` of `place` goes to OpenAI in a
+ *  conversation begun now, as far as its computer has said. */
+export const isSentNow = (place: Place | undefined, agent: string): boolean => {
+  const speaker = speakerNow(place);
+  const voices = speaker && useVoices.getState().voices[speaker.computer.id];
+  return !!voices && heardIn(voices, { place: speaker.place, agent }).isSent;
 };
 
 const notHere = (language: string): string => `This iPhone doesn’t understand ${language} by itself.`;

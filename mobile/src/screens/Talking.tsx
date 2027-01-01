@@ -15,7 +15,7 @@ import { PlaceTrouble } from "../Place";
 import { isReached, isWorkspace, nameOf, placeOf, usePlaces, type Place } from "../places";
 import { setOf, useSpeech } from "../speech";
 import { runningIn, useSpoken } from "../spoken";
-import { asks, callOff, dropAttempt, end, hold, leave, listen, mute, seen, standOf, start, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
+import { asks, callOff, dropAttempt, end, hold, isOnlySentUntold, leave, listen, mute, seen, standOf, start, startTold, talkInstead, toChat, useAgentName, useStand, useTalking, waitsForThem, type Refusal, type Stand } from "../talking";
 import { DIDNT_END, endWords, isForSettings, lackWords, microphoneMeans, microphoneWords, PAUSES, refusalWords, roomiest, spokenUp, standWords } from "../talkWords";
 import { Bar, Button, IconButton, Mark, useStepRead } from "../ui";
 import { Unsent } from "../Unsent";
@@ -107,19 +107,21 @@ function Fetch({ at }: { at: string }) {
   );
 }
 
-/** What the microphone is for, once, before the iPhone asks for it. */
+/** What the microphone is for, once, before the iPhone asks for it; and that
+ *  OpenAI hears a learner, once too. */
 function Explain({ at }: { at: string }) {
   const { place, id } = partsOf(at);
   const its = usePlaces().find((p) => p.id === place);
   const maker = useMaker(its, id);
-  const isSent = useHearing(its, id)?.isSent;
+  const isSent = useHearing(its, id)?.isSent ?? false;
+  const isOnlySent = isSent && isOnlySentUntold(at);
   const name = useAgentName(at);
   return (
     <Notice
-      title="Desk listens until you end it"
-      text={`${isSent ? sentToHear(name) : "What you say is turned into words on this iPhone, and only the words are sent."} Your iPhone asks for the microphone the first time.`}
+      title={isOnlySent ? "OpenAI hears what you say" : "Desk listens until you end it"}
+      text={`${isSent ? sentToHear(name) : "What you say is turned into words on this iPhone, and only the words are sent."}${isOnlySent ? "" : " Your iPhone asks for the microphone the first time."}`}
       foot={
-        <Button kind="main" onPress={() => start(at, true)}>
+        <Button kind="main" onPress={() => startTold(at, isSent)}>
           Start talking
         </Button>
       }

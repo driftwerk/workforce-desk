@@ -34,6 +34,7 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // `?languages=ready`, or another of SPEECH's steps, is how the model for that
 // stands; `?talk=onlyEnglish`, or `cantLoad`, is what talking says of it, with
 // `&learning=es`, or another code, of someone who learns that language.
+// `?talk=openai&learning=es` is before the first talk that OpenAI hears.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 // `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
@@ -186,7 +187,9 @@ const talks = async (state: string): Promise<void> => {
     look();
   });
   await new Promise((resolve) => setTimeout(resolve, 900));
-  if (state !== "explain") localStorage.setItem("talk-known", "1");
+  const knows = (what: string, does: boolean): void => (does ? localStorage.setItem(what, "1") : localStorage.removeItem(what));
+  knows("talk-known", state !== "explain");
+  knows("talk-openai-known", state !== "explain" && state !== "openai");
   if (state === "elsewhere") talkWith("mac/juno");
   if (state === "refused") native.refuses = (asked.get("why") ?? "another") as TalkRefusal["code"];
   if (state === "elsewhere") await new Promise((resolve) => setTimeout(resolve, 300));
