@@ -32,7 +32,7 @@ pub const LOUD: f32 = 0.3;
 const LATE: usize = RATE as usize * 28 / 100;
 /// What the ears break down on.
 pub const BREAKS: &str = "breaks";
-/// What they need four seconds for.
+/// What they need three and a half seconds for.
 pub const TAKES_LONG: &str = "It went on for a minute.";
 
 pub fn running() -> State {
@@ -268,7 +268,7 @@ impl Ears for ByLoudness {
         };
         assert_ne!(says, BREAKS, "as a test asked");
         if says == TAKES_LONG {
-            std::thread::sleep(Duration::from_secs(4));
+            std::thread::sleep(Duration::from_millis(3_500));
         }
         says
     }
