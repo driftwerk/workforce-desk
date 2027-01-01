@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::future::pending;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -43,6 +44,10 @@ const SLOW_AFTER: Duration = Duration::from_millis(2_500);
 /// as long each time it is so again, up to eight times.
 const RESTS_FOR: Duration = Duration::from_secs(60);
 const MOST_DOUBLED: u32 = 3;
+/// How soon the computer is asked once more that couldn't check the phone just
+/// then, and how long the voice is let be, never doubled, where that is no use.
+const CHECKED_AFTER: Duration = Duration::from_millis(300);
+const UNCHECKED_RESTS: Duration = Duration::from_secs(5);
 /// How long after an answer failed to come the connection may be known to be
 /// gone.
 const GONE_WITHIN: Duration = Duration::from_millis(200);
@@ -144,6 +149,10 @@ pub enum Why {
     NotConnected,
     /// The computer is connected, and doesn't answer as it should.
     ComputerSilent,
+    /// It couldn't look up just then what the phone may do. To the person that
+    /// is the same.
+    #[serde(rename = "computerSilent")]
+    PhoneUnchecked,
     PhoneRemoved,
     PhoneNotAllowed,
     Slow,
@@ -209,6 +218,7 @@ impl Rests {
 fn rests_for(why: Why, fails: &mut u32) -> Option<Rests> {
     match why {
         Why::NotConnected => None,
+        Why::PhoneUnchecked => Some(Rests::Until(Instant::now() + UNCHECKED_RESTS)),
         Why::ComputerSilent | Why::Slow | Why::Unavailable | Why::Busy => {
             let doubled = 1 << (*fails).min(MOST_DOUBLED);
             *fails += 1;
@@ -519,6 +529,12 @@ impl Cloud {
                 sleep(LOOKS_EVERY).await;
             }
         };
+        let is_unchecked = AtomicBool::new(false);
+        // What was asked once more may have run out of time for that alone.
+        let slow = || match is_unchecked.load(Ordering::Relaxed) {
+            true => Why::PhoneUnchecked,
+            false => Why::Slow,
+        };
         let made = tokio::select! {
             biased;
             () = unwanted => {
@@ -526,11 +542,11 @@ impl Cloud {
                     return Err(Unmade::Unwanted);
                 }
                 tracing::warn!("a voice was waited for until the person broke in");
-                Err(Unmade::Lacks(Why::Slow))
+                Err(Unmade::Lacks(slow()))
             }
             () = self.computer.left() => Err(Unmade::Lacks(Why::NotConnected)),
-            made = timeout(within, self.whole(text)) => {
-                made.unwrap_or(Err(Unmade::Lacks(Why::Slow)))
+            made = timeout(within, self.whole(text, &is_unchecked)) => {
+                made.unwrap_or_else(|_| Err(Unmade::Lacks(slow())))
             }
         };
         match &made {
@@ -616,11 +632,19 @@ impl Cloud {
         }
     }
 
-    /// All of `text` in one voice, or none of it.
-    async fn whole(&self, text: &str) -> Result<Audio, Unmade> {
+    /// All of `text` in one voice, or none of it. Where the computer couldn't
+    /// check the phone, which `is_unchecked` then tells, it is asked once more.
+    async fn whole(&self, text: &str, is_unchecked: &AtomicBool) -> Result<Audio, Unmade> {
         let mut whole: Option<Audio> = None;
         for part in parts(text) {
-            let Some(made) = self.asks(part).await? else {
+            let mut made = self.asks(part).await;
+            if matches!(made, Err(Unmade::Lacks(Why::PhoneUnchecked)))
+                && !is_unchecked.swap(true, Ordering::Relaxed)
+            {
+                sleep(CHECKED_AFTER).await;
+                made = self.asks(part).await;
+            }
+            let Some(made) = made? else {
                 continue;
             };
             match &mut whole {
@@ -676,6 +700,7 @@ impl Cloud {
             "daily_limit" => Unmade::Lacks(Why::DailyLimit),
             "busy" => Unmade::Lacks(Why::Busy),
             "unavailable" => Unmade::Lacks(Why::Unavailable),
+            "phone_unavailable" => Unmade::Lacks(Why::PhoneUnchecked),
             "phone_removed" => Unmade::Lacks(Why::PhoneRemoved),
             "phone_not_allowed" => Unmade::Lacks(Why::PhoneNotAllowed),
             "" if answer.status == 404 => Unmade::TooOld,
