@@ -248,14 +248,16 @@ fn what_came_of_an_interruption_decides_what_becomes_of_the_answer() {
     // what is said after a second and after ten.
     let goes_on = &["One of it here.", "Two of it here."][..];
     let nothing = &[][..];
+    // It was sent, and nothing has answered it by then.
+    let waits = &["Still on it."][..];
     for (text, knows_you, does, soon, later) in [
         ("um", false, "", goes_on, nothing),
         ("Wait.", false, "", nothing, goes_on),
         ("Be quiet.", false, "", nothing, nothing),
         ("Stop!", false, "stop", nothing, nothing),
         ("Never mind.", false, "stop", nothing, nothing),
-        ("And the tests?", false, "say", nothing, nothing),
-        ("And the tests?", true, "stop say", nothing, nothing),
+        ("And the tests?", false, "say", nothing, waits),
+        ("And the tests?", true, "stop say", nothing, waits),
     ] {
         let (mut test, first) = Test::answering(knows_you);
         assert_eq!(test.interrupts(), [], "{text}");
@@ -275,7 +277,7 @@ fn what_came_of_an_interruption_decides_what_becomes_of_the_answer() {
             "{text}"
         );
         // Of the message interrupted, nothing more is said once it is dropped.
-        if soon.is_empty() && later.is_empty() {
+        if soon != goes_on && later != goes_on {
             assert_eq!(said(test.sentence(first, "Four of it here.")), [""; 0]);
         }
     }
