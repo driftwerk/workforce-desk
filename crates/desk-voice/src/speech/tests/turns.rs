@@ -464,6 +464,43 @@ fn a_learners_turn_at_a_pace_is_sent_as_the_cloud_heard_it() {
 }
 
 #[test]
+fn what_the_cloud_doesnt_hear_is_sent_as_it_was_heard_here_and_heard_once() {
+    for says in [Ok(""), Ok(" "), Err(eyre!("502"))] {
+        let ears = cloud(says);
+        let mut talk = Talk::with(&["Bom dia.", "never"], |l| l.with_cloud(ears.clone()));
+        talk.listener.set_claim_hearing(LEARNING);
+        talk.talks(1_000);
+        assert_eq!(talk.pauses(1_300), [early("Bom dia."), sent("Bom dia.")]);
+        assert_eq!(ears.asked.lock().unwrap().len(), 1);
+        assert_eq!(talk.script.lock().unwrap().transcribed.len(), 1);
+    }
+}
+
+/// What comes of a turn that the cloud hears as `says`, begun as Desk says that
+/// two tests timed out and made out here as something else.
+fn heard_over_a_reply(says: &'static str) -> Option<Heard> {
+    let ears = cloud(Ok(says));
+    let made = |l: Listener| l.with_cloud(ears);
+    let mut talk = Talk::with(&["Dois dias fora do ar."], made);
+    talk.listener.set_claim_hearing(LEARNING);
+    talk.listener.speaking();
+    talk.listener.playing("Two tests timed out again.");
+    talk.talks(200);
+    talk.listener.played();
+    talk.listener.spoken(Instant::now(), true);
+    talk.talks(800);
+    talk.pauses(1_500).pop()
+}
+
+#[test]
+fn a_reply_that_only_the_cloud_makes_out_is_not_sent() {
+    let echo = heard_over_a_reply("Two tests timed out again.");
+    assert_eq!(echo, Some(Heard::Unclear));
+    let person = heard_over_a_reply("Eu não vou trabalhar hoje.");
+    assert_eq!(person, Some(sent("Eu não vou trabalhar hoje.")));
+}
+
+#[test]
 fn how_long_a_turn_took_to_be_known_comes_just_before_it() {
     let behind = Duration::from_secs(2);
     let mut talk = Talk::hearing(&["Fix the build."]);

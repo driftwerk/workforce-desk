@@ -693,6 +693,8 @@ struct Held {
     level: f32,
     /// It's known not to be Desk's own voice.
     is_someones: bool,
+    /// Desk's own voice may have been in the last of it.
+    may_be_echo: bool,
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
@@ -975,8 +977,8 @@ impl Listener {
         held.times.ended = ended;
         held.times.words = ended.elapsed();
         tracing::debug!(text = held.words, "voice: heard so far");
-        let is_echo = !held.is_someones
-            && self.said.may_come_back(self.clock)
+        held.may_be_echo = !held.is_someones && self.said.may_come_back(self.clock);
+        let is_echo = held.may_be_echo
             && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
@@ -1000,6 +1002,7 @@ impl Listener {
             span: (start, start),
             level: 0.0,
             is_someones: false,
+            may_be_echo: false,
             is_unplaced: false,
             words: String::new(),
             settled: None,
@@ -1027,15 +1030,30 @@ impl Listener {
             judged: judged.as_ref().map(|_| ended.elapsed()),
             ..held.times
         };
+        let is_learners = held.hearing.learning().is_some() && self.cloud.is_some();
         let theirs = match judged {
             Some(Judged::Someone) => None,
-            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing)),
-            None if held.hearing.learning().is_some() && self.cloud.is_some() => {
-                Some(self.final_text(&held.samples, held.hearing))
+            Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing, None)),
+            None if is_learners => {
+                let here = Some(held.words.clone());
+                Some(self.final_text(&held.samples, held.hearing, here))
             }
             None => Some(held.words.clone()),
         };
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
+        if let Some(words) = theirs.as_ref().filter(|_| is_learners && is_anew)
+            && held.may_be_echo
+            && self.is_echo(&joined(held.settled.as_deref(), words), held.start)
+        {
+            tracing::info!("voice: heard our own reply; not sent");
+            return Held {
+                samples: Vec::new(),
+                words: String::new(),
+                settled: Some(String::new()),
+                times,
+                ..held
+            };
+        }
         Held {
             samples: Vec::new(),
             words: String::new(),
@@ -1157,19 +1175,23 @@ impl Listener {
     }
 
     /// What someone finished saying: a learner's heard in the cloud, or here
-    /// when it can't be.
-    fn final_text(&mut self, samples: &[f32], hearing: Hearing) -> String {
+    /// when it can't be, or nothing was. `here` is what they were heard to say
+    /// in `samples` already, if they were.
+    fn final_text(&mut self, samples: &[f32], hearing: Hearing, here: Option<String>) -> String {
         if let (Some(language), Some(cloud)) = (hearing.learning(), self.cloud.clone()) {
             let started = Instant::now();
             match cloud.transcribe(samples, language) {
                 Ok(text) => {
                     tracing::info!(took = ?started.elapsed(), "voice: heard by OpenAI");
-                    return self.respelled(text, hearing);
+                    return match text.trim().is_empty() {
+                        true => here.unwrap_or_default(),
+                        false => self.respelled(text, hearing),
+                    };
                 }
                 Err(e) => tracing::warn!("voice: heard here instead: {e:#}"),
             }
         }
-        self.hear_text_as(samples, hearing)
+        here.unwrap_or_else(|| self.hear_text_as(samples, hearing))
     }
 
     /// Listens for these names from now on. With none, only push-to-talk works.
@@ -1425,7 +1447,7 @@ impl Listener {
             // Judged here; a learner's words are heard as they are otherwise.
             let hearing = self.hearing();
             let text = if hearing.learning().is_some() {
-                self.final_text(samples, hearing)
+                self.final_text(samples, hearing, Some(text))
             } else {
                 text
             };
@@ -1489,7 +1511,17 @@ impl Listener {
         } else {
             self.said.around(since)
         };
-        match judge(text, &playing, cut) {
+        self.judged(text, &playing, cut)
+    }
+
+    /// Whether `text`, known only after the stretch it was said in, is what
+    /// Desk said since `since`.
+    fn is_echo(&self, text: &str, since: u64) -> bool {
+        self.judged(text, &self.said.around(since), Cut::Whole) == Verdict::Echo
+    }
+
+    fn judged(&self, text: &str, playing: &str, cut: Cut) -> Verdict {
+        match judge(text, playing, cut) {
             Verdict::Fragment if self.barge.above_playback() => Verdict::Person,
             Verdict::Fragment => Verdict::Echo,
             verdict => verdict,
@@ -1553,7 +1585,7 @@ impl Listener {
         self.transcribing = true;
         out(Heard::Transcribing);
         let hearing = hearing.unwrap_or_else(|| self.hearing());
-        let text = self.final_text(samples, hearing);
+        let text = self.final_text(samples, hearing, None);
         self.transcribing = false;
         tracing::info!(text, "voice: transcribed");
         text
