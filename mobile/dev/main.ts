@@ -34,6 +34,7 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // `?languages=ready`, or another of SPEECH's steps, is how the model for that
 // stands; `?talk=onlyEnglish`, or `cantLoad`, is what talking says of it, with
 // `&learning=es`, or another code, of someone who learns that language.
+// `&cantLoad=1` has that model be here without the memory to load it.
 // `?talk=openai&learning=es` is before the first talk that OpenAI hears, or,
 // with `&keyless=1`, may hear.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
@@ -176,6 +177,7 @@ native.times = asked.has("times") ? TIMES : [];
 native.speech = SPEECH[voice ?? asked.get("models") ?? (talk || sounds ? "ready" : "missing")] ?? SPEECH.missing!;
 const languages = asked.get("languages") ?? "missing";
 native.speech = withLanguages(native.speech, SPEECH[languages]?.sets[0]!.step ?? { type: "missing" }, languages === "missing" ? 0 : HALF);
+if (asked.has("cantLoad")) native.speech = { ...native.speech, cantLoad: true };
 
 Object.assign(window, { native, hub });
 

@@ -1,7 +1,7 @@
 import { bossHandles, sessionLine, shownState, waitsOnYou } from "../../src/floor/background";
 import { since } from "../../src/floor/time";
 import type { Session } from "../../src/hub/types";
-import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, ModelSet, NetworkKind, PairingEnd, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
+import type { Computer, ConnectingEnd, FetchOver, FetchStep, LinkState, ModelSet, NetworkKind, PairingEnd, Speech, SpeechModel, SpeechModels, Workspace, WorkspaceState } from "./native";
 import { isTheirs, type Outbox } from "./outbox";
 
 export const seenWords = ({ seenAt }: Pick<Computer, "seenAt">, now = Date.now()): string => {
@@ -145,6 +145,15 @@ export const SET_WORDS: Record<ModelSet, { starts: string; within: string; needs
     needs: "Desk needs to fetch the model for more languages",
     needsRest: "Desk needs the rest of the model for more languages",
   },
+};
+
+/** That fetching `name` puts off another set of `speech`, whose fetching is
+ *  under way; null if none is. */
+export const putsOffWords = (speech: Speech, name: ModelSet): string | null => {
+  const other = speech.sets.find((s) => s.name !== name && s.step.type !== "missing" && s.step.type !== "ready");
+  if (!other) return null;
+  const { starts, within } = SET_WORDS[other.name];
+  return `${starts} is still being fetched. If you fetch ${SET_WORDS[name].within} now, that stops. What is here of it stays, and you can fetch the rest of ${within} afterwards.`;
 };
 
 /** What is still to come of a set. */

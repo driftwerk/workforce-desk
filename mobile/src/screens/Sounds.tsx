@@ -2,14 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { asSpeed, FASTEST, GRID, NORMAL, PRESETS, SLOWEST, speedLabel } from "../../../src/voice/speed";
 import { useComputer } from "../computers";
 import { FetchLanguages } from "../FetchLanguages";
-import { heardIn, hearingWords, unfetchedWords } from "../hearing";
+import { heardIn, hearingWords, lacksWords, unfetchedWords } from "../hearing";
 import { Icon } from "../icons";
 import { partsOf } from "../keys";
 import { push } from "../nav";
 import { PlaceTrouble } from "../Place";
 import { nameOf, placeOf, usePlaces } from "../places";
 import { stopSample } from "../sample";
-import { setOf, useSpeech } from "../speech";
+import { fetchSet, setOf, useSpeech } from "../speech";
 import { useAgentName } from "../talking";
 import { Bar, Button, Empty, Problem } from "../ui";
 import type { Computer } from "../native";
@@ -114,7 +114,8 @@ function OfAgent({ computer, voices, place, agent, name, at }: { computer: strin
 function Heard({ computer, whose, name }: { computer: string; whose: Whose; name: string }) {
   const voices = useVoicesOf(computer);
   const makes = useVoices((s) => s.makes[computer]);
-  const isHere = setOf(useSpeech((s) => s.speech), "languages")?.step.type === "ready";
+  const speech = useSpeech((s) => s.speech);
+  const isHere = setOf(speech, "languages")?.step.type === "ready";
   if (!voices || makes === false) return null;
   const hearing = heardIn(voices, whose);
   const { title, text } = hearingWords(hearing, name, voices.hearing === undefined);
@@ -132,8 +133,31 @@ function Heard({ computer, whose, name }: { computer: string; whose: Whose; name
             <FetchLanguages />
           </>
         )}
+        {hearing.more && !hearing.isOnlyThere && isHere && <LoadAgain cantLoad={speech!.cantLoad ? lacksWords(speech, hearing) : null} />}
       </div>
     </section>
+  );
+}
+
+/** That the model couldn't be loaded, and trying it again, which the next
+ *  conversation does. */
+function LoadAgain({ cantLoad }: { cantLoad: string | null }) {
+  const [asked, setAsked] = useState(false);
+  if (!cantLoad && !asked) return null;
+  return (
+    <>
+      <p role="status">{cantLoad ?? "It’s tried again as your next conversation starts."}</p>
+      {cantLoad && (
+        <Button
+          onPress={() => {
+            setAsked(true);
+            fetchSet("languages", "free");
+          }}
+        >
+          Try again
+        </Button>
+      )}
+    </>
   );
 }
 

@@ -940,6 +940,11 @@ describe("while they talk", () => {
     ["speaking", { phase: "speaking", saying: "Two things.", microphone: "muted" }, "Desk is speaking", "Muted: Desk listens to nobody"],
     ["asking", { phase: "thinking", asks: [{ what: "signIn", words: "" }] }, "Desk is waiting for you", "Microphone on"],
     ["muted", { microphone: "muted" }, "You’re muted", "Desk listens to nobody"],
+    ["makingOut", { isHeardThere: true }, "Working out what you said…", "Microphone on"],
+    ["makingOut", { listens: "held", isHeardThere: true }, "Working out what you said…", "Microphone on, used only while you press"],
+    ["hearing", { isHeardThere: true, hears: true }, "Hearing you", "Microphone on"],
+    ["listening", { listens: "held", isHeld: true, isHeardThere: true }, "Listening", "Microphone on"],
+    ["muted", { microphone: "muted", isHeardThere: true }, "You’re muted", "Desk listens to nobody"],
     ["resting", { listens: "held" }, "Press and hold to talk", "Microphone on, used only while you press"],
     ["listening", { listens: "held", isHeld: true }, "Listening", "Microphone on"],
     ["starting", { microphone: "off" }, "Starting…", "Microphone off"],
@@ -955,7 +960,9 @@ describe("while they talk", () => {
     const large = () => document.querySelector(".talk-now")!;
     expect(large().textContent).toBe("You: What’s wai…");
     expect(large().hasAttribute("data-over")).toBe(true);
-    await goesOn({ phase: "speaking", heard: ASKED, saying: "Two things." });
+    await goesOn({ hears: false, isHeardThere: true });
+    expect(large().textContent).toBe("You: What’s wai");
+    await goesOn({ phase: "speaking", isHeardThere: false, heard: ASKED, saying: "Two things." });
     expect(large().textContent).toBe("Desk: Two things.");
     expect(document.querySelector(".talk-before")!.textContent).toBe("You: What’s waiting on me?");
     await goesOn({ phase: "listening", saying: null });
@@ -1049,11 +1056,44 @@ describe("while they talk", () => {
       await later();
       press("Start talking");
       await waitFor(() => expect(started()).toBe(1));
+      expect(native.maySend).toBe(true);
       await goesOn({ phase: "ended", microphone: "off", why: "lost" });
       await reopen();
       await toChat();
       press("Talk with Desk");
       await waitFor(() => expect(started()).toBe(2));
+      expect(native.maySend).toBe(true);
+    });
+
+    it("has nothing sent of someone who learns since, and wasn’t told", async () => {
+      learns(null);
+      await open();
+      await talks();
+      expect(native.maySend).toBe(false);
+      learns("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await goesOn({ onlyEnglish: "next" });
+      await waitFor(() => expect(over().queryByText(/^Only English is understood for now\. From your next conversation/)).not.toBeNull());
+      await goesOn({ phase: "ended", microphone: "off", onlyEnglish: null, why: "lost" });
+      press("Talk again");
+      expect(await over().findByText(SENT)).toBeDefined();
+      await later();
+      press("Start talking");
+      await waitFor(() => expect(started()).toBe(2));
+      expect(native.maySend).toBe(true);
+    });
+
+    it("says what the iPhone understands by itself, without the model for more", async () => {
+      native.speech = withLanguages(native.speech, { type: "missing" });
+      learns("es");
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText("This iPhone itself understands only English until you fetch the model for more languages.")).toBeDefined();
+      await act(async () => native.setSpeech({ cantLoad: true }, { step: { type: "ready" } }, "languages"));
+      expect(await over().findByText("This iPhone couldn’t load the model for more languages, so by itself it understands only English.")).toBeDefined();
+      await act(async () => native.setSpeech({ cantLoad: false }));
+      await waitFor(() => expect(over().queryByText(/only English/)).toBeNull());
     });
 
     it("says so again to someone who left it", async () => {
@@ -1137,7 +1177,7 @@ describe("while they talk", () => {
       hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning }];
       hub.voices.hears = true;
     };
-    const only = () => over().queryByText(/[Oo]nly English is understood/);
+    const only = () => over().queryByText(/[Oo]nly English is understood/, { ignore: ".heard" });
 
     it("says so until the model for more is fetched, by a button with its size", async () => {
       isHeard(null);
@@ -1201,6 +1241,47 @@ describe("while they talk", () => {
       expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
       await goesOn({ phase: "listening", asks: [] });
       expect(button(/^Fetch it: 671\sMB$/)).toBeDefined();
+    });
+
+    it("says so before the first conversation", async () => {
+      isHeard(null);
+      localStorage.clear();
+      await open();
+      await toChat();
+      press("Talk with Desk");
+      expect(await over().findByText("Only English is understood until you fetch the model for more languages.")).toBeDefined();
+    });
+
+    it("says that Japanese is understood from the next conversation, when chosen since", async () => {
+      isHeard("ja");
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "next" });
+      expect(over().getByText("From your next conversation, Japanese is understood. This iPhone doesn’t understand Japanese by itself.")).toBeDefined();
+    });
+
+    it("has VoiceOver say so once, while nobody is listened to", async () => {
+      const told = "Only English is understood until you fetch the model for more languages.";
+      isHeard(null);
+      await open();
+      await talks({ microphone: "off" });
+      expect(spokenUp()).toContain(told);
+      await goesOn({ phase: "ended", microphone: "off", why: "lost" });
+      press("Talk again");
+      await waitFor(() => expect(started()).toBe(2));
+      isHeard("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await goesOn({ phase: "listening", microphone: "on" });
+      await waitFor(() => expect(spokenUp()).toBe(""));
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(spokenUp()).toBe("");
+      await goesOn({ microphone: "muted" });
+      expect(spokenUp()).toMatch(/^You’re mutedYour computer can’t hear you just now\./);
+      await goesOn({ microphone: "on", listens: "held" });
+      expect(spokenUp()).toMatch(/^Your computer can’t hear you just now\./);
+      await goesOn({ onlyEnglish: null });
+      expect(spokenUp()).toBe("");
+      await goesOn({ onlyEnglish: "notFetched" });
+      expect(spokenUp()).toMatch(/only English is understood\.$/);
     });
 
     it("says when what was chosen since counts", async () => {

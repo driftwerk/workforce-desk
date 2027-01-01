@@ -76,7 +76,7 @@ export class StubNative {
   workspaces: Workspaces = { hubs: [], joining: null, untold: [] };
   /** Whether it is kept from those of its workspaces alone. */
   workspacesLocked = false;
-  speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false };
+  speech: Speech = { sets: [], network: "free", onDisk: 0, inUse: false, cantLoad: false };
   /** The sets it was asked to fetch, and over what. */
   readonly fetched: [string, FetchOver][] = [];
   /** Whether what is asked to be removed can't be. */
@@ -134,6 +134,8 @@ export class StubNative {
   opensSample: Promise<void> = Promise.resolve();
   /** The computer that was asked for to speak in the last conversation. */
   speaker: string | undefined;
+  /** The person was told that OpenAI hears a learner, as a conversation began. */
+  maySend = false;
   /** What the page asked of it, in order. */
   readonly talkAsked: string[] = [];
   /** How many spoken conversations the page asked for. */
@@ -280,6 +282,7 @@ export class StubNative {
       isHeld: false,
       connection: "there",
       hears: false,
+      isHeardThere: false,
       interrupts: "byVoice",
       heard: null,
       saying: null,
@@ -490,6 +493,8 @@ export class StubNative {
         const over = args.over as FetchOver;
         const { network } = this.speech;
         this.fetched.push([args.set as string, over]);
+        if (this.speech.sets.find((s) => s.name === args.set)?.step.type === "ready") return this.setSpeech({ cantLoad: false });
+        this.speech.sets.filter((s) => s.name !== args.set && s.step.type !== "ready").forEach((s) => this.setSpeech({}, { step: { type: "missing" } }, s.name));
         const waits = network === "none" ? "offline" : network !== "free" && network !== over && over !== "mobile" ? "costly" : null;
         return this.setSpeech({}, { over, step: waits ? { type: "waiting", why: waits } : { type: "fetching" } }, args.set as ModelSet);
       }
@@ -526,6 +531,7 @@ export class StubNative {
       case "talk_start":
         this.talksStarted++;
         this.speaker = args.speaker as string | undefined;
+        this.maySend = args.maySend as boolean;
         return this.begins(args.place as string, args.agent as string, args.held as Outbox, (args.listens ?? "open") as TalkListening);
       case "talk_typed":
         return this.typed(args.message as Outgoing);

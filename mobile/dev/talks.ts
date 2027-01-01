@@ -17,6 +17,8 @@ export const TALKS: Record<string, Partial<TalkView>> = {
   ready: { microphone: "on" },
   listening: { phase: "listening" },
   hearing: { phase: "listening", hears: true, heard: { text: "What’s waiting on", isFinal: false } },
+  makingOut: { phase: "listening", isHeardThere: true, heard: { text: "You now vo a praia", isFinal: false } },
+  heldMakingOut: { phase: "listening", listens: "held", interrupts: "byTap", isHeardThere: true },
   thinking: { phase: "thinking", heard: ASKED },
   working: { phase: "thinking", heard: { text: "Run the search tests again, please", isFinal: true }, doing: "running a command" },
   speaking: { phase: "speaking", heard: ASKED, saying: ANSWER },

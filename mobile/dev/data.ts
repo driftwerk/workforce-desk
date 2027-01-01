@@ -245,7 +245,7 @@ export const speech = (whole: number, step: SpeechModels["step"], over: Partial<
   const sum = (parts: readonly { bytes: number }[]): number => parts.reduce((all, p) => all + p.bytes, 0);
   const here = sum(VOICE_PARTS.slice(0, whole)) + more;
   const parts = VOICE_PARTS.map((p, i) => ({ ...p, here: i < whole }));
-  return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, ...over };
+  return { sets: [{ name: "talk", bytes: sum(VOICE_PARTS), here, parts, over: "free", step }], network: "free", onDisk: whole === VOICE_PARTS.length ? 285_844_688 : here, inUse: false, cantLoad: false, ...over };
 };
 
 const LANGUAGES_BYTES = 670_576_784;

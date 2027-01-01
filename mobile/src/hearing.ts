@@ -1,6 +1,7 @@
 import type { LearnLanguage } from "../../src/voice/api";
-import type { TalkView } from "./native";
+import type { Speech, TalkView } from "./native";
 import type { Place } from "./places";
+import { setOf } from "./speech";
 import { speakerNow, useSpeaker, useVoices, useVoicesOf, type Voices, type Whose } from "./voices";
 import { addKey } from "./voiceWords";
 
@@ -57,6 +58,14 @@ export const isLearntWith = (place: Place | undefined, agent: string): boolean =
   return !!voices && heardIn(voices, { place: speaker.place, agent }).learning !== null;
 };
 
+/** Kept once the person was told that OpenAI hears what they say while they
+ *  learn a language. */
+const TOLD = "talk-openai-known";
+
+export const isTold = (): boolean => localStorage.getItem(TOLD) !== null;
+
+export const told = (): void => localStorage.setItem(TOLD, "1");
+
 const notHere = (language: string): string => `This iPhone doesn’t understand ${language} by itself.`;
 
 const CHOSEN = "You chose this in Desk on your computer.";
@@ -86,16 +95,34 @@ export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>
     ? "This iPhone itself understands only English until you fetch the model for more languages."
     : "Only English is understood until you fetch the model for more languages.";
 
+const CANT_LOAD = "This iPhone couldn’t load the model for more languages";
+
+/** What the phone itself doesn't understand of what an agent is heard in, while
+ *  the model for that isn't here or couldn't be loaded; null if it may. */
+export const lacksWords = (speech: Speech | null, hearing: Hearing): string | null => {
+  const set = setOf(speech, "languages");
+  if (!speech || !set || !hearing.more || hearing.isOnlyThere) return null;
+  if (set.step.type !== "ready") return unfetchedWords(hearing);
+  return speech.cantLoad ? `${CANT_LOAD}, so ${hearing.isSent ? "by itself it understands only English" : "only English is understood"}.` : null;
+};
+
+/** What is to be said as a conversation starts of why only English will be
+ *  understood, as far as the page can tell: what OpenAI hears isn't. */
+export const onlyEnglishAhead = (speech: Speech | null, hearing: Hearing | null): string | null => {
+  if (!hearing?.more || hearing.isSent) return null;
+  return hearing.isOnlyThere ? onlyEnglishWords("notFetched", hearing, false).words : lacksWords(speech, hearing);
+};
+
 /** Why only English is understood in a conversation now; `fetches`, the model
  *  for more is still to be fetched for it. */
 export const onlyEnglishWords = (why: NonNullable<TalkView["onlyEnglish"]>, hearing: Hearing | null, isHere: boolean): { words: string; fetches: boolean } => {
-  if (hearing?.isOnlyThere && hearing.learning !== null && (why !== "next" || !hearing.isSent))
+  if (hearing?.isOnlyThere && hearing.learning !== null) {
+    if (why === "next" && hearing.isSent) return { words: `From your next conversation, ${hearing.learning} is understood. ${notHere(hearing.learning)}`, fetches: false };
     return { words: `${hearing.isSent ? "Your computer can’t hear you just now." : addKey({ name: "OpenAI" })} ${notHere(hearing.learning)}`, fetches: false };
+  }
   if (why === "cantLoad")
     return {
-      words: hearing?.isSent
-        ? "Your computer can’t hear you just now, and this iPhone couldn’t load the model for more languages. Until your computer can, only English is understood."
-        : "This iPhone couldn’t load the model for more languages, so only English is understood.",
+      words: hearing?.isSent ? "Your computer can’t hear you just now, and this iPhone couldn’t load the model for more languages. Until your computer can, only English is understood." : `${CANT_LOAD}, so only English is understood.`,
       fetches: false,
     };
   if (isHere || (why === "next" && hearing?.isSent)) return { words: "Only English is understood for now. From your next conversation, more languages are.", fetches: false };

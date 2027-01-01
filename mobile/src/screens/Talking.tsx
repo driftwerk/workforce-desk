@@ -4,7 +4,7 @@ import { useApprovals } from "../approvals";
 import { NO_MESSAGES, useChats } from "../chat";
 import { FetchLanguages } from "../FetchLanguages";
 import { FetchVoice } from "../FetchVoice";
-import { maybeSentToHear, onlyEnglishWords, useHearing } from "../hearing";
+import { lacksWords, maybeSentToHear, onlyEnglishAhead, onlyEnglishWords, useHearing } from "../hearing";
 import { Icon, type IconName } from "../icons";
 import { keyOf, partsOf } from "../keys";
 import { useLive } from "../live";
@@ -115,6 +115,8 @@ function Explain({ at }: { at: string }) {
   const maker = useMaker(its, id);
   const hearing = useHearing(its, id);
   const learns = hearing !== null && hearing.learning !== null;
+  const speech = useSpeech((s) => s.speech);
+  const lacks = hearing && lacksWords(speech, hearing);
   const isOnlySent = learns && isOnlySentUntold(at);
   const name = useAgentName(at);
   return (
@@ -127,6 +129,7 @@ function Explain({ at }: { at: string }) {
         </Button>
       }
     >
+      {lacks && <p className="muted">{lacks}</p>}
       {maker && <p className="muted">{sentWords(maker.name, `${name}’s`)}</p>}
       <p className="muted">{EVERYONE}</p>
     </Notice>
@@ -274,7 +277,7 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
           {view?.connection === "lost" && stand !== "ending" && <p className="strip">Can’t reach {placeName} just now. Desk keeps trying.</p>}
           {view?.lacks && stand !== "ending" && <p className="muted note">{lackWords(view.lacks, name)}</p>}
           {view?.onlyEnglish && stand !== "ending" && <OnlyEnglish at={at} place={place} why={view.onlyEnglish} asksThem={asksThem} />}
-          <Words name={name} view={view} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
+          <Words name={name} view={view} isMadeOut={stand === "makingOut"} isAsking={!!view?.asks.some((a) => a.what === "approval") && !approvals.isAnswered} />
           {view?.notice && view.notice !== view.saying && <p className="muted note">{view.notice}</p>}
         </div>
         {place && <Left at={at} place={place} />}
@@ -291,7 +294,31 @@ function Conversation({ at, name, place, view, hears, isAsked }: Going & { place
       <p className="heard" role="status">
         {spokenUp(stand, hears, name, placeName)}
       </p>
+      <OnlyEnglishTold at={at} place={place} view={view} stand={stand} />
     </>
+  );
+}
+
+/** The stands in which nobody is listened to, nor Desk speaks. */
+const QUIET: ReadonlySet<Stand> = new Set<Stand>(["starting", "muted", "paused", "resting"]);
+
+/** Has VoiceOver say once that only English is understood, as soon as the
+ *  microphone can't take that for the person's words. */
+function OnlyEnglishTold({ at, place, view, stand }: { at: string; place: Place | undefined; view: TalkView | null; stand: Stand }) {
+  const hearing = useHearing(place, partsOf(at).id);
+  const speech = useSpeech((s) => s.speech);
+  const isHere = setOf(speech, "languages")?.step.type === "ready";
+  const words = view?.onlyEnglish ? onlyEnglishWords(view.onlyEnglish, hearing, isHere).words : stand === "starting" ? onlyEnglishAhead(speech, hearing) : null;
+  const may = QUIET.has(stand) && !view?.saying && (stand !== "starting" || view?.microphone !== "on");
+  const [said, say] = useState<string | null>(null);
+  useEffect(() => {
+    if (!words) say(null);
+    else if (may) say(words);
+  }, [words, may]);
+  return (
+    <p className="heard" role="status">
+      {said}
+    </p>
   );
 }
 
@@ -374,7 +401,7 @@ interface Spoken {
 }
 
 /** What Desk says now or said last, and what it heard before that. */
-function Words({ name, view, isAsking }: { name: string; view: TalkView | null; isAsking: boolean }) {
+function Words({ name, view, isMadeOut, isAsking }: { name: string; view: TalkView | null; isMadeOut: boolean; isAsking: boolean }) {
   const [was, setWas] = useState<Spoken>({ heard: null, said: null });
   const heard = view?.heard?.text ?? null;
   const said = view?.saying ?? (heard === was.heard ? was.said : null);
@@ -384,7 +411,7 @@ function Words({ name, view, isAsking }: { name: string; view: TalkView | null; 
     <>
       <span className="muted">You: </span>
       {heard}
-      {early && "…"}
+      {early && !isMadeOut && "…"}
     </>
   );
   if (!said && !you) return null;

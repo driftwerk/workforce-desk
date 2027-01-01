@@ -84,7 +84,7 @@ beforeEach(() => {
   URL.createObjectURL = () => `blob:${sounds.length}`;
   URL.revokeObjectURL = () => undefined;
   native = new StubNative().install();
-  native.speech = { sets: [{ name: "talk", bytes: 1, here: 1, parts: [], step: { type: "ready" }, over: "free" }], network: "free", onDisk: 1, inUse: false };
+  native.speech = { sets: [{ name: "talk", bytes: 1, here: 1, parts: [], step: { type: "ready" }, over: "free" }], network: "free", onDisk: 1, inUse: false, cantLoad: false };
   hub = new SharedHub({ sam: { ...nobody(), bosses: [boss()] } });
   hub.voices.custom = [MINE];
   native.add(computer("mac"), hub.as("sam"));
@@ -258,6 +258,30 @@ describe("what an agent is heard in", () => {
     expect((await hears()).getByRole("button", { name: /^Fetching, 104 of 671\sMB$/ })).toBeDefined();
     await act(async () => native.setSpeech({}, { step: { type: "ready" } }, "languages"));
     expect((await hears()).queryByText(/Only English/)).toBeNull();
+    expect((await hears()).queryByRole("button")).toBeNull();
+  });
+
+  it("says before the tap that fetching it stops the fetching of Desk’s voice", async () => {
+    isHeard(null);
+    native.speech = withLanguages(speech(1, { type: "fetching" }), { type: "missing" });
+    await open();
+    const stops = /^Desk’s voice is still being fetched\. If you fetch the model for more languages now, that stops\./;
+    expect((await hears()).getByText(stops)).toBeDefined();
+    await press(/^Fetch it: 671\sMB$/);
+    expect((await hears()).queryByText(stops)).toBeNull();
+    const { push } = await import("./nav");
+    act(() => push({ page: "voice" }));
+    expect(await screen.findByText(/^The model for more languages is still being fetched\. If you fetch Desk’s voice now, that stops\./)).toBeDefined();
+  });
+
+  it("says that the model couldn’t be loaded, and has it tried again", async () => {
+    isHeard(null);
+    native.speech = { ...withLanguages(speech(3, { type: "ready" }), { type: "ready" }), cantLoad: true };
+    await open();
+    expect((await hears()).getByText("This iPhone couldn’t load the model for more languages, so only English is understood.")).toBeDefined();
+    await press("Try again");
+    expect(native.fetched).toEqual([["languages", "free"]]);
+    expect((await hears()).getByText("It’s tried again as your next conversation starts.")).toBeDefined();
     expect((await hears()).queryByRole("button")).toBeNull();
   });
 

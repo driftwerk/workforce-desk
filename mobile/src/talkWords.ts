@@ -141,6 +141,8 @@ export const standWords = (stand: Stand, view: TalkView | null, name: string): s
       return "Listening";
     case "hearing":
       return "Hearing you";
+    case "makingOut":
+      return "Working out what you said…";
     case "resting":
       return "Press and hold to talk";
     case "thinking":

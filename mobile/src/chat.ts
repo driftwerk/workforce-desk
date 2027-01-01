@@ -8,6 +8,7 @@ import { putConversationRead } from "../../src/hubs/surface";
 import { agentOn, firstOf } from "./agents";
 import { attachedTo, forgetAttached, forgetAttachedAt, sayOfAttached, takeAttached } from "./attaching";
 import { said } from "./errors";
+import { isTold } from "./hearing";
 import { keyOf, partsOf, withoutPlace } from "./keys";
 import { confirms, hasGoneOn, lastUnanswered, liveIn, mayBeCommand, overIn, unansweredIn, type Unanswered } from "./line";
 import { forgetAsked, forgetLines, holdLine, lineOf, renewLine, sendOn, showNoMore, standsOn, stopOn } from "./lines";
@@ -886,7 +887,7 @@ export const startTalking = async (key: string, listens?: TalkListening, isCalle
     takes(key);
     mind(key);
     const first = listensAs;
-    const start = isBegun(key, startTalk(place, id, waitingFor(key), first, speakerFor(placeOf(place))), last.view);
+    const start = isBegun(key, startTalk(place, id, waitingFor(key), first, speakerFor(placeOf(place)), isTold()), last.view);
     begins = start.catch(() => undefined);
     await start;
     if (listensAs && listensAs !== first) listensNow(listensAs);

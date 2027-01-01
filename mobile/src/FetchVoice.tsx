@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ModelSet, NetworkKind, SpeechModels } from "./native";
 import { cancelFetch, fetchSet, setOf, useSpeech } from "./speech";
 import { Button, readHeading } from "./ui";
-import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, SET_WORDS, sizeWords, toFetch } from "./words";
+import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, putsOffWords, SET_WORDS, sizeWords, toFetch } from "./words";
 
 /** What this phone lacks of a set, what a spoken conversation needs if none is
  *  named: its size, fetching it, and how that goes. Nothing once it's all
@@ -10,7 +10,7 @@ import { fetchChoices, fetchedWords, MODEL_WORDS, pausedWords, SET_WORDS, sizeWo
 export function FetchVoice({ name = "talk" }: { name?: ModelSet }) {
   const speech = useSpeech((s) => s.speech);
   const set = setOf(speech, name);
-  return speech && set ? <Stand set={set} network={speech.network} /> : null;
+  return speech && set ? <Stand set={set} network={speech.network} putsOff={putsOffWords(speech, name)} /> : null;
 }
 
 /** How a step is told apart from the one before it, to be read out. */
@@ -63,7 +63,7 @@ const useSteps = (name: ModelSet, step: string, title: string): { told: string |
   return { told, taps: () => void (tappedAt.current = performance.now()) };
 };
 
-function Stand({ set, network }: { set: SpeechModels; network: NetworkKind }) {
+function Stand({ set, network, putsOff }: { set: SpeechModels; network: NetworkKind; putsOff: string | null }) {
   const { told, taps } = useSteps(set.name, stepOf(set), titleOf(set, network));
   return (
     <>
@@ -72,7 +72,7 @@ function Stand({ set, network }: { set: SpeechModels; network: NetworkKind }) {
       </p>
       {set.step.type !== "ready" && (
         <section className="card fetch" data-set={set.name} onClickCapture={taps}>
-          {set.step.type === "missing" ? <Offer set={set} network={network} /> : <Under set={set} network={network} />}
+          {set.step.type === "missing" ? <Offer set={set} network={network} putsOff={putsOff} /> : <Under set={set} network={network} />}
         </section>
       )}
     </>
@@ -93,7 +93,7 @@ export function Parts({ set }: { set: SpeechModels }) {
   );
 }
 
-function Offer({ set, network }: { set: SpeechModels; network: NetworkKind }) {
+function Offer({ set, network, putsOff }: { set: SpeechModels; network: NetworkKind; putsOff: string | null }) {
   const { note, wait, anyway } = fetchChoices(network);
   return (
     <>
@@ -102,6 +102,7 @@ function Offer({ set, network }: { set: SpeechModels; network: NetworkKind }) {
         <p className="muted">It’s fetched once, and stays on this phone.</p>
       </div>
       <Parts set={set} />
+      {putsOff && <p>{putsOff}</p>}
       {note && <p>{note}</p>}
       <Button kind="main" onPress={() => fetchSet(set.name, "free")}>
         {wait}

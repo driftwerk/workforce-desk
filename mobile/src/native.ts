@@ -211,6 +211,9 @@ export interface Speech {
   onDisk: number;
   /** Whether a conversation uses them, so that they can't be removed. */
   inUse: boolean;
+  /** The model for more languages is here and couldn't be loaded. It is tried
+   *  again once it is asked for, or after a while. */
+  cantLoad: boolean;
 }
 
 /** The speech models on this phone, now and each time that changes. */
@@ -341,6 +344,8 @@ export interface TalkView {
   connection: "there" | "lost";
   /** Someone is talking. */
   hears: boolean;
+  /** What they said is being made out by OpenAI, which takes a while. */
+  isHeardThere: boolean;
   /** How the person cuts Desk short. */
   interrupts: "byVoice" | "byTap";
   heard: { text: string; isFinal: boolean } | null;
@@ -353,7 +358,8 @@ export interface TalkView {
   lacks: { why: TalkLack; provider: string | null } | null;
   /** Why only English is understood, for as long as it is so, of an agent that
    *  is to be heard in more: the model for it isn't here or couldn't be loaded,
-   *  or that was chosen since the conversation began. */
+   *  or that was chosen since the conversation began, or is heard by OpenAI,
+   *  which they weren't told yet. */
   onlyEnglish: "notFetched" | "cantLoad" | "next" | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
@@ -450,11 +456,12 @@ export interface TalkRefusal {
 }
 
 /** Begins to talk with `agent`, handing over the messages `held` for them.
- *  Listens all the while, unless it is said how. Rejects with a
+ *  Listens all the while, unless it is said how. Nothing said goes to OpenAI
+ *  unless it `maySend`: the person was told so. Rejects with a
  *  {@link TalkRefusal}. */
-export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening, speaker?: string): Promise<void> => {
+export const startTalk = (place: string, agent: string, held: Outbox, listens?: TalkListening, speaker?: string, maySend = false): Promise<void> => {
   forgetsAsked();
-  return invoke("talk_start", { place, agent, held, listens, speaker, page: PAGE, at: count });
+  return invoke("talk_start", { place, agent, held, listens, speaker, maySend, page: PAGE, at: count });
 };
 
 /** Ends the conversation begun last, and never one begun after this. What they
