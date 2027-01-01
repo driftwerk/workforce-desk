@@ -56,3 +56,11 @@ it("counts what a voice couldn’t make apart from what it made", () => {
     { by: "openai", in: null, failed: { times: 1, after: 40 } },
   ]);
 });
+
+it("tells what this iPhone asked for itself from what its computer did", () => {
+  const kept = [times({ voice: "fish_audio", made: 900, byPhone: false }), times({ voice: "fish_audio", made: 500, byPhone: true })];
+  expect(usualMakers(kept.map((t) => waitedIn(t)!))).toEqual([
+    { by: "fish_audio", byPhone: true, in: 500, failed: null },
+    { by: "fish_audio", in: 900, failed: null },
+  ]);
+});

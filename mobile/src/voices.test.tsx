@@ -117,7 +117,7 @@ describe("how an agent sounds", () => {
     expect(card.getByText("My own voice")).toBeDefined();
     expect(card.getByText("Fish Audio · S2.1 Pro · paid")).toBeDefined();
     expect(card.queryByText("Default")).toBeNull();
-    expect(card.getByText(/^Fish Audio makes this voice, so the words of .*’s replies go to it through your computer\.$/)).toBeDefined();
+    expect(card.getByText(/^Fish Audio makes this voice, so the words of .*’s replies go to it, straight from this iPhone or through your computer\.$/)).toBeDefined();
     expect(screen.getByRole("button", { name: "1.25×" }).getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -816,7 +816,7 @@ describe("the voices in the settings", () => {
 
   it("say who is sent the agents’ words", async () => {
     await open({ page: "voice" });
-    expect(await screen.findByText("Fish Audio makes voices for your agents, so the words of those agents’ replies go to it through your computer.")).toBeDefined();
+    expect(await screen.findByText("Fish Audio makes voices for your agents, so the words of those agents’ replies go to it, straight from this iPhone or through your computer.")).toBeDefined();
     hub.voices.default = { provider: "kokoro" };
     act(() => hub.tellAll("voices_changed"));
     expect(await screen.findByText("Your agents’ voices are made on this iPhone. Nothing is sent.")).toBeDefined();
@@ -853,5 +853,5 @@ describe("the voices in the settings", () => {
 
 it("says who is sent an agent’s words before the first conversation", async () => {
   await open({ page: "talk", at: "mac/desk" });
-  expect(await screen.findByText(/^Fish Audio makes .* voice, so the words of .* replies go to it through your computer\.$/)).toBeDefined();
+  expect(await screen.findByText(/^Fish Audio makes .* voice, so the words of .* replies go to it, straight from this iPhone or through your computer\.$/)).toBeDefined();
 });

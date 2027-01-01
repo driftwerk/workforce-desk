@@ -17,11 +17,12 @@ mod workspaces;
 use std::sync::Arc;
 
 use desk_mobile_core::{
-    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets,
+    Calls, Computer, Computers, Front, Hubs, Name, Places, Saved, Screen, Sockets, VoiceKeys,
 };
 use desk_mobile_link::over_the_relay;
 use desk_mobile_models::{Fetches, SETS};
 use desk_mobile_voice::{Since, Talks, log_filter};
+use keychain::Keychain;
 use latest::Latest;
 use pairing::Pairing;
 use serde::Serialize;
@@ -166,8 +167,13 @@ fn set_up(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let phone = models::IPhone(app.handle().clone());
     let (computers, hubs, models, runtime) = block_on(async {
         (
-            Computers::new(Box::new(keychain::Keychain), saved, over_the_relay()),
-            Hubs::new(Box::new(keychain::Keychain), &hubs_folder),
+            Computers::new(
+                Box::new(Keychain::Places),
+                VoiceKeys::new(Box::new(Keychain::Voices)),
+                saved,
+                over_the_relay(),
+            ),
+            Hubs::new(Box::new(Keychain::Places), &hubs_folder),
             Fetches::new(&voice_folder, SETS, Box::new(phone)),
             Handle::current(),
         )

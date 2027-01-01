@@ -9,6 +9,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::computers::{Computers, Unknown};
+use crate::fish::{Unspoken, Words};
 use crate::page::MAX_MESSAGE;
 use crate::saved::Name;
 use crate::wire::{Unanswered, Why, Wire};
@@ -79,6 +80,31 @@ impl Speaker {
     pub async fn hear(&self, agent: &str, sound: Bytes) -> Result<Answer, Unanswered> {
         let target = hears(&self.place, agent);
         self.ask("POST", &target, Some(("audio/wav", sound))).await
+    }
+
+    /// Whether the phone has the key it speaks with. One that removed this
+    /// phone has none for it, whatever couldn't be deleted yet.
+    pub fn has_key(&self) -> bool {
+        self.computers.link_to(self.id).is_ok() && self.computers.voice_keys().has(self.id)
+    }
+
+    /// Hears each time [`has_key`](Self::has_key) may say otherwise, or the
+    /// key is another.
+    pub fn key_changed(&self) -> watch::Receiver<()> {
+        self.computers.voice_keys().changed()
+    }
+
+    /// Has it asked for its key, which may be another by now.
+    pub fn asks_for_key(&self) {
+        self.computers.asks_for_key(self.id);
+    }
+
+    /// Asks Fish Audio itself for the sound of `words`, with its key.
+    pub async fn says_itself(&self, words: &Words) -> Result<Answer, Unspoken> {
+        if self.computers.link_to(self.id).is_err() {
+            return Err(Unspoken::NoKey);
+        }
+        self.computers.voice_keys().says(self.id, words).await
     }
 
     /// Its voices as they were last known.

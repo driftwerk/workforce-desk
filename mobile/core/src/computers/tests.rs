@@ -6,6 +6,8 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 use super::*;
+use crate::fish::testing::{FakeFish, nowhere};
+use crate::fish::{Fish, Unspoken, Words};
 use crate::speaker::Speaker;
 use crate::vault::testing::Keychain;
 
@@ -14,6 +16,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 struct Phone {
     folder: TempDir,
     keychain: Keychain,
+    /// Where the keys are that it asks for voices with itself.
+    voice_keys: Keychain,
     desk: Arc<Desk>,
 }
 
@@ -27,6 +31,7 @@ impl Phone {
         Self {
             folder: tempfile::tempdir().unwrap(),
             keychain: Keychain::default(),
+            voice_keys: Keychain::default(),
             desk: Desk::new(next),
         }
     }
@@ -36,9 +41,14 @@ impl Phone {
     }
 
     fn start_at(&self, clock: fn() -> SystemTime) -> App {
+        self.start_with(clock, nowhere())
+    }
+
+    fn start_with(&self, clock: fn() -> SystemTime, fish: Fish) -> App {
+        let voice_keys = VoiceKeys::with(Box::new(self.voice_keys.clone()), fish);
         let saved = Saved::at(self.folder.path().join("saved"));
         let vault = Box::new(self.keychain.clone());
-        let computers = Computers::with_clock(vault, saved, self.desk.dial(), clock);
+        let computers = Computers::with_clock(vault, voice_keys, saved, self.desk.dial(), clock);
         let shown = computers.shown();
         App { computers, shown }
     }
@@ -54,6 +64,36 @@ impl Phone {
         while reachable() || !self.desk.erased.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// What its computer says of the voice key from now on.
+    fn says_of_key(&self, status: u16, said: &str) {
+        let mut instead = self.desk.instead.lock().unwrap();
+        instead.insert(KEY, (status, said.to_owned()));
+    }
+
+    fn gives_key(&self, key: &str) {
+        let given = serde_json::json!({ "state": "key", "provider": "fish_audio", "key": key });
+        self.says_of_key(200, &given.to_string());
+    }
+
+    /// All there is in the voice keys' keychain, as text.
+    fn kept_keys(&self) -> String {
+        let items = self.voice_keys.items.lock().unwrap();
+        let items = items.values().map(|item| String::from_utf8_lossy(item));
+        items.collect()
+    }
+
+    /// Waits until the voice keys are, or aren't, `as_they_should`.
+    async fn until_keys(&self, as_they_should: impl Fn(&str) -> bool) {
+        let found = async {
+            while !as_they_should(&self.kept_keys()) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(Duration::from_secs(300), found)
+            .await
+            .expect("waited too long");
     }
 
     fn items(&self) -> usize {
@@ -461,9 +501,12 @@ async fn what_came_from_one_not_heard_from_goes_in_fourteen_counted_days() {
         app.computers.came_forward(None);
     }
     assert!(app.has(id, Name::Chat));
+    let key = "a-key".to_owned();
+    app.computers.voice_keys().keep(id, key.into()).unwrap();
     pass(DAY);
     app.computers.came_forward(None);
     assert!(!app.has(id, Name::Chat));
+    assert_eq!(phone.kept_keys(), "");
     assert!(!app.has(id, Name::Desk));
     assert!(Name::WRITTEN.into_iter().all(|name| app.has(id, name)));
     assert_eq!(app.now(), Some(1));
@@ -556,4 +599,173 @@ async fn what_speaks_is_connected_to_again_only_where_it_isnt() {
     speaker.left().await;
     assert!(speaker.keep_voices("{}").is_err());
     assert!(speaker.ask("GET", "/", None).await.is_err());
+}
+
+fn a_key() -> zeroize::Zeroizing<String> {
+    "a-key".to_owned().into()
+}
+
+fn says(text: &str) -> Words {
+    Words {
+        model: None,
+        voice: Some("0123".into()),
+        speed: None,
+        text: text.into(),
+    }
+}
+
+#[tokio::test]
+async fn a_computers_voice_key_comes_by_itself_and_speaks_while_it_is_away() {
+    let fake = FakeFish::start().await;
+    let phone = Phone::new([]);
+    phone.gives_key("a-key");
+    let app = phone.start_with(SystemTime::now, fake.fish());
+    let id = app.pair(&phone).await;
+    let speaker = Speaker {
+        computers: Arc::clone(&app.computers),
+        id,
+        place: "computer".into(),
+    };
+    phone.until_keys(|kept| kept.contains("a-key")).await;
+    assert!(speaker.has_key());
+    speaker.says_itself(&says("Hello.")).await.unwrap();
+    assert!(
+        !phone
+            .keychain
+            .items
+            .lock()
+            .unwrap()
+            .values()
+            .any(|item| { String::from_utf8_lossy(item).contains("a-key") })
+    );
+
+    // Another one takes its place, and one it has anyway changes nothing.
+    phone.gives_key("another");
+    let mut changed = speaker.key_changed();
+    speaker.asks_for_key();
+    changed.changed().await.unwrap();
+    assert!(!phone.kept_keys().contains("a-key"));
+    speaker.says_itself(&says("Hello.")).await.unwrap();
+    {
+        let asked = fake.asked.lock().unwrap();
+        let heads = asked.iter().map(|asked| asked.head.to_ascii_lowercase());
+        let keys: Vec<bool> = heads.map(|head| head.contains("bearer another")).collect();
+        assert_eq!(keys, [false, true]);
+    }
+
+    // It is there when the app starts again, whether or not the computer is.
+    drop((app, speaker));
+    let gone = Phone {
+        desk: Desk::new(away()),
+        ..phone
+    };
+    let app = gone.start_with(SystemTime::now, fake.fish());
+    app.until_link(LinkState::Asleep).await;
+    let speaks = app.computers.voice_keys().says(id, &says("Hello.")).await;
+    assert!(speaks.is_ok());
+    let words = says("Hello.");
+    let nobodys = app.computers.voice_keys().says(Uuid::new_v4(), &words);
+    assert_eq!(nobodys.await.err(), Some(Unspoken::NoKey));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_key_is_kept_until_the_computer_says_there_is_none() {
+    let phone = Phone::new([]);
+    phone.gives_key("a-key");
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    phone.until_keys(|kept| kept.contains("a-key")).await;
+    let asked = || {
+        let asked = phone.desk.asked.lock().unwrap();
+        asked.iter().filter(|path| *path == KEY).count()
+    };
+    for (status, said, asks) in [
+        (403, "no", 1),
+        (404, "", 1),
+        // One from before there were keys.
+        (403, r#"{"code":"phone_not_allowed"}"#, 1),
+        (200, r#"{"state":"same"}"#, 1),
+        (503, r#"{"code":"key_unread"}"#, 4),
+    ] {
+        phone.says_of_key(status, said);
+        let before = asked();
+        app.computers.asks_for_key(id);
+        sleep(Duration::from_secs(600)).await;
+        assert_eq!(asked() - before, asks, "{said}");
+        assert!(phone.kept_keys().contains("a-key"), "{said}");
+    }
+    phone.says_of_key(200, r#"{"state":"none"}"#);
+    app.computers.asks_for_key(id);
+    phone.until_keys(str::is_empty).await;
+
+    // One that lets this phone ask nothing any more.
+    app.computers.voice_keys().keep(id, a_key()).unwrap();
+    let refusal = r#"{"code":"phone_not_allowed"}"#;
+    phone.says_of_key(403, refusal);
+    {
+        let mut instead = phone.desk.instead.lock().unwrap();
+        instead.insert(VOICES, (403, refusal.to_owned()));
+    }
+    app.computers.asks_for_key(id);
+    phone.until_keys(str::is_empty).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_removed_while_it_is_locked_speaks_with_the_key_no_more() {
+    let next = std::iter::once(paired()).chain(std::iter::repeat_with(removed).take(1_000));
+    let phone = Phone::new(next);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.computers.voice_keys().keep(id, a_key()).unwrap();
+    phone.keychain.locked.store(true, Ordering::SeqCst);
+    let speaker = Speaker {
+        computers: Arc::clone(&app.computers),
+        id,
+        place: "computer".into(),
+    };
+    assert!(speaker.has_key());
+    phone.until_keys(str::is_empty).await;
+
+    // Nor with one that couldn't be deleted yet.
+    app.computers.voice_keys().keep(id, a_key()).unwrap();
+    assert!(!speaker.has_key());
+    let said = speaker.says_itself(&says("Hello.")).await;
+    assert_eq!(said.err(), Some(Unspoken::NoKey));
+    phone.keychain.locked.store(false, Ordering::SeqCst);
+    phone.until_unreachable(id).await;
+    assert_eq!(phone.kept_keys(), "");
+}
+
+#[tokio::test]
+async fn a_voice_key_goes_with_its_computer() {
+    let phone = Phone::new([]);
+    phone.gives_key("a-key");
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    phone.until_keys(|kept| kept.contains("a-key")).await;
+    app.computers.remove(id).unwrap();
+    assert_eq!(phone.kept_keys(), "");
+    app.computers.asks_for_key(id);
+    drop(app);
+
+    // One that removes the phone.
+    let phone = Phone::new([paired(), removed()]);
+    let app = phone.start();
+    let id = app.pair(&phone).await;
+    app.computers.voice_keys().keep(id, a_key()).unwrap();
+    app.until_link(LinkState::Removed).await;
+    phone.until_unreachable(id).await;
+    assert_eq!(phone.kept_keys(), "");
+    app.computers.voice_keys().keep(id, a_key()).unwrap();
+    assert!(phone.kept_keys().contains("a-key"));
+    drop(app);
+
+    // An app that was deleted, though the keychain's items weren't.
+    let again = Phone {
+        folder: tempfile::tempdir().unwrap(),
+        ..phone
+    };
+    let app = again.start();
+    assert_eq!(app.now(), Some(0));
+    assert_eq!(again.kept_keys(), "");
 }

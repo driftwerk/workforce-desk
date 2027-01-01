@@ -8,6 +8,7 @@ use std::time::Duration;
 use desk_mobile_core::Name;
 use desk_mobile_sound::State;
 use desk_mobile_talk::{Clock, Conversation, Event, Outgoing, Standing, Way};
+use desk_voice::voices::Provider;
 use desk_voice::{Cascade, VoiceEngine, VoiceEvents, tones};
 use eyre::Result;
 use futures_util::FutureExt;
@@ -689,7 +690,10 @@ impl Shell {
             }
             Act::Mute(on) => self.sound.0.mute(on),
             Act::CarryOn => self.sound.0.carry_on(),
-            Act::Time(times) => {
+            Act::Time(mut times) => {
+                if times.voice.is_some_and(Provider::is_cloud_speech) {
+                    times.by_phone = self.speaking.as_ref().and_then(Speaking::made_itself);
+                }
                 let kept = Arc::clone(&self.talks.times);
                 spawn_blocking(move || kept.keep(times));
             }
