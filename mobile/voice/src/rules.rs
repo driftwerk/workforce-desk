@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::cloud::Lacks;
+use crate::cloud::{Lacks, OnlyEnglish};
 use crate::queue::{Queue, Rank, Say, Whose};
 use crate::times::{Times, Timing, millis};
 use crate::turn::{Stage, Turn};
@@ -26,7 +26,7 @@ const WAITS_FOR: Duration = Duration::from_secs(10);
 const LOST_AFTER: Duration = Duration::from_secs(5);
 const LOST_FOR: Duration = Duration::from_secs(5 * 60);
 /// How long what someone said may take to come to anything.
-const HEARD_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const HEARD_WITHIN: Duration = Duration::from_secs(10);
 /// How long the person may hold to talk.
 const HOLD_FOR: Duration = Duration::from_secs(60);
 /// How long neither the person nor Desk need say anything.
@@ -51,6 +51,8 @@ pub enum Input {
     Heat(Heat),
     /// Why the built-in voice reads, or that it needn't any more.
     Lacks(Option<Lacks>),
+    /// Why they are understood only in English, or that they no longer are.
+    OnlyEnglish(Option<OnlyEnglish>),
     /// The voice is loaded.
     Ready,
     /// It can't be.
@@ -239,6 +241,7 @@ pub struct Loop {
     asks: Vec<Waits>,
     notice: Option<String>,
     lacks: Option<Lacks>,
+    only_english: Option<OnlyEnglish>,
     messages: Vec<Outgoing>,
     acts: Vec<Act>,
 }
@@ -275,6 +278,7 @@ impl Loop {
             asks: Vec::new(),
             notice: None,
             lacks: None,
+            only_english: None,
             messages: Vec::new(),
             acts: Vec::new(),
         }
@@ -314,6 +318,7 @@ impl Loop {
                 Heat::Critical => self.ends(End::TooHot, words::TOO_HOT, now),
             },
             Input::Lacks(lacks) => self.lacks = lacks,
+            Input::OnlyEnglish(why) => self.only_english = why,
             Input::Ready => {
                 self.is_ready = true;
                 self.sets_mode();
@@ -1173,6 +1178,7 @@ impl Loop {
             asks: self.asks.clone(),
             notice: self.notice.clone(),
             lacks: self.lacks.filter(|_| !is_over),
+            only_english: self.only_english.filter(|_| !is_over),
             why: match (self.course, self.sound) {
                 (Course::Over(why) | Course::Ends(why, _), _) => Some(Reason::Ended(why)),
                 (_, State::Paused { why, .. }) => Some(Reason::Paused(why)),

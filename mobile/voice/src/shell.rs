@@ -18,7 +18,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::asked::{Asked, Ending, Page, When};
-use crate::cloud::{Computer, Speaking};
+use crate::cloud::{Computer, HeardIn, Speaking};
 use crate::ear::Ear;
 use crate::engine::{Loaded, Opens};
 use crate::hears::Hears;
@@ -197,14 +197,15 @@ impl Talks {
 
     /// Begins to talk, `way` being how the agent is reached. The microphone is
     /// opened first, by `opens` and before this is back, as iOS lets only an app
-    /// in front do that; then `loads` loads the voice, on a thread of its own.
-    /// One with the same agent that goes on already does, and listens as is said.
+    /// in front do that; then `loads` loads the voice, for what the agent is
+    /// heard in and on a thread of its own. One with the same agent that goes on
+    /// already does, and listens as is said.
     pub fn start(
         self: &Arc<Self>,
         start: Start,
         way: Arc<dyn Way>,
         opens: impl FnOnce() -> Result<SharedSound, String>,
-        loads: impl FnOnce(Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
+        loads: impl FnOnce(HeardIn, Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
     ) -> Result<(), Refusal> {
         let Start {
             place,
@@ -243,12 +244,23 @@ impl Talks {
         });
         let events = Arc::new(Hears::new(tells, Arc::clone(&ear)));
         let out = Arc::clone(&ear);
-        let loading = spawn_blocking(move || {
-            let opens: Opens = Box::new(move |input| {
-                out.gives(input);
-                Ok(out)
+        let speaking = speaker.map(|(computer, place)| {
+            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
+        });
+        let heard_in = speaking.as_ref().map(Speaking::heard_in);
+        let loading = self.runtime.spawn(async move {
+            let heard_in = match heard_in {
+                Some(heard_in) => heard_in.await,
+                None => HeardIn::english(),
+            };
+            let loading = spawn_blocking(move || {
+                let opens: Opens = Box::new(move |input| {
+                    out.gives(input);
+                    Ok(out)
+                });
+                loads(heard_in, events, opens)
             });
-            loads(events, opens)
+            loading.await?
         });
 
         let heat = *locked(&self.heat);
@@ -257,9 +269,6 @@ impl Talks {
         }
         let held = self.held.takes(place, &agent, held);
         let (conversation, told) = Conversation::open(way, &agent, held.clone());
-        let speaking = speaker.map(|(computer, place)| {
-            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
-        });
         let beats = Arc::new(Mutex::new(Beats::new()));
         let now = locked(&beats).clock.now();
         let mut rules = Loop::new(place, &agent, listens.unwrap_or_default(), false, now);
@@ -530,6 +539,7 @@ impl Shell {
         let mut loading = Some(loading);
         let mut state = self.sound.0.state();
         let mut lacks = self.speaking.as_ref().map(Speaking::lacks);
+        let mut only_english = self.speaking.as_ref().map(Speaking::only_english);
         let mut beats = interval(BEATS_EVERY);
         beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.stands(None).await;
@@ -552,14 +562,6 @@ impl Shell {
                     None => pending().await,
                 }
             };
-            let lacked = async {
-                if let Some(lacks) = &mut lacks
-                    && lacks.changed().await.is_ok()
-                {
-                    return *lacks.borrow_and_update();
-                }
-                pending().await
-            };
             let input = tokio::select! {
                 biased;
                 // First, as what the person asks for next goes by it.
@@ -567,7 +569,8 @@ impl Shell {
                 Some(input) = given.recv() => input,
                 Some(voice) = heard.recv() => Input::Voice(voice),
                 Some(event) = told.recv() => Input::Talk(event),
-                lacks = lacked => Input::Lacks(lacks),
+                lacks = next(&mut lacks) => Input::Lacks(lacks),
+                why = next(&mut only_english) => Input::OnlyEnglish(why),
                 loaded = loaded => {
                     loading = None;
                     self.has(loaded.map_err(eyre::Report::from).flatten())
@@ -752,6 +755,9 @@ impl Shell {
         loading: Option<JoinHandle<Result<Loaded>>>,
     ) {
         self.sound.0.end();
+        if let Some(speaking) = &self.speaking {
+            speaking.ends();
+        }
         given.close();
         let ending = View {
             phase: self
@@ -829,6 +835,16 @@ impl Shell {
         talks.shown.send_replace(Some(rules.view()));
         let _ = voice.await;
     }
+}
+
+/// What `of` says next; nothing ever where there is none.
+async fn next<T: Copy>(of: &mut Option<watch::Receiver<T>>) -> T {
+    if let Some(of) = of
+        && of.changed().await.is_ok()
+    {
+        return *of.borrow_and_update();
+    }
+    pending().await
 }
 
 /// What the person said that was never sent, for them to settle.

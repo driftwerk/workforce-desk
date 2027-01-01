@@ -21,6 +21,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::Sound;
+use crate::cloud::HeardIn;
 use crate::engine::Opens;
 
 pub const RATE: u32 = SPEECH_RATE;
@@ -288,9 +289,11 @@ impl LocalSpeech for Reader {
     }
 }
 
-/// A real voice on these, which hears `says`, its last again and again.
+/// A real voice on these, which hears `says`, its last again and again, as a
+/// phone without the model for more than English does.
 pub fn loads(
     says: &[&str],
+    heard_in: &HeardIn,
     reader: &Arc<Reader>,
     events: Arc<dyn VoiceEvents>,
     opens: Opens,
@@ -302,6 +305,11 @@ pub fn loads(
         in_speech: false,
     };
     let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
+    let mut listener = match heard_in.begins(false) {
+        Some(cloud) => listener.with_cloud(cloud),
+        None => listener,
+    };
+    listener.set_claim_hearing(heard_in.hearing);
     let voices = Voices {
         kokoro: Arc::clone(reader) as Arc<dyn LocalSpeech>,
         cloud: None,
@@ -332,6 +340,13 @@ pub const SPEAKER: Uuid = Uuid::from_u128(7);
 
 struct Speaks {
     has_feature: bool,
+    /// It hears learners.
+    has_hearing: bool,
+    /// What it hears them say, and what the next sounds come to first.
+    hears_as: String,
+    hearing: VecDeque<Comes>,
+    /// What it was given to hear.
+    sounds: Vec<Vec<u8>>,
     /// After how long it says what its voices are. None while it answers
     /// nothing, though the phone takes it to be connected.
     answers_after: Option<Duration>,
@@ -399,6 +414,10 @@ impl Computer {
             chosen: watch::Sender::default(),
             inside: Mutex::new(Speaks {
                 has_feature: true,
+                has_hearing: true,
+                hears_as: String::new(),
+                hearing: VecDeque::new(),
+                sounds: Vec::new(),
                 answers_after: Some(Duration::ZERO),
                 heard: 0,
                 voices: voices(),
@@ -420,6 +439,25 @@ impl Computer {
     /// Its Desk is from before it made voices for phones.
     pub fn is_old(&self) {
         self.inside().has_feature = false;
+    }
+
+    /// Its Desk is from before it heard learners.
+    pub fn hears_nobody(&self) {
+        self.inside().has_hearing = false;
+    }
+
+    pub fn hears_as(&self, text: &str) {
+        self.inside().hears_as = text.to_owned();
+    }
+
+    /// What the next sound it is given to hear comes to.
+    pub fn next_heard(&self, comes: Comes) {
+        self.inside().hearing.push_back(comes);
+    }
+
+    /// The sounds it was given to hear, in turn.
+    pub fn sounds(&self) -> Vec<Vec<u8>> {
+        self.inside().sounds.clone()
     }
 
     pub fn answers_after(&self, after: Option<Duration>) {
@@ -520,10 +558,15 @@ impl Way for At {
         let (tells, hears) = mpsc::channel(8);
         let (says, _) = mpsc::channel(8);
         let mut inside = self.0.inside();
-        let features: &[&str] = match inside.has_feature {
-            true => &["desk.phone_voices"],
-            false => &[],
-        };
+        let features = [
+            (inside.has_feature, "desk.phone_voices"),
+            (inside.has_hearing, "desk.phone_hearing"),
+        ];
+        let features: Vec<_> = features
+            .iter()
+            .filter(|(has, _)| *has)
+            .map(|(_, feature)| feature)
+            .collect();
         let hello = json!({ "type": "hello", "features": features }).to_string();
         tells.try_send(hello).unwrap();
         inside.line = Some(tells);
@@ -607,5 +650,36 @@ impl crate::Computer for At {
 
     fn chosen(&self) -> watch::Receiver<()> {
         self.0.chosen.subscribe()
+    }
+
+    fn hear(&self, agent: &str, sound: Vec<u8>) -> Coming<Answer> {
+        assert_eq!(agent, "scout");
+        let (comes, text) = {
+            let mut inside = self.0.inside();
+            inside.sounds.push(sound);
+            let comes = inside.hearing.pop_front();
+            let comes = comes.unwrap_or(Comes::After(Duration::ZERO));
+            (comes, inside.hears_as.clone())
+        };
+        Box::pin(async move {
+            let answer = |status, body: Value| Answer {
+                status,
+                content_type: Some("application/json".to_owned()),
+                body: body.to_string().into(),
+            };
+            match comes {
+                Comes::After(after) => sleep(after).await,
+                Comes::When(says_so) => {
+                    let _ = says_so.await;
+                }
+                Comes::Refused(status, code) => {
+                    return Ok(answer(status, json!({ "error": text, "code": code })));
+                }
+                Comes::Short => return Ok(answer(200, json!({ "text": [text] }))),
+                Comes::Lost => return Err(Unanswered::new(Away::Unknown, "lost")),
+                Comes::Never => pending().await,
+            }
+            Ok(answer(200, json!({ "text": text })))
+        })
     }
 }

@@ -3,7 +3,7 @@ use desk_mobile_talk::{Asked, OnScreen, Outgoing};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::cloud::Lacks;
+use crate::cloud::{Lacks, OnlyEnglish};
 use crate::rules::Listening;
 
 /// A conversation as the page is told of it.
@@ -32,6 +32,9 @@ pub struct View {
     pub notice: Option<String>,
     /// Why the phone's built-in voice reads, and not the agent's own.
     pub lacks: Option<Lacks>,
+    /// Why they are understood only in English, though the agent is to be heard
+    /// in more.
+    pub only_english: Option<OnlyEnglish>,
     /// Why it is paused, or ended.
     pub why: Option<Reason>,
     /// It goes on only once the person taps.
@@ -185,6 +188,7 @@ mod tests {
                 why: Lack::NoCredit,
                 provider: Some("Fish Audio"),
             }),
+            only_english: Some(OnlyEnglish::NotFetched),
             why: Some(Reason::Paused(Why::PhoneCall)),
             needs_tap: true,
             messages: vec![message.clone()],
@@ -197,6 +201,7 @@ mod tests {
                 "hears": false, "interrupts": "byVoice", "heard": { "text": "And", "isFinal": false },
                 "saying": null, "doing": null, "asks": [{ "what": "signIn", "words": "Sign in" }],
                 "notice": null, "lacks": { "why": "noCredit", "provider": "Fish Audio" },
+                "onlyEnglish": "notFetched",
                 "why": "phoneCall", "needsTap": true, "messages": [message],
             })
         );
@@ -287,6 +292,10 @@ mod tests {
                 "dailyLimit",
                 "notMoved",
             ])
+        );
+        assert_eq!(
+            named(&[OnlyEnglish::NotFetched, OnlyEnglish::Next]),
+            json!(["notFetched", "next"])
         );
         let pauses = [
             Why::PhoneCall,

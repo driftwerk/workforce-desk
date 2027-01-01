@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::*;
+use crate::cloud::OnlyEnglish;
 use crate::scripted::{
     At, BREAKS, Comes, Computer as Desk, LOUD, OWN, Phone, Reader, SPEAKER, aloud, loads, running,
     voices,
@@ -147,9 +148,9 @@ impl Test {
             start,
             place::way(&self.place),
             || Ok(sound),
-            move |events, opens| {
+            move |heard_in, events, opens| {
                 let says: Vec<_> = says.split('|').collect();
-                let voice = loads(&says, &reader, events, opens)?;
+                let voice = loads(&says, &heard_in, &reader, events, opens)?;
                 Ok(Loaded::new(voice, models))
             },
         )
@@ -333,6 +334,36 @@ async fn an_agent_speaks_in_the_voice_of_the_phone_chosen_for_it() {
     assert_eq!(test.reader.last(), (Some("bf_emma".into()), Some(1.25)));
     assert!(desk.asked().is_empty());
     assert_eq!(test.view().lacks, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_learner_is_heard_by_the_computer_or_else_here_and_is_told() {
+    let desk = Desk::new();
+    let mut learns = voices();
+    learns["hears"] = json!(true);
+    learns["hearing"] =
+        json!([{ "place": "computer", "agent": "scout", "more": true, "learning": "pt-BR" }]);
+    desk.has(learns);
+    desk.hears_as("Eu não vou.");
+    let (test, _peer) = Test::talking_by(&desk, &["You now vo."]).await;
+    assert_eq!(test.view().only_english, None);
+    let heard = |text: &str| {
+        let heard = test.view().heard;
+        heard
+            .is_some_and(|heard| heard.is_final && heard.text == text)
+            .then_some(())
+    };
+    test.says().await;
+    until("what the computer heard", || heard("Eu não vou.")).await;
+    desk.next_heard(Comes::Refused(502, "unavailable"));
+    test.says().await;
+    until("what was heard here", || heard("You now vo.")).await;
+    let only_english = Some(OnlyEnglish::NotFetched);
+    until("being told", || {
+        (test.view().only_english == only_english).then_some(())
+    })
+    .await;
+    assert_eq!(desk.sounds().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -714,7 +745,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
         start("scout"),
         place::way(&test.place),
         || Err("no microphone".to_owned()),
-        move |_, _| {
+        move |_, _, _| {
             loads.store(true, Ordering::SeqCst);
             Err(eyre::eyre!("no voice"))
         },
@@ -727,7 +758,7 @@ async fn it_ends_where_there_is_no_microphone_or_no_voice() {
     test.place.connects(Err(desk_mobile_core::Why::NeverLeft));
     let sound: SharedSound = test.phone.clone();
     let way = place::way(&test.place);
-    let loads = |_, _| Err(eyre::eyre!("no voice"));
+    let loads = |_, _, _| Err(eyre::eyre!("no voice"));
     test.talks
         .start(start("scout"), way, || Ok(sound), loads)
         .unwrap();
@@ -993,7 +1024,10 @@ async fn a_fault_in_the_loop_ends_it_and_gives_all_back() {
     let (breaks, at) = std::sync::mpsc::channel();
     let sound: SharedSound = Arc::new(Breaks(Arc::clone(&test.phone), Mutex::new(at)));
     let reader = Arc::clone(&test.reader);
-    let loads = move |events, opens| Ok(Loaded::new(loads(&["Hi"], &reader, events, opens)?, ()));
+    let loads = move |heard_in, events, opens| {
+        let voice = loads(&["Hi"], &heard_in, &reader, events, opens)?;
+        Ok(Loaded::new(voice, ()))
+    };
     let way = place::way(&test.place);
     test.talks.start(start, way, || Ok(sound), loads).unwrap();
     test.comes_to(Phase::Listening).await;
@@ -1049,8 +1083,8 @@ impl Test {
             when: BEGUN,
         };
         let (sound, reader): (SharedSound, _) = (self.phone.clone(), Arc::clone(&self.reader));
-        let loads = move |events, opens| {
-            let voice = loads(&["Hi"], &reader, events, opens)?;
+        let loads = move |heard_in, events, opens| {
+            let voice = loads(&["Hi"], &heard_in, &reader, events, opens)?;
             Ok(Loaded::new(voice, Mutex::new(Slow(slow))))
         };
         let way = place::way(&self.place);
@@ -1246,7 +1280,7 @@ async fn begun_again_it_listens_as_was_asked_for_now() {
             speaker: None,
             when: BEGUN,
         };
-        let never = |_, _| -> Result<Loaded> { unreachable!() };
+        let never = |_, _, _| -> Result<Loaded> { unreachable!() };
         let way = place::way(&test.place);
         test.talks.start(start, way, || unreachable!(), never)
     };

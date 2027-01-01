@@ -8,6 +8,8 @@ use desk_voice::speech::{Listener, Speaker};
 use desk_voice::{AudioIn, Cascade, Pace, SharedAudioOut, VoiceEvents};
 use eyre::Result;
 
+use crate::cloud::HeardIn;
+
 /// Gives the voice the sound, once it is handed where what is heard goes.
 pub type Opens = Box<dyn FnOnce(AudioIn) -> Result<SharedAudioOut> + Send>;
 
@@ -33,16 +35,30 @@ impl Loaded {
     }
 }
 
-/// Loads the voice from `held`, which takes seconds.
-pub fn load(held: Held, events: Arc<dyn VoiceEvents>, opens: Opens) -> Result<Loaded> {
+/// Loads the voice from `held`, which takes seconds. Where the agent is heard in
+/// more than English, `more` holds the model for that, if the phone has it.
+pub fn load(
+    held: Held,
+    more: impl FnOnce() -> Option<Held>,
+    heard_in: &HeardIn,
+    events: Arc<dyn VoiceEvents>,
+    opens: Opens,
+) -> Result<Loaded> {
     let models = held.models();
-    let listener = Listener::held_open(models, Pace::TALK, Timing::default(), Instant::now())?;
+    let hearing = heard_in.hearing;
+    let more = (!hearing.is_english()).then(more).flatten();
+    let (timing, now) = (Timing::default(), Instant::now());
+    let listener = Listener::held_open(models, hearing, more.is_some(), Pace::TALK, timing, now)?;
+    let listener = match heard_in.begins(more.is_some()) {
+        Some(cloud) => listener.with_cloud(cloud),
+        None => listener,
+    };
     let voices = Voices {
         kokoro: Arc::new(Speaker::new(models)?),
         cloud: None,
     };
     let voice = Cascade::with_listener(listener, voices, events, opens)?;
-    Ok(Loaded::new(voice, held))
+    Ok(Loaded::new(voice, (held, more)))
 }
 
 #[cfg(test)]
@@ -73,7 +89,7 @@ mod tests {
         let ear = Ear::on(Phone::new(), || {});
         let events = Arc::new(Hears::new(mpsc::unbounded_channel().0, Arc::clone(&ear)));
         let opens: Opens = Box::new(move |_| Ok(ear));
-        let voice = loads(&[], &reader, events, opens).unwrap();
+        let voice = loads(&[], &HeardIn::english(), &reader, events, opens).unwrap();
         drop(reader);
         drop(Loaded::new(voice, needs));
         assert_eq!(told.recv(), Ok(true));
