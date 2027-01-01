@@ -3,6 +3,7 @@
 //! by OpenAI. Nothing is sent for any other agent, and what can't be heard
 //! there the phone hears itself. The sound and its words are in no log.
 
+use std::future::pending;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,15 +15,18 @@ use desk_voice::{Hearing, Language};
 use eyre::eyre;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
-use super::{Cloud, Coming, GONE_WITHIN, Inside, Rests, Speaking, Stands, Why, rests_for, tells};
+use super::{
+    Cloud, Coming, GONE_WITHIN, Inside, Known, Rests, Speaking, Stands, Why, rests_for, tells,
+};
 
-/// How long the person's words may take to come back once the conversation is
-/// ending.
+/// How long after the conversation began to end the person's words may yet come
+/// back. The phone then has as long for what didn't as it has by itself.
 const LAST_FOR: Duration = Duration::from_secs(2);
 /// How long a conversation waits to know what it is heard in from the computer
-/// itself, before it goes by what was last known.
+/// itself, before it goes by what was last known. An agent last known to be
+/// heard in English waits for nothing: a choice made since counts next time.
 const KNOWN_WITHIN: Duration = Duration::from_millis(1_500);
 /// How long the sound may be that the computer takes, in samples.
 const SHORTEST: usize = RATE as usize / 10;
@@ -41,7 +45,8 @@ pub enum OnlyEnglish {
     /// The phone has the model and couldn't load it, and the computer doesn't
     /// hear them either.
     CantLoad,
-    /// It was chosen since the conversation began.
+    /// It was chosen since the conversation began, or the person wasn't told
+    /// yet where what they say goes.
     Next,
 }
 
@@ -99,12 +104,16 @@ enum Unheard {
 pub(super) struct Learner {
     /// The computer is there, and hears learners.
     is_offered: bool,
+    /// It said what the agent is heard in since it is there.
+    pub(super) is_said: bool,
     /// What the conversation is heard in, and why the phone itself hears only
     /// English, if it does.
     begun: Option<(Hearing, Option<OnlyEnglish>)>,
     rests: Option<Rests>,
     /// How often in a row it wasn't to be had for a while.
     fails: u32,
+    /// It took too long the last time that it was asked.
+    was_slow: bool,
     /// What was said last, the computer didn't hear.
     has_missed: bool,
 }
@@ -113,19 +122,28 @@ impl Learner {
     /// It is asked again at the next turn, unless it is over for good.
     pub(super) fn is_changed(&mut self) {
         if self.rests != Some(Rests::Over) {
-            (self.rests, self.fails, self.has_missed) = (None, 0, false);
+            (self.rests, self.fails) = (None, 0);
+            (self.was_slow, self.has_missed) = (false, false);
         }
     }
 }
 
 impl Speaking {
     /// What the agent is heard in, once the computer has said so, or by what was
-    /// last known of it.
+    /// last known of it. The time for that runs from now.
     pub fn heard_in(&self) -> Coming<HeardIn> {
         let cloud = Arc::clone(&self.cloud);
+        let until = Instant::now() + KNOWN_WITHIN;
         Box::pin(async move {
-            let mut is_told = cloud.is_told.subscribe();
-            let _ = timeout(KNOWN_WITHIN, is_told.wait_for(|is_told| *is_told)).await;
+            let mut known = cloud.known.subscribe();
+            let knows = async {
+                let _ = known.wait_for(|known| *known != Known::Nothing).await;
+                let is_english = cloud.inside().is_english(&cloud);
+                if !is_english {
+                    let _ = known.wait_for(|known| *known == Known::Told).await;
+                }
+            };
+            let _ = timeout_at(until, knows).await;
             let hearing = cloud.inside().hearing(&cloud);
             HeardIn {
                 hearing,
@@ -149,9 +167,14 @@ impl Speaking {
         self.cloud.is_hearing.subscribe()
     }
 
-    /// The conversation is ending, and what was said last isn't waited for long.
-    pub fn ends(&self) {
-        self.cloud.is_ending.send_replace(true);
+    /// The conversation is ending, and what was said last isn't waited for long:
+    /// so long at most.
+    pub fn ends(&self) -> Duration {
+        let is_sent = self.cloud.inside().is_sent(&self.cloud);
+        let waits = if is_sent { LAST_FOR } else { Duration::ZERO };
+        let until = Instant::now() + waits;
+        self.cloud.hears_until.send_replace(Some(until));
+        waits
     }
 }
 
@@ -164,14 +187,25 @@ impl Inside {
         })
     }
 
-    /// Whether the computer is to hear the person: only while a language is
-    /// learnt with the agent, as it was when the conversation began.
-    fn is_sent(&self, cloud: &Cloud) -> bool {
-        let learns = |hearing: Hearing| hearing.learning().is_some();
+    /// Whether that is English, as far as the computer ever said.
+    fn is_english(&self, cloud: &Cloud) -> bool {
+        self.voices.is_some() && self.hearing(cloud).is_english()
+    }
+
+    /// Whether the computer hears who talks with the agent of `cloud`, by what
+    /// it said itself: only while a language is learnt with it.
+    fn is_had(&self, cloud: &Cloud) -> bool {
         self.learner.is_offered
-            && self.learner.begun.is_some_and(|(begun, _)| learns(begun))
-            && learns(self.hearing(cloud))
+            && self.learner.is_said
+            && self.hearing(cloud).learning().is_some()
             && self.voices.as_ref().is_some_and(|voices| voices.hears)
+    }
+
+    /// Whether it is to hear this conversation: one that began as a learner's,
+    /// who was told so.
+    fn is_sent(&self, cloud: &Cloud) -> bool {
+        let learns = |(begun, _): (Hearing, _)| begun.learning().is_some();
+        cloud.may_send && self.learner.begun.is_some_and(learns) && self.is_had(cloud)
     }
 
     fn only_english(&self, cloud: &Cloud) -> Option<OnlyEnglish> {
@@ -180,6 +214,7 @@ impl Inside {
             Hearing::English => None,
             _ if begun.is_english() => Some(OnlyEnglish::Next),
             hearing if lacks.is_none() && is_known(hearing) => None,
+            _ if self.is_had(cloud) && !self.is_sent(cloud) => Some(OnlyEnglish::Next),
             _ if self.is_sent(cloud) && !self.learner.has_missed => None,
             _ => lacks.or(Some(OnlyEnglish::NotFetched)),
         }
@@ -187,11 +222,12 @@ impl Inside {
 }
 
 /// How long the computer has for `samples`: what it gives OpenAI, which is paid
-/// for meanwhile, and a little for the sound to get there.
+/// for meanwhile, and as much as the sound may take to get there over a poor
+/// connection: it is 32 kB a second.
 fn heard_for(samples: usize) -> Duration {
     let seconds = (samples / RATE as usize) as u64;
     let hears = Duration::from_secs(4 + seconds / 5).min(Duration::from_secs(15));
-    hears + Duration::from_secs(1 + seconds / 10)
+    hears + Duration::from_secs(2 + seconds / 5)
 }
 
 /// Whether the phone's model for more than English knows what is spoken.
@@ -209,7 +245,7 @@ impl Cloud {
         {
             let mut inside = self.inside();
             let learner = &mut inside.learner;
-            learner.is_offered = is_offered;
+            (learner.is_offered, learner.is_said) = (is_offered, false);
             learner.has_missed &= learner.rests.is_some();
         }
         self.tells_only_english();
@@ -228,8 +264,10 @@ impl Cloud {
             let learner = &mut inside.learner;
             learner.has_missed = heard.is_err();
             match heard {
-                Ok(_) => (learner.rests, learner.fails) = (None, 0),
+                Ok(_) => (learner.rests, learner.fails, learner.was_slow) = (None, 0, false),
                 Err(Unheard::NotLearning) => learner.rests = Some(Rests::Unchanged),
+                // Slow once may be the connection: it is asked again.
+                Err(Unheard::Lacks(Why::Slow)) if !learner.was_slow => learner.was_slow = true,
                 Err(Unheard::Lacks(why)) => learner.rests = rests_for(why, &mut learner.fails),
                 Err(Unheard::NotAsked | Unheard::NotThis | Unheard::Away) => {}
             }
@@ -250,8 +288,13 @@ impl Cloud {
         heard
     }
 
+    /// Of more than the computer takes, it is given the beginning.
     async fn asks_to_hear(&self, samples: &[f32]) -> Result<String, Unheard> {
-        let is_asked = {
+        let samples = &samples[..samples.len().min(LONGEST)];
+        let mut until = self.hears_until.subscribe();
+        let is_late = |until: Instant| until <= Instant::now();
+        let is_over = until.borrow().is_some_and(is_late);
+        let is_asked = !is_over && {
             let mut inside = self.inside();
             inside.learner.rests = inside.learner.rests.filter(|rests| !rests.is_over());
             inside.learner.rests.is_none() && inside.is_sent(self)
@@ -259,14 +302,17 @@ impl Cloud {
         if !is_asked {
             return Err(Unheard::NotAsked);
         }
-        if !(SHORTEST..=LONGEST).contains(&samples.len()) {
+        if samples.len() < SHORTEST {
             return Err(Unheard::NotThis);
         }
         let asked = self.computer.hear(&self.agent, wav(samples, RATE, 1));
-        let mut is_ending = self.is_ending.subscribe();
         let too_late = async {
-            let _ = is_ending.wait_for(|is_ending| *is_ending).await;
-            sleep(LAST_FOR).await;
+            let ends = until.wait_for(Option::is_some).await;
+            let ends = ends.ok().and_then(|until| *until);
+            match ends {
+                Some(until) => sleep_until(until).await,
+                None => pending().await,
+            }
         };
         self.is_hearing.send_replace(true);
         let heard = tokio::select! {

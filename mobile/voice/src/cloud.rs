@@ -305,22 +305,36 @@ impl Inside {
     }
 }
 
+/// What is known of the voices, and of what the agent is heard in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Known {
+    #[default]
+    Nothing,
+    /// What the computer said the last time, if it ever did.
+    Kept,
+    /// It said so since the conversation began, or can't be asked now.
+    Told,
+}
+
 pub struct Cloud {
     computer: Arc<dyn Computer>,
     /// What the agent's voice is kept under there.
     place: String,
     agent: String,
+    /// The person was told that OpenAI hears what they say as they learn a
+    /// language.
+    may_send: bool,
     runtime: Handle,
     inside: Mutex<Inside>,
     lacks: watch::Sender<Option<Lacks>>,
     /// What is known of the voices isn't so any more.
     is_stale: Notify,
-    /// The computer said how its voices are, or can't be asked now.
-    is_told: watch::Sender<bool>,
+    known: watch::Sender<Known>,
     only_english: watch::Sender<Option<OnlyEnglish>>,
     /// The computer hears what the person said.
     is_hearing: watch::Sender<bool>,
-    is_ending: watch::Sender<bool>,
+    /// Until when it may, once the conversation is ending.
+    hears_until: watch::Sender<Option<Instant>>,
 }
 
 /// The agent's own voice while a conversation goes on.
@@ -337,11 +351,13 @@ impl Drop for Speaking {
 
 impl Speaking {
     /// Follows on `runtime` what `computer` says of the voice of `agent`, kept
-    /// there under `place`.
+    /// there under `place`. What a learner says is sent only if it `may_send`:
+    /// they know that OpenAI hears it.
     pub fn begins(
         computer: Arc<dyn Computer>,
         place: String,
         agent: String,
+        may_send: bool,
         runtime: Handle,
     ) -> Self {
         computer.reconnects(false);
@@ -349,14 +365,15 @@ impl Speaking {
             computer,
             place,
             agent,
+            may_send,
             runtime,
             inside: Mutex::default(),
             lacks: watch::Sender::default(),
             is_stale: Notify::new(),
-            is_told: watch::Sender::default(),
+            known: watch::Sender::default(),
             only_english: watch::Sender::default(),
             is_hearing: watch::Sender::default(),
-            is_ending: watch::Sender::default(),
+            hears_until: watch::Sender::default(),
         });
         let follows = Arc::clone(&cloud);
         let follows = async move {
@@ -712,13 +729,14 @@ impl Cloud {
             }
             Err(why) => tracing::warn!(error = %why, "the voices last known can't be read"),
         }
+        self.known.send_replace(Known::Kept);
         loop {
             match self.computer.connect(SOCKET.to_owned()).await {
                 Ok(wire) => self.hears(wire).await,
                 Err(why) => tracing::debug!(%why, "the voices' computer isn't connected"),
             }
             self.offers_hearing(false);
-            self.is_told.send_replace(true);
+            self.known.send_replace(Known::Told);
             sleep(AGAIN_AFTER).await;
         }
     }
@@ -749,7 +767,7 @@ impl Cloud {
                         "hello" => {
                             reads = None;
                             self.knows(None);
-                            self.is_told.send_replace(true);
+                            self.known.send_replace(Known::Told);
                         }
                         "voices_changed" => {
                             self.inside().are_changed = true;
@@ -814,6 +832,7 @@ impl Cloud {
                 inside.choices = inside.untaken.clone();
             }
             inside.voices = Some(voices);
+            inside.learner.is_said = true;
             let is_new = inside.said.as_ref() != Some(&said);
             let is_changed = std::mem::take(&mut inside.are_changed) || is_new;
             if is_changed {
@@ -830,7 +849,7 @@ impl Cloud {
             self.says(None);
         }
         self.tells_only_english();
-        self.is_told.send_replace(true);
+        self.known.send_replace(Known::Told);
         if is_new {
             self.inside().said = Some(said.clone());
             self.keeps(said);

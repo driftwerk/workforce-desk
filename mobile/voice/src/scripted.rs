@@ -3,13 +3,14 @@
 use std::collections::VecDeque;
 use std::future::pending;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use desk_mobile_core::{Unanswered, Why as Away, Wire};
+use desk_mobile_models::Unheld;
 use desk_mobile_sound::{Done, Ended, Hears, Route, State, Why};
 use desk_mobile_talk::{Answer, Coming, Way};
-use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
 use desk_voice::resample::SPEECH_RATE;
 use desk_voice::speech::{Ears, Listener, LocalSpeech, Sound as Heard};
@@ -21,8 +22,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::Sound;
-use crate::cloud::{HeardIn, OnlyEnglish};
-use crate::engine::Opens;
+use crate::engine::{Knows, Opens, assembles};
 
 pub const RATE: u32 = SPEECH_RATE;
 /// 20 ms, as the phone's microphone gives it.
@@ -32,6 +32,8 @@ pub const LOUD: f32 = 0.3;
 const LATE: usize = RATE as usize * 28 / 100;
 /// What the ears break down on.
 pub const BREAKS: &str = "breaks";
+/// What they need four seconds for.
+pub const TAKES_LONG: &str = "It went on for a minute.";
 
 pub fn running() -> State {
     State::Running {
@@ -186,6 +188,20 @@ pub struct ByLoudness {
     speech: Vec<f32>,
     quiet: usize,
     in_speech: bool,
+    /// How many samples they were given at once at most.
+    most: Arc<AtomicUsize>,
+}
+
+impl ByLoudness {
+    pub fn new(says: &[&str], most: &Arc<AtomicUsize>) -> Self {
+        Self {
+            says: says.iter().map(|says| says.to_string()).collect(),
+            speech: Vec::new(),
+            quiet: 0,
+            in_speech: false,
+            most: Arc::clone(most),
+        }
+    }
 }
 
 impl Ears for ByLoudness {
@@ -242,6 +258,7 @@ impl Ears for ByLoudness {
 
     /// Of silence it makes out nothing.
     fn transcribe(&mut self, samples: &[f32], _hearing: Hearing) -> String {
+        self.most.fetch_max(samples.len(), Ordering::SeqCst);
         if samples.iter().all(|sample| *sample == 0.0) {
             return String::new();
         }
@@ -250,6 +267,9 @@ impl Ears for ByLoudness {
             _ => self.says.pop_front().unwrap(),
         };
         assert_ne!(says, BREAKS, "as a test asked");
+        if says == TAKES_LONG {
+            std::thread::sleep(Duration::from_secs(4));
+        }
         says
     }
 }
@@ -293,28 +313,36 @@ impl LocalSpeech for Reader {
 /// phone without the model for more than English does.
 pub fn loads(
     says: &[&str],
-    heard_in: &HeardIn,
+    heard_in: Knows,
     reader: &Arc<Reader>,
     events: Arc<dyn VoiceEvents>,
     opens: Opens,
 ) -> Result<Cascade> {
-    let ears = ByLoudness {
-        says: says.iter().map(|says| says.to_string()).collect(),
-        speech: Vec::new(),
-        quiet: 0,
-        in_speech: false,
+    let ears = || ByLoudness::new(says, &Arc::default());
+    let more = Err::<(), _>(Unheld::Missing);
+    Ok(loads_with(ears, more, heard_in, reader, events, opens)?.0)
+}
+
+/// The same, which hears by `ears`, on a phone that has `more` than the model
+/// for English.
+pub fn loads_with<M>(
+    ears: impl Fn() -> ByLoudness,
+    more: Result<M, Unheld>,
+    heard_in: Knows,
+    reader: &Arc<Reader>,
+    events: Arc<dyn VoiceEvents>,
+    opens: Opens,
+) -> Result<(Cascade, Option<M>)> {
+    let listens = |hearing: Hearing, _: bool| -> Result<Listener> {
+        let (timing, now) = (Timing::default(), Instant::now());
+        let listener = Listener::with_ears(Box::new(ears()), timing, now);
+        let mut listener = listener.with_pace(Pace::TALK);
+        listener.set_claim_hearing(hearing);
+        Ok(listener)
     };
-    let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
-    let mut listener = match heard_in.begins(Some(OnlyEnglish::NotFetched)) {
-        Some(cloud) => listener.with_cloud(cloud),
-        None => listener,
-    };
-    listener.set_claim_hearing(heard_in.hearing);
-    let voices = Voices {
-        kokoro: Arc::clone(reader) as Arc<dyn LocalSpeech>,
-        cloud: None,
-    };
-    Cascade::with_listener(listener.with_pace(Pace::TALK), voices, events, opens)
+    let kokoro = Arc::clone(reader) as Arc<dyn LocalSpeech>;
+    let more = (move || more, drop);
+    assembles(kokoro, heard_in, more, listens, events, opens)
 }
 
 /// What the next sentence asked of a computer comes to.

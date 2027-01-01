@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::asked::{Asked, Ending, Page, When};
 use crate::cloud::{Computer, HeardIn, Speaking};
 use crate::ear::Ear;
-use crate::engine::{Loaded, Opens};
+use crate::engine::{Knows, Loaded, Opens};
 use crate::hears::Hears;
 use crate::outbox::{Held, Keeps};
 use crate::queue::{Say, Whose};
@@ -150,6 +150,8 @@ pub struct Start {
     /// The computer that makes the agent's voice, and what that is kept under
     /// there; none where there is no computer.
     pub speaker: Option<(Arc<dyn Computer>, String)>,
+    /// They were told that OpenAI hears what they say as they learn a language.
+    pub may_send: bool,
     pub when: When,
 }
 
@@ -197,15 +199,15 @@ impl Talks {
 
     /// Begins to talk, `way` being how the agent is reached. The microphone is
     /// opened first, by `opens` and before this is back, as iOS lets only an app
-    /// in front do that; then `loads` loads the voice, for what the agent is
-    /// heard in and on a thread of its own. One with the same agent that goes on
-    /// already does, and listens as is said.
+    /// in front do that; then `loads` loads the voice on a thread of its own, and
+    /// asks there what the agent is heard in. One with the same agent that goes
+    /// on already does, and listens as is said.
     pub fn start(
         self: &Arc<Self>,
         start: Start,
         way: Arc<dyn Way>,
         opens: impl FnOnce() -> Result<SharedSound, String>,
-        loads: impl FnOnce(HeardIn, Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
+        loads: impl FnOnce(Knows, Arc<dyn VoiceEvents>, Opens) -> Result<Loaded> + Send + 'static,
     ) -> Result<(), Refusal> {
         let Start {
             place,
@@ -213,6 +215,7 @@ impl Talks {
             listens,
             held,
             speaker,
+            may_send,
             when,
         } = start;
         let mut open = locked(&self.open);
@@ -245,22 +248,21 @@ impl Talks {
         let events = Arc::new(Hears::new(tells, Arc::clone(&ear)));
         let out = Arc::clone(&ear);
         let speaking = speaker.map(|(computer, place)| {
-            Speaking::begins(computer, place, agent.clone(), self.runtime.clone())
+            let runtime = self.runtime.clone();
+            Speaking::begins(computer, place, agent.clone(), may_send, runtime)
         });
         let heard_in = speaking.as_ref().map(Speaking::heard_in);
-        let loading = self.runtime.spawn(async move {
-            let heard_in = match heard_in {
-                Some(heard_in) => heard_in.await,
+        let runtime = self.runtime.clone();
+        let loading = spawn_blocking(move || {
+            let knows: Knows = Box::new(move || match heard_in {
+                Some(heard_in) => runtime.block_on(heard_in),
                 None => HeardIn::english(),
-            };
-            let loading = spawn_blocking(move || {
-                let opens: Opens = Box::new(move |input| {
-                    out.gives(input);
-                    Ok(out)
-                });
-                loads(heard_in, events, opens)
             });
-            loading.await?
+            let opens: Opens = Box::new(move |input| {
+                out.gives(input);
+                Ok(out)
+            });
+            loads(knows, events, opens)
         });
 
         let heat = *locked(&self.heat);
@@ -757,9 +759,9 @@ impl Shell {
         loading: Option<JoinHandle<Result<Loaded>>>,
     ) {
         self.sound.0.end();
-        if let Some(speaking) = &self.speaking {
-            speaking.ends();
-        }
+        let speaking = self.speaking.as_ref();
+        // On top of what the phone has to hear them itself, as it may have to.
+        let last_words = LAST_WORDS + speaking.map_or(Duration::ZERO, Speaking::ends);
         given.close();
         let ending = View {
             phase: self
@@ -805,7 +807,7 @@ impl Shell {
             };
             let _ = spawn_blocking(move || loaded.map(finishes)).await;
         });
-        let last_words = async {
+        let hears_out = async {
             let mut acts = Vec::new();
             let mut ends = Input::HeardOut;
             if has_heard {
@@ -815,7 +817,7 @@ impl Shell {
                     }
                     is_whole.await
                 };
-                if timeout(LAST_WORDS, hears).await != Ok(Ok(true)) {
+                if timeout(last_words, hears).await != Ok(Ok(true)) {
                     tracing::warn!("the last words weren't all made out");
                     ends = Input::Gone;
                 }
@@ -823,7 +825,7 @@ impl Shell {
             acts.extend(rules.takes(ends, now));
             acts
         };
-        let (sent, acts) = tokio::join!(conversation.close(), last_words);
+        let (sent, acts) = tokio::join!(conversation.close(), hears_out);
         let last = acts.into_iter().filter_map(|act| match act {
             Act::Leave(text) => Some(left_of(&agent, &text)),
             _ => None,

@@ -39,6 +39,7 @@ pub fn talk_start(
     held: Vec<Outgoing>,
     listens: Option<Listening>,
     speaker: Option<Uuid>,
+    may_send: Option<bool>,
     page: Uuid,
     at: u64,
 ) -> Result<(), Refusal> {
@@ -62,13 +63,14 @@ pub fn talk_start(
         listens,
         held,
         speaker,
+        may_send: may_send.unwrap_or_default(),
         when: When { page, at },
     };
     app.state::<Arc<Talks>>().start(
         start,
         Arc::new(Reached { places, id: place }),
         || audio.open().map(|sound| sound as SharedSound).map_err(said),
-        move |heard_in, events, opens| load(models, more, &heard_in, events, opens),
+        move |heard_in, events, opens| load(models, more, heard_in, events, opens),
     )
 }
 
