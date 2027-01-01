@@ -48,7 +48,7 @@ pub fn talk_start(
     }
     let fetches = Arc::clone(app.state::<Arc<Fetches>>().inner());
     let models = fetches.hold(Name::Talk).map_err(Refusal::missing)?;
-    let more = move || fetches.hold(Name::Languages).ok();
+    let more = move || fetches.tries_languages();
     // Now, as an old token can't be renewed while the phone is locked.
     app.state::<Arc<Hubs>>().check_quietly(place);
     let speaker = places.speaker(place, speaker).map(|speaker| {

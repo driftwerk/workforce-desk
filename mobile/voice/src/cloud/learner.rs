@@ -38,6 +38,9 @@ pub enum OnlyEnglish {
     /// The phone hasn't the model for it, or none that it could have knows the
     /// language, and the computer doesn't hear them either.
     NotFetched,
+    /// The phone has the model and couldn't load it, and the computer doesn't
+    /// hear them either.
+    CantLoad,
     /// It was chosen since the conversation began.
     Next,
 }
@@ -57,11 +60,11 @@ impl HeardIn {
         }
     }
 
-    /// The conversation is heard so from now on, with the model for more than
-    /// English if it `has_more`. Gives what hears a learner.
-    pub fn begins(&self, has_more: bool) -> Option<Arc<dyn CloudEars>> {
+    /// The conversation is heard so from now on, and by the phone in more than
+    /// English unless that `lacks` something. Gives what hears a learner.
+    pub fn begins(&self, lacks: Option<OnlyEnglish>) -> Option<Arc<dyn CloudEars>> {
         let cloud = self.cloud.as_ref()?;
-        cloud.inside().learner.begun = Some((self.hearing, has_more));
+        cloud.inside().learner.begun = Some((self.hearing, lacks));
         cloud.tells_only_english();
         self.hearing.learning()?;
         Some(Arc::new(Ears(Arc::clone(cloud))))
@@ -96,9 +99,9 @@ enum Unheard {
 pub(super) struct Learner {
     /// The computer is there, and hears learners.
     is_offered: bool,
-    /// What the conversation is heard in, and whether the phone has the model
-    /// for more than English.
-    begun: Option<(Hearing, bool)>,
+    /// What the conversation is heard in, and why the phone itself hears only
+    /// English, if it does.
+    begun: Option<(Hearing, Option<OnlyEnglish>)>,
     rests: Option<Rests>,
     /// How often in a row it wasn't to be had for a while.
     fails: u32,
@@ -172,13 +175,13 @@ impl Inside {
     }
 
     fn only_english(&self, cloud: &Cloud) -> Option<OnlyEnglish> {
-        let (begun, has_more) = self.learner.begun?;
+        let (begun, lacks) = self.learner.begun?;
         match self.hearing(cloud) {
             Hearing::English => None,
             _ if begun.is_english() => Some(OnlyEnglish::Next),
-            hearing if has_more && is_known(hearing) => None,
+            hearing if lacks.is_none() && is_known(hearing) => None,
             _ if self.is_sent(cloud) && !self.learner.has_missed => None,
-            _ => Some(OnlyEnglish::NotFetched),
+            _ => lacks.or(Some(OnlyEnglish::NotFetched)),
         }
     }
 }

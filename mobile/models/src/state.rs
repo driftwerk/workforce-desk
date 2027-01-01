@@ -75,6 +75,8 @@ pub struct State {
     pub clears: Vec<Clear>,
     /// How many conversations use the models.
     pub held: usize,
+    /// The model for more languages couldn't be loaded.
+    pub cant_load: bool,
     trouble: Option<Trouble>,
     /// How often the connection was lost since more was here than ever before,
     /// and how much that was.
@@ -97,6 +99,7 @@ impl State {
             network: Network::None,
             clears: Vec::new(),
             held: 0,
+            cant_load: false,
             trouble: None,
             tries: 0,
             most,

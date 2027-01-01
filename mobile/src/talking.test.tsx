@@ -1096,6 +1096,20 @@ describe("while they talk", () => {
       }
     });
 
+    it("says that the model couldn’t be loaded, with nothing to fetch", async () => {
+      isHeard(null);
+      await open();
+      await talks({ phase: "listening", microphone: "on", onlyEnglish: "cantLoad" });
+      expect(only()?.textContent).toBe("This iPhone couldn’t load the model for more languages, so only English is understood.");
+      isHeard("es");
+      await act(async () => hub.tellAll("voices_changed"));
+      await waitFor(() => expect(only()?.textContent).toMatch(/^Your computer can’t hear you just now, and this iPhone couldn’t load/));
+      expect(over().queryByRole("button", { name: /^Fetch/ })).toBeNull();
+      isHeard("ja");
+      await act(async () => hub.tellAll("voices_changed"));
+      expect(await over().findByText(/This iPhone doesn’t understand Japanese by itself\.$/)).toBeDefined();
+    });
+
     it("says when what was chosen since counts", async () => {
       isHeard("es");
       await open();

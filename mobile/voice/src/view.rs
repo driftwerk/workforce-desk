@@ -294,8 +294,12 @@ mod tests {
             ])
         );
         assert_eq!(
-            named(&[OnlyEnglish::NotFetched, OnlyEnglish::Next]),
-            json!(["notFetched", "next"])
+            named(&[
+                OnlyEnglish::NotFetched,
+                OnlyEnglish::CantLoad,
+                OnlyEnglish::Next
+            ]),
+            json!(["notFetched", "cantLoad", "next"])
         );
         let pauses = [
             Why::PhoneCall,

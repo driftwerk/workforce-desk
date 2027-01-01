@@ -8,6 +8,8 @@ use crate::cloud::{AGAIN_AFTER, RESTS_FOR};
 use crate::scripted::{At, Comes, Computer as Desk, voices};
 
 const SECOND: Duration = Duration::from_secs(1);
+/// The phone hasn't the model for more than English.
+const LACKS: Option<OnlyEnglish> = Some(OnlyEnglish::NotFetched);
 const SAID: &str = "Eu não vou.";
 
 /// The voices of a computer where `scout` is heard as is said.
@@ -48,9 +50,9 @@ struct Test {
 }
 
 impl Test {
-    async fn with(desk: Arc<Desk>, has_more: bool) -> Self {
+    async fn with(desk: Arc<Desk>, lacks: Option<OnlyEnglish>) -> Self {
         let speaking = begins(&desk);
-        let has_ears = speaking.heard_in().await.begins(has_more).is_some();
+        let has_ears = speaking.heard_in().await.begins(lacks).is_some();
         Self {
             desk,
             speaking,
@@ -60,7 +62,7 @@ impl Test {
 
     /// On a phone without the model for more than English.
     async fn new() -> Self {
-        Self::with(teaches(), false).await
+        Self::with(teaches(), LACKS).await
     }
 
     async fn hears(&self) -> Result<String, Unheard> {
@@ -117,7 +119,7 @@ async fn nothing_is_sent_for_an_agent_that_no_language_is_learnt_with() {
     ] {
         let desk = teaches();
         desk.has(voices);
-        let test = Test::with(desk, false).await;
+        let test = Test::with(desk, LACKS).await;
         assert!(!test.has_ears);
         assert_eq!(test.hears().await, Err(Unheard::NotAsked));
         assert_eq!((test.only_english(), test.sent()), (only_english, 0));
@@ -135,7 +137,7 @@ async fn a_computer_that_hears_no_learners_is_sent_nothing() {
     for cant in [&has_no_key as &dyn Fn(&Desk), &hears_nobody] {
         let desk = teaches();
         cant(&desk);
-        let test = Test::with(desk, false).await;
+        let test = Test::with(desk, LACKS).await;
         assert_eq!(test.hears().await, Err(Unheard::NotAsked));
         assert_eq!(test.only_english(), Some(OnlyEnglish::NotFetched));
         assert_eq!(test.sent(), 0);
@@ -146,7 +148,7 @@ async fn a_computer_that_hears_no_learners_is_sent_nothing() {
 async fn an_older_computer_has_every_agent_heard_in_english() {
     let desk = teaches();
     desk.is_old();
-    let test = Test::with(desk, false).await;
+    let test = Test::with(desk, LACKS).await;
     assert!(!test.has_ears);
     assert_eq!((test.only_english(), test.sent()), (None, 0));
 }
@@ -369,7 +371,7 @@ async fn what_was_last_known_counts_while_the_computer_is_away_or_silent() {
 #[tokio::test(start_paused = true)]
 async fn with_the_model_more_than_english_is_understood_whatever_the_computer_does() {
     let desk = teaches();
-    let test = Test::with(Arc::clone(&desk), true).await;
+    let test = Test::with(Arc::clone(&desk), None).await;
     desk.next_heard(Comes::Refused(502, "unavailable"));
     assert!(test.hears().await.is_err());
     assert_eq!(test.only_english(), None);
@@ -387,7 +389,7 @@ async fn what_is_turned_off_is_sent_no_more_and_what_is_turned_on_counts_next_ti
 
     let desk = teaches();
     desk.has(heard(false, Value::Null));
-    let test = Test::with(desk, false).await;
+    let test = Test::with(desk, LACKS).await;
     test.is_changed(learns()).await;
     assert_eq!(test.only_english(), Some(OnlyEnglish::Next));
     assert_eq!(test.hears().await, Err(Unheard::NotAsked));
@@ -399,10 +401,23 @@ async fn a_language_that_no_model_of_the_phone_knows_is_told() {
     for (code, unheard) in [("es", None), ("ja", Some(OnlyEnglish::NotFetched))] {
         let desk = teaches();
         desk.has(heard(true, json!(code)));
-        let test = Test::with(desk, true).await;
+        let test = Test::with(desk, None).await;
         assert_eq!(test.only_english(), None, "the computer hears it: {code}");
         test.desk.next_heard(Comes::Refused(502, "unavailable"));
         assert!(test.hears().await.is_err());
         assert_eq!(test.only_english(), unheard, "{code}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_cant_be_loaded_is_told_while_the_computer_doesnt_hear_them() {
+    let lacks = Some(OnlyEnglish::CantLoad);
+    let desk = teaches();
+    desk.has(heard(true, Value::Null));
+    assert_eq!(Test::with(desk, lacks).await.only_english(), lacks);
+    let test = Test::with(teaches(), lacks).await;
+    assert_eq!(test.only_english(), None);
+    test.desk.next_heard(Comes::Refused(502, "unavailable"));
+    assert!(test.hears().await.is_err());
+    assert_eq!(test.only_english(), lacks);
 }

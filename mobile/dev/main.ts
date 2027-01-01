@@ -32,7 +32,8 @@ import { FISH, LIGHTHOUSE } from "./voices";
 // another code, keeps the next sample from coming.
 // `?sounds=more`, or `learning`, has the boss heard in more than English, and
 // `?languages=ready`, or another of SPEECH's steps, is how the model for that
-// stands; `?talk=onlyEnglish` is what talking says of it.
+// stands; `?talk=onlyEnglish`, or `cantLoad`, is what talking says of it, with
+// `&learning=es`, or another code, of someone who learns that language.
 // `?agent=long` gives it a long name, and `?away=chat` leaves the screen.
 // `?threads=list`, or another scene of stageThreads, shows the person's threads.
 
@@ -135,6 +136,10 @@ const SPEECH: Record<string, Speech> = {
   inUse: speech(3, { type: "ready" }, { inUse: true }),
 };
 const MINE = { provider: FISH, id: "fedcba9876543210fedcba9876543210", name: "My own voice", description: "Recorded at home" };
+const learns = (code: string): void => {
+  hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: code }];
+  hub.voices.hears = true;
+};
 const own = (voice: { provider: string; model?: string; voice?: string } | null, speed = 1) => () => {
   hub.voices.custom = [MINE];
   hub.voices.agents = [{ place: "computer", agent: "desk", voice, speed }];
@@ -146,10 +151,7 @@ const SOUNDS: Record<string, () => void> = {
   unlisted: own({ provider: FISH, model: "s2.1-pro", voice: LIGHTHOUSE }),
   here: own({ provider: "kokoro", voice: "bf_emma" }),
   more: () => void (hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: null }]),
-  learning: () => {
-    hub.voices.hearing = [{ place: "computer", agent: "desk", more: true, learning: "es" }];
-    hub.voices.hears = true;
-  },
+  learning: () => learns("es"),
   oldHearing: () => void (hub.voices.hearing = undefined),
   noKey: () => hub.voices.keys.clear(),
   notMoved: () => void (hub.voices.movedOver = false),
@@ -162,6 +164,8 @@ const SOUNDS: Record<string, () => void> = {
 };
 const sounds = asked.get("sounds");
 SOUNDS[sounds ?? ""]?.();
+const learning = asked.get("learning");
+if (learning) learns(learning);
 if (asked.get("silent")) hub.voices.refusals.push({ status: 409, body: { error: "It can’t.", code: asked.get("silent") } });
 const voice = asked.get("voice");
 const talk = asked.get("talk");

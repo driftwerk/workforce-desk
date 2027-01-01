@@ -7,6 +7,7 @@ mod shown;
 mod state;
 #[cfg(test)]
 mod tests;
+mod trial;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,8 @@ use tokio::time::{Instant, sleep_until};
 pub use set::{Does, Name, SETS, Set};
 pub use shown::{Network, Over, Part, SetShown, Shown, Step, Stop, Wait};
 use state::{Came, Clear, Here, Plan, State, Wish};
+use trial::{Mark, was_cut_short};
+pub use trial::{Trying, Unheld};
 
 const MEGABYTE: u64 = 1_000_000;
 /// What is left free beside the models, so that fetching them never fills the
@@ -54,6 +57,8 @@ pub struct Fetches {
     models: Models,
     folder: PathBuf,
     wish: PathBuf,
+    /// Is there while the model for more languages is being loaded.
+    trial: PathBuf,
     sets: &'static [Set],
     phone: Box<dyn Phone>,
     state: Mutex<State>,
@@ -77,7 +82,9 @@ impl Fetches {
             // A later update could have the size of one no longer good.
             let _ = std::fs::remove_file(&wish);
         }
-        let state = State::new(here, on_disk, kept.clone());
+        let trial = voice.join("loading");
+        let mut state = State::new(here, on_disk, kept.clone());
+        state.cant_load = was_cut_short(&trial);
         let fetches = Arc::new(Self {
             shown: watch::Sender::new(shown(sets, &state)),
             state: Mutex::new(state),
@@ -85,6 +92,7 @@ impl Fetches {
             models,
             folder,
             wish,
+            trial,
             sets,
             phone,
         });
@@ -162,6 +170,18 @@ impl Fetches {
             });
             Err(missing.collect())
         })
+    }
+
+    /// The model for more languages, to be loaded. One that couldn't be isn't
+    /// tried again until the app is opened anew, or it is fetched again.
+    pub fn tries_languages(self: &Arc<Self>) -> Result<Trying, Unheld> {
+        let held = self
+            .hold(Name::Languages)
+            .map_err(|_missing| Unheld::Missing)?;
+        if self.state().cant_load {
+            return Err(Unheld::CantLoad);
+        }
+        Ok(Trying::new(held, Mark::leaves(&self.trial)))
     }
 
     pub fn network(&self, network: Network) {
@@ -267,6 +287,10 @@ impl Fetches {
             let others = self.sets.iter().filter(|other| other.name != set.name);
             let others: Vec<_> = others.flat_map(Set::models).collect();
             self.models.keep_only(&others).map_err(said)?;
+        }
+        if all && set.name == Name::Languages {
+            let _ = std::fs::remove_file(&self.trial);
+            self.change(|state| state.cant_load = false);
         }
         Ok(())
     }

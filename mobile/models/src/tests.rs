@@ -923,3 +923,54 @@ fn either_set_goes_on_when_the_app_is_opened() {
         assert_eq!(test.server.asked(), [1]);
     });
 }
+
+#[test]
+fn a_model_that_cant_be_loaded_is_tried_once_each_time_the_app_is_opened() {
+    let test = Test::with_languages();
+    runs(async {
+        let fetches = test.over_wifi();
+        assert_eq!(fetches.tries_languages().err(), Some(Unheld::Missing));
+        gets(&fetches, Name::Languages).await;
+        fetches.tries_languages().ok().unwrap().failed();
+        for _ in 0..2 {
+            assert_eq!(fetches.tries_languages().err(), Some(Unheld::CantLoad));
+        }
+        assert_eq!(fetches.remove(Name::Languages).await, Ok(true));
+        gets(&fetches, Name::Languages).await;
+        let held = fetches.tries_languages().ok().unwrap().loaded();
+        assert_eq!(fetches.remove(Name::Languages).await, Ok(false));
+        drop(held);
+        fetches.tries_languages().ok().unwrap().failed();
+    });
+    runs(async {
+        assert!(test.opens().tries_languages().is_ok());
+    });
+}
+
+#[test]
+fn a_model_that_ended_the_app_is_let_be_for_a_day() {
+    let test = Test::with_languages();
+    let mark = test.voice.path().join("loading");
+    runs(async {
+        let fetches = test.over_wifi();
+        gets(&fetches, Name::Languages).await;
+        let trying = fetches.tries_languages().ok().unwrap();
+        assert!(mark.exists());
+        drop(trying);
+        assert!(!mark.exists(), "the app is still here");
+        std::mem::forget(fetches.tries_languages());
+    });
+    for _ in 0..2 {
+        runs(async {
+            let why = test.opens().tries_languages().err();
+            assert_eq!(why, Some(Unheld::CantLoad));
+        });
+    }
+    let yesterday = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+    let file = std::fs::File::options().write(true).open(&mark).unwrap();
+    file.set_modified(yesterday).unwrap();
+    runs(async {
+        drop(test.opens().tries_languages().ok().unwrap());
+        assert!(!mark.exists());
+    });
+}

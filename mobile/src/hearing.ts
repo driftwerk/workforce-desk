@@ -76,8 +76,15 @@ export const unfetchedWords = ({ isSent }: Pick<Hearing, "isSent">): string =>
 /** Why only English is understood in a conversation now; `fetches`, the model
  *  for more is still to be fetched for it. */
 export const onlyEnglishWords = (why: NonNullable<TalkView["onlyEnglish"]>, hearing: Hearing | null, isHere: boolean): { words: string; fetches: boolean } => {
-  if (hearing?.isOnlyThere && hearing.learning !== null && (why === "notFetched" || !hearing.isSent))
+  if (hearing?.isOnlyThere && hearing.learning !== null && (why !== "next" || !hearing.isSent))
     return { words: `${hearing.isSent ? "Your computer can’t hear you just now." : addKey({ name: "OpenAI" })} ${notHere(hearing.learning)}`, fetches: false };
+  if (why === "cantLoad")
+    return {
+      words: hearing?.isSent
+        ? "Your computer can’t hear you just now, and this iPhone couldn’t load the model for more languages. Until your computer can, only English is understood."
+        : "This iPhone couldn’t load the model for more languages, so only English is understood.",
+      fetches: false,
+    };
   if (isHere || (why === "next" && hearing?.isSent)) return { words: "Only English is understood for now. From your next conversation, more languages are.", fetches: false };
   return {
     words: hearing?.isSent ? "Your computer can’t hear you just now. Until it can, or you fetch the model for more languages, only English is understood." : unfetchedWords({ isSent: false }),

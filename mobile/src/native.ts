@@ -352,9 +352,9 @@ export interface TalkView {
   /** For as long as it is so, with whose voice it would be. */
   lacks: { why: TalkLack; provider: string | null } | null;
   /** Why only English is understood, for as long as it is so, of an agent that
-   *  is to be heard in more: the model for it isn't here, or that was chosen
-   *  since the conversation began. */
-  onlyEnglish: "notFetched" | "next" | null;
+   *  is to be heard in more: the model for it isn't here or couldn't be loaded,
+   *  or that was chosen since the conversation began. */
+  onlyEnglish: "notFetched" | "cantLoad" | "next" | null;
   why: TalkPause | TalkEnd | null;
   needsTap: boolean;
   /** Its agent's part of the outbox, but for all but the last that were

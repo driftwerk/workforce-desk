@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use desk_mobile_models::Held;
+use desk_mobile_models::{Held, Trying, Unheld};
 use desk_voice::cascade::Voices;
 use desk_voice::conversation::Timing;
 use desk_voice::speech::{Listener, Speaker};
 use desk_voice::{AudioIn, Cascade, Pace, SharedAudioOut, VoiceEvents};
 use eyre::Result;
 
-use crate::cloud::HeardIn;
+use crate::cloud::{HeardIn, OnlyEnglish};
 
 /// Gives the voice the sound, once it is handed where what is heard goes.
 pub type Opens = Box<dyn FnOnce(AudioIn) -> Result<SharedAudioOut> + Send>;
@@ -36,20 +36,24 @@ impl Loaded {
 }
 
 /// Loads the voice from `held`, which takes seconds. Where the agent is heard in
-/// more than English, `more` holds the model for that, if the phone has it.
+/// more than English, `more` gives the model for that, and the English one does
+/// where there is none or it can't be loaded.
 pub fn load(
     held: Held,
-    more: impl FnOnce() -> Option<Held>,
+    more: impl FnOnce() -> Result<Trying, Unheld>,
     heard_in: &HeardIn,
     events: Arc<dyn VoiceEvents>,
     opens: Opens,
 ) -> Result<Loaded> {
     let models = held.models();
     let hearing = heard_in.hearing;
-    let more = (!hearing.is_english()).then(more).flatten();
-    let (timing, now) = (Timing::default(), Instant::now());
-    let listener = Listener::held_open(models, hearing, more.is_some(), Pace::TALK, timing, now)?;
-    let listener = match heard_in.begins(more.is_some()) {
+    let more = (!hearing.is_english()).then(more);
+    let listens = |has_more| {
+        let (timing, now) = (Timing::default(), Instant::now());
+        Listener::held_open(models, hearing, has_more, Pace::TALK, timing, now)
+    };
+    let (listener, more, lacks) = recognises(more, Trying::failed, listens)?;
+    let listener = match heard_in.begins(lacks) {
         Some(cloud) => listener.with_cloud(cloud),
         None => listener,
     };
@@ -58,7 +62,31 @@ pub fn load(
         cloud: None,
     };
     let voice = Cascade::with_listener(listener, voices, events, opens)?;
-    Ok(Loaded::new(voice, (held, more)))
+    Ok(Loaded::new(voice, (held, more.map(Trying::loaded))))
+}
+
+/// Has `listens` load the recogniser for more than English, if `more` is that,
+/// or else the English one: then with why. `fails` is given one that couldn't be
+/// loaded.
+fn recognises<L, M>(
+    more: Option<Result<M, Unheld>>,
+    fails: impl FnOnce(M),
+    listens: impl Fn(bool) -> Result<L>,
+) -> Result<(L, Option<M>, Option<OnlyEnglish>)> {
+    let why = match more {
+        None => None,
+        Some(Err(Unheld::Missing)) => Some(OnlyEnglish::NotFetched),
+        Some(Err(Unheld::CantLoad)) => Some(OnlyEnglish::CantLoad),
+        Some(Ok(more)) => match listens(true) {
+            Ok(listener) => return Ok((listener, Some(more), None)),
+            Err(why) => {
+                tracing::warn!(error = %why, "the model for more languages couldn't be loaded");
+                fails(more);
+                Some(OnlyEnglish::CantLoad)
+            }
+        },
+    };
+    Ok((listens(false)?, None, why))
 }
 
 #[cfg(test)]
@@ -66,12 +94,43 @@ mod tests {
     use std::sync::Weak;
     use std::sync::mpsc::{Sender, channel};
 
+    use eyre::ensure;
     use tokio::sync::mpsc;
 
     use super::*;
     use crate::ear::Ear;
     use crate::hears::Hears;
     use crate::scripted::{Phone, Reader, loads};
+
+    #[test]
+    fn a_model_that_cant_be_loaded_gives_way_to_the_english_one() {
+        for (more, is_loaded, lacks) in [
+            (None, false, None),
+            (Some(Ok(())), true, None),
+            (
+                Some(Err(Unheld::Missing)),
+                false,
+                Some(OnlyEnglish::NotFetched),
+            ),
+            (
+                Some(Err(Unheld::CantLoad)),
+                false,
+                Some(OnlyEnglish::CantLoad),
+            ),
+        ] {
+            let came = recognises(more, |()| panic!("it was loaded"), Ok);
+            assert_eq!(came.unwrap(), (is_loaded, more.and_then(Result::ok), lacks));
+        }
+        let mut has_failed = false;
+        let only_english = |has_more: bool| {
+            ensure!(!has_more, "too big");
+            Ok("English")
+        };
+        let came = recognises(Some(Ok(())), |()| has_failed = true, only_english);
+        let lacks = Some(OnlyEnglish::CantLoad);
+        assert_eq!(came.unwrap(), ("English", None, lacks));
+        assert!(has_failed);
+    }
 
     struct Needs(Weak<Reader>, Sender<bool>);
 

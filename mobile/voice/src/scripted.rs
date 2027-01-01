@@ -21,7 +21,7 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::Sound;
-use crate::cloud::HeardIn;
+use crate::cloud::{HeardIn, OnlyEnglish};
 use crate::engine::Opens;
 
 pub const RATE: u32 = SPEECH_RATE;
@@ -305,7 +305,7 @@ pub fn loads(
         in_speech: false,
     };
     let listener = Listener::with_ears(Box::new(ears), Timing::default(), Instant::now());
-    let mut listener = match heard_in.begins(false) {
+    let mut listener = match heard_in.begins(Some(OnlyEnglish::NotFetched)) {
         Some(cloud) => listener.with_cloud(cloud),
         None => listener,
     };
