@@ -419,7 +419,7 @@ async fn a_learner_who_wasnt_told_where_it_goes_is_heard_here() {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_learner_says_while_the_computer_hears_them_comes_after_it() {
     let desk = teaches();
-    let (test, _peer) = Test::talking_by(&desk, &["You now vo."]).await;
+    let (test, peer) = Test::talking_by(&desk, &["You now vo."]).await;
     let (says_so, when) = oneshot::channel();
     desk.next_heard(Comes::When(when));
     test.says().await;
@@ -428,12 +428,21 @@ async fn what_a_learner_says_while_the_computer_hears_them_comes_after_it() {
     })
     .await;
     until("being told so", || test.view().is_heard_there.then_some(())).await;
+    desk.hears_as("Eu fico.");
     test.says().await;
     sleep(Duration::from_millis(200)).await;
     assert!(test.place.said().is_empty() && desk.sounds().len() == 1);
     says_so.send(()).unwrap();
-    test.sent(2).await;
+    let first = test.sent(1).await;
+    until("being heard too", || {
+        let texts: Vec<_> = test.saved().into_iter().map(|(text, _)| text).collect();
+        (texts == ["Eu não vou.", "Eu fico."]).then_some(())
+    })
+    .await;
     assert_eq!(desk.sounds().len(), 2);
+    // It is sent only once the agent is done with the first.
+    peer.say(turn_end(first)).await;
+    test.sent(2).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
