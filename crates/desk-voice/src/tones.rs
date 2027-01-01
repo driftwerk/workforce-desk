@@ -153,7 +153,7 @@ pub fn samples(tone: Tone, rate: u32) -> Vec<f32> {
     played(notes(tone), PEAK, rate)
 }
 
-/// One short, soft note: Desk listens, or still waits for an answer.
+/// One short, soft note: Desk listens.
 pub fn soft() -> Audio {
     Audio {
         samples: played(SOFT, SOFT_PEAK, RATE),

@@ -1403,7 +1403,7 @@ describe("the end", () => {
     ["lost", "The connection was lost"],
     ["refusesPhone", "no longer lets this phone in"],
     ["mayNotHear", "This phone may not listen to Desk"],
-    ["updateDesk", "is too old"],
+    ["updateDesk", "needs a newer Desk"],
     ["tooOld", "is too old to talk with"],
     ["noVoice", "Desk’s voice didn’t start"],
     ["failed", "Something went wrong"],
