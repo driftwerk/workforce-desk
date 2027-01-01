@@ -45,7 +45,7 @@ pub(super) struct Mark(PathBuf);
 
 impl Mark {
     pub fn leaves(at: &Path) -> Self {
-        if let Err(why) = std::fs::write(at, "") {
+        if let Err(why) = std::fs::write(at, "1") {
             tracing::warn!(error = %why, "an app opened anew won't know if loading ended this one");
         }
         Self(at.to_owned())

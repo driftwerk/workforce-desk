@@ -970,7 +970,10 @@ fn a_model_that_ended_the_app_is_let_be_for_a_day() {
     let file = std::fs::File::options().write(true).open(&mark).unwrap();
     file.set_modified(yesterday).unwrap();
     runs(async {
-        drop(test.opens().tries_languages().ok().unwrap());
-        assert!(!mark.exists());
+        std::mem::forget(test.opens().tries_languages());
+    });
+    runs(async {
+        let why = test.opens().tries_languages().err();
+        assert_eq!(why, Some(Unheld::CantLoad), "it ended the app again");
     });
 }
