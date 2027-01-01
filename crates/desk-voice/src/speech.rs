@@ -584,13 +584,15 @@ impl Transcriber {
     }
 }
 
-/// What a conversation held open is heard with and how its turns end, `pace`
-/// being how they do in English. [`ASR_MULTI`] hears English too.
-fn hears_with(hearing: Hearing, has_more: bool, pace: Pace) -> (&'static Model, Pace) {
-    match (hearing.is_english(), has_more) {
-        (true, _) => (&ASR, pace),
-        (false, true) => (&ASR_MULTI, Pace::LEARNER),
-        (false, false) => (&ASR, Pace::LEARNER),
+/// What a conversation held open is heard with, and in, and how its turns end,
+/// `pace` being how they do in English. [`ASR_MULTI`] hears English too, and
+/// without it only who learns a language needs the longer pauses.
+fn hears_with(hearing: Hearing, has_more: bool, pace: Pace) -> (&'static Model, Hearing, Pace) {
+    match (hearing, has_more) {
+        (Hearing::English, _) => (&ASR, hearing, pace),
+        (_, true) => (&ASR_MULTI, hearing, Pace::LEARNER),
+        (Hearing::Learning(_), false) => (&ASR, hearing, Pace::LEARNER),
+        (Hearing::Multilingual, false) => (&ASR, Hearing::English, pace),
     }
 }
 
@@ -801,10 +803,11 @@ impl Listener {
     }
 
     /// A listener for conversations held open and heard in `hearing`, whose
-    /// turns end at `pace` in English and wait as a learner's do in anything
-    /// else. It listens for no names, and needs no model for them. Of the
-    /// recognisers it loads one: [`ASR_MULTI`] only where `has_more` says that
-    /// it is there, without which only English is understood here.
+    /// turns end at `pace` where only English is understood, and wait as a
+    /// learner's do elsewhere and for a learner. It listens for no names, and
+    /// needs no model for them. Of the recognisers it loads one: [`ASR_MULTI`]
+    /// only where `has_more` says that it is there, without which only English
+    /// is understood here.
     pub fn held_open(
         models: &Models,
         hearing: Hearing,
@@ -813,7 +816,7 @@ impl Listener {
         timing: Timing,
         now: Instant,
     ) -> Result<Self> {
-        let (asr, pace) = hears_with(hearing, has_more, pace);
+        let (asr, hearing, pace) = hears_with(hearing, has_more, pace);
         let ears = OnDevice {
             wake: Wake::nameless(models, pace.look)?,
             asr: recognizer(models, asr)?,
@@ -1856,16 +1859,20 @@ mod tests {
     #[test]
     fn a_conversation_held_open_is_heard_with_one_recogniser() {
         let with = |hearing, has_more| {
-            let (asr, pace) = hears_with(hearing, has_more, Pace::TALK);
-            (asr.id, pace)
+            let (asr, hearing, pace) = hears_with(hearing, has_more, Pace::TALK);
+            (asr.id, hearing, pace)
         };
+        let as_in_english = (ASR.id, Hearing::English, Pace::TALK);
         for has_more in [false, true] {
-            assert_eq!(with(Hearing::English, has_more), (ASR.id, Pace::TALK));
+            assert_eq!(with(Hearing::English, has_more), as_in_english);
         }
         for hearing in [Hearing::Multilingual, LEARNING] {
-            assert_eq!(with(hearing, true), (ASR_MULTI.id, Pace::LEARNER));
-            assert_eq!(with(hearing, false), (ASR.id, Pace::LEARNER));
+            let more = (ASR_MULTI.id, hearing, Pace::LEARNER);
+            assert_eq!(with(hearing, true), more);
         }
+        assert_eq!(with(Hearing::Multilingual, false), as_in_english);
+        let learnt = (ASR.id, LEARNING, Pace::LEARNER);
+        assert_eq!(with(LEARNING, false), learnt);
     }
 
     /// Ears that hear what they're told to, when they're told to.
