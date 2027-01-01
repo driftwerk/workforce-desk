@@ -421,6 +421,27 @@ describe("a hub whose first listing fails", () => {
     expect(hub.kept.get("ui.main")?.value).toBe("queued");
   });
 
+  it("doesn't hold up the next connection with a retry's listing that hangs", async () => {
+    const { hub, s } = await away();
+    const list = vi.mocked(hub.list).getMockImplementation()!;
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    vi.mocked(hub.list).mockImplementation(async (p) => {
+      await held;
+      return p === "ui." ? [{ key: "ui.main", value: "older", updatedAt: "t0" }] : [];
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.mocked(hub.list).mockImplementation(list);
+    hub.setDown(false);
+    void s.connect(hub);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(hub.kept.get("ui.main")?.value).toBe("queued");
+    answer();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(s.get("ui.main")).toBe("queued");
+    expect(hub.put).toHaveBeenCalledTimes(1);
+  });
+
   it("isn't read again if it has no state store", async () => {
     const hub = fakeHub({}, true);
     const s = new DeskStateStore(fakeFile());

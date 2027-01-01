@@ -91,6 +91,8 @@ export class DeskStateStore {
   /** Reads of the hub, one at a time: two would send and take over each
    *  other. */
   private reads: Promise<void> = Promise.resolve();
+  /** Stops waiting for a listing in flight, its connection replaced. */
+  private abandon: () => void = () => {};
   private sending: Promise<void> = Promise.resolve();
   /** Values `setSoon` is holding back, by key. */
   private soon = new Map<string, { value: unknown; timer: ReturnType<typeof setTimeout> }>();
@@ -243,14 +245,14 @@ export class DeskStateStore {
     this.hub = hub;
     clearTimeout(this.rereading);
     this.connection += 1;
+    this.abandon();
     if (hub) await this.readNext(hub, this.connection, 0);
   }
 
   private readNext(hub: HubState, connection: number, retry: number): Promise<void> {
     const next = this.reads.then(() => {
-      // A retry is dropped once another connection is made; a read asked for
-      // still happens, as `register` waits on its keys.
-      if (this.hub !== hub || (retry && connection !== this.connection)) return;
+      // Dropped once another connection is made: that one reads everything.
+      if (connection !== this.connection) return;
       return this.read(hub, connection, retry);
     });
     this.reads = next.catch(() => undefined);
@@ -259,8 +261,11 @@ export class DeskStateStore {
 
   private async read(hub: HubState, connection: number, retry: number): Promise<void> {
     let remote: Awaited<ReturnType<HubState["list"]>>;
+    const replaced = new Promise<null>((done) => (this.abandon = () => done(null)));
     try {
-      remote = (await Promise.all([...STATE_PREFIXES].map((p) => hub.list(p)))).flat();
+      const listed = await Promise.race([Promise.all([...STATE_PREFIXES].map((p) => hub.list(p))), replaced]);
+      if (!listed) return;
+      remote = listed.flat();
     } catch (e) {
       // No state store yet: the file keeps everything until there is one.
       if (routeMissing(e)) this.hubHas = "no";
