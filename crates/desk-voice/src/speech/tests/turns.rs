@@ -641,28 +641,22 @@ fn who_said_a_reply_again_too_soon_interrupts_the_next_as_fast_as_ever() {
 }
 
 #[test]
-fn a_number_is_the_word_the_reply_has_in_its_place() {
-    let may_be = |playing: &str, words: &str| {
-        let mut talk = by_wire(&[""], cloud(Ok("")));
-        talk.begins_to_say(playing);
-        talk.listener.may_be_reply(words, 0)
-    };
-    for (playing, words) in [
-        ("Às oito.", "Às 8."),
-        ("Às 8.", "Às oito."),
-        ("Oito.", "8."),
-        ("Oito horas.", "8 horas."),
-        ("O trem sai às oito.", "sai às 8."),
-        ("Às oito.", "Às oito."),
-    ] {
-        assert!(may_be(playing, words), "{words}");
-    }
-    for (playing, words) in [
-        ("Às 8.", "Não."),
-        ("Às 8.", "Não, agora."),
-        ("O trem sai às oito.", "8."),
-    ] {
-        assert!(!may_be(playing, words), "{words}");
+fn a_number_said_in_answer_to_a_question_is_sent() {
+    for question in ["Quantos anos você tem?", "Você acorda às 8?"] {
+        for answer in ["20 anos.", "8 horas.", "3.", "Às 9."] {
+            // Begun before the question ends, and after it.
+            for (over, pause) in [(200, 0), (0, 100)] {
+                let mut talk = by_wire(&[GARBLED], cloud(Ok(answer))).garbles();
+                talk.begins_to_say(question);
+                talk.pauses(1_000);
+                talk.talks(over);
+                talk.has_said();
+                talk.pauses(pause);
+                talk.talks(600);
+                let heard = talk.pauses(2_000);
+                assert_eq!(heard.last(), Some(&sent(answer)), "{question} {over}");
+            }
+        }
     }
 }
 

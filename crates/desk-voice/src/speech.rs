@@ -754,41 +754,6 @@ fn characters_apart(text: &str) -> String {
     apart
 }
 
-/// `text` with each number as `other` has it beside the same word: what is said
-/// as "às oito" may be written "às 8".
-fn with_numbers_as(text: &str, other: &str) -> String {
-    let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let (mut mine, theirs) = (words(text), words(other));
-    let are_alone = mine.len() == 1 && theirs.len() == 1;
-    let mut is_changed = false;
-    for i in 0..mine.len() {
-        if !mine[i].starts_with(|c: char| c.is_ascii_digit()) {
-            continue;
-        }
-        let beside = |j: usize| {
-            let is_before = i > 0 && j > 0 && mine[i - 1] == theirs[j - 1];
-            let is_after = mine
-                .get(i + 1)
-                .is_some_and(|w| theirs.get(j + 1) == Some(w));
-            usize::from(is_before) + usize::from(is_after) + usize::from(are_alone)
-        };
-        let best = (0..theirs.len()).max_by_key(|j| beside(*j));
-        if let Some(j) = best.filter(|j| beside(*j) > 0) {
-            mine[i].clone_from(&theirs[j]);
-            is_changed = true;
-        }
-    }
-    match is_changed {
-        true => mine.join(" "),
-        false => text.to_owned(),
-    }
-}
-
 /// The stretch of speech going on.
 #[derive(Debug, Clone, Copy, Default)]
 struct Stretch {
@@ -1199,10 +1164,8 @@ impl Listener {
             return true;
         }
         let (words, playing) = (characters_apart(words), characters_apart(&playing));
-        let heard = with_numbers_as(&words, &playing);
-        let playing = with_numbers_as(&playing, &words);
         matches!(
-            judge(&heard, &playing, Cut::Whole),
+            judge(&words, &playing, Cut::Whole),
             Verdict::Echo | Verdict::Fragment
         )
     }
