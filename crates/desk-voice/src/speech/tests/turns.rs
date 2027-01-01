@@ -476,28 +476,94 @@ fn what_the_cloud_doesnt_hear_is_sent_as_it_was_heard_here_and_heard_once() {
     }
 }
 
-/// What comes of a turn that the cloud hears as `says`, begun as Desk says that
-/// two tests timed out and made out here as something else.
-fn heard_over_a_reply(says: &'static str) -> Option<Heard> {
-    let ears = cloud(Ok(says));
-    let made = |l: Listener| l.with_cloud(ears);
-    let mut talk = Talk::with(&["Dois dias fora do ar."], made);
-    talk.listener.set_claim_hearing(LEARNING);
-    talk.listener.speaking();
-    talk.listener.playing("Two tests timed out again.");
-    talk.talks(200);
-    talk.listener.played();
-    talk.listener.spoken(Instant::now(), true);
-    talk.talks(800);
-    talk.pauses(1_500).pop()
+const SENTENCE: &str = "O trem sai da estação às oito.";
+
+/// How long someone talks over the end of a reply, and how long after it they
+/// begin if they don't, in milliseconds.
+type Begins = (usize, usize);
+const OVER_IT: Begins = (1_000, 0);
+const IN_ITS_LAST_MOMENTS: Begins = (200, 0);
+const STRAIGHT_AFTER: Begins = (0, 0);
+const AFTER_A_PAUSE: Begins = (0, 1_000);
+
+impl Talk {
+    /// What is sent once the agent said [`SENTENCE`], which the microphone hears
+    /// at `echo`, and then something comes at `level` for a second and more.
+    fn sends_after_it(&mut self, echo: f32, level: f32, (over, pause): Begins) -> Vec<Heard> {
+        self.listener.speaking();
+        self.listener.playing(SENTENCE);
+        let mut heard = self.hears(echo, 1_000);
+        heard.extend(self.hears(level, over));
+        self.listener.played();
+        self.listener.spoken(Instant::now(), true);
+        heard.extend(self.pauses(pause));
+        heard.extend(self.hears(level, 1_000));
+        heard.extend(self.pauses(2_000));
+        heard.retain(|h| matches!(h, Heard::Utterance(_)));
+        heard
+    }
+}
+
+/// One whose microphone hears the agent only if `hears_desk`.
+fn beside(hears_desk: bool, says: &str, cloud: Arc<Cloud>) -> Talk {
+    Talk::with(&[says], |listener| {
+        let listener = listener.with_hears_desk(Box::new(move || hears_desk));
+        listener.with_cloud(cloud)
+    })
 }
 
 #[test]
-fn a_reply_that_only_the_cloud_makes_out_is_not_sent() {
-    let echo = heard_over_a_reply("Two tests timed out again.");
-    assert_eq!(echo, Some(Heard::Unclear));
-    let person = heard_over_a_reply("Eu não vou trabalhar hoje.");
-    assert_eq!(person, Some(sent("Eu não vou trabalhar hoje.")));
+fn what_a_learner_says_again_by_headphones_is_sent_once() {
+    // What the phone hears itself, with the second model and without it.
+    for (here, there) in [
+        (SENTENCE, Ok(SENTENCE)),
+        (SENTENCE, Err("502")),
+        ("Oh trim sigh the stash own.", Ok(SENTENCE)),
+    ] {
+        for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER, AFTER_A_PAUSE] {
+            let there = there.map_err(|why| eyre!(why));
+            let mut talk = beside(false, here, cloud(there));
+            talk.listener.set_claim_hearing(LEARNING);
+            let heard = talk.sends_after_it(0.0, LOUD, begins);
+            assert_eq!(heard, [sent(SENTENCE)], "{here} {begins:?}");
+        }
+    }
+}
+
+#[test]
+fn a_learner_by_headphones_is_heard_however_loud_it_is_around_them() {
+    for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
+        let mut talk = beside(false, SENTENCE, cloud(Ok(SENTENCE)));
+        talk.listener.set_claim_hearing(LEARNING);
+        let heard = talk.sends_after_it(LOUD * 0.45, LOUD * 0.6, begins);
+        assert_eq!(heard, [sent(SENTENCE)], "{begins:?}");
+    }
+}
+
+#[test]
+fn on_the_speaker_a_learner_is_told_from_the_reply_by_how_loud_they_are() {
+    for begins in [IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
+        for (level, comes) in [(LOUD, vec![sent(SENTENCE)]), (LOUD * 0.6, vec![])] {
+            let mut talk = beside(true, SENTENCE, cloud(Ok(SENTENCE)));
+            talk.listener.set_claim_hearing(LEARNING);
+            let heard = talk.sends_after_it(LOUD * 0.45, level, begins);
+            assert_eq!(heard, comes, "{level} {begins:?}");
+        }
+    }
+}
+
+#[test]
+fn the_reply_is_told_by_its_words_where_no_language_is_learnt() {
+    for hearing in [Hearing::English, Hearing::Multilingual] {
+        for hears_desk in [true, false] {
+            for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
+                let mut talk = beside(hears_desk, SENTENCE, cloud(Ok(SENTENCE)));
+                talk.listener.set_claim_hearing(hearing);
+                let heard = talk.sends_after_it(0.0, LOUD, begins);
+                assert_eq!(heard, [], "{hearing:?} {begins:?}");
+            }
+        }
+    }
 }
 
 #[test]

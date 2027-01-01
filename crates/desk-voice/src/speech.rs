@@ -693,8 +693,6 @@ struct Held {
     level: f32,
     /// It's known not to be Desk's own voice.
     is_someones: bool,
-    /// Desk's own voice may have been in the last of it.
-    may_be_echo: bool,
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
@@ -739,9 +737,14 @@ struct Stretch {
     start: u64,
     /// It began after the audio went quiet, so there's nothing it could be.
     after_quiet: bool,
+    /// The microphone didn't hear what's played as it began.
+    apart: bool,
     /// It's stopped a reply as someone talking: it isn't judged again.
     a_person: bool,
 }
+
+/// Whether the microphone hears what's played now: not through headphones.
+pub type HearsDesk = Box<dyn Fn() -> bool + Send>;
 
 /// The cascade's listener: the wake path, the conversation, and Parakeet for
 /// the segments worth hearing.
@@ -759,6 +762,8 @@ pub struct Listener {
     lag: u64,
     /// How far what it's fed is behind the microphone.
     behind: Duration,
+    /// Whether the microphone hears what's played.
+    hears_desk: HearsDesk,
     stretch: Stretch,
     /// A name heard in what's being judged over playback: it counts if that
     /// turns out to be someone talking.
@@ -842,6 +847,7 @@ impl Listener {
             clock: 0,
             lag: 0,
             behind: Duration::ZERO,
+            hears_desk: Box::new(|| true),
             stretch: Stretch::default(),
             named: None,
             named_at: None,
@@ -859,8 +865,9 @@ impl Listener {
         }
     }
 
-    /// Hears as much silence as is ever heard at once while someone talks: a
+    /// Hears as much silence as is heard at once of a turn that ends at a pace: a
     /// recogniser takes most of the memory it needs only with the first sound.
+    /// What is said with the key held may be longer.
     pub fn tries_out(&mut self) {
         let silence = vec![0.0; MAX_ANEW as usize];
         self.ears
@@ -878,6 +885,13 @@ impl Listener {
     /// Desk, and speech is transcribed, only when it is theirs.
     pub fn with_judge(mut self, judge: Box<dyn Judge>) -> Self {
         self.judge = Some(judge);
+        self
+    }
+
+    /// Asks `hears_desk` whether the microphone hears what's played: by itself,
+    /// it does.
+    pub fn with_hears_desk(mut self, hears_desk: HearsDesk) -> Self {
+        self.hears_desk = hears_desk;
         self
     }
 
@@ -980,13 +994,14 @@ impl Listener {
         };
         let text = text.filter(|_| held.samples.is_empty());
         held.takes(samples, span, self.clock);
-        held.is_someones |= self.stretch.after_quiet || self.stretch.a_person;
+        held.is_someones |=
+            self.stretch.after_quiet || self.stretch.a_person || self.is_a_learners();
         held.words = text.unwrap_or_else(|| self.hear_text_as(&held.samples, held.hearing));
         held.times.ended = ended;
         held.times.words = ended.elapsed();
         tracing::debug!(text = held.words, "voice: heard so far");
-        held.may_be_echo = !held.is_someones && self.said.may_come_back(self.clock);
-        let is_echo = held.may_be_echo
+        let is_echo = !held.is_someones
+            && self.said.may_come_back(self.clock)
             && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
@@ -1010,7 +1025,6 @@ impl Listener {
             span: (start, start),
             level: 0.0,
             is_someones: false,
-            may_be_echo: false,
             is_unplaced: false,
             words: String::new(),
             settled: None,
@@ -1038,30 +1052,16 @@ impl Listener {
             judged: judged.as_ref().map(|_| ended.elapsed()),
             ..held.times
         };
-        let is_learners = held.hearing.learning().is_some() && self.cloud.is_some();
         let theirs = match judged {
             Some(Judged::Someone) => None,
             Some(Judged::You { audio }) => Some(self.final_text(&audio, held.hearing, None)),
-            None if is_learners => {
+            None if held.hearing.learning().is_some() && self.cloud.is_some() => {
                 let here = Some(held.words.clone());
                 Some(self.final_text(&held.samples, held.hearing, here))
             }
             None => Some(held.words.clone()),
         };
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
-        if let Some(words) = theirs.as_ref().filter(|_| is_learners && is_anew)
-            && held.may_be_echo
-            && self.is_echo(&joined(held.settled.as_deref(), words), held.start)
-        {
-            tracing::info!("voice: heard our own reply; not sent");
-            return Held {
-                samples: Vec::new(),
-                words: String::new(),
-                settled: Some(String::new()),
-                times,
-                ..held
-            };
-        }
         Held {
             samples: Vec::new(),
             words: String::new(),
@@ -1315,6 +1315,7 @@ impl Listener {
                     self.stretch = Stretch {
                         start,
                         after_quiet: self.said.quiet_at(start),
+                        apart: !(self.hears_desk)(),
                         a_person: false,
                     };
                 }
@@ -1343,6 +1344,7 @@ impl Listener {
                     // The voice model may go straight on, with no new report.
                     self.stretch = Stretch {
                         start: self.clock,
+                        apart: !(self.hears_desk)(),
                         ..Stretch::default()
                     };
                 }
@@ -1514,26 +1516,27 @@ impl Listener {
     /// it so, is: by when it began, then by its words, then for a word or two by
     /// how loud it was.
     fn verdict(&self, text: &str, since: u64, cut: Cut) -> Verdict {
-        let playing = if self.stretch.after_quiet || self.stretch.a_person {
+        let is_someones = self.stretch.after_quiet || self.stretch.a_person || self.is_a_learners();
+        let playing = if is_someones {
             String::new()
         } else {
             self.said.around(since)
         };
-        self.judged(text, &playing, cut)
-    }
-
-    /// Whether `text`, known only after the stretch it was said in, is what
-    /// Desk said since `since`.
-    fn is_echo(&self, text: &str, since: u64) -> bool {
-        self.judged(text, &self.said.around(since), Cut::Whole) == Verdict::Echo
-    }
-
-    fn judged(&self, text: &str, playing: &str, cut: Cut) -> Verdict {
-        match judge(text, playing, cut) {
+        match judge(text, &playing, cut) {
             Verdict::Fragment if self.barge.above_playback() => Verdict::Person,
             Verdict::Fragment => Verdict::Echo,
             verdict => verdict,
         }
+    }
+
+    /// Whether the stretch going on, or just over, can only be someone learning
+    /// a language, in a conversation held open at a pace. They say again what
+    /// they heard, so its words don't tell it from Desk's own voice: only that
+    /// the microphone didn't hear Desk, or that it stood above the playback.
+    fn is_a_learners(&self) -> bool {
+        self.is_paced()
+            && self.claim_hearing.learning().is_some()
+            && (self.stretch.apart || self.barge.above_playback())
     }
 
     /// Whether the speech going on over playback is someone talking, once
