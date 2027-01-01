@@ -56,6 +56,12 @@ const ECHO_MEMORY: u64 = SPEECH_RATE as u64 * 4;
 /// How long sound lingers once the microphone has heard the end of it, in
 /// samples: the room's tail, and how late a speaker reports a sentence finished.
 const LINGER: u64 = SPEECH_RATE as u64 * 3 / 10;
+/// The same for a learner, where the microphone is open all along: they say
+/// again at once what they heard, and an echo begins while Desk plays.
+const LEARNERS_LINGER: u64 = SPEECH_RATE as u64 * 15 / 100;
+/// A stretch of speech that begins so soon after the last, in samples, was split
+/// off it: no voice model ends one at so short a pause by itself.
+const SPLIT: u64 = SPEECH_RATE as u64 / 5;
 
 /// The longest a name may be heard before the speech it opens is marked.
 const NAME_LEAD: u64 = SPEECH_RATE as u64 * 3;
@@ -693,6 +699,8 @@ struct Held {
     level: f32,
     /// It's known not to be Desk's own voice.
     is_someones: bool,
+    /// It's known by when it began.
+    is_after: bool,
     /// Some of it was said over playback, and too little to tell whose voice
     /// it was: it interrupts once all of it is known to be the person's.
     is_unplaced: bool,
@@ -737,13 +745,12 @@ struct Stretch {
     start: u64,
     /// It began after the audio went quiet, so there's nothing it could be.
     after_quiet: bool,
-    /// The microphone didn't hear what's played as it began.
-    apart: bool,
     /// It's stopped a reply as someone talking: it isn't judged again.
     a_person: bool,
 }
 
-/// Whether the microphone hears what's played now: not through headphones.
+/// Whether the microphone is taken to hear what's played now, and is given
+/// silence meanwhile: not on a wire.
 pub type HearsDesk = Box<dyn Fn() -> bool + Send>;
 
 /// The cascade's listener: the wake path, the conversation, and Parakeet for
@@ -762,9 +769,21 @@ pub struct Listener {
     lag: u64,
     /// How far what it's fed is behind the microphone.
     behind: Duration,
-    /// Whether the microphone hears what's played.
     hears_desk: HearsDesk,
     stretch: Stretch,
+    /// Where the last stretch of speech ended.
+    stretch_ended: u64,
+    /// From when on speech is a learner's whatever it says, once a reply is over
+    /// that the microphone was open to.
+    learners_from: Option<u64>,
+    /// What learners say is made out only by [`Self::cloud`]: nothing here knows
+    /// their language.
+    only_cloud_knows: bool,
+    /// The cloud made out what was finished last.
+    cloud_heard: bool,
+    /// A reply was once taken for a learner: who talks over the next ones
+    /// interrupts only when it's known what they said.
+    has_mistaken: bool,
     /// A name heard in what's being judged over playback: it counts if that
     /// turns out to be someone talking.
     named: Option<String>,
@@ -849,6 +868,11 @@ impl Listener {
             behind: Duration::ZERO,
             hears_desk: Box::new(|| true),
             stretch: Stretch::default(),
+            stretch_ended: 0,
+            learners_from: None,
+            only_cloud_knows: false,
+            cloud_heard: false,
+            has_mistaken: false,
             named: None,
             named_at: None,
             hearings: HashMap::new(),
@@ -888,10 +912,15 @@ impl Listener {
         self
     }
 
-    /// Asks `hears_desk` whether the microphone hears what's played: by itself,
-    /// it does.
+    /// Goes by `hears_desk`: by itself, the microphone hears what's played.
     pub fn with_hears_desk(mut self, hears_desk: HearsDesk) -> Self {
         self.hears_desk = hears_desk;
+        self
+    }
+
+    /// No model here knows the language that is learnt.
+    pub fn where_only_cloud_knows(mut self) -> Self {
+        self.only_cloud_knows = true;
         self
     }
 
@@ -987,22 +1016,29 @@ impl Listener {
     ) {
         let since = self.pace.map_or(PAUSE, |p| p.look) + self.behind;
         let ended = now.checked_sub(since).unwrap_or(now);
+        // What may be the reply, which can't be told yet, is heard apart from
+        // what isn't.
+        let is_after = self.hears_learner() && self.only_cloud_knows && self.stretch.after_quiet;
         let mut held = match self.held.take() {
+            Some(held) if is_after && !held.is_after => self.settled(held),
             Some(held) if span.1.saturating_sub(held.span.0) <= MAX_ANEW => held,
             Some(held) => self.settled(held),
             None => self.begun(self.stretch.start, false, ended),
         };
         let text = text.filter(|_| held.samples.is_empty());
         held.takes(samples, span, self.clock);
-        held.is_someones |=
-            self.stretch.after_quiet || self.stretch.a_person || self.is_a_learners();
+        held.is_after |= self.stretch.after_quiet;
+        held.is_someones |= self.stretch.after_quiet || self.stretch.a_person;
         held.words = text.unwrap_or_else(|| self.hear_text_as(&held.samples, held.hearing));
         held.times.ended = ended;
         held.times.words = ended.elapsed();
         tracing::debug!(text = held.words, "voice: heard so far");
         let is_echo = !held.is_someones
             && self.said.may_come_back(self.clock)
-            && self.verdict(&held.so_far(), held.start, Cut::Whole) == Verdict::Echo;
+            && matches!(
+                self.verdict(&held.so_far(), held.start, Cut::Whole),
+                Verdict::Echo | Verdict::Fragment
+            );
         if is_echo {
             tracing::info!("voice: heard our own reply; not sent");
             out(Heard::Unclear);
@@ -1025,6 +1061,7 @@ impl Listener {
             span: (start, start),
             level: 0.0,
             is_someones: false,
+            is_after: false,
             is_unplaced: false,
             words: String::new(),
             settled: None,
@@ -1044,6 +1081,7 @@ impl Listener {
             return held;
         }
         let ended = held.times.ended;
+        self.cloud_heard = false;
         let judged = self
             .judge
             .as_mut()
@@ -1062,9 +1100,22 @@ impl Listener {
             None => Some(held.words.clone()),
         };
         let is_anew = theirs.as_ref().is_some_and(|words| *words != held.words);
+        let is_reply = self.hears_learner()
+            && !held.is_after
+            && theirs
+                .as_ref()
+                .is_some_and(|words| self.may_be_reply(words, held.start));
+        let theirs = if is_reply {
+            tracing::info!("voice: heard our own reply; not sent");
+            self.has_mistaken = true;
+            Some(String::new())
+        } else {
+            theirs
+        };
         Held {
             samples: Vec::new(),
             words: String::new(),
+            is_unplaced: held.is_unplaced && !is_reply,
             settled: match (held.settled, theirs) {
                 (before, Some(words)) => Some(joined(before.as_deref(), &words)),
                 (before, None) => before,
@@ -1079,6 +1130,22 @@ impl Listener {
             },
             ..held
         }
+    }
+
+    /// Whether `words`, which a learner finished saying and which began at
+    /// `start`, may be what Desk said: they match it, or nobody who knows the
+    /// language heard them.
+    fn may_be_reply(&self, words: &str, start: u64) -> bool {
+        let playing = self.said.around(start);
+        if playing.trim().is_empty() || words.trim().is_empty() {
+            return false;
+        }
+        let is_unknown = self.only_cloud_knows && !self.cloud_heard;
+        is_unknown
+            || matches!(
+                judge(words, &playing, Cut::Whole),
+                Verdict::Echo | Verdict::Fragment
+            )
     }
 
     /// The turn is over: sent, if it's the person's and has words.
@@ -1191,9 +1258,10 @@ impl Listener {
             match cloud.transcribe(samples, language) {
                 Ok(text) => {
                     tracing::info!(took = ?started.elapsed(), "voice: heard by OpenAI");
-                    return match text.trim().is_empty() {
-                        true => here.unwrap_or_default(),
-                        false => self.respelled(text, hearing),
+                    self.cloud_heard = !text.trim().is_empty();
+                    return match self.cloud_heard {
+                        true => self.respelled(text, hearing),
+                        false => here.unwrap_or_default(),
                     };
                 }
                 Err(e) => tracing::warn!("voice: heard here instead: {e:#}"),
@@ -1312,10 +1380,15 @@ impl Listener {
                     self.conversation.speech_started(now);
                     self.barge.begin();
                     let start = self.clock.saturating_sub(ONSET_LATE);
+                    let is_split = self.hears_learner()
+                        && self.stretch_ended > 0
+                        && start < self.stretch_ended + SPLIT;
                     self.stretch = Stretch {
                         start,
-                        after_quiet: self.said.quiet_at(start),
-                        apart: !(self.hears_desk)(),
+                        after_quiet: match is_split {
+                            true => self.stretch.after_quiet,
+                            false => self.is_after_quiet(start),
+                        },
                         a_person: false,
                     };
                 }
@@ -1341,11 +1414,12 @@ impl Listener {
                         "voice: speech ended"
                     );
                     self.segment(&samples, span, who, now, out);
+                    self.stretch_ended = span.1;
                     // The voice model may go straight on, with no new report.
                     self.stretch = Stretch {
                         start: self.clock,
-                        apart: !(self.hears_desk)(),
-                        ..Stretch::default()
+                        after_quiet: self.hears_learner() && self.stretch.after_quiet,
+                        a_person: false,
                     };
                 }
             }
@@ -1442,7 +1516,7 @@ impl Listener {
                 return;
             }
             if self.is_paced() {
-                let is_placed = self.is_yours(span);
+                let is_placed = !self.waits_to_know() && self.is_yours(span);
                 if is_placed {
                     self.barged(now, out);
                 }
@@ -1516,27 +1590,42 @@ impl Listener {
     /// it so, is: by when it began, then by its words, then for a word or two by
     /// how loud it was.
     fn verdict(&self, text: &str, since: u64, cut: Cut) -> Verdict {
-        let is_someones = self.stretch.after_quiet || self.stretch.a_person || self.is_a_learners();
-        let playing = if is_someones {
+        let playing = if self.stretch.after_quiet || self.stretch.a_person {
             String::new()
         } else {
             self.said.around(since)
         };
         match judge(text, &playing, cut) {
+            // A learner's are often the reply's, and so are a short reply's.
+            Verdict::Fragment if self.hears_learner() => Verdict::Fragment,
             Verdict::Fragment if self.barge.above_playback() => Verdict::Person,
             Verdict::Fragment => Verdict::Echo,
             verdict => verdict,
         }
     }
 
-    /// Whether the stretch going on, or just over, can only be someone learning
-    /// a language, in a conversation held open at a pace. They say again what
-    /// they heard, so its words don't tell it from Desk's own voice: only that
-    /// the microphone didn't hear Desk, or that it stood above the playback.
-    fn is_a_learners(&self) -> bool {
-        self.is_paced()
-            && self.claim_hearing.learning().is_some()
-            && (self.stretch.apart || self.barge.above_playback())
+    /// Whether who talks learns a language, in a conversation whose turns end at
+    /// a pace.
+    fn hears_learner(&self) -> bool {
+        self.pace.is_some() && self.claim_hearing.learning().is_some()
+    }
+
+    /// Whether speech begun at `start` is someone's, whatever it says.
+    fn is_after_quiet(&self, start: u64) -> bool {
+        let is_learners =
+            self.said.queued.is_empty() && self.learners_from.is_some_and(|from| start >= from);
+        is_learners || self.said.quiet_at(start)
+    }
+
+    /// What was playing has stopped, as far as the speaker says.
+    fn notes_end(&mut self) {
+        let is_open = self.hears_learner() && !(self.hears_desk)();
+        self.learners_from = is_open.then_some(self.clock + LEARNERS_LINGER);
+    }
+
+    /// Whether the speech going on may interrupt only once it's known.
+    fn waits_to_know(&self) -> bool {
+        self.has_mistaken && self.hears_learner() && !self.stretch.after_quiet
     }
 
     /// Whether the speech going on over playback is someone talking, once
@@ -1545,7 +1634,7 @@ impl Listener {
     /// anything ("the nightly build" came out "the night we did"), so it takes
     /// two looks at it in a row.
     fn weigh(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
-        if !self.conversation.is_speaking() || !self.barge.due() {
+        if !self.conversation.is_speaking() || self.waits_to_know() || !self.barge.due() {
             return;
         }
         let audio = self.ears.since_onset(JUDGED);
@@ -1569,6 +1658,7 @@ impl Listener {
     fn barged(&mut self, now: Instant, out: &mut dyn FnMut(Heard)) {
         if self.conversation.interrupted() {
             self.said.over(self.heard_until());
+            self.notes_end();
             self.stretch.a_person = true;
             out(Heard::BargeIn);
             if let Some(name) = self.named.take() {
@@ -1719,6 +1809,7 @@ impl Listener {
     /// `sentence` has gone to the speaker, after whatever it already has (empty
     /// for audio already made).
     pub fn playing(&mut self, sentence: &str) {
+        self.learners_from = None;
         self.said.playing(sentence);
     }
 
@@ -1743,6 +1834,7 @@ impl Listener {
     /// The speaker has finished the sentence it was on.
     pub fn played(&mut self) {
         self.said.finished(self.heard_until());
+        self.notes_end();
     }
 
     /// Playback ended, with a reply in it when `replied`; our own voice is
@@ -1750,6 +1842,7 @@ impl Listener {
     pub fn spoken(&mut self, now: Instant, replied: bool) {
         self.conversation.spoken(now, replied);
         self.said.over(self.heard_until());
+        self.notes_end();
         self.ears.reset_spotter();
     }
 

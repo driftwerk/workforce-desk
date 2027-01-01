@@ -477,91 +477,160 @@ fn what_the_cloud_doesnt_hear_is_sent_as_it_was_heard_here_and_heard_once() {
 }
 
 const SENTENCE: &str = "O trem sai da estação às oito.";
+/// What a model that knows only English makes of it.
+const GARBLED: &str = "Oh trim sigh the stash own.";
 
-/// How long someone talks over the end of a reply, and how long after it they
-/// begin if they don't, in milliseconds.
-type Begins = (usize, usize);
-const OVER_IT: Begins = (1_000, 0);
-const IN_ITS_LAST_MOMENTS: Begins = (200, 0);
-const STRAIGHT_AFTER: Begins = (0, 0);
-const AFTER_A_PAUSE: Begins = (0, 1_000);
+/// A learner on a wire, where the microphone is open all along.
+fn by_wire(says: &[&str], cloud: Arc<Cloud>) -> Talk {
+    let mut talk = Talk::with(says, |listener| {
+        let listener = listener.with_hears_desk(Box::new(|| false));
+        listener.with_cloud(cloud)
+    });
+    talk.listener.set_claim_hearing(LEARNING);
+    talk
+}
 
 impl Talk {
-    /// What is sent once the agent said [`SENTENCE`], which the microphone hears
-    /// at `echo`, and then something comes at `level` for a second and more.
-    fn sends_after_it(&mut self, echo: f32, level: f32, (over, pause): Begins) -> Vec<Heard> {
+    /// No model here knows the language.
+    fn garbles(mut self) -> Self {
+        self.listener = self.listener.where_only_cloud_knows();
+        self
+    }
+
+    fn begins_to_say(&mut self, sentence: &str) {
         self.listener.speaking();
-        self.listener.playing(SENTENCE);
-        let mut heard = self.hears(echo, 1_000);
-        heard.extend(self.hears(level, over));
-        self.listener.played();
-        self.listener.spoken(Instant::now(), true);
-        heard.extend(self.pauses(pause));
-        heard.extend(self.hears(level, 1_000));
-        heard.extend(self.pauses(2_000));
-        heard.retain(|h| matches!(h, Heard::Utterance(_)));
+        self.listener.playing(sentence);
+    }
+
+    /// The microphone hears the reply, with a pause in it, until that is
+    /// interrupted.
+    fn echoes(&mut self) -> Vec<Heard> {
+        let mut heard = Vec::new();
+        for (level, ms) in [(LOUD, 900), (0.0, 400), (LOUD, 900)] {
+            for _ in 0..ms / 10 {
+                heard.extend(self.hears(level, 10));
+                if heard.contains(&Heard::BargeIn) {
+                    return heard;
+                }
+            }
+        }
         heard
     }
-}
 
-/// One whose microphone hears the agent only if `hears_desk`.
-fn beside(hears_desk: bool, says: &str, cloud: Arc<Cloud>) -> Talk {
-    Talk::with(&[says], |listener| {
-        let listener = listener.with_hears_desk(Box::new(move || hears_desk));
-        listener.with_cloud(cloud)
-    })
+    fn has_said(&mut self) {
+        self.listener.played();
+        self.listener.spoken(Instant::now(), true);
+    }
 }
 
 #[test]
-fn what_a_learner_says_again_by_headphones_is_sent_once() {
-    // What the phone hears itself, with the second model and without it.
-    for (here, there) in [
-        (SENTENCE, Ok(SENTENCE)),
-        (SENTENCE, Err("502")),
-        ("Oh trim sigh the stash own.", Ok(SENTENCE)),
-    ] {
-        for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER, AFTER_A_PAUSE] {
-            let there = there.map_err(|why| eyre!(why));
-            let mut talk = beside(false, here, cloud(there));
-            talk.listener.set_claim_hearing(LEARNING);
-            let heard = talk.sends_after_it(0.0, LOUD, begins);
-            assert_eq!(heard, [sent(SENTENCE)], "{here} {begins:?}");
+fn a_learners_words_are_theirs_from_just_after_the_reply() {
+    for (pause, comes) in [(0, None), (100, None), (200, Some(sent(SENTENCE)))] {
+        let mut talk = by_wire(&[SENTENCE], cloud(Ok(SENTENCE)));
+        talk.begins_to_say(SENTENCE);
+        talk.pauses(1_000);
+        talk.has_said();
+        talk.pauses(pause);
+        talk.talks(1_000);
+        let heard = talk.pauses(2_000);
+        assert_eq!(heard.last(), Some(&comes.unwrap_or(Heard::Unclear)));
+    }
+}
+
+#[test]
+fn a_reply_of_a_word_or_two_isnt_taken_for_a_learner_however_loud_it_is() {
+    for garbles in [false, true] {
+        let here = if garbles {
+            "Mute the boy."
+        } else {
+            "Muito bem."
+        };
+        let mut talk = by_wire(&[here], cloud(Ok("Muito bem.")));
+        if garbles {
+            talk = talk.garbles();
         }
+        talk.begins_to_say("Muito bem.");
+        talk.talks(500);
+        talk.has_said();
+        talk.talks(100);
+        let heard = talk.pauses(2_000);
+        assert_eq!(heard.last(), Some(&Heard::Unclear));
+        assert!(!heard.contains(&sent("Muito bem.")));
     }
 }
 
 #[test]
-fn a_learner_by_headphones_is_heard_however_loud_it_is_around_them() {
-    for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
-        let mut talk = beside(false, SENTENCE, cloud(Ok(SENTENCE)));
-        talk.listener.set_claim_hearing(LEARNING);
-        let heard = talk.sends_after_it(LOUD * 0.45, LOUD * 0.6, begins);
-        assert_eq!(heard, [sent(SENTENCE)], "{begins:?}");
-    }
+fn what_is_split_off_speech_that_began_during_the_reply_did_too() {
+    let mut talk = by_wire(&[SENTENCE], cloud(Ok(SENTENCE)));
+    talk.begins_to_say(SENTENCE);
+    talk.pauses(500);
+    talk.talks(200);
+    talk.has_said();
+    talk.talks(800);
+    let heard = &mut talk.heard;
+    talk.listener.flush(Instant::now(), &mut |h| heard.push(h));
+    assert_eq!(talk.told(), [Heard::Unclear]);
+    talk.talks(500);
+    assert_eq!(talk.pauses(2_000), [Heard::Unclear]);
 }
 
 #[test]
-fn on_the_speaker_a_learner_is_told_from_the_reply_by_how_loud_they_are() {
-    for begins in [IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
-        for (level, comes) in [(LOUD, vec![sent(SENTENCE)]), (LOUD * 0.6, vec![])] {
-            let mut talk = beside(true, SENTENCE, cloud(Ok(SENTENCE)));
-            talk.listener.set_claim_hearing(LEARNING);
-            let heard = talk.sends_after_it(LOUD * 0.45, level, begins);
-            assert_eq!(heard, comes, "{level} {begins:?}");
+fn who_talks_over_a_reply_in_other_words_interrupts_it() {
+    for garbles in [false, true] {
+        let mut talk = by_wire(&["Eu não vou."], cloud(Ok("Eu não vou.")));
+        if garbles {
+            talk = talk.garbles();
         }
+        talk.begins_to_say(SENTENCE);
+        talk.pauses(500);
+        assert_eq!(talk.talks(1_000), [Heard::BargeIn]);
+        assert_eq!(talk.pauses(2_000).last(), Some(&sent("Eu não vou.")));
     }
 }
 
 #[test]
-fn the_reply_is_told_by_its_words_where_no_language_is_learnt() {
+fn a_reply_only_the_cloud_knows_interrupts_once_and_is_never_sent() {
+    for hears in [Ok(SENTENCE), Err("502")] {
+        let mut talk = by_wire(&[GARBLED], cloud(hears.map_err(|why| eyre!(why)))).garbles();
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            talk.begins_to_say(SENTENCE);
+            heard.extend(talk.echoes());
+            talk.has_said();
+            heard.extend(talk.pauses(2_000));
+        }
+        let count = |of: fn(&Heard) -> bool| heard.iter().filter(|&h| of(h)).count();
+        assert_eq!(count(|h| matches!(h, Heard::BargeIn)), 1);
+        assert_eq!(count(|h| matches!(h, Heard::Utterance(_))), 0);
+        assert_eq!(count(|h| matches!(h, Heard::Unclear)), 3);
+    }
+}
+
+#[test]
+fn once_a_reply_was_mistaken_who_talks_over_one_interrupts_when_they_are_known() {
+    let mut talk = by_wire(&[GARBLED], cloud(Ok("Eu não vou."))).garbles();
+    talk.listener.has_mistaken = true;
+    talk.begins_to_say(SENTENCE);
+    talk.pauses(500);
+    assert_eq!(talk.talks(1_000), []);
+    assert_eq!(
+        talk.pauses(2_000),
+        [early(GARBLED), Heard::BargeIn, sent("Eu não vou.")]
+    );
+}
+
+#[test]
+fn who_learns_nothing_is_told_from_the_reply_as_ever() {
     for hearing in [Hearing::English, Hearing::Multilingual] {
-        for hears_desk in [true, false] {
-            for begins in [OVER_IT, IN_ITS_LAST_MOMENTS, STRAIGHT_AFTER] {
-                let mut talk = beside(hears_desk, SENTENCE, cloud(Ok(SENTENCE)));
-                talk.listener.set_claim_hearing(hearing);
-                let heard = talk.sends_after_it(0.0, LOUD, begins);
-                assert_eq!(heard, [], "{hearing:?} {begins:?}");
-            }
+        for (pause, comes) in [(200, Heard::Unclear), (1_000, sent(SENTENCE))] {
+            let mut talk = by_wire(&[SENTENCE], cloud(Ok(SENTENCE)));
+            talk.listener.set_claim_hearing(hearing);
+            talk.begins_to_say(SENTENCE);
+            talk.pauses(1_000);
+            talk.has_said();
+            talk.pauses(pause);
+            talk.talks(1_000);
+            assert_eq!(talk.pauses(2_000).last(), Some(&comes));
         }
     }
 }
