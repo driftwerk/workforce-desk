@@ -4,6 +4,7 @@ import { IssueGlyph, TypeGlyph } from "./cardFacts";
 import { useOpenTicket } from "./opener";
 import { useBoard } from "./store";
 import { stateTone } from "./TicketSections";
+import { childWords } from "../ui/childWords";
 
 /** A ticket named in a description or a comment, inline as its issue's
  *  chip: its type (or Linear state), its key, what the link said when that
@@ -15,7 +16,7 @@ export function IssueChip({ id, children }: { id: string; children: ReactNode })
   const open = useOpenTicket();
   if (!t) return <>{children}</>;
   const key = t.external?.key ?? t.key;
-  const text = typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : null;
+  const text = childWords(children);
   const said = text !== null && text.trim() !== key ? text.trim() : null;
   const d = t.external?.details;
   const state = d?.remoteState ?? STATE_TITLE[t.state];

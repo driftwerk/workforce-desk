@@ -10,7 +10,7 @@ const { deskLink, linkParts, openLink, parseDeskLink, parseLibraryLink, parseSet
 const { useBoard } = await import("../board/store");
 const { useLibrary } = await import("../library/store");
 const { useChat } = await import("../chat/store");
-const { linkFrom, parseAgentLink, parseSessionLink } = await import("./hubLinks");
+const { linkFrom, parseAgentLink, parseSessionLink, sessionLink } = await import("./hubLinks");
 
 const ROOM = "6f1c2a4e-0b7d-4c55-9a51-3d2e8f9b1c07";
 const MSG = "11111111-2222-4333-8444-555555555555";
@@ -111,12 +111,27 @@ describe("a hub's links", () => {
   it("open a session on this computer, and say so of one that isn't", () => {
     useDesk.setState({ sessions: { [SESSION]: { id: SESSION } as never }, error: null });
     openLink(`desk://session/${SESSION}`);
-    expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: SESSION });
+    expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: SESSION }, { beside: true });
     vi.mocked(openTarget).mockClear();
     useDesk.setState({ sessions: {} });
     openLink(`desk://session/${SESSION}`);
     expect(openTarget).not.toHaveBeenCalled();
     expect(useDesk.getState().error).toBeTruthy();
+  });
+
+  it("open another machine's session, named with its machine or by its id alone", () => {
+    const key = `dev box/${SESSION}`;
+    expect(sessionLink(SESSION)).toBe(`desk://session/${SESSION}`);
+    expect(sessionLink(key)).toBe(`desk://session/dev%20box/${SESSION}`);
+    expect(parseSessionLink(sessionLink(key))).toBe(key);
+    expect(parseSessionLink(`desk://session/%E0%A4%A/${SESSION}`)).toBeNull();
+    useDesk.setState({ sessions: { [key]: { id: SESSION, machine: "dev box" } as never }, error: null });
+    for (const url of [sessionLink(key), `desk://session/${SESSION}`]) {
+      vi.mocked(openTarget).mockClear();
+      openLink(url);
+      expect(openTarget).toHaveBeenCalledWith({ kind: "session", sessionId: key }, { beside: true });
+    }
+    expect(useDesk.getState().error).toBeNull();
   });
 
   it("open an agent on the hub it names, this computer's when it names none", () => {

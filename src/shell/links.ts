@@ -3,7 +3,8 @@ import { agentKey } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { openUrl } from "../platform";
 import { openTarget } from "./navigate";
-import { useBoard } from "../board/store";
+import { openInMain } from "../grids/elsewhere";
+import { heldKey } from "../hub/machines";
 import { revealSetup } from "../chat/SetupCard";
 import { openLibraryItem } from "../library/store";
 import { parseAgentLink, parseSessionLink, UUID } from "./hubLinks";
@@ -43,13 +44,14 @@ export const parseDeskLink = (url: string): { room: string; message: string } | 
 export const openLink = (url: string): void => {
   if (!/^desk:/i.test(url)) return openUrl(url);
   const ticket = parseTicketLink(url);
-  if (ticket) return useBoard.getState().openTicket(ticket);
+  if (ticket) return openInMain({ kind: "ticket", id: ticket });
   const item = parseLibraryLink(url);
   if (item) return void openLibraryItem(item);
   const session = parseSessionLink(url);
   if (session) {
-    if (!useDesk.getState().sessions[session]) return useDesk.getState().fail("That session isn’t on this computer.");
-    return openTarget({ kind: "session", sessionId: session });
+    const key = heldKey(useDesk.getState().sessions, session);
+    if (!key) return useDesk.getState().fail("That session isn’t on this computer or a machine Desk is connected to.");
+    return openInMain({ kind: "session", key });
   }
   const agent = parseAgentLink(url);
   if (agent) {

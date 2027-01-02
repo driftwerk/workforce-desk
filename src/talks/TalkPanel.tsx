@@ -1,3 +1,4 @@
+import { Mentions } from "../mentions/Mentions";
 import { useLayoutEffect, useState } from "react";
 import { dayText } from "../board/ticketRich";
 import { SidePanel } from "../panels/Stage";
@@ -162,7 +163,9 @@ function TalkView({ talkRef }: { talkRef: TalkRef }) {
                         {note && <span className="small faint">{note}</span>}
                         <span className="small faint talk-msg-time">{time(m.at)}</span>
                       </div>
-                      <p className="talk-msg-text">{m.text}</p>
+                      <p className="talk-msg-text">
+                        <Mentions text={m.text} />
+                      </p>
                     </div>
                   </>
                 )}

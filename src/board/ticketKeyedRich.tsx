@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from "react";
 import type { Ticket } from "../hub/types";
 import { parseTicketLink } from "../shell/links";
 import { DESK_RICH_HOST } from "../shell/richHost";
+import { childWords } from "../ui/childWords";
 import { IssueChip } from "./IssueChip";
 import { useBoard } from "./store";
 import { SmartLink, TICKET_DIRECTIVES, ticketDirective } from "./ticketDirectives";
@@ -45,10 +46,6 @@ export const ticketAt = (href: string, tickets: Record<string, Ticket>): string 
   return at ? (issueIds(tickets).get(at) ?? null) : null;
 };
 
-/** The words a link was drawn with, when they're only text. */
-const wordsOf = (children: ReactNode): string | null =>
-  typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : null;
-
 /** Desk's markdown host for a ticket's own text (its description, its
  *  comments): a link to a ticket on a board here, or to its issue, is drawn
  *  as that ticket's chip. */
@@ -81,7 +78,7 @@ const isBare = (href: string, words: string | null): boolean => {
 export const descriptionLink = (href: string, children: ReactNode): ReactNode => {
   const own = TICKET_RICH_HOST.link(href, children);
   if (own) return own;
-  return /^https:\/\//i.test(href) && isBare(href, wordsOf(children)) ? <SmartLink href={href} /> : undefined;
+  return /^https:\/\//i.test(href) && isBare(href, childWords(children)) ? <SmartLink href={href} /> : undefined;
 };
 
 /** Desk's markdown host for a ticket's description: as

@@ -539,17 +539,50 @@ button.ticket-chip:hover {
   color: var(--text);
   border-color: var(--muted);
 }
+/* A ticket or a session an agent mentions, in its words: a link, and beside
+   a ticket its sessions, which a selection leaves out, as no one wrote
+   them. */
+.mention {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.mention:hover {
+  border-color: var(--muted);
+}
+.mention-ticket {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.mention .dot {
+  align-self: center;
+}
+.mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mention-beside {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mention-beside .mention {
+  max-width: min(22ch, 100%);
+  margin-left: 4px;
+  vertical-align: bottom;
+  color: var(--muted);
+  font-size: 0.9em;
+}
 .gi-ticket,
 .gpane-ticket {
   padding: 1px 7px;
   font-size: 11px;
-}
-.msg-ticket {
-  margin-right: 6px;
-  padding: 0 7px;
-}
-.msg-ticket {
-  margin: 0 2px;
 }
 .ev .ev-ticket {
   grid-column: 3;

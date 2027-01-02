@@ -1,5 +1,5 @@
 import { ProposalCards } from "../settings/ThemeProposals";
-import { RichHostProvider, RichMarkdown, type RichHost } from "@workforce/rich";
+import { RichHostProvider, type RichHost } from "@workforce/rich";
 import { memo, useMemo, type ReactNode } from "react";
 import { Attachments, type FileHome } from "../attachments/Attachments";
 import { RoutedApproval } from "../chat/Approvals";
@@ -23,7 +23,8 @@ import { ToolChips } from "../chat/WorkingRow";
 import { ImageBudget } from "../shell/RemoteImage";
 import { readableError } from "../chat/agentError";
 import { PlanSignIn } from "../floor/PlanCards";
-import { TicketKeys } from "../board/TicketChip";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
+import { Mentions } from "../mentions/Mentions";
 import { commandMarkdown, shownText } from "../chat/commands";
 import { formAnswerParts } from "../chat/forms";
 import { SetupCards, setupsSince } from "../chat/SetupCard";
@@ -56,13 +57,13 @@ export const time = (iso: string) => {
 };
 
 /** Plain text with its links clickable (the web's, and Desk's own), and
- *  the keys of tickets on the board as their chips. */
+ *  the tickets and sessions it mentions as theirs. */
 function Linked({ text }: { text: string }) {
   return (
     <>
       {linkParts(text).map((p, i) =>
         p.kind === "text" ? (
-          <TicketKeys key={i} text={p.text} />
+          <Mentions key={i} text={p.text} />
         ) : (
           <a
             key={i}
@@ -269,7 +270,7 @@ export const Message = memo(function Message({
           <RichHostProvider host={host}>
             <div className="msg-text rich">
               <ImageBudget>
-                <RichMarkdown text={command ? commandMarkdown(message.content) : message.content} streaming={message.status === "streaming"} />
+                <AgentMarkdown text={command ? commandMarkdown(message.content) : message.content} streaming={message.status === "streaming"} />
               </ImageBudget>
             </div>
           </RichHostProvider>
