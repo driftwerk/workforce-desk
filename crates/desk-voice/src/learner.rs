@@ -22,7 +22,7 @@ pub trait CloudEars: Send + Sync {
 /// The key to use, looked up each time: `None` when there's none.
 pub type KeySource = Arc<dyn Fn() -> Result<Option<String>> + Send + Sync>;
 
-const MODEL: &str = "gpt-4o-transcribe";
+const MODEL: &str = "gpt-transcribe";
 
 /// OpenAI's transcription, with the key Desk keeps for OpenAI voices.
 pub struct OpenAiEars {
@@ -203,7 +203,7 @@ mod tests {
         let request = sent.recv().unwrap();
         assert!(request.starts_with("POST /v1/audio/transcriptions"));
         assert!(request.contains("Bearer sk-test"));
-        assert!(request.contains("gpt-4o-transcribe"));
+        assert!(request.contains("gpt-transcribe"));
         assert!(request.contains("Someone learning Brazilian Portuguese"));
         assert!(request.contains("RIFF"));
     }
