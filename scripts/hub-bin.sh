@@ -23,8 +23,8 @@
 #       recipe (DIR/manifest), and its checksum agrees; fails saying why.
 #   scripts/hub-bin.sh fetch TARGET HUB_SHA DIR
 #       the hub CI's build of HUB_SHA for TARGET, into DIR/TARGET, checked:
-#       its provenance (built by desk-bins.yml in driftwerk/workforce), its
-#       commit and checksum (build-sidecars.sh checks its recipe where it
+#       only from a push to main: its provenance (built by desk-bins.yml in
+#       driftwerk/workforce, from main), its commit and checksum (build-sidecars.sh checks its recipe where it
 #       builds, with `check`). Waits for a build of that commit still
 #       running, up to HUB_BIN_WAIT_MINUTES (default 150: even a warm Mac
 #       build of the hub took 51–92 min on 12/10, and building it here instead
@@ -105,10 +105,11 @@ check() {
   fi
 }
 
-# The newest run of desk-bins.yml for HUB_SHA, as "id status conclusion".
+# The newest run of desk-bins.yml that a push to main started for HUB_SHA, as
+# "id status conclusion".
 hub_run() {
-  gh api "repos/$HUB_REPO/actions/workflows/$WORKFLOW/runs?head_sha=$1&per_page=20" \
-    --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")]
+  gh api "repos/$HUB_REPO/actions/workflows/$WORKFLOW/runs?head_sha=$1&event=push&branch=main&per_page=20" \
+    --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main")]
           | sort_by(.created_at) | last | select(.) | "\(.id) \(.status) \(.conclusion)"'
 }
 
@@ -118,7 +119,7 @@ fetch() {
   deadline=$(( $(date +%s) + ${HUB_BIN_WAIT_MINUTES:-150} * 60 ))
   while :; do
     run=$(hub_run "$want") || die "couldn't ask $HUB_REPO for its builds of $want"
-    [ -n "$run" ] || die "$HUB_REPO has no $WORKFLOW run for $want"
+    [ -n "$run" ] || die "$HUB_REPO has no $WORKFLOW run from a push to main for $want"
     read -r id status conclusion <<<"$run"
     if [ "$status" = completed ]; then
       [ "$conclusion" = success ] || die "$HUB_REPO's $WORKFLOW run $id for $want ended $conclusion"
@@ -134,8 +135,9 @@ fetch() {
   gh run download "$id" --repo "$HUB_REPO" --name "desk-bins-$t" --dir "$dest" ||
     die "couldn't download desk-bins-$t from run $id (expired?)"
   gh attestation verify "$dest/workforce" --repo "$HUB_REPO" \
-    --signer-workflow "$HUB_REPO/.github/workflows/$WORKFLOW" >/dev/null ||
-    die "$dest/workforce has no provenance from $HUB_REPO's $WORKFLOW"
+    --signer-workflow "$HUB_REPO/.github/workflows/$WORKFLOW" \
+    --source-ref refs/heads/main >/dev/null ||
+    die "$dest/workforce has no provenance from $HUB_REPO's $WORKFLOW on main"
   [ "$(sed -n 's/^hub //p' "$dest/manifest")" = "$want" ] || die "the build in run $id isn't of $want"
   [ "$(sed -n 's/^sha256 //p' "$dest/manifest")" = "$(sha256 "$dest/workforce")" ] ||
     die "the build in run $id doesn't match its manifest's sha256"
