@@ -80,8 +80,12 @@ export const ticketRow = (q: string, t: Ticket, board: string | undefined, holds
   const ofKey = wordsOf(t.key ?? "");
   const words = wordsOf(q);
   const titled = isKey ? namesKey(q, t.title) : words.some((w) => hasWords(w, t.title)) && words.every((w) => hasWords(w, t.title) || ofKey.includes(w));
+  // A key the hub answered with a ticket of another, that isn't written in
+  // it: a synced ticket's number on its own board, which is this one.
+  const written = hasWords(q, `${t.key ?? ""} ${t.title} ${t.body}`);
+  const named = isKey?.(t.key) || matchName(q, t.key ?? "") === "exact" || (holds && isKey && !written);
   const said = holds && (!isKey || namesKey(q, t.body));
-  const near = isKey?.(t.key) ? NEAR.named : titled ? NEAR.title : said ? NEAR.text : null;
+  const near = named ? NEAR.named : titled ? NEAR.title : said ? NEAR.text : null;
   return near === null ? null : { kind: "ticket", key: `ticket:${t.id}`, id: t.id, near, at: t.updatedAt, line: line("Ticket", t.key, board, STATE_TITLE[t.state], whenOf(t.updatedAt)), text: t.title };
 };
 

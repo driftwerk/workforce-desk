@@ -185,6 +185,10 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     expect(of("acm", {})).toBeUndefined();
     expect(of("acm-8", { body: "After ACM-88." }, true)).toBeUndefined();
     expect(of("acm-88", { body: "After ACM-88." }, true)).toBe(NEAR.text);
+    // Typed with a space, or of a longer board's name than most.
+    expect(of("acm 23", {})).toBe(NEAR.named);
+    expect(of("platform-12", { key: "PLATFORM-12" })).toBe(NEAR.named);
+    expect(of("acm-12", { key: "ACME-482" }, true), "its number on its own board, which the hub knows").toBe(NEAR.named);
   });
 
   it("finds a session on a machine Desk can't reach, as the sidebar keeps it, and says where it is", async () => {
