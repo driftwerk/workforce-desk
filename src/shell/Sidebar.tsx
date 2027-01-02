@@ -1,5 +1,5 @@
 import { EndedSection } from "../session/EndedSection";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { SideResize } from "./SideResize";
 import { useSideFoot, useSideWidth } from "./sideWidth";
@@ -15,7 +15,9 @@ import { DeleteRoom } from "../rooms/DeleteRoom";
 import { markRoomRead } from "../unread/reads";
 import { NOTIFY_LEVELS, levelOf, setLevel } from "../unread/prefs";
 import { SidebarGroups } from "../groups/SidebarGroups";
-import { clearSelection, modHeld, typedIn } from "../groups/selection";
+import { clearSelection, isBulk, modHeld, typedIn, useSelection } from "../groups/selection";
+import { FindField, FindNeeds } from "../groups/FindParts";
+import { clearFind, finding, sought, useFind } from "../groups/find";
 import { selectAllAt } from "./selectAll";
 import { useHost } from "./host";
 import { useDesk } from "../hub/store";
@@ -152,6 +154,28 @@ function useSidebarSelection(): (nav: HTMLElement | null) => void {
   }, []);
 }
 
+/** Where the sidebar was scrolled to when Find a session began, put back once
+ *  it is done: kept as the sidebar's place, which scrolling among what was
+ *  found leaves alone. Answers whether anything is looked for. */
+function useFindScroll(scroller: { current: HTMLElement | null }): boolean {
+  const on = useFind((s) => sought(s) !== "");
+  // Heard as the text changes, before the rows do.
+  useEffect(
+    () =>
+      useFind.subscribe((now, was) => {
+        if (sought(now) && !sought(was) && scroller.current) useUi.getState().setScroll("sidebar", scroller.current.scrollTop);
+      }),
+    [scroller],
+  );
+  const before = useRef(on);
+  useLayoutEffect(() => {
+    if (before.current === on) return;
+    before.current = on;
+    if (!on && scroller.current) scroller.current.scrollTop = useUi.getState().scroll.sidebar ?? 0;
+  }, [on, scroller]);
+  return on;
+}
+
 /** The sidebar: Ask anyone and the views always at the top; the rooms or
  *  grids and the groups scrolling between; new session, new crew member,
  *  Settings, voice and the look always at the bottom. */
@@ -161,6 +185,7 @@ export function Sidebar({
   onNewRoom,
   onNewCrew,
   onSettings,
+  onSearchSaid,
 }: {
   onAsk: () => void;
   /** From a group's menu, with the group it starts in. */
@@ -168,6 +193,8 @@ export function Sidebar({
   onNewRoom: () => void;
   onNewCrew: () => void;
   onSettings: () => void;
+  /** Searches what was said (⌘K). */
+  onSearchSaid?: () => void;
 }) {
   const { view, connected, activeRoom, openRoom } = useDesk(
     useShallow((s) => ({ view: s.view, connected: s.connected, activeRoom: s.activeRoom, openRoom: s.openRoom })),
@@ -210,11 +237,14 @@ export function Sidebar({
   const voiceOn = useSettings((s) => s.voice);
   const setSettings = useSettings((s) => s.set);
   // Where it was scrolled is kept (in `ui.main`) and put back.
-  const saved = useSavedScroll<HTMLElement>("sidebar");
+  const saved = useSavedScroll<HTMLElement>("sidebar", finding);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const searching = useFindScroll(scroller);
   const selecting = useSidebarSelection();
   const edges = useScrollEdges();
   const middle = useCallback(
     (el: HTMLDivElement | null) => {
+      scroller.current = el;
       saved(el);
       edges(el);
     },
@@ -227,6 +257,13 @@ export function Sidebar({
       aria-label="Desk"
       data-selects-rows=""
       style={{ "--side-w": `${sideWidth}px` } as React.CSSProperties}
+      onKeyDown={(e) => {
+        // Escape on a found row, as in the field; a selection's comes first.
+        if (e.key !== "Escape" || e.defaultPrevented || !finding() || typedIn(e.target) || isBulk(useSelection.getState())) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearFind();
+      }}
       onClickCapture={(e) => (e.target as Element).closest("[aria-current]") && stageWanted()}
     >
       <SideResize />
@@ -244,104 +281,111 @@ export function Sidebar({
           <NoticesRow />
           <NeedsRow />
         </div>
+        <FindField />
       </div>
       <div className="side-mid">
         <div ref={middle} className="side-scroll">
-          <DashboardsSection />
-          <GridsSection />
-          <SideSection id="rooms" label="Rooms" newLabel="New room" onNew={onNewRoom} badge={roomsBadge}>
-            <span id={roomHint} className="sr-only">
-              Alt+Up and Alt+Down move it. Shift+F10 opens its menu.
-            </span>
-            <SortList
-              label="Rooms"
-              type="room"
-              ids={rooms.map((r) => r.id)}
-              chip={(id) => roomsById[id]?.name}
-              toGrid={(id) => (roomsById[id] ? { content: roomContent(id), name: roomsById[id]!.name } : null)}
-              onDragStart={() => setRoomMenu(null)}
-              justDragged={roomDragged}
-              onMove={(id, before) => {
-                moveRoom(id, before);
-                sayRoom(id);
-              }}
-              row={(id, lineBefore) => {
-                const r = roomsById[id]!;
-                return (
-                  <InGridRow
-                    key={id}
-                    item={roomItem(id)}
-                    row={(mark, markId) => (
-                      <SortRow
-                        id={id}
-                        type="room"
-                        lineBefore={lineBefore}
-                        on={view === "rooms" && activeRoom === id}
-                        name={r.name}
-                        title={view === "grids" ? "Drag onto a pane, or to reorder" : "Drag to reorder"}
-                        describedBy={markId ? `${roomHint} ${markId}` : roomHint}
-                        more={`${r.name} options`}
-                        register={(el) => (el ? roomRows.current.set(id, el) : roomRows.current.delete(id))}
-                        onOpen={() => !roomDragged.current && openFromRow(roomContent(id), () => void openRoom(id))}
-                        onNudge={(by) => nudgeRoomBy(id, by)}
-                        onMenu={(at, from) => setRoomMenu({ id, at, from })}
-                      >
-                        {mark}
-                        <RoomMarks room={r} />
-                        {view === "rooms" && activeRoom === id && <JumpKey kind="room" id={id} />}
-                      </SortRow>
-                    )}
-                  />
-                );
-              }}
-            />
-            <span className="sr-only" aria-live="polite">
-              {roomSaid}
-            </span>
-            {roomMenu && roomsById[roomMenu.id] && (
-              <Menu
-                label={`${roomsById[roomMenu.id]!.name} options`}
-                at={roomMenu.at}
-                entries={[
-                  { kind: "item", label: "Open", onSelect: () => void openRoom(roomMenu.id) },
-                  putInGrid(roomContent(roomMenu.id)),
-                  { kind: "separator" },
-                  { kind: "item", label: "Details…", onSelect: () => useUi.getState().setRoomDetails({ room: roomMenu.id, rename: false }) },
-                  { kind: "item", label: "Rename…", onSelect: () => useUi.getState().setRoomDetails({ room: roomMenu.id, rename: true }) },
-                  { kind: "item", label: "Mark all read", onSelect: () => void markRoomRead(roomMenu.id).catch(useDesk.getState().fail) },
-                  {
-                    kind: "item",
-                    label: "Notifications",
-                    submenu: NOTIFY_LEVELS.map((l) => ({
-                      kind: "item" as const,
-                      label: `${levelOf({ kind: "room", room: roomMenu.id }) === l.id ? "✓ " : ""}${l.label}`,
-                      onSelect: () => setLevel({ kind: "room", room: roomMenu.id }, l.id),
-                    })),
-                  },
-                  { kind: "separator" },
-                  { kind: "item", label: "Delete room…", onSelect: () => setDeletingRoom(roomMenu.id) },
-                ]}
-                onClose={(refocus) => {
-                  if (refocus) roomMenu.from?.focus();
-                  setRoomMenu(null);
+          {/* Out of sight while finding, not gone: they come back as they were. */}
+          <div className="side-rest" hidden={searching}>
+            <DashboardsSection />
+            <GridsSection />
+            <SideSection id="rooms" label="Rooms" newLabel="New room" onNew={onNewRoom} badge={roomsBadge}>
+              <span id={roomHint} className="sr-only">
+                Alt+Up and Alt+Down move it. Shift+F10 opens its menu.
+              </span>
+              <SortList
+                label="Rooms"
+                type="room"
+                ids={rooms.map((r) => r.id)}
+                chip={(id) => roomsById[id]?.name}
+                toGrid={(id) => (roomsById[id] ? { content: roomContent(id), name: roomsById[id]!.name } : null)}
+                onDragStart={() => setRoomMenu(null)}
+                justDragged={roomDragged}
+                onMove={(id, before) => {
+                  moveRoom(id, before);
+                  sayRoom(id);
+                }}
+                row={(id, lineBefore) => {
+                  const r = roomsById[id]!;
+                  return (
+                    <InGridRow
+                      key={id}
+                      item={roomItem(id)}
+                      row={(mark, markId) => (
+                        <SortRow
+                          id={id}
+                          type="room"
+                          lineBefore={lineBefore}
+                          on={view === "rooms" && activeRoom === id}
+                          name={r.name}
+                          title={view === "grids" ? "Drag onto a pane, or to reorder" : "Drag to reorder"}
+                          describedBy={markId ? `${roomHint} ${markId}` : roomHint}
+                          more={`${r.name} options`}
+                          register={(el) => (el ? roomRows.current.set(id, el) : roomRows.current.delete(id))}
+                          onOpen={() => !roomDragged.current && openFromRow(roomContent(id), () => void openRoom(id))}
+                          onNudge={(by) => nudgeRoomBy(id, by)}
+                          onMenu={(at, from) => setRoomMenu({ id, at, from })}
+                        >
+                          {mark}
+                          <RoomMarks room={r} />
+                          {view === "rooms" && activeRoom === id && <JumpKey kind="room" id={id} />}
+                        </SortRow>
+                      )}
+                    />
+                  );
                 }}
               />
+              <span className="sr-only" aria-live="polite">
+                {roomSaid}
+              </span>
+              {roomMenu && roomsById[roomMenu.id] && (
+                <Menu
+                  label={`${roomsById[roomMenu.id]!.name} options`}
+                  at={roomMenu.at}
+                  entries={[
+                    { kind: "item", label: "Open", onSelect: () => void openRoom(roomMenu.id) },
+                    putInGrid(roomContent(roomMenu.id)),
+                    { kind: "separator" },
+                    { kind: "item", label: "Details…", onSelect: () => useUi.getState().setRoomDetails({ room: roomMenu.id, rename: false }) },
+                    { kind: "item", label: "Rename…", onSelect: () => useUi.getState().setRoomDetails({ room: roomMenu.id, rename: true }) },
+                    { kind: "item", label: "Mark all read", onSelect: () => void markRoomRead(roomMenu.id).catch(useDesk.getState().fail) },
+                    {
+                      kind: "item",
+                      label: "Notifications",
+                      submenu: NOTIFY_LEVELS.map((l) => ({
+                        kind: "item" as const,
+                        label: `${levelOf({ kind: "room", room: roomMenu.id }) === l.id ? "✓ " : ""}${l.label}`,
+                        onSelect: () => setLevel({ kind: "room", room: roomMenu.id }, l.id),
+                      })),
+                    },
+                    { kind: "separator" },
+                    { kind: "item", label: "Delete room…", onSelect: () => setDeletingRoom(roomMenu.id) },
+                  ]}
+                  onClose={(refocus) => {
+                    if (refocus) roomMenu.from?.focus();
+                    setRoomMenu(null);
+                  }}
+                />
+              )}
+            </SideSection>
+            {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
+            <BoardsSection />
+            <CalendarsSection />
+            <AppsSection />
+            <LibraryRow />
+          </div>
+          <SidebarGroups onNewSession={onNewSession} onSearchSaid={onSearchSaid} />
+          <div className="side-rest" hidden={searching}>
+            <EndedSection />
+            {view === "grids" && (
+              <p className="faint small side-hint">Drag a room, board, session or agent from here onto a pane. Hold ⇧ to drop it in the next free place.</p>
             )}
-          </SideSection>
-          {deletingRoom && roomsById[deletingRoom] && <DeleteRoom room={roomsById[deletingRoom]!} onClose={() => setDeletingRoom(null)} />}
-          <BoardsSection />
-          <CalendarsSection />
-          <AppsSection />
-          <LibraryRow />
-          <SidebarGroups onNewSession={onNewSession} />
-          <EndedSection />
-          {view === "grids" && (
-            <p className="faint small side-hint">Drag a room, board, session or agent from here onto a pane. Hold ⇧ to drop it in the next free place.</p>
-          )}
+          </div>
         </div>
         <span className="side-fade side-fade-top" aria-hidden="true" />
         <span className="side-fade side-fade-bottom" aria-hidden="true" />
       </div>
+      <FindNeeds />
       <div className="side-foot" data-open={footOpen || undefined}>
         {!footOpen && (
           <div className="side-mini" role="toolbar" aria-label="Quick actions">

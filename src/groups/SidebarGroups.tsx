@@ -45,6 +45,11 @@ import { setAgentLevel } from "../notices/mutes";
 import { MutedMark } from "../session/MutedMark";
 import { sessionNotifications } from "../session/notifications";
 import { levelOf, NOTIFY_LEVELS } from "../unread/prefs";
+import { useBoard } from "../board/store";
+import { ticketOfRow } from "../board/rowTicket";
+import { homeShort } from "../ui/paths";
+import { Hits, MoreFound, NoneFound } from "./FindParts";
+import { findIn, foldFound, publishFound, rowPress, sectionsOf, sought, useFind, whyOf, type Findable } from "./find";
 import { useSessionNames } from "./names";
 import { ChargeBadge } from "../crew/ChargeBadge";
 import { SessionTicketChip } from "../board/TicketChip";
@@ -182,7 +187,7 @@ export const HOVER_MS = 150;
  *  One that's showing in a grid is shown there when clicked. In the Grids
  *  view, the one whose pane has focus is lit, and hovering one points out
  *  its panes. */
-export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string) => void } = {}) {
+export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (group: string) => void; /** Searches what was said (⌘K), offered when no session matches. */ onSearchSaid?: () => void } = {}) {
   const { sessions, openId, view, activeRoom, engines } = useDesk(
     useShallow((s) => ({ sessions: s.sessions, openId: s.openId, view: s.view, activeRoom: s.activeRoom, engines: s.engines })),
   );
@@ -244,6 +249,12 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   const bulk = isBulk({ keys: picked });
   const [asked, setAsked] = useState<"close" | "remove" | null>(null);
   const groupsOpen = useSections((s) => !s.closed.groups);
+  // What the sidebar's Find a session holds: while there is any, only what
+  // answers it is drawn, and nothing of how the sidebar is kept changes.
+  const q = useFind(sought);
+  const finding = q !== "";
+  const find = useFind(useShallow((s) => ({ at: s.at, more: s.more, needs: s.needs, folded: s.folded })));
+  const tickets = useBoard((s) => (q ? s.tickets : null));
 
   const items = new Map<ItemKey, Item>();
   for (const a of roster) items.set(agentItem(a), { key: agentItem(a), kind: "agent", agent: a });
@@ -274,9 +285,69 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
    *  be reached. */
   const closable = (item: Item | undefined): item is Extract<Item, { kind: "session" }> =>
     item?.kind === "session" && !awayWord(machineOf(item.session));
+  const hubLabel = (id: string) => hubs.find((h) => h.id === id)?.label ?? id;
+  const nameOf = (item: Item | undefined): string =>
+    !item
+      ? ""
+      : item.kind === "agent"
+        ? item.agent.name
+        : item.kind === "away"
+          ? item.seen.displayName || item.seen.name
+          : (names[sessionKey(item.session)] ?? item.session.name);
+  const groupName = (id: string) => shown.find((g) => g.id === id)?.name ?? "";
+  /** The group each item sits in, as shown. */
+  const groupOfItem = new Map<ItemKey, string>();
+  for (const g of shown) for (const key of g.items) groupOfItem.set(key, g.id);
+
+  // ── Finding ────────────────────────────────────────────────────────────
+
+  const aboutOf = (key: ItemKey): Findable | null => {
+    const item = items.get(key);
+    if (!item) return null;
+    const name = nameOf(item);
+    const inGroup = groupOfItem.get(key) ?? UNGROUPED;
+    const group = inGroup === UNGROUPED ? null : groupName(inGroup);
+    if (item.kind === "agent") {
+      const local = hubs.find((h) => h.id === item.agent.hubId)?.local;
+      return { name, title: null, group, place: local ? null : hubLabel(item.agent.hubId), folder: null, was: null };
+    }
+    const machine = machineOfRow(item);
+    const hubName = item.kind === "away" ? item.seen.name : item.session.name;
+    return {
+      name,
+      title: ticketOfRow(tickets ?? {}, name, hubName, item.kind === "session" ? item.session : null),
+      group,
+      place: machine === LOCAL ? null : (machines.find((m) => m.id === machine)?.name ?? machine),
+      folder: item.kind === "session" ? homeShort(item.session.cwd) : null,
+      was: hubName === name ? null : hubName,
+    };
+  };
+  const found = finding ? findIn(q, shown, aboutOf) : null;
+  /** The sessions that need you and aren't among those found. */
+  const hiddenNeeds: ItemKey[] = [];
+  if (found) {
+    const here = new Set(find.more ? [...found.matches, ...found.more] : found.matches);
+    for (const key of groupOfItem.keys()) {
+      const item = items.get(key);
+      if (!here.has(key) && item?.kind === "session" && !awayWord(machineOf(item.session)) && waitsOnYou(item.session)) hiddenNeeds.push(key);
+    }
+  }
+  const needsShown = find.needs && hiddenNeeds.length > 0;
+  /** The groups drawn: all of them, or while finding those with a match,
+   *  holding only theirs and open unless folded here. */
+  const sections = found
+    ? sectionsOf(shown, new Set(needsShown ? hiddenNeeds : found.matches)).map((s) => ({ ...s, name: groupName(s.id), collapsed: find.folded.has(s.id) }))
+    : shown.map((g) => ({ ...g, of: g.items.length }));
+  const mentioned = found && !needsShown ? found.more : [];
   /** The rows in sight, in the order the sidebar shows them: those that
    *  can be picked. */
-  const visible = groupsOpen ? shown.filter((g) => !g.collapsed).flatMap((g) => g.items) : [];
+  const visible = groupsOpen || finding ? [...sections.filter((g) => !g.collapsed).flatMap((g) => g.items), ...(find.more ? mentioned : [])] : [];
+  // The row selected: the one moved to, else the one started on for this
+  // text, which rows joining above it don't move.
+  const started = useRef<{ q: string; needs: boolean; key: ItemKey | null } | null>(null);
+  const inSight = (key: ItemKey | null | undefined): ItemKey | null => (key && visible.includes(key) ? key : null);
+  const keptStart = started.current?.q === q && started.current.needs === needsShown ? started.current.key : null;
+  const selectedKey = found ? (inSight(find.at) ?? inSight(keptStart) ?? (needsShown ? null : inSight(found.first)) ?? visible[0] ?? null) : null;
   const visibleRows = visible.join("\n");
   useEffect(() => showRows(visibleRows ? visibleRows.split("\n") : []), [visibleRows]);
   useEffect(() => {
@@ -290,25 +361,12 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   useEffect(() => {
     if (!bulk) setMenu((m) => (m?.kind === "bulk" ? null : m));
   }, [bulk]);
-  /** The group each item sits in, as shown. */
-  const groupOfItem = new Map<ItemKey, string>();
-  for (const g of shown) for (const key of g.items) groupOfItem.set(key, g.id);
 
   // The item the focused pane of the grid the Grids view shows is (see
   // `itemOf`), while that pane is laid out; none in any other view.
   const focusedItem = view === "grids" && focusedPane?.rect ? itemOf(sessions, focusedPane.content) : null;
   const inFocus = focusedItem && items.has(focusedItem) ? focusedItem : null;
 
-  const hubLabel = (id: string) => hubs.find((h) => h.id === id)?.label ?? id;
-  const nameOf = (item: Item | undefined): string =>
-    !item
-      ? ""
-      : item.kind === "agent"
-        ? item.agent.name
-        : item.kind === "away"
-          ? item.seen.displayName || item.seen.name
-          : (names[sessionKey(item.session)] ?? item.session.name);
-  const groupName = (id: string) => shown.find((g) => g.id === id)?.name ?? "";
   /** Whether `item`'s row is the one open. */
   const isOn = (item: Item): boolean =>
     item.kind === "away"
@@ -367,10 +425,15 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   // again.
   const litBefore = useRef<ItemKey | null>(null);
   const scrollTo = useRef<ItemKey | null>(null);
+  /** The row opened from what was found, until its pane has focus. */
+  const openedFound = useRef<ItemKey | null>(null);
   useEffect(() => {
     if (inFocus === litBefore.current) return;
     litBefore.current = inFocus;
-    if (!inFocus) return;
+    const fromFind = openedFound.current === inFocus;
+    openedFound.current = null;
+    // Found, or come to while finding: the groups stay as they were kept.
+    if (!inFocus || finding || fromFind) return;
     const group = shown.find((g) => g.items.includes(inFocus));
     if (group) setSectionOpen("groups", true);
     if (group?.collapsed) collapseGroup(group.id, false);
@@ -504,7 +567,11 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
 
   const moveTo = (key: ItemKey, to: string) => placeIn(key, to, null, (next) => `Moved ${nameOf(items.get(key))} to ${where(next, key)}`);
 
+  /** Found rows aren't in the order kept, so none is worked out from them. */
+  const FINDING_STAYS = "Clear Find a session to move things";
+
   const nudge = (key: ItemKey, by: -1 | 1) => {
+    if (finding) return setSaid(FINDING_STAYS);
     const now = currentLayout();
     const t = nudgeTarget(now, present, key, by);
     if (!t) return setSaid(by < 0 ? "Already at the top" : "Already at the bottom");
@@ -512,6 +579,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   };
 
   const nudgeGroupBy = (id: string, by: -1 | 1) => {
+    if (finding) return setSaid(FINDING_STAYS);
     const now = currentLayout();
     const t = nudgeGroupTarget(now, id, by);
     if (!t) return setSaid(by < 0 ? "Already the first group" : "Already the last group");
@@ -695,15 +763,20 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   // What the rows do: one set of functions for as long as the sidebar is
   // here, each doing what it does now, so a row is drawn again only when
   // what it shows changes, not for every session's event.
-  const latest = useRef<RowActions | null>(null);
+  const latest = useRef<(RowActions & { opens: (key: ItemKey) => boolean }) | null>(null);
   useLayoutEffect(() => {
     latest.current = {
+      opens: (key) => {
+        const item = items.get(key);
+        return !!item && item.kind !== "away";
+      },
       open: (key) => {
         hover(null);
         const item = items.get(key);
         if (item && !justDragged.current) {
           stageWanted();
           openItem(item);
+          if (finding && key !== inFocus && useDesk.getState().view === "grids") openedFound.current = key;
         }
       },
       startRename: (key) => {
@@ -738,6 +811,50 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
       },
     };
   });
+  // What the field is told, and how it presses a row.
+  useLayoutEffect(() => {
+    if (!found) {
+      started.current = null;
+      publishFound(null);
+      return;
+    }
+    started.current = { q, needs: needsShown, key: selectedKey };
+    const item = selectedKey ? items.get(selectedKey) : undefined;
+    publishFound({
+      order: visible,
+      selected: selectedKey,
+      says: item ? [nameOf(item), groupName(groupOfItem.get(item.key)!), metaOf(item)].filter(Boolean).join(", ") : "",
+      count: needsShown ? hiddenNeeds.length : found.matches.length + (find.more ? found.more.length : 0),
+      hiddenNeeds: hiddenNeeds.length,
+      needsShown,
+    });
+  });
+  useEffect(() => {
+    rowPress.current = (key) => {
+      const el = rows.current.get(key);
+      if (!el || latest.current?.opens(key) !== true) return false;
+      el.click();
+      return true;
+    };
+    return () => {
+      rowPress.current = null;
+      publishFound(null);
+    };
+  }, []);
+  // New text starts at the top; the row selected is kept in sight.
+  const scrolledFor = useRef("");
+  const foundTop = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const list = `${q}\n${needsShown}`;
+    const fresh = scrolledFor.current !== list;
+    scrolledFor.current = list;
+    if (!finding) return;
+    const el = selectedKey ? rows.current.get(selectedKey) : null;
+    const scroller = (el ?? foundTop.current)?.closest(".side-scroll");
+    if (fresh && scroller) scroller.scrollTop = 0;
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [q, finding, needsShown, selectedKey]);
+
   const [rowActions] = useState<RowActions>(() => ({
     open: (key) => latest.current?.open(key),
     startRename: (key) => latest.current?.startRename(key),
@@ -877,16 +994,21 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
     ];
   };
 
-  const clearing: MenuEntry = { kind: "item", label: "Clear finished sessions…", onSelect: () => askLifecycle({ kind: "clear" }) };
+  // Every finished session, in sight or not: not offered while finding.
+  const clearing: MenuEntry[] = finding ? [] : [{ kind: "item", label: "Clear finished sessions…", onSelect: () => askLifecycle({ kind: "clear" }) }];
   /** Picks every row of group `id`, opening it to show them. */
   const selecting = (id: string): MenuEntry[] => {
-    const g = shown.find((x) => x.id === id);
+    const g = sections.find((x) => x.id === id);
     return g?.items.length
       ? [
           {
             kind: "item",
-            label: `Select all in ${g.name}`,
+            label: finding ? `Select the ${g.items.length} found in ${g.name}` : `Select all in ${g.name}`,
             onSelect: () => {
+              if (finding) {
+                if (g.collapsed) foldFound(id);
+                return selectAll(g.items);
+              }
               setSectionOpen("groups", true);
               if (g.collapsed) collapseGroup(id, false);
               selectAll(g.items);
@@ -916,7 +1038,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   };
   const groupMenu = (id: string): MenuEntry[] =>
     id === UNGROUPED
-      ? [...starting(id), ...(onNewSession ? [{ kind: "separator" as const }] : []), ...selecting(id), clearing]
+      ? [...starting(id), ...(onNewSession ? [{ kind: "separator" as const }] : []), ...selecting(id), ...clearing]
       : [
           ...starting(id),
           ...choosing(id),
@@ -926,7 +1048,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
           { kind: "item", label: "Delete group", onSelect: () => removeGroup(id) },
           { kind: "separator" },
           ...selecting(id),
-          clearing,
+          ...clearing,
         ];
 
   const closeMenu = useCallback(
@@ -948,7 +1070,8 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
 
   const dropFor = (op: Operation): Drop | null => {
     const { source, target } = op;
-    if (!source || !target) return null;
+    // While finding, rows still go onto a grid's pane, never into an order.
+    if (!source || !target || finding) return null;
     const rect = target.element?.getBoundingClientRect();
     const upper = rect ? op.position.current.y < rect.top + rect.height / 2 : true;
     return dropAt(layout, shown, end(source), end(target), upper);
@@ -961,6 +1084,38 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
   const outside = (group: string, before: ItemKey | null): ItemKey | null => {
     const rows = shown.find((g) => g.id === group)?.items ?? [];
     return before === null ? null : (rows.slice(rows.indexOf(before)).find((key) => !picked.has(key)) ?? null);
+  };
+
+  /** `key`'s row, in its group (`grouped`) or in the list of those that only
+   *  mention what is looked for. */
+  const itemRow = (key: ItemKey, lineBefore: boolean, grouped: boolean) => {
+    const item = items.get(key)!;
+    const about = finding ? aboutOf(key) : null;
+    const at = selectedKey === key;
+    return (
+      <ItemRow
+        key={key}
+        item={item}
+        name={nameOf(item)}
+        badge={itemBadge(key, badges)}
+        hint={`${hint}-${item.kind}`}
+        lineBefore={lineBefore}
+        lit={inFocus === key}
+        away={item.kind !== "agent" && !!awayWord(machineOfRow(item))}
+        on={isOn(item)}
+        meta={metaOf(item)}
+        boss={bossOf(item)}
+        title={item.kind === "agent" ? titleOf(item) : `${nameOf(item)} · ${titleOf(item)}`}
+        editing={editing?.kind === "session" && editing.key === key}
+        register={register}
+        actions={rowActions}
+        removable={closable(item) || (bulk && picked.has(key))}
+        selected={bulk ? picked.has(key) : undefined}
+        q={finding ? q : undefined}
+        why={about ? (whyOf(q, about, grouped) ?? (at ? about.title : null)) : null}
+        at={at}
+      />
+    );
   };
 
   return (
@@ -1009,7 +1164,8 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
       <SideSection
         id="groups"
         label="Groups"
-        className="groups"
+        bare={finding}
+        className={finding ? "groups finding" : "groups"}
         newLabel="New group"
         onNew={() => newGroup()}
         badge={badgeOfGroup(shown.flatMap((g) => g.items.map((key) => itemBadge(key, badges))))}
@@ -1025,18 +1181,21 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
           />
         )}
         <span id={`${hint}-session`} className="sr-only">
-          Alt+Up and Alt+Down move it. F2 renames. Delete removes it. Shift+F10 opens its menu.
+          {!finding && "Alt+Up and Alt+Down move it. "}F2 renames. Delete removes it. Shift+F10 opens its menu.
         </span>
         <span id={`${hint}-agent`} className="sr-only">
-          Alt+Up and Alt+Down move it. Shift+F10 opens its menu.
+          {!finding && "Alt+Up and Alt+Down move it. "}Shift+F10 opens its menu.
         </span>
         <span id={`${hint}-group`} className="sr-only">
-          Alt+Up and Alt+Down move the group. F2 renames it. Shift+F10 opens its options.
+          {!finding && "Alt+Up and Alt+Down move the group. "}F2 renames it. Shift+F10 opens its options.
         </span>
-        {shown.map((g) => (
+        <span ref={foundTop} hidden />
+        {found && !found.matches.length && !needsShown && <NoneFound text={q} onSearchSaid={onSearchSaid} />}
+        {sections.map((g) => (
           <GroupSection
             key={g.id}
             group={g}
+            of={finding ? g.of : undefined}
             boss={g.id === UNGROUPED ? null : groupBoss(g.id)}
             sealed={g.id !== UNGROUPED && isSealed(manager, g.id) && !bossOfGroup(manager, g.id)}
             onBoss={openBoss}
@@ -1048,7 +1207,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
             badge={badgeOfGroup(g.items.map((key) => itemBadge(key, badges)))}
             editing={editing?.kind === "group" && editing.id === g.id}
             register={register}
-            onToggle={() => collapseGroup(g.id, !g.collapsed)}
+            onToggle={() => (finding ? foldFound(g.id) : collapseGroup(g.id, !g.collapsed))}
             onRename={(name) => {
               setEditing(null);
               if (name !== null) renameGroup(g.id, name);
@@ -1058,33 +1217,14 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
             onNudge={(by) => g.id !== UNGROUPED && nudgeGroupBy(g.id, by)}
             onMenu={(at, from) => setMenu({ kind: "group", id: g.id, at, from })}
           >
-            {g.items.map((key) => {
-              const item = items.get(key)!;
-              const lineBefore = drop?.kind === "item" && drop.group === g.id && drop.before === key && dragging?.kind === "item";
-              return (
-                <ItemRow
-                  key={key}
-                  item={item}
-                  name={nameOf(item)}
-                  badge={itemBadge(key, badges)}
-                  hint={`${hint}-${item.kind}`}
-                  lineBefore={lineBefore}
-                  lit={inFocus === key}
-                  away={item.kind !== "agent" && !!awayWord(machineOfRow(item))}
-                  on={isOn(item)}
-                  meta={metaOf(item)}
-                  boss={bossOf(item)}
-                  title={item.kind === "agent" ? titleOf(item) : `${nameOf(item)} · ${titleOf(item)}`}
-                  editing={editing?.kind === "session" && editing.key === key}
-                  register={register}
-                  actions={rowActions}
-                  removable={closable(item) || (bulk && picked.has(key))}
-                  selected={bulk ? picked.has(key) : undefined}
-                />
-              );
-            })}
+            {g.items.map((key) => itemRow(key, drop?.kind === "item" && drop.group === g.id && drop.before === key && dragging?.kind === "item", true))}
           </GroupSection>
         ))}
+        {mentioned.length > 0 && (
+          <MoreFound text={q} count={mentioned.length} open={find.more}>
+            {mentioned.map((key) => itemRow(key, false, false))}
+          </MoreFound>
+        )}
         <span className="sr-only" aria-live="polite">
           {said}
         </span>
@@ -1156,6 +1296,7 @@ export function SidebarGroups({ onNewSession }: { onNewSession?: (group: string)
 
 function GroupSection({
   group,
+  of,
   boss,
   sealed,
   onBoss,
@@ -1175,6 +1316,8 @@ function GroupSection({
   children,
 }: {
   group: Shown;
+  /** While finding: how many it has in all, `group` holding those found. */
+  of?: number;
   /** Its boss, when it has one. */
   boss: GroupBoss | null;
   /** Closed to everyone but the person, with no boss now. */
@@ -1203,10 +1346,11 @@ function GroupSection({
   const handle = useRef<HTMLSpanElement>(null);
   const toggle = useRef<HTMLButtonElement | null>(null);
   const id = `group:${group.id}`;
-  const drag = useDraggable({ id, type: "group", element: section, handle, disabled: fixed || editing });
+  const drag = useDraggable({ id, type: "group", element: section, handle, disabled: fixed || editing || of !== undefined });
   useDroppable({ id, type: "group", accept: GROUP_ACCEPTS, element: section, collisionPriority: 1 });
   const open = !group.collapsed;
   const listId = useId();
+  const count = of === undefined ? group.items.length : `${group.items.length} of ${of}`;
   return (
     <>
       {dropBefore && <div className="drop-line drop-line-group" aria-hidden="true" />}
@@ -1218,7 +1362,7 @@ function GroupSection({
         data-group={group.id}
       >
         <div className="grp-head">
-          {fixed ? (
+          {fixed || of !== undefined ? (
             <span className="grp-handle" aria-hidden="true" />
           ) : (
             <span ref={handle} className="grp-handle grip" title="Drag to reorder groups" aria-hidden="true">
@@ -1279,11 +1423,11 @@ function GroupSection({
                 // Shown at the header's end; said here, with its name.
                 <span className="sr-only">
                   {" "}
-                  {group.items.length} <Marks badge={badge} />
+                  {count} <Marks badge={badge} />
                 </span>
               ) : (
                 <>
-                  <span className="grp-count">{group.items.length}</span>
+                  <span className="grp-count">{count}</span>
                   <Marks badge={badge} />
                 </>
               )}
@@ -1308,7 +1452,7 @@ function GroupSection({
               )}
               {/* The rest of the header still opens and closes the group. */}
               <span className="grp-tail" aria-hidden="true" onClick={onToggle}>
-                <span className="grp-count">{group.items.length}</span>
+                <span className="grp-count">{count}</span>
                 <Marks badge={badge} />
               </span>
             </>
@@ -1364,6 +1508,9 @@ function ItemRowOf({
   actions,
   removable,
   selected,
+  q,
+  why,
+  at,
 }: {
   item: Item;
   name: string;
@@ -1388,6 +1535,12 @@ function ItemRowOf({
   removable: boolean;
   /** Picked to close with others; undefined while nothing is picked. */
   selected: boolean | undefined;
+  /** What is looked for, marked in what the row says; undefined when nothing is. */
+  q: string | undefined;
+  /** A second line: why it was found, or the selected one's ticket. */
+  why: string | null;
+  /** The one found that Enter opens. */
+  at: boolean;
 }) {
   const key = item.key;
   const session = item.kind === "session" ? item.session : null;
@@ -1406,10 +1559,11 @@ function ItemRowOf({
       collisionPriority={3}
       lineBefore={lineBefore}
       on={on}
-      className={lit ? "in-focus" : ""}
+      className={`${lit ? "in-focus" : ""} ${q === undefined ? "" : "found"} ${at ? "found-at" : ""}`}
       editing={editing && session ? <RenameField label={`Rename ${name}`} initial={name} mono onDone={(n) => actions.rename(key, n)} /> : null}
       lead={item.kind === "agent" ? <AgentMark agent={agentKey(item.agent)} name={name} size="sm" /> : <span className={`dot dot-${dotOf(item, away)}`} aria-hidden="true" />}
       name={name}
+      nameText={q === undefined ? undefined : <Hits q={q} text={name} />}
       nameClass={item.kind === "agent" ? "display" : "mono"}
       meta={
         <>
@@ -1441,6 +1595,16 @@ function ItemRowOf({
         {says && <InGrid id={markId} says={says} />}
         <Marks badge={badge} />
       </span>
+      {at && (
+        <span className="found-enter" aria-hidden="true">
+          ↩
+        </span>
+      )}
+      {why && (
+        <span className="gi-why">
+          <Hits q={q ?? ""} text={why} />
+        </span>
+      )}
     </SortRow>
   );
 }

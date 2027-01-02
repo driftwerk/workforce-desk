@@ -81,6 +81,7 @@ import { ThreadsDock, useOtherColumns, useThreadPanel, useThreadsLayout } from "
 import { coversMain, ThreadsPlace } from "../threads/layout";
 import { SearchMemory } from "../memory/SearchMemory";
 import { LifecycleDialogs } from "../session/LifecycleDialogs";
+import { useFindShortcut } from "../groups/FindParts";
 import { Sidebar } from "./Sidebar";
 import { NoticesView } from "../notices/NoticesView";
 import { NeedsView } from "../needs/NeedsView";
@@ -367,6 +368,7 @@ export function App() {
     setSectionOpen("grids", true);
     newTerminalHere();
   });
+  useFindShortcut();
   useAppShortcut("reload", reloadDesk);
   useAppShortcut("settings", () => (useUi.getState().settings ? closeSettings() : openSettings()));
   useAppShortcut("stopAnswer", stopNearest, true, { fromFields: false });
@@ -493,6 +495,7 @@ export function App() {
                 onNewRoom={() => setNewRoom(true)}
                 onNewCrew={() => setNewCrew(true)}
                 onSettings={() => openSettings()}
+                onSearchSaid={() => setRecalling(true)}
               />
             </ErrorBoundary>
             <Stage
