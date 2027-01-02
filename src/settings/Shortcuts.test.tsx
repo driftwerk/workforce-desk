@@ -15,7 +15,11 @@ beforeEach(() => {
   useShortcuts.setState({ status: { pushToTalk: { state: "off" }, ask: { state: "off" } }, recording: false });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // Here, so a test that stops early doesn't leave its platform to the next.
+  useHost.setState(DEFAULT_HOST);
+});
 
 const recorder = (name: string) => screen.getByRole("button", { name: `${name} shortcut` });
 const keys = (init: KeyboardEventInit) => fireEvent.keyDown(window, init);
@@ -44,10 +48,10 @@ describe("Keyboard shortcuts", () => {
     expect(screen.getAllByText(/In a terminal/).map((e) => e.textContent)).toEqual([
       "In a terminal: Ctrl+Shift+N (the shell keeps Ctrl+N)",
       "In a terminal: Ctrl+Shift+T (the shell keeps Ctrl+T)",
+      "In a terminal: Ctrl+Shift+P (the shell keeps Ctrl+P)",
       "In a terminal: Ctrl+Shift+R (the shell keeps Ctrl+R)",
       "In a terminal: Ctrl+Shift+S (the shell keeps Ctrl+S)",
     ]);
-    useHost.setState(DEFAULT_HOST);
   });
 
   it("records a combo and shows it where Calls mentions it", () => {
