@@ -60,6 +60,7 @@ export function SideSection({
   badge,
   marks,
   title,
+  bare = false,
   children,
 }: {
   id: SectionId;
@@ -78,56 +79,61 @@ export function SideSection({
   marks?: ReactNode;
   /** The header's tooltip, as "Boards (⌘B)". */
   title?: string;
+  /** Only what it lists, without its header and whether or not it is closed
+   *  (which stays as it was). */
+  bare?: boolean;
   children: ReactNode;
 }) {
-  const open = useSections((s) => !s.closed[id]);
+  const open = useSections((s) => !s.closed[id]) || bare;
   const body = useId();
   const plus = useRef<HTMLButtonElement>(null);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <div className={`side-section ${className}`.trim()} role="region" aria-label={label}>
-      <span className="side-label side-label-action side-head">
-        <button type="button" className="side-toggle" title={title} aria-expanded={open} aria-controls={open ? body : undefined} onClick={() => setSectionOpen(id, !open)}>
-          <span className={`grp-chevron ${open ? "open" : ""}`} aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <path d="M3 2l4 3-4 3" />
-            </svg>
-          </span>
-          <span className="side-toggle-name">{label}</span>
-          {!open && (marks ?? (badge && <Marks badge={badge} />))}
-        </button>
-        {newLabel && (
-          <button
-            ref={plus}
-            type="button"
-            className="icon-btn-sm"
-            aria-label={newLabel}
-            title={newLabel}
-            aria-haspopup={newMenu ? "menu" : undefined}
-            aria-expanded={newMenu ? !!menuAt : undefined}
-            onClick={() => {
-              // What's made shows in it.
-              setSectionOpen(id, true);
-              if (!newMenu) return onNew?.();
-              const r = plus.current?.getBoundingClientRect();
-              setMenuAt({ x: r?.left ?? 0, y: r?.bottom ?? 0 });
-            }}
-          >
-            <Plus />
+      {!bare && (
+        <span className="side-label side-label-action side-head">
+          <button type="button" className="side-toggle" title={title} aria-expanded={open} aria-controls={open ? body : undefined} onClick={() => setSectionOpen(id, !open)}>
+            <span className={`grp-chevron ${open ? "open" : ""}`} aria-hidden="true">
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M3 2l4 3-4 3" />
+              </svg>
+            </span>
+            <span className="side-toggle-name">{label}</span>
+            {!open && (marks ?? (badge && <Marks badge={badge} />))}
           </button>
-        )}
-        {newMenu && menuAt && (
-          <Menu
-            label={newLabel ?? label}
-            at={menuAt}
-            entries={newMenu}
-            onClose={(refocus) => {
-              if (refocus) plus.current?.focus();
-              setMenuAt(null);
-            }}
-          />
-        )}
-      </span>
+          {newLabel && (
+            <button
+              ref={plus}
+              type="button"
+              className="icon-btn-sm"
+              aria-label={newLabel}
+              title={newLabel}
+              aria-haspopup={newMenu ? "menu" : undefined}
+              aria-expanded={newMenu ? !!menuAt : undefined}
+              onClick={() => {
+                // What's made shows in it.
+                setSectionOpen(id, true);
+                if (!newMenu) return onNew?.();
+                const r = plus.current?.getBoundingClientRect();
+                setMenuAt({ x: r?.left ?? 0, y: r?.bottom ?? 0 });
+              }}
+            >
+              <Plus />
+            </button>
+          )}
+          {newMenu && menuAt && (
+            <Menu
+              label={newLabel ?? label}
+              at={menuAt}
+              entries={newMenu}
+              onClose={(refocus) => {
+                if (refocus) plus.current?.focus();
+                setMenuAt(null);
+              }}
+            />
+          )}
+        </span>
+      )}
       {open && (
         <div id={body} className="side-section-body">
           {children}

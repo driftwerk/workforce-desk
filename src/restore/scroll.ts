@@ -8,8 +8,9 @@ const WAIT_MS = 4000;
 /** A ref for a scrolling pane whose position is kept as `pane` and put back
  *  when it mounts — once its content (read from the hub, often after it
  *  mounts) is tall enough, and unless it has been scrolled meanwhile. With
- *  `pane` null, nothing is kept. */
-export function useSavedScroll<T extends HTMLElement>(pane: string | null): (el: T | null) => void {
+ *  `pane` null, nothing is kept; while `paused` says so, what was kept stays
+ *  (the pane shows something else for a while). */
+export function useSavedScroll<T extends HTMLElement>(pane: string | null, paused?: () => boolean): (el: T | null) => void {
   const el = useRef<T | null>(null);
   const cleanup = useRef<(() => void) | null>(null);
   useEffect(() => () => cleanup.current?.(), []);
@@ -24,6 +25,7 @@ export function useSavedScroll<T extends HTMLElement>(pane: string | null): (el:
       let frame = 0;
       const started = Date.now();
       const tryRestore = () => {
+        if (paused?.()) restoring = false;
         if (!restoring) return;
         if (node.scrollHeight - node.clientHeight >= target) {
           node.scrollTop = target;
@@ -37,7 +39,7 @@ export function useSavedScroll<T extends HTMLElement>(pane: string | null): (el:
         // A scroll Desk didn't make ends the wait.
         if (restoring && Math.abs(node.scrollTop - target) > 1) restoring = false;
         clearTimeout(timer);
-        timer = setTimeout(() => useUi.getState().setScroll(pane, Math.round(node.scrollTop)), SETTLE_MS);
+        timer = setTimeout(() => !paused?.() && useUi.getState().setScroll(pane, Math.round(node.scrollTop)), SETTLE_MS);
       };
       node.addEventListener("scroll", onScroll, { passive: true });
       cleanup.current = () => {
@@ -46,7 +48,7 @@ export function useSavedScroll<T extends HTMLElement>(pane: string | null): (el:
         node.removeEventListener("scroll", onScroll);
       };
     },
-    [pane],
+    [pane, paused],
   );
 }
 

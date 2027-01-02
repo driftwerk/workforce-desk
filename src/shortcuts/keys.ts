@@ -72,6 +72,13 @@ export const SHORTCUTS = [
     keys: "Shift+Primary+Enter",
     scope: "app",
   },
+  {
+    id: "findSession",
+    name: "Find a session",
+    about: "Puts you in the sidebar’s Find a session field, which shows only the sessions and agents that match what you type.",
+    keys: "Primary+P",
+    scope: "app",
+  },
   { id: "settings", name: "Settings", about: "Opens Settings, and goes back to your desk.", keys: "Primary+Comma", scope: "app" },
   {
     id: "reload",

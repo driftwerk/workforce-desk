@@ -64,6 +64,12 @@ for (const s of shots) {
   console.log(file);
 }
 ws.close();
-chrome.kill();
+chrome.kill("SIGKILL");
 await wait(300);
-rmSync(profile, { recursive: true, force: true });
+try {
+  rmSync(profile, { recursive: true, force: true });
+} catch {
+  // Chrome's helpers may still be writing to it: the system clears it.
+}
+// They can keep its pipes open too, so this doesn't wait on them.
+process.exit(0);

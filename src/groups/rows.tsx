@@ -80,6 +80,7 @@ export function SortRow({
   editing,
   lead,
   name,
+  nameText,
   nameClass = "",
   meta,
   title,
@@ -112,6 +113,8 @@ export function SortRow({
   /** A dot or a mark before the name. */
   lead?: ReactNode;
   name: string;
+  /** The name as drawn, when it is more than its words (a part marked). */
+  nameText?: ReactNode;
   nameClass?: string;
   meta?: ReactNode;
   title?: string;
@@ -204,7 +207,7 @@ export function SortRow({
           >
             <Grip />
             {lead}
-            <span className={`gi-name ${nameClass}`}>{name}</span>
+            <span className={`gi-name ${nameClass}`}>{nameText ?? name}</span>
             {meta}
             {children}
           </button>

@@ -134,7 +134,7 @@ describe("Sidebar", () => {
     sidebar();
     const boards = screen.getByRole("region", { name: "Boards" });
     // In the middle with Dashboards, Grids, Rooms and Groups, after Rooms; no row at the top.
-    const regions = [...document.querySelectorAll(".side-scroll > [role=region]")].map((r) => r.getAttribute("aria-label"));
+    const regions = [...document.querySelectorAll(".side-scroll [role=region]")].map((r) => r.getAttribute("aria-label"));
     expect(regions).toEqual(["Dashboards", "Grids", "Rooms", "Boards", "Groups"]);
     expect(within(document.querySelector<HTMLElement>(".side-top")!).queryByRole("button", { name: /^Board/ })).toBeNull();
     // The same + as Rooms' and Groups'.
@@ -303,7 +303,7 @@ describe("Sidebar", () => {
     expect(within(top as HTMLElement).queryByRole("button", { name: /^Dashboard/ })).toBeNull();
     // Needs you is a row at the top, always, even while nothing needs you.
     expect(within(top as HTMLElement).getByRole("button", { name: /^Needs you/ })).toBeTruthy();
-    const sections = [...middle.querySelectorAll<HTMLElement>(":scope > [role=region]")].map((r) => r.getAttribute("aria-label"));
+    const sections = [...middle.querySelectorAll<HTMLElement>(":scope > .side-rest > [role=region]")].map((r) => r.getAttribute("aria-label"));
     expect(sections.slice(0, 2)).toEqual(["Dashboards", "Grids"]);
     // No tabs: one sidebar, whatever the main area shows.
     expect(container.querySelector("[role=tablist]")).toBeNull();
