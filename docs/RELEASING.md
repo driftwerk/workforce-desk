@@ -48,8 +48,8 @@ hub keeps memories in SQLite; then it moves them into the store, once.
      architecture): its three sidecars (`scripts/build-sidecars.sh`), then
      the app with `tauri build --target <arch>`. The hub is the hub CI's
      build of `hub.ref` (driftwerk/workforce `desk-bins.yml`, run on every
-     push to its main with Desk's own `scripts/hub-bin.sh`), fetched with its
-     provenance checked and used only when its recipe is this checkout's;
+     push to its main with Desk's own `scripts/hub-bin.sh`), taken only from
+     that push's run, fetched with its provenance checked and used only when its recipe is this checkout's;
      otherwise it is built here, as before. vellev's build is kept in the
      Actions cache while `vellev.ref` and its build don't change. vellev
      embeds with ONNX Runtime, which `ort` ships prebuilt for Apple Silicon

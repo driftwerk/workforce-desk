@@ -67,7 +67,8 @@ jobs:
       - run: cargo deny check licenses
 
   # The scripts' own tests: the security scan's (what it checks, and what
-  # counts as action), and the nightly's, which this workflow runs too.
+  # counts as action), the nightly's, which this workflow runs too, and which
+  # prebuilt hub a release takes.
   scripts:
     name: Workflow script tests
     runs-on: ubuntu-latest
@@ -82,6 +83,7 @@ jobs:
           python3 -I .github/scripts/test_nightly.py
           python3 -I .github/scripts/test_report_issue.py
           python3 -I .github/scripts/test_ios_speech.py
+          python3 -I .github/scripts/test_hub_bin.py
 
   # The phone app's own workspace, which Desk's builds never compile.
   mobile-link:
