@@ -3,6 +3,7 @@
 //! requests failed together, and at most one every [`GAP`]. On Windows a
 //! read asks WSL, so a hub that is down must not have every retry read.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,7 @@ pub struct Reread {
     gap: Duration,
     /// When it last read; held while a read runs, so those that ask then
     /// wait for it rather than read too.
-    last: tokio::sync::Mutex<Option<Instant>>,
+    last: Arc<tokio::sync::Mutex<Option<Instant>>>,
     /// A socket couldn't reach the hub: the next socket reads first.
     stale: AtomicBool,
 }
@@ -28,7 +29,7 @@ impl Reread {
     pub fn every(gap: Duration) -> Self {
         Self {
             gap,
-            last: tokio::sync::Mutex::new(None),
+            last: Arc::default(),
             stale: AtomicBool::new(false),
         }
     }
@@ -46,6 +47,22 @@ impl Reread {
         true
     }
 
+    /// [`Self::run`] of a `read` that blocks, and so runs on once whoever
+    /// asked for it stops waiting: until it ends, no other is started.
+    pub async fn run_blocking(&self, read: impl FnOnce() + Send + 'static) -> bool {
+        let mut last = Arc::clone(&self.last).lock_owned().await;
+        if last.is_some_and(|t| t.elapsed() < self.gap) {
+            return false;
+        }
+        self.stale.store(false, Ordering::SeqCst);
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            read();
+            *last = Some(Instant::now());
+        })
+        .await;
+        true
+    }
+
     /// Said from a socket's handshake that couldn't connect.
     pub fn mark_stale(&self) {
         self.stale.store(true, Ordering::SeqCst);
@@ -59,7 +76,6 @@ impl Reread {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
 
     #[tokio::test]

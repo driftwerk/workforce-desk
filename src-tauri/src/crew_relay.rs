@@ -22,11 +22,23 @@
 //!   its outcome isn't known yet.
 //! - **Sent again with the same id**, never a new one: the machine records
 //!   each call by its id and never does one twice.
-//! - **Bounded:** at most [`MOST_IN_FLIGHT`] calls at once, and
-//!   [`MOST_PER_MACHINE`] to one machine, so a slow one never holds up the
-//!   others. A call waits for its turn within its time: until the hub's
-//!   time left for it (`leftMs`, as it was taken), less a margin, or
-//!   [`Timing::carry_for`].
+//! - **Bounded:** each kind of call ([`Kind`]) has [`MOST_PER_MACHINE`]
+//!   turns to one machine, so a slow one never holds up the others. Of plain
+//!   calls, and of decisions, at most [`MOST_IN_FLIGHT`] are carried at once
+//!   to all machines (16 together). Takes have those turns for each group
+//!   there, and no bound among machines, so neither a stalled machine nor
+//!   another group's takes hold up a group's: at most 6 calls to one machine
+//!   at once, and 6 for each group with a boss from here. A call waits
+//!   for its turn within its time: until the hub's time left for it
+//!   (`leftMs`, as it was taken), less a margin, or [`Timing::carry_for`].
+//! - **The home's word goes in turns of its own**: a machine counts Act
+//!   fully as on only while this computer said so in the last seconds, so a
+//!   take that says it is on ([`Kind::On`]) waits behind nothing but others
+//!   like it. One older than a machine would heed ([`WORD_WAITS`]) isn't
+//!   sent, or sent again, and none keeps its turn past [`WORD_FOR`]. A take
+//!   that says it isn't ([`Kind::Off`]) is heeded late, so it is sent as any
+//!   call is, for [`OFF_FOR`] at most. A decision ([`Kind::Decision`]) keeps
+//!   its turn for its whole time, and holds up only other decisions.
 //! - **Capped:** a call or an answer over [`MOST_BODY`] is never carried.
 //!
 //! - **A plan's sessions on a machine** (`desk.sessions`,
@@ -69,10 +81,36 @@ use tokio::time::Instant;
 
 use crate::broker::{Answer, Unanswered};
 
-/// The most calls carried at once.
+/// The most calls of a kind carried at once, where its kind is bounded so
+/// ([`Turns`]).
 pub const MOST_IN_FLIGHT: usize = 8;
-/// The most calls carried to one machine at once.
+/// The most calls of one kind ([`Kind`]) carried to one machine at once.
 pub const MOST_PER_MACHINE: usize = 3;
+/// What says to a machine that Act fully is on for its boss here and takes
+/// what the boss is to decide, and what answers it (the hub's `TAKE` and
+/// `DECIDED`).
+const WORD_TAKE: &str = "crew.decisions_take";
+const WORD_DECIDED: &str = "crew.decided";
+/// How long after it came a take that says Act fully is on may still be
+/// sent, its waits for its turn and its machine's forward included: a
+/// machine heeds none older than this (the hub's `TAKE_AGE`), so a later
+/// one says it better.
+const WORD_WAITS: Duration = Duration::from_millis(2_500);
+/// How long such a take is carried in all, its wait for its turn included,
+/// however long its hub waits for it: its way there while a machine heeds
+/// it, or being held there (the hub's `HOLD`, from when it was sent), and
+/// its way back. Takes lost with a link give their turns back by then, for
+/// those sent once it is up again.
+const WORD_FOR: Duration = Duration::from_secs(5);
+/// How long a take that says Act fully isn't on is carried in all: time for
+/// every send again, without holding up those after it for long.
+const OFF_FOR: Duration = Duration::from_secs(10);
+/// How long before that it is last sent: that it wasn't is then said before
+/// its time is up, when only that no answer came would be.
+const OFF_SAID: Duration = Duration::from_millis(500);
+/// How often a machine's takes not getting through are warned of: each of
+/// the others is said at debug.
+const WARN_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The largest call sent to a machine, and the largest answer read from
 /// one or posted back: the hub's own cap on answers.
 pub const MOST_BODY: usize = 256 * 1024;
@@ -201,11 +239,14 @@ pub trait Ends: Send + Sync + 'static {
     ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
     /// Whether `machine` is one of Desk's.
     fn has(&self, machine: &MachineId) -> bool;
-    /// Call `body` sent to `machine`'s hub.
+    /// Call `body` sent to `machine`'s hub: never once `by` has passed, when
+    /// it is given, however long the machine took to be reached. One not
+    /// sent by then is said not to have been, then.
     fn serve(
         &self,
         machine: &MachineId,
         body: Vec<u8>,
+        by: Option<Instant>,
     ) -> impl Future<Output = Result<Answer, Unanswered>> + Send;
     /// `machine`'s sessions in Desk (`GET /api/desk/sessions` there), or
     /// with `start`, that session started (`POST`), as New session does.
@@ -278,9 +319,37 @@ impl Call {
         served
     }
 
+    fn kind(&self) -> Kind {
+        match self.tool.as_str() {
+            Some(WORD_TAKE) if self.input["inForce"] == true => Kind::On,
+            Some(WORD_TAKE) => Kind::Off,
+            Some(WORD_DECIDED) => Kind::Decision,
+            _ => Kind::Plain,
+        }
+    }
+
+    /// Its tool as the log names it, never what it says.
+    fn named(&self) -> String {
+        let tool = self.tool.as_str().unwrap_or("");
+        tool.chars().take(64).collect()
+    }
+
     fn time(&self, carry_for: Duration) -> Option<Duration> {
         carry_time(&self.id, self.left_ms.as_ref(), carry_for)
     }
+}
+
+/// What a call is, for the turns it waits for ([`Turns`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    /// A take that says Act fully is on: only worth sending at once.
+    On,
+    /// A take that says it isn't, or isn't yet: heeded late too.
+    Off,
+    /// A boss's decision.
+    Decision,
+    /// Every other call.
+    Plain,
 }
 
 /// How long call `id` may be carried: the time its hub said it still
@@ -308,6 +377,9 @@ pub(crate) fn carry_time(
 enum Outcome {
     /// Posted back for it: the machine's answer, or why nothing reached it.
     Answer(Value),
+    /// Never sent, for want of a turn, time or a way there (`why`, for the
+    /// log): posted back as refused, saying `said`.
+    Dropped { why: String, said: String },
     /// The machine may have had it, but no answer came: nothing is posted.
     Unknown(String),
 }
@@ -318,6 +390,14 @@ fn refused(why: String) -> Outcome {
 
 fn unreached(machine: &str) -> Outcome {
     refused(format!("{machine} can't be reached"))
+}
+
+/// A call that reached nothing on `machine`, for `why`.
+fn not_reached(machine: &str, why: &str) -> Outcome {
+    Outcome::Dropped {
+        why: format!("reached nothing: {why}"),
+        said: format!("{machine} can't be reached"),
+    }
 }
 
 /// Whether `id` is a call's id as the hub gives them (a UUID).
@@ -396,8 +476,15 @@ fn code_of(reply: &Answer) -> Option<String> {
 }
 
 /// Call `call` carried to `machine`, sent again (with its own id) when no
-/// answer came.
-async fn carry<E: Ends>(ends: &E, call: &Call, machine: &MachineId, timing: Timing) -> Outcome {
+/// answer came, never after `send_by`. A take isn't sent the first time
+/// after it either ([`Ends::serve`]).
+async fn carry<E: Ends>(
+    ends: &E,
+    call: &Call,
+    machine: &MachineId,
+    send_by: Instant,
+    timing: Timing,
+) -> Outcome {
     let name = call.machine.as_str();
     let Ok(body) = serde_json::to_vec(&call.served()) else {
         return unreached(name);
@@ -405,14 +492,20 @@ async fn carry<E: Ends>(ends: &E, call: &Call, machine: &MachineId, timing: Timi
     if body.len() > MOST_BODY {
         return refused(format!("That call is too large to send to {name}."));
     }
+    let kind = call.kind();
+    let by = matches!(kind, Kind::On | Kind::Off).then_some(send_by);
     // Whether any send may have reached it: if one did, it may be done.
     let mut maybe: Option<String> = None;
     let mut last = String::new();
     for attempt in 0..=timing.again_after.len() {
         if attempt > 0 {
-            tokio::time::sleep(timing.again_after[attempt - 1]).await;
+            let again = Instant::now() + timing.again_after[attempt - 1];
+            if again >= send_by {
+                break;
+            }
+            tokio::time::sleep_until(again).await;
         }
-        match ends.serve(machine, body.clone()).await {
+        match ends.serve(machine, body.clone(), by).await {
             Ok(r) if r.status == 200 => {
                 return match read_reply(name, &r) {
                     Ok(answer) if answer.to_string().len() <= MOST_BODY => Outcome::Answer(answer),
@@ -439,10 +532,12 @@ async fn carry<E: Ends>(ends: &E, call: &Call, machine: &MachineId, timing: Timi
     }
     match maybe {
         Some(why) => Outcome::Unknown(why),
-        None => {
-            tracing::debug!(machine = %name, why = %last, "a relayed call reached nothing");
-            unreached(name)
-        }
+        // Any later one would be too late for a machine to heed.
+        None if kind == Kind::On => Outcome::Dropped {
+            why: format!("reached nothing before it was too late: {last}"),
+            said: format!("{name} couldn't be reached in time"),
+        },
+        None => not_reached(name, &last),
     }
 }
 
@@ -528,7 +623,7 @@ async fn carry_desk<E: Ends>(ends: &E, call: &Call, machine: &MachineId, tool: &
     if tool == SESSIONS {
         let r = match ends.sessions(machine, None).await {
             Ok(r) => r,
-            Err(_) => return unreached(name),
+            Err(e) => return not_reached(name, &e.said()),
         };
         if r.status != 200 {
             return refusal(name, &r);
@@ -654,7 +749,7 @@ async fn carry_desk<E: Ends>(ends: &E, call: &Call, machine: &MachineId, tool: &
         // Refused there: nothing was started.
         Ok(r) if (400..500).contains(&r.status) && r.status != 408 => refusal(name, &r),
         Ok(r) => Outcome::Unknown(format!("{name} answered {}", r.status)),
-        Err(Unanswered::NotSent(_)) => unreached(name),
+        Err(Unanswered::NotSent(why)) => not_reached(name, &why),
         Err(Unanswered::MaybeSent(why)) => Outcome::Unknown(why),
     }
 }
@@ -844,7 +939,7 @@ async fn carry_machine<E: Ends>(
         Ok(r) if (400..500).contains(&r.status) && r.status != 408 => refusal(name, &r),
         Ok(r) if reads => refused(format!("{name} couldn't answer that ({})", r.status)),
         Ok(r) => Outcome::Unknown(format!("{name} answered {}", r.status)),
-        Err(Unanswered::NotSent(_)) => unreached(name),
+        Err(Unanswered::NotSent(why)) => not_reached(name, &why),
         Err(Unanswered::MaybeSent(why)) if reads => refused(format!(
             "{name}'s answer couldn't be read whole ({why}): ask for less, like a folder further down"
         )),
@@ -904,17 +999,103 @@ pub(crate) async fn post_with<F, Fut>(
     }
 }
 
-/// Each of Desk's machines' turns: [`MOST_PER_MACHINE`] calls at once.
+/// Each of Desk's machines' turns, or each group's there:
+/// [`MOST_PER_MACHINE`] calls at once.
 #[derive(Default)]
-pub(crate) struct Lanes(Mutex<HashMap<MachineId, Arc<Semaphore>>>);
+pub(crate) struct Lanes(Mutex<HashMap<(MachineId, String), Arc<Semaphore>>>);
 
 impl Lanes {
     pub(crate) fn of(&self, machine: &MachineId) -> Arc<Semaphore> {
+        self.of_group(machine, "")
+    }
+
+    fn of_group(&self, machine: &MachineId, group: &str) -> Arc<Semaphore> {
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(
-            m.entry(machine.clone())
+            m.entry((machine.clone(), group.to_string()))
                 .or_insert_with(|| Arc::new(Semaphore::new(MOST_PER_MACHINE))),
         )
+    }
+}
+
+/// The turns one kind of call waits for: each machine's (a take's, each
+/// group's there), and, where it is bounded so, among all machines'
+/// ([`MOST_IN_FLIGHT`]).
+struct Line {
+    lanes: Lanes,
+    in_flight: Arc<Semaphore>,
+}
+
+impl Line {
+    fn of(most: usize) -> Self {
+        Self {
+            lanes: Lanes::default(),
+            in_flight: Arc::new(Semaphore::new(most)),
+        }
+    }
+}
+
+/// The turns calls wait for, each [`Kind`]'s apart from the others'.
+struct Turns {
+    on: Line,
+    off: Line,
+    decisions: Line,
+    plain: Line,
+}
+
+impl Turns {
+    fn new() -> Self {
+        Self {
+            on: Line::of(Semaphore::MAX_PERMITS),
+            off: Line::of(Semaphore::MAX_PERMITS),
+            decisions: Line::of(MOST_IN_FLIGHT),
+            plain: Line::of(MOST_IN_FLIGHT),
+        }
+    }
+
+    fn line(&self, kind: Kind) -> &Line {
+        match kind {
+            Kind::On => &self.on,
+            Kind::Off => &self.off,
+            Kind::Decision => &self.decisions,
+            Kind::Plain => &self.plain,
+        }
+    }
+}
+
+/// When each machine's takes of each kind (and plans' listings) not getting
+/// through were last warned of, and how many went unsaid since.
+#[derive(Default)]
+struct Warned(Mutex<HashMap<(String, Kind), (Instant, u32)>>);
+
+impl Warned {
+    /// Whether call `call` not getting through is to be warned of, and how
+    /// many weren't since the last: a take's once every [`WARN_EVERY`] a
+    /// machine, as one comes every few seconds, one that says Act fully is
+    /// on apart from one that says it isn't, and a plan's listing the same;
+    /// any other's each time.
+    fn now(&self, call: &Call) -> Option<u32> {
+        self.at(call, Instant::now())
+    }
+
+    /// [`Self::now`], were it `now`.
+    fn at(&self, call: &Call, now: Instant) -> Option<u32> {
+        let kind = call.kind();
+        let again_soon =
+            matches!(kind, Kind::On | Kind::Off) || call.tool.as_str() == Some(SESSIONS);
+        if !again_soon {
+            return Some(0);
+        }
+        let of = (call.machine.clone(), kind);
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, unsaid)) = m.get_mut(&of)
+            && now.duration_since(*at) < WARN_EVERY
+        {
+            *unsaid += 1;
+            return None;
+        }
+        let unsaid = m.insert(of, (now, 0));
+        Some(unsaid.map_or(0, |(_, n)| n))
     }
 }
 
@@ -925,28 +1106,50 @@ async fn carry_in_turn<E: Ends>(
     ends: &E,
     call: &Call,
     time: Duration,
-    lanes: &Lanes,
-    in_flight: &Arc<Semaphore>,
+    turns: &Turns,
     timing: Timing,
 ) -> Outcome {
-    let until = Instant::now() + time;
+    let now = Instant::now();
+    let kind = call.kind();
+    // One that says Act fully is on is sent, and sent again, only while a
+    // machine would heed it.
+    let (time, sends_for) = match kind {
+        Kind::On => (time.min(WORD_FOR), time.min(WORD_WAITS)),
+        Kind::Off => {
+            let time = time.min(OFF_FOR);
+            (time, time.saturating_sub(OFF_SAID))
+        }
+        Kind::Decision | Kind::Plain => (time, time),
+    };
+    let (until, send_by) = (now + time, now + sends_for);
+    let turns = turns.line(kind);
     let name = call.machine.as_str();
     // Only Desk's own machines have a lane.
     let Some(machine) = MachineId::new(name).ok().filter(|m| ends.has(m)) else {
-        return unreached(name);
+        return not_reached(name, "Desk has no such machine");
     };
-    let lane = lanes.of(&machine);
-    let Ok(Ok(_turn)) = tokio::time::timeout_at(until, lane.acquire_owned()).await else {
-        return refused(format!(
-            "Desk is already sending {name} as much as it can. Try again in a moment."
-        ));
+    let lane = match kind {
+        Kind::On | Kind::Off => {
+            let group = call.group.as_str().unwrap_or("");
+            turns.lanes.of_group(&machine, group)
+        }
+        Kind::Decision | Kind::Plain => turns.lanes.of(&machine),
+    };
+    let Ok(Ok(_turn)) = tokio::time::timeout_at(send_by, lane.acquire_owned()).await else {
+        return Outcome::Dropped {
+            why: "no turn to its machine in time".into(),
+            said: format!(
+                "Desk is already sending {name} as much as it can. Try again in a moment."
+            ),
+        };
     };
     let Ok(Ok(_carrying)) =
-        tokio::time::timeout_at(until, Arc::clone(in_flight).acquire_owned()).await
+        tokio::time::timeout_at(send_by, Arc::clone(&turns.in_flight).acquire_owned()).await
     else {
-        return refused(
-            "Desk is carrying too many calls just now. Try again in a moment.".to_string(),
-        );
+        return Outcome::Dropped {
+            why: "no turn among all machines' calls in time".into(),
+            said: "Desk is carrying too many calls just now. Try again in a moment.".into(),
+        };
     };
     let carried = async {
         match call.tool.as_str() {
@@ -954,7 +1157,7 @@ async fn carry_in_turn<E: Ends>(
             Some(t @ (FOLDERS | FOLDER_MAKE | REPOS | CHECKOUT | RUN)) => {
                 carry_machine(ends, call, &machine, t, until).await
             }
-            _ => carry(ends, call, &machine, timing).await,
+            _ => carry(ends, call, &machine, send_by, timing).await,
         }
     };
     tokio::time::timeout_at(until, carried)
@@ -964,8 +1167,8 @@ async fn carry_in_turn<E: Ends>(
 
 /// Carries calls until `stop` says Desk is quitting.
 pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing: Timing) {
-    let in_flight = Arc::new(Semaphore::new(MOST_IN_FLIGHT));
-    let lanes = Arc::new(Lanes::default());
+    let turns = Arc::new(Turns::new());
+    let warned = Arc::new(Warned::default());
     let mut backoff = timing.backoff;
     loop {
         if *stop.borrow() {
@@ -1001,7 +1204,7 @@ pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing:
         }
         for call in listed {
             let ends = Arc::clone(&ends);
-            let (lanes, in_flight) = (Arc::clone(&lanes), Arc::clone(&in_flight));
+            let (turns, warned) = (Arc::clone(&turns), Arc::clone(&warned));
             tokio::spawn(async move {
                 let call = match call {
                     Ok(c) => c,
@@ -1018,30 +1221,62 @@ pub async fn run<E: Ends>(ends: Arc<E>, mut stop: watch::Receiver<bool>, timing:
                     Some(_) if call.tool.as_str() == Some(MACHINES) => Outcome::Answer(
                         json!({"status": "ok", "body": {"machines": ends.machines()}}),
                     ),
-                    None => refused(format!(
-                        "There's no time left to send it to {}.",
-                        call.machine
-                    )),
-                    Some(time) => {
-                        carry_in_turn(&*ends, &call, time, &lanes, &in_flight, timing).await
-                    }
+                    None => Outcome::Dropped {
+                        why: "no time left when it was taken".into(),
+                        said: format!("There's no time left to send it to {}.", call.machine),
+                    },
+                    Some(time) => carry_in_turn(&*ends, &call, time, &turns, timing).await,
                 };
+                let tool = call.named();
                 match outcome {
                     Outcome::Answer(a) => {
                         tracing::info!(
                             id = %call.id,
                             machine = %call.machine,
+                            tool = %tool,
                             status = a["status"].as_str().unwrap_or(""),
                             "a relayed call answered"
                         );
                         post(&*ends, &call.id, &a, timing).await;
                     }
-                    Outcome::Unknown(why) => tracing::warn!(
-                        id = %call.id,
-                        machine = %call.machine,
-                        why = %why,
-                        "a relayed call's outcome isn't known"
-                    ),
+                    Outcome::Dropped { why, said } => {
+                        let said = json!({"status": "refused", "body": {"error": said}});
+                        match warned.now(&call) {
+                            Some(unsaid) => tracing::warn!(
+                                id = %call.id,
+                                machine = %call.machine,
+                                tool = %tool,
+                                why = %why,
+                                unsaid,
+                                "a relayed call wasn't sent"
+                            ),
+                            None => tracing::debug!(
+                                id = %call.id,
+                                machine = %call.machine,
+                                tool = %tool,
+                                why = %why,
+                                "a relayed call wasn't sent"
+                            ),
+                        }
+                        post(&*ends, &call.id, &said, timing).await;
+                    }
+                    Outcome::Unknown(why) => match warned.now(&call) {
+                        Some(unsaid) => tracing::warn!(
+                            id = %call.id,
+                            machine = %call.machine,
+                            tool = %tool,
+                            why = %why,
+                            unsaid,
+                            "a relayed call's outcome isn't known"
+                        ),
+                        None => tracing::debug!(
+                            id = %call.id,
+                            machine = %call.machine,
+                            tool = %tool,
+                            why = %why,
+                            "a relayed call's outcome isn't known"
+                        ),
+                    },
                 }
             });
         }
@@ -1105,6 +1340,7 @@ impl Ends for Desk {
         &self,
         machine: &MachineId,
         body: Vec<u8>,
+        by: Option<Instant>,
     ) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
         let machine = machine.as_str().to_string();
         async move {
@@ -1115,7 +1351,7 @@ impl Ends for Desk {
                 .broker(&machine)
                 .map_err(Unanswered::NotSent)?;
             broker
-                .relay_machine("POST", "/api/desk/crew/served", Some(body), MOST_BODY)
+                .relay_machine_by("POST", "/api/desk/crew/served", Some(body), MOST_BODY, by)
                 .await
         }
     }
@@ -1256,6 +1492,8 @@ mod tests {
         routes: Mutex<VecDeque<Does>>,
         routes_sent: Mutex<Vec<RouteSent>>,
         listed: Vec<Value>,
+        /// How long each machine takes to be reached, as a forward coming up.
+        connects_in: Mutex<Duration>,
     }
 
     impl Fake {
@@ -1334,12 +1572,14 @@ mod tests {
             &self,
             machine: &MachineId,
             body: Vec<u8>,
+            by: Option<Instant>,
         ) -> impl Future<Output = Result<Answer, Unanswered>> + Send {
             let v: Value = serde_json::from_slice(&body).unwrap();
-            self.sent
-                .lock()
-                .unwrap()
-                .push((machine.as_str().to_string(), v));
+            let sent = (machine.as_str().to_string(), v);
+            let connects_in = *self.connects_in.lock().unwrap();
+            if connects_in.is_zero() {
+                self.sent.lock().unwrap().push(sent.clone());
+            }
             let does = self.machines.get(machine.as_str()).map(|q| {
                 let mut q = q.lock().unwrap();
                 if q.len() > 1 {
@@ -1349,6 +1589,14 @@ mod tests {
                 }
             });
             async move {
+                if !connects_in.is_zero() {
+                    let up = Instant::now() + connects_in;
+                    tokio::time::sleep_until(by.map_or(up, |by| by.min(up))).await;
+                    if by.is_some_and(|by| Instant::now() >= by) {
+                        return Err(Unanswered::NotSent("reached too late".into()));
+                    }
+                    self.sent.lock().unwrap().push(sent);
+                }
                 match does {
                     Some(Does::Says(s, b)) => ok(s, b),
                     Some(Does::Fails(u)) => Err(u),
@@ -2767,6 +3015,499 @@ mod tests {
             fake.sent().iter().filter(|(m, _)| m == "slow").count(),
             MOST_PER_MACHINE
         );
+    }
+
+    fn worded(id: &str, tool: &str) -> Value {
+        let mut c = call(id, "devbox");
+        c["tool"] = json!(tool);
+        if tool == WORD_TAKE {
+            c["input"] = json!({"inForce": true});
+        }
+        c
+    }
+
+    fn read(call: Value) -> Call {
+        serde_json::from_value(call).unwrap()
+    }
+
+    /// A take that says Act fully isn't on.
+    fn off(id: &str) -> Value {
+        let mut c = worded(id, WORD_TAKE);
+        c["input"] = json!({"inForce": false});
+        c
+    }
+
+    /// Decisions whose machine never answers hold up no take.
+    #[tokio::test]
+    async fn slow_decisions_never_hold_up_a_take() {
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({})));
+        let (fake, mut rx) = Fake::with(&[("devbox", does)]);
+        let decided = (0..MOST_PER_MACHINE)
+            .map(|i| {
+                worded(
+                    &format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"),
+                    WORD_DECIDED,
+                )
+            })
+            .collect();
+        let began = Instant::now();
+        let fake = fake.polled(decided).polled(vec![worded(A, WORD_TAKE)]);
+        let _stop = start_with(&fake, longer());
+        let (id, a) = next(&mut rx).await;
+        assert_eq!((id.as_str(), &a["status"]), (A, &json!("ok")), "{a}");
+        assert!(began.elapsed() < Duration::from_secs(1), "at once");
+    }
+
+    /// A take that says Act fully isn't on is heeded late too: it is sent
+    /// again as any call is, past when one that says it is on is dropped, and
+    /// one that hangs holds up none of those.
+    #[tokio::test]
+    async fn a_take_that_says_off_is_still_sent_a_third_time() {
+        let timing = Timing {
+            again_after: [Duration::from_millis(50), WORD_WAITS],
+            ..Timing::default()
+        };
+        let time = Duration::from_secs(25);
+        let lost = Does::Fails(Unanswered::MaybeSent("cut off".into()));
+        let does = vec![lost.clone(), lost, says(json!({"full": false}))];
+        let (fake, _rx) = Fake::with(&[("devbox", does)]);
+        let got = carry_in_turn(&*fake, &read(off(A)), time, &Turns::new(), timing).await;
+        assert!(matches!(got, Outcome::Answer(a) if a["status"] == "ok"));
+        assert_eq!(fake.sent().len(), 3);
+
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({"full": true})));
+        let (fake, mut rx) = Fake::with(&[("devbox", does)]);
+        let offs = (0..MOST_PER_MACHINE)
+            .map(|i| off(&format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}")))
+            .collect();
+        let began = Instant::now();
+        let fake = fake.polled(offs).polled(vec![worded(A, WORD_TAKE)]);
+        let _stop = start_with(&fake, longer());
+        assert_eq!(next(&mut rx).await.0, A);
+        assert!(began.elapsed() < Duration::from_secs(1), "at once");
+    }
+
+    /// A machine reached only once no take would be heeded isn't sent one,
+    /// and is still sent every other call.
+    #[tokio::test]
+    async fn a_take_isnt_sent_once_its_machine_was_reached_too_late() {
+        let time = Duration::from_secs(25);
+        let cases = [(WORD_TAKE, 3, 0), (WORD_DECIDED, 3, 1)];
+        for (tool, secs, sends) in cases {
+            let (fake, _rx) = Fake::with(&[("devbox", vec![says(json!({}))])]);
+            *fake.connects_in.lock().unwrap() = Duration::from_secs(secs);
+            let c = read(worded(A, tool));
+            let got = carry_in_turn(&*fake, &c, time, &Turns::new(), Timing::default()).await;
+            assert_eq!(fake.sent().len(), sends, "{tool}: {got:?}");
+            assert_eq!(
+                matches!(got, Outcome::Dropped { .. }),
+                sends == 0,
+                "{got:?}"
+            );
+        }
+        // One that says it isn't on, at the end of its own time, and a
+        // little before it: that it wasn't sent is still said in time.
+        for reached_in in [Duration::from_secs(3), Duration::from_millis(1_750)] {
+            let (fake, _rx) = Fake::with(&[("devbox", vec![says(json!({}))])]);
+            *fake.connects_in.lock().unwrap() = reached_in;
+            let (c, time) = (read(off(A)), Duration::from_secs(2));
+            let got = carry_in_turn(&*fake, &c, time, &Turns::new(), Timing::default()).await;
+            assert!(matches!(got, Outcome::Dropped { .. }), "{got:?}");
+            assert!(fake.sent().is_empty(), "{reached_in:?}");
+        }
+    }
+
+    /// Takes still not getting through are warned of again once
+    /// [`WARN_EVERY`] has passed, with how many weren't meanwhile.
+    #[test]
+    fn takes_still_not_getting_through_are_warned_of_again_after_a_while() {
+        let (warned, c) = (Warned::default(), read(off(A)));
+        let t0 = Instant::now();
+        assert_eq!([(); 3].map(|()| warned.at(&c, t0)), [Some(0), None, None]);
+        let later = t0 + WARN_EVERY;
+        assert_eq!([(); 2].map(|()| warned.at(&c, later)), [Some(2), None]);
+    }
+
+    /// Machines that never answer hold up no other's takes, however many.
+    #[tokio::test]
+    async fn stalled_machines_never_hold_up_a_healthy_ones_takes() {
+        let (fake, mut rx) = Fake::with(&[
+            ("m1", vec![Does::Hangs]),
+            ("m2", vec![Does::Hangs]),
+            ("m3", vec![Does::Hangs]),
+            ("devbox", vec![says(json!({}))]),
+        ]);
+        let stalled: Vec<Value> = (0..3 * MOST_PER_MACHINE)
+            .map(|i| {
+                let id = format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}");
+                let mut c = worded(&id, WORD_TAKE);
+                c["machine"] = json!(format!("m{}", i % 3 + 1));
+                c
+            })
+            .collect();
+        assert!(stalled.len() > MOST_IN_FLIGHT);
+        let began = Instant::now();
+        let fake = fake.polled(stalled).polled(vec![worded(A, WORD_TAKE)]);
+        let _stop = start_with(&fake, longer());
+        let (id, a) = next(&mut rx).await;
+        assert_eq!((id.as_str(), &a["status"]), (A, &json!("ok")), "{a}");
+        assert!(began.elapsed() < Duration::from_secs(1), "at once");
+    }
+
+    /// What the log is given, kept.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The next `calls` answers posted back, by their ids, as errors.
+    async fn errors(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
+        calls: usize,
+    ) -> HashMap<String, String> {
+        let mut said = HashMap::new();
+        for _ in 0..calls {
+            let (id, a) = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+                .await
+                .expect("an answer in time")
+                .unwrap();
+            assert_eq!(a["status"], "refused", "{a}");
+            said.insert(id, a["body"]["error"].as_str().unwrap().to_string());
+        }
+        said
+    }
+
+    /// What reached nothing is warned of with why, whatever it was: a take
+    /// that says Act fully isn't on apart from those that say it is, and
+    /// none of them refused as too late.
+    #[tokio::test]
+    async fn a_call_that_reaches_nothing_is_warned_of_with_why() {
+        let log = Log::default();
+        let to = log.clone();
+        let _logs = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || to.clone())
+                .finish(),
+        );
+        let gone = Does::Fails(Unanswered::NotSent("nothing listens".into()));
+        let (fake, mut rx) = Fake::with(&[("devbox", vec![gone])]);
+        let id = |i: usize| format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}");
+        let calls = vec![
+            worded(&id(0), WORD_TAKE),
+            off(&id(1)),
+            worded(&id(2), WORD_DECIDED),
+            call(&id(3), "devbox"),
+            desk_call(&id(4), SESSIONS, json!({})),
+        ];
+        let all = calls.len();
+        let _stop = start_with(&fake.polled(calls), longer());
+        let said = errors(&mut rx, all).await;
+        assert_eq!(said[&id(0)], "devbox couldn't be reached in time");
+        for i in [1, 2, 3] {
+            assert_eq!(said[&id(i)], "devbox can't be reached");
+        }
+        // Each is logged before its answer is posted.
+        let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        for i in 0..4 {
+            let of = |l: &&str| l.contains(&id(i)) && l.contains("nothing listens");
+            assert_eq!(logged.lines().filter(of).count(), 1, "{i}: {logged}");
+        }
+        let of = |l: &&str| l.contains(&id(4)) && l.contains("reached nothing");
+        assert_eq!(logged.lines().filter(of).count(), 1, "{logged}");
+    }
+
+    /// What is warned of while `calls` are carried and refused.
+    async fn warned_of(
+        fake: &Arc<Fake>,
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
+        calls: Vec<Value>,
+    ) -> Vec<String> {
+        let log = Log::default();
+        let to = log.clone();
+        let _logs = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || to.clone())
+                .finish(),
+        );
+        let all = calls.len();
+        let _stop = start_with(&fake.polled(calls), longer());
+        // Each is logged before its answer is posted.
+        errors(rx, all).await;
+        let logged = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        logged.lines().map(str::to_string).collect()
+    }
+
+    /// A plan's start, a machine tool's call and one to a machine Desk
+    /// doesn't have are each warned of with why, too.
+    #[tokio::test]
+    async fn starts_machine_calls_and_unknown_machines_are_warned_of_with_why() {
+        let (fake, mut rx) = with_desk(vec![], None);
+        let calls = vec![
+            desk_call(A, SESSION_START, json!({"engine": "codex", "cwd": "/w"})),
+            desk_call(B, FOLDERS, json!({})),
+            call("0f0e0d0c-0b0a-4909-8807-0605040302cc", "elsewhere"),
+        ];
+        let logged = warned_of(&fake, &mut rx, calls).await;
+        for (tool, why) in [
+            (SESSION_START, "nothing there"),
+            (FOLDERS, "nothing there"),
+            ("elsewhere", "Desk has no such machine"),
+        ] {
+            let of = |l: &&String| l.contains(tool) && l.contains(why);
+            assert_eq!(logged.iter().filter(of).count(), 1, "{tool}: {logged:?}");
+        }
+    }
+
+    /// A plan lists a machine's sessions again and again: those that don't
+    /// get through are warned of once, not each.
+    #[tokio::test]
+    async fn listings_that_dont_get_through_are_warned_of_once() {
+        let (fake, mut rx) = with_desk(vec![], None);
+        let calls = [A, B].map(|id| desk_call(id, SESSIONS, json!({})));
+        let logged = warned_of(&fake, &mut rx, calls.into()).await;
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains(SESSIONS) && logged[0].contains("nothing there"));
+    }
+
+    /// Takes for groups on a machine that stopped answering hold up none
+    /// for another group there, once it answers again.
+    #[tokio::test]
+    async fn other_groups_lost_takes_never_hold_up_a_groups_own() {
+        for says_on in [true, false] {
+            let take = |id: &str, group: &str| {
+                let mut c = if says_on {
+                    worded(id, WORD_TAKE)
+                } else {
+                    off(id)
+                };
+                c["group"] = json!(group);
+                c
+            };
+            let lost = 2 * MOST_PER_MACHINE;
+            let mut does = vec![Does::Hangs; lost];
+            does.push(says(json!({})));
+            let (fake, _rx) = Fake::with(&[("devbox", does)]);
+            let turns = Arc::new(Turns::new());
+            let carried = |id: String, group: &str| {
+                let c = read(take(&id, group));
+                let (fake, turns) = (Arc::clone(&fake), Arc::clone(&turns));
+                async move {
+                    let time = Duration::from_secs(25);
+                    carry_in_turn(&*fake, &c, time, &turns, Timing::default()).await
+                }
+            };
+            let waiting: Vec<_> = (0..lost)
+                .map(|i| {
+                    let id = format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}");
+                    tokio::spawn(carried(id, ["beta", "gamma"][i % 2]))
+                })
+                .collect();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while fake.sent().len() < lost {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("each group's in its own turns");
+            let own = tokio::time::timeout(Duration::from_secs(1), carried(A.into(), "acme"));
+            let got = own.await.expect("at once");
+            assert!(
+                matches!(&got, Outcome::Answer(a) if a["status"] == "ok"),
+                "{got:?}"
+            );
+            waiting.iter().for_each(|w| w.abort());
+        }
+    }
+
+    /// Takes that don't get through are warned of with their tool and why,
+    /// once a machine, not each; a decision each time; never what one says.
+    #[tokio::test]
+    async fn a_take_that_doesnt_get_through_is_warned_of_once_with_why() {
+        let log = Log::default();
+        let to = log.clone();
+        // What isn't warned of is kept too: it says that all is done.
+        let _logs = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(move || to.clone())
+                .finish(),
+        );
+        let gone = Does::Fails(Unanswered::NotSent("nothing listens".into()));
+        let cut = Does::Fails(Unanswered::MaybeSent("cut off".into()));
+        let (fake, mut rx) = Fake::with(&[("m1", vec![gone]), ("m2", vec![cut])]);
+        let of = |i: usize, machine: &str, tool: &str| {
+            let mut c = worded(&format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"), tool);
+            c["machine"] = json!(machine);
+            c["input"]["said"] = json!("the words of it");
+            c
+        };
+        let calls = vec![
+            of(0, "m1", WORD_TAKE),
+            of(1, "m1", WORD_TAKE),
+            of(2, "m2", WORD_TAKE),
+            of(3, "m2", WORD_TAKE),
+            of(4, "m2", WORD_DECIDED),
+            of(5, "m2", WORD_DECIDED),
+        ];
+        // The third send would come too late for a take.
+        let timing = Timing {
+            again_after: [Duration::from_millis(10), WORD_WAITS],
+            carry_for: Duration::from_secs(30),
+            ..quick()
+        };
+        let _stop = start_with(&fake.polled(calls), timing);
+        for _ in 0..2 {
+            assert_eq!(next(&mut rx).await.1["status"], "refused");
+        }
+        // Until what became of each of the six is logged, however long the
+        // third send takes here.
+        let all = async {
+            loop {
+                let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+                let done = |l: &&str| l.contains("wasn't sent") || l.contains("isn't known");
+                if said.lines().filter(done).count() >= 6 {
+                    return said;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let said = tokio::time::timeout(Duration::from_secs(30), all)
+            .await
+            .expect("each call done");
+        assert!(!said.contains("the words of it"), "{said}");
+        let said: Vec<&str> = said.lines().filter(|l| l.contains(" WARN ")).collect();
+        let said = said.join("\n");
+        let lines = |machine: &str, tool: &str, what: &str| {
+            let has = |l: &&str| l.contains(machine) && l.contains(tool) && l.contains(what);
+            said.lines().filter(has).count()
+        };
+        assert_eq!(lines("machine=m1", WORD_TAKE, "wasn't sent"), 1, "{said}");
+        assert_eq!(lines("machine=m1", WORD_TAKE, "too late"), 1, "{said}");
+        assert_eq!(lines("machine=m2", WORD_TAKE, "isn't known"), 1, "{said}");
+        assert_eq!(lines("machine=m2", WORD_DECIDED, "cut off"), 2, "{said}");
+        assert!(!said.contains("the words of it"), "{said}");
+    }
+
+    /// A machine whose turns are all taken by slow calls still hears that
+    /// Act fully is on, and its boss's decisions, at once.
+    #[tokio::test]
+    async fn the_homes_word_never_waits_behind_other_calls() {
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({})));
+        let (fake, mut rx) = Fake::with(&[("devbox", does)]);
+        let slow = (0..=MOST_PER_MACHINE)
+            .map(|i| call(&format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"), "devbox"))
+            .collect();
+        let words = vec![worded(A, WORD_TAKE), worded(B, WORD_DECIDED)];
+        let began = Instant::now();
+        let _stop = start_with(&fake.polled(slow).polled(words), longer());
+        let mut heard = [next(&mut rx).await, next(&mut rx).await];
+        assert!(began.elapsed() < Duration::from_secs(1), "at once");
+        heard.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!((heard[0].0.as_str(), heard[1].0.as_str()), (A, B));
+        assert!(heard.iter().all(|(_, a)| a["status"] == "ok"));
+        assert_eq!(fake.sent().len(), MOST_PER_MACHINE + 2);
+    }
+
+    /// A take still waiting for its turn once no machine would heed it isn't
+    /// sent, long before its time runs out.
+    #[tokio::test]
+    async fn a_take_too_old_to_be_heeded_is_never_sent() {
+        let (fake, mut rx) = Fake::with(&[("devbox", vec![Does::Hangs])]);
+        let takes = (0..=MOST_PER_MACHINE)
+            .map(|i| {
+                worded(
+                    &format!("0f0e0d0c-0b0a-4909-8807-06050403020{i}"),
+                    WORD_TAKE,
+                )
+            })
+            .collect();
+        let began = Instant::now();
+        let _stop = start_with(&fake.polled(takes), longer());
+        let (_, a) = next(&mut rx).await;
+        assert_eq!(a["status"], "refused", "{a}");
+        let took = began.elapsed();
+        assert!(took >= WORD_WAITS && took < longer().carry_for, "{took:?}");
+        assert_eq!(fake.sent().len(), MOST_PER_MACHINE);
+    }
+
+    /// Every word turn taken by takes lost with a link: once it is back, a
+    /// new take gets through within [`WORD_FOR`], however long the hub waits
+    /// for the lost ones.
+    #[tokio::test]
+    async fn takes_lost_with_a_link_give_their_turns_back_soon() {
+        let mut does = vec![Does::Hangs; MOST_PER_MACHINE];
+        does.push(says(json!({"full": true})));
+        let (fake, _rx) = Fake::with(&[("devbox", does)]);
+        let turns = Arc::new(Turns::new());
+        let hubs_wait = Duration::from_secs(25);
+        let take = || {
+            let (fake, turns) = (Arc::clone(&fake), Arc::clone(&turns));
+            async move {
+                let c: Call = serde_json::from_value(worded(A, WORD_TAKE)).unwrap();
+                carry_in_turn(&*fake, &c, hubs_wait, &turns, Timing::default()).await
+            }
+        };
+        let began = Instant::now();
+        let lost: Vec<_> = (0..MOST_PER_MACHINE)
+            .map(|_| tokio::spawn(take()))
+            .collect();
+        while fake.sent().len() < MOST_PER_MACHINE {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The link is back: takes go on coming, as the hub makes them.
+        let through = async {
+            loop {
+                match take().await {
+                    Outcome::Answer(a) if a["status"] == "ok" => return,
+                    _ => tokio::time::sleep(Duration::from_millis(50)).await,
+                }
+            }
+        };
+        let within = WORD_FOR + Duration::from_secs(1);
+        tokio::time::timeout_at(began + within, through)
+            .await
+            .expect("a new take through once the lost ones' time is up");
+        for l in lost {
+            assert_eq!(
+                l.await.unwrap(),
+                Outcome::Unknown("no answer in time".into())
+            );
+        }
+    }
+
+    /// A take no machine would heed by then isn't sent again; a decision is,
+    /// as every other call.
+    #[tokio::test]
+    async fn only_a_take_too_old_to_be_heeded_isnt_sent_again() {
+        let timing = Timing {
+            again_after: [Duration::from_millis(50), WORD_WAITS],
+            ..Timing::default()
+        };
+        for (tool, sends) in [(WORD_TAKE, 2), (WORD_DECIDED, 3)] {
+            let lost = Does::Fails(Unanswered::MaybeSent("cut off".into()));
+            let (fake, _rx) = Fake::with(&[("devbox", vec![lost])]);
+            let c: Call = serde_json::from_value(worded(A, tool)).unwrap();
+            let time = Duration::from_secs(25);
+            let got = carry_in_turn(&*fake, &c, time, &Turns::new(), timing).await;
+            assert_eq!(got, Outcome::Unknown("cut off".into()));
+            assert_eq!(fake.sent().len(), sends, "{tool}");
+        }
     }
 
     /// Past all the calls Desk carries at once, one waits its turn and,
