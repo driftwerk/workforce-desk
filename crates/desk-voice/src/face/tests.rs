@@ -174,10 +174,11 @@ fn speech_queued_back_to_back_is_told_as_one_unbroken_run_of_mouths() {
     let runs = spoken(&told);
     assert_eq!(runs.len(), 2);
     assert_eq!(runs[0].1 + runs[1].1, 10);
-    assert_eq!(
-        runs[1].0 - runs[0].0,
-        (runs[0].1 as u64) * u64::from(STEP_MS)
-    );
+    // Each run reads the clocks afresh and is rounded down to a whole
+    // millisecond, so the gap can be told 1 ms off either way.
+    let gap = runs[1].0 - runs[0].0;
+    let expected = (runs[0].1 as u64) * u64::from(STEP_MS);
+    assert!(gap.abs_diff(expected) <= 1, "{gap}, not {expected}");
 }
 
 #[test]
