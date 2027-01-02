@@ -46,6 +46,7 @@ import { Reactions, withReactions } from "./Reactions";
 import { relayedOf } from "../chat/relayed";
 import { memoriesFrom, type SavedMemory } from "../chat/remove";
 import { termsOf, type Around } from "../chat/search";
+import { FLASH_MS } from "./Timeline";
 import { SearchBar, SearchResults, useDmSearch } from "./DmSearch";
 import { useSearchMarks } from "../ui/searchMarks";
 import { MovedRow, MoveOffer, PointerRow } from "./ChannelRows";
@@ -297,6 +298,9 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   const showAround = useChat((s) => s.showAround);
   const leaveAround = useChat((s) => s.leaveAround);
   const toShowAt = useRef<string | null>(null);
+  // A message opened from elsewhere (⌘K) is shown, flashing, once.
+  const flash = useUi((u) => u.flash);
+  const flashed = useRef(0);
   // What's shown, worked out again only when a message it's made of
   // changes: not on each of a turn's beats, steps and progress.
   const liveShown = useChat(useShallow((s) => liveShownOf(activeAgent ? s.conversations[activeAgent] : undefined)));
@@ -370,6 +374,15 @@ export function DirectMessage({ agent: inPane }: { agent?: string } = {}) {
   // Every render may change what's shown: kept where it was, or at the end.
   useLayoutEffect(() => {
     slot.fit();
+    if (flash && flash.at > flashed.current && Date.now() - flash.at < FLASH_MS) {
+      const el = paneEl?.querySelector(`[data-message-id="${CSS.escape(flash.id)}"]`);
+      if (el) {
+        flashed.current = flash.at;
+        toShowAt.current = flash.id;
+        el.classList.add("msg-flash");
+        setTimeout(() => el.classList.remove("msg-flash"), FLASH_MS);
+      }
+    }
     const match = toShowAt.current;
     if (match && paneEl?.querySelector(`[data-message-id="${CSS.escape(match)}"]`)) {
       toShowAt.current = null;

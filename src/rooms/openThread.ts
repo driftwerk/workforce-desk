@@ -4,7 +4,7 @@ import { agentKey, type ChatMessage } from "../chat/types";
 import { useDesk } from "../hub/store";
 import { useUi } from "../shell/ui";
 import { loadedSummary, type ThreadRef } from "../threads/list";
-import { hasThreads, selectThread } from "../threads/store";
+import { hasThreads, selectThread, stageWanted } from "../threads/store";
 
 /** Thread `parent` of DM `key` as the Threads view has it, where that view
  *  shows it: in Desk's main window, for an agent's own DM on a hub with DM
@@ -30,11 +30,22 @@ export const showChat = (agent: string): void => {
   const chat = useChat.getState();
   const desk = useDesk.getState();
   const ui = useUi.getState();
-  if (desk.view === "rooms" && !desk.activeRoom && chat.activeAgent === agent && (ui.agentTabs[agent] ?? "chat") === "chat") return;
+  if (desk.view === "rooms" && !desk.inbox && !desk.activeRoom && chat.activeAgent === agent && (ui.agentTabs[agent] ?? "chat") === "chat") return;
   if (chat.panelAgent === agent) chat.setPanelAgent(null);
   void desk.openRoom(null);
   ui.setAgentTab(agent, "chat");
   chat.openDm(agent);
+};
+
+/** Shows agent `agent`'s chat at message `id`, which flashes: in place where
+ *  the chat has read it, else with the stretch of the chat around it. */
+export const openMessage = (agent: string, id: string): void => {
+  stageWanted();
+  showChat(agent);
+  const chat = useChat.getState();
+  const flash = () => useUi.getState().setFlash(id);
+  if (!chat.around[agent] && messageOf(agent, id)) return flash();
+  void chat.showAround(agent, id).then(flash, useDesk.getState().fail);
 };
 
 /** Opens thread `parent` of agent `agent`'s DM on the stage's far right

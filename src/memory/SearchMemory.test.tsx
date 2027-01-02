@@ -71,7 +71,7 @@ const settle = async (ms = DEBOUNCE_MS) => {
 };
 
 /** The hits listed (the filters' options aside). */
-const found = () => within(screen.getByRole("listbox", { name: "What Desk remembers" })).getAllByRole("option");
+const found = () => within(screen.getByRole("listbox", { name: /^(Results|What Desk remembers)$/ })).getAllByRole("option");
 
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 
@@ -91,7 +91,7 @@ const palette = async () => {
   const onClose = vi.fn();
   render(<SearchMemory onClose={onClose} />);
   await act(async () => {});
-  return { box: screen.getByRole("combobox", { name: "Search what Desk remembers" }), onClose };
+  return { box: screen.getByRole("combobox", { name: "Search Desk" }), onClose };
 };
 
 describe("Search what Desk remembers (⌘K)", () => {

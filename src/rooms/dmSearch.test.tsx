@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeSocket } from "../testing/sockets";
 import { queued } from "../testing/queue";
+import { openMessage } from "./openThread";
 
 // ⌘F searches a DM's whole history on the hub. Matches are listed beside
 // the chat, newest first; choosing one shows the chat around it, read from
@@ -189,5 +190,17 @@ describe("searching with the queue", () => {
     expect(s.chats[1]).toMatchObject({ content: "and staging", mode: "queue" });
     fireEvent.click(screen.getAllByRole("button", { name: /Jump to latest/ })[0]!);
     expect(screen.getAllByText("and staging", { selector: ".msg-text *, .msg-text" }).length).toBeGreaterThan(0);
+  });
+
+  it("opens at a message chosen elsewhere (⌘K): in place when it's loaded, else in the chat around it, flashing", async () => {
+    await open();
+    const row = (id: string) => document.querySelector(`[data-message-id="${id}"]`);
+    act(() => openMessage(KEY, "k2"));
+    await vi.waitFor(() => expect(row("k2")?.classList.contains("msg-flash")).toBe(true));
+    expect(asked.some((a) => a.query.get("around"))).toBe(false);
+    act(() => openMessage(KEY, "o2"));
+    await vi.waitFor(() => expect(row("o2")?.classList.contains("msg-flash")).toBe(true));
+    expect(asked.find((a) => a.query.get("around"))!.query.get("around")).toBe("o2");
+    expect(useChat.getState().around[KEY]?.around).toBe("o2");
   });
 });
