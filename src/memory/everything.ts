@@ -72,13 +72,16 @@ const namesKey = (q: string, name: string): boolean => !!keyTest(q) && ` ${words
 
 /** Ticket `t` as an answer to `q`. `holds`: the hub found it, so its words
  *  are in it somewhere; otherwise only its key and title are looked at. A
- *  key typed is that key alone (ACM-8 isn't ACM-88), and the key counts
- *  among the title's words only where a number is typed: the letters alone
- *  are every ticket of the board. */
+ *  key typed is that key alone (ACM-8 isn't ACM-88). Otherwise the key's own
+ *  words count beside the title's, whole, where the title has one too: a
+ *  board's letters alone are every ticket of it. */
 export const ticketRow = (q: string, t: Ticket, board: string | undefined, holds: boolean): Row | null => {
   const isKey = keyTest(q);
-  const titled = isKey ? namesKey(q, t.title) : hasWords(q, /\d/.test(q) ? `${t.key ?? ""} ${t.title}` : t.title);
-  const near = isKey?.(t.key) ? NEAR.named : titled ? NEAR.title : holds ? NEAR.text : null;
+  const ofKey = wordsOf(t.key ?? "");
+  const words = wordsOf(q);
+  const titled = isKey ? namesKey(q, t.title) : words.some((w) => hasWords(w, t.title)) && words.every((w) => hasWords(w, t.title) || ofKey.includes(w));
+  const said = holds && (!isKey || namesKey(q, t.body));
+  const near = isKey?.(t.key) ? NEAR.named : titled ? NEAR.title : said ? NEAR.text : null;
   return near === null ? null : { kind: "ticket", key: `ticket:${t.id}`, id: t.id, near, at: t.updatedAt, line: line("Ticket", t.key, board, STATE_TITLE[t.state], whenOf(t.updatedAt)), text: t.title };
 };
 
@@ -108,8 +111,9 @@ const threadRow = (q: string, t: FoundThread): Row => {
   };
 };
 
-/** How long what was found before stays while nothing has answered. */
-const GRACE_MS = 200;
+/** How long what was found before stays while the next question's answers
+ *  come in. */
+const GRACE_MS = 150;
 
 /** Where a search reads, as the person is told of one that didn't answer. */
 type Place = "memory" | "tickets" | "chat" | "threads";
@@ -151,7 +155,7 @@ const asksOf = (hub: DeskHub | null, q: string, { group, kind }: MemoryFilters):
   const main = agents.find((a) => a.isDefault);
   const offers = main ? offersOf(chat, main) : local && chat.hubFeatures[local.id];
   if (!local || !offers || (!agents.length && (!chat.rosterRead || chat.rosterErrors[local.id] !== undefined))) {
-    asks.chat = () => Promise.reject(new Error("Desk’s conversation isn’t ready yet. Try again in a moment."));
+    asks.chat = asks.threads = () => Promise.reject(new Error("Desk isn’t ready yet. Try again in a moment."));
     return asks;
   }
   if (main && offers.has(FEATURES.search))
@@ -289,6 +293,8 @@ interface Asked {
 export function useEverything(hub: DeskHub | null, q: string, filters: MemoryFilters): Everything {
   const [asked, setAsked] = useState<Asked | null>(null);
   const turn = useRef(0);
+  const shown = useRef(false);
+  shown.current = asked !== null;
   const query = q.trim();
   const { group, kind } = filters;
   useEffect(() => {
@@ -297,14 +303,19 @@ export function useEverything(hub: DeskHub | null, q: string, filters: MemoryFil
     let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       const places = Object.entries(asksOf(hub, query, { group, kind })) as [Place, () => Promise<Omit<Answer, "state">>][];
-      // What the last question found stays until this one's first answer, or
-      // a moment: the list doesn't empty and fill at each word.
+      // What the last question found stays until this one has every answer,
+      // or a moment: the list changes once at each word, not at each place.
       let next: Asked = { q: query, filters: { group, kind }, answers: Object.fromEntries(places.map(([p]) => [p, { state: "asked", rows: [] }])) };
-      const show = () => n === turn.current && setAsked(next);
-      grace = setTimeout(show, GRACE_MS);
+      let holding = true;
+      const show = () => {
+        holding = false;
+        if (n === turn.current) setAsked(next);
+      };
+      if (shown.current) grace = setTimeout(show, GRACE_MS);
+      else show();
       const put = (place: Place, answer: Answer) => {
         next = { ...next, answers: { ...next.answers, [place]: answer } };
-        show();
+        if (!holding || Object.values(next.answers).every((a) => a.state !== "asked")) show();
       };
       for (const [place, ask] of places)
         withDeadline(

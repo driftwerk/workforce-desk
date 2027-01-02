@@ -245,7 +245,7 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
               </ul>
             )}
             {count > 0 && busy && <p className="small faint">Still searching: {waiting.join(", ")}.</p>}
-            {searched && more.length > 0 && <p className="small faint">There are more {new Intl.ListFormat("en").format(more)} than these. Add a word to narrow it.</p>}
+            {searched && more.length > 0 && <p className="small faint">There may be more {new Intl.ListFormat("en").format(more)} than these. Add a word to narrow it.</p>}
           </>
         )}
       </div>

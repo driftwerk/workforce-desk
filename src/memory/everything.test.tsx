@@ -8,11 +8,12 @@ import { useHubLayout } from "../groups/hubLayout";
 import { useMachineSessions } from "../groups/machines";
 import { useMachines } from "../hub/engines";
 import { useDesk } from "../hub/store";
-import type { MemoryHit, MemorySearch } from "../hub/types";
+import type { MemoryHit, MemorySearch, Ticket } from "../hub/types";
 import { lined } from "../line/testing";
 import { useUi } from "../shell/ui";
 import { useThreads } from "../threads/store";
 import { FOUND_DEADLINE_MS } from "../threads/found";
+import { NEAR, ticketRow } from "./everything";
 import { DEBOUNCE_MS } from "./search";
 import { SearchMemory } from "./SearchMemory";
 import { settingsOf } from "./testing";
@@ -173,7 +174,17 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     expect(kinds()).not.toContain("Ticket");
     await search("redo");
     expect(kinds().filter((k) => k === "Ticket")).toHaveLength(20);
-    expect(screen.getByText(/There are more tickets than these/)).toBeTruthy();
+    expect(screen.getByText(/There may be more tickets than these/)).toBeTruthy();
+  });
+
+  it("counts a key's words beside the title's, whole, and a key typed as that key alone", () => {
+    const of = (q: string, over: Partial<Ticket>, holds = false) => ticketRow(q, ticket(23, { title: "Redo page", body: "", ...over }), undefined, holds)?.near;
+    expect(of("acm redo", {})).toBe(NEAR.title);
+    expect(of("redo 23", {})).toBe(NEAR.title);
+    expect(of("redo 2", {})).toBeUndefined();
+    expect(of("acm", {})).toBeUndefined();
+    expect(of("acm-8", { body: "After ACM-88." }, true)).toBeUndefined();
+    expect(of("acm-88", { body: "After ACM-88." }, true)).toBe(NEAR.text);
   });
 
   it("finds a session on a machine Desk can't reach, as the sidebar keeps it, and says where it is", async () => {
@@ -323,7 +334,7 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     await search("northwind checklist");
     expect(said().filter((r) => r.endsWith("checklist 1"))).toHaveLength(1);
     expect(kinds().filter((k) => k === "Conversation")).toHaveLength(5);
-    expect(screen.getByText(/There are more messages from your chat with Desk than these/)).toBeTruthy();
+    expect(screen.getByText(/There may be more messages from your chat with Desk than these/)).toBeTruthy();
   });
 
   it("keeps to what a group and a kind are of", async () => {
