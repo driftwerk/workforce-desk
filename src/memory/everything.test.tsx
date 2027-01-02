@@ -5,6 +5,7 @@ import { useBoard } from "../board/store";
 import { useChat } from "../chat/store";
 import { FEATURES } from "../chat/types";
 import { useHubLayout } from "../groups/hubLayout";
+import { useMachineSessions } from "../groups/machines";
 import { useMachines } from "../hub/engines";
 import { useDesk } from "../hub/store";
 import type { MemoryHit, MemorySearch } from "../hub/types";
@@ -107,6 +108,7 @@ beforeEach(() => {
   tickets = [CHECKLIST];
   Object.assign(chat, { dm: [SAID], dmMore: false, threads: [], status: 200, asked: [] });
   useHubLayout.setState({ layout: { groups: [{ id: "g-acme", name: "Acme", collapsed: false, items: ["session:s-web"] }], ungrouped: { collapsed: false, items: [] } } });
+  useMachineSessions.setState({ seen: {} });
   useMachines.setState({ machines: [{ id: "m-1", name: "devbox" }] } as never);
   useDesk.setState({
     hub: hub as never,
@@ -125,6 +127,7 @@ beforeEach(() => {
       { hubId: "h", id: "kestrel", name: "Kestrel", model: null, provider: null, isDefault: false },
     ],
     rosterErrors: {},
+    rosterRead: true,
     hubFeatures: { h: new Set([FEATURES.search, FEATURES.threadsSearch, FEATURES.dmThreads, FEATURES.threads]) },
     conversations: {},
     histories: {},
@@ -153,12 +156,35 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     const board = ticket(88, { title: "Sidebar filter", updatedAt: ago(900) });
     tickets = [ticket(9, { title: "Follow-up", body: "After ACM-88.", updatedAt: ago(1) }), board];
     useBoard.setState({ tickets: {} });
-    useDesk.setState((s) => ({ sessions: { ...s.sessions, "s-88": lined({ id: "s-88", name: "ACM-88 filter work", updatedAt: ago(2) }), "s-8": lined({ id: "s-8", name: "ACM-8" }) } }));
+    useDesk.setState((s) => ({ sessions: { ...s.sessions, "s-88": lined({ id: "s-88", name: "ACM-88 filter work", updatedAt: ago(2) }), "s-8": lined({ id: "s-8", name: "ACM-8" }), "s-880": lined({ id: "s-880", name: "ACM-880" }) } }));
     chat.dm = [];
     await open();
     await search("acm-88");
     expect(rows().slice(0, 3).map((r) => r.querySelector(".memory-result-text")!.textContent)).toEqual(["Sidebar filter", "ACM-88 filter work", "Follow-up"]);
-    expect(said().some((r) => /ACM-8$/.test(r))).toBe(false);
+    expect(said().some((r) => /ACM-88?0?$/.test(r))).toBe(false);
+  });
+
+  it("lists no board by its letters, and no more of a kind than can be read, saying so", async () => {
+    const many = Array.from({ length: 300 }, (_, n) => ticket(n + 1, { title: `Redo page ${n}` }));
+    useBoard.setState({ tickets: Object.fromEntries(many.map((t) => [t.id, t])) });
+    tickets = [];
+    await open();
+    await search("acm");
+    expect(kinds()).not.toContain("Ticket");
+    await search("redo");
+    expect(kinds().filter((k) => k === "Ticket")).toHaveLength(20);
+    expect(screen.getByText(/There are more tickets than these/)).toBeTruthy();
+  });
+
+  it("finds a session on a machine Desk can't reach, as the sidebar keeps it, and says where it is", async () => {
+    const fail = vi.fn();
+    useDesk.setState({ sessions: {}, engines: {}, fail });
+    useMachineSessions.setState({ seen: { "m-1/s-far": { name: "billing-import", engine: "claude" } } });
+    await open();
+    await search("billing import");
+    expect(said()[0]).toBe("Session · Claude Code · devbox · not connectedbilling-import");
+    fireEvent.click(rows()[0]!);
+    expect(fail).toHaveBeenCalledWith("billing-import is on devbox, which Desk isn’t connected to right now.");
   });
 
   it("finds an old ticket by its title though the hub's newest twenty leave it out", async () => {
@@ -241,6 +267,7 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     await search("northwind checklist");
     expect(said()[0]).toContain("Can you draft");
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Still searching: Tickets.")).toBeTruthy();
     await settle(FOUND_DEADLINE_MS);
     expect(screen.getByRole("alert").textContent).toMatch(/^Tickets couldn’t be searched/);
     expect(said()[0]).toContain("Can you draft");
@@ -266,14 +293,20 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
   it("opens Desk's conversation at the message, and a thread at its match", async () => {
     const at = { id: "r1", who: { kind: "agent", id: "kestrel", name: "Kestrel" }, at: ago(40), kind: "reply", excerpt: "the northwind checklist is sent" };
     chat.threads = [{ agent: "kestrel", parent: "p1", name: "Alerts", rank: 0.5, matches: [at] }];
-    useChat.setState({ openDm: (key) => useChat.setState({ activeAgent: key }) });
+    // From the Unread page over that very chat, and with Settings open.
+    useChat.setState({ openDm: (key) => useChat.setState({ activeAgent: key }), activeAgent: "h/desk" });
+    useDesk.setState({ view: "rooms", inbox: true, activeRoom: null });
+    useUi.setState({ settings: "memory" as never });
+    const asks = useThreads.getState().stageAsks;
     await open();
     await search("northwind checklist");
     expect(chat.asked.filter((u) => u.includes("/search"))).toHaveLength(2);
     fireEvent.click(rows().find((r) => r.textContent!.includes("Can you draft"))!);
     await settle(0);
     expect(useChat.getState().activeAgent).toBe("h/desk");
-    expect(useDesk.getState().view).toBe("rooms");
+    expect(useDesk.getState()).toMatchObject({ view: "rooms", inbox: false });
+    expect(useUi.getState().settings).toBeNull();
+    expect(useThreads.getState().stageAsks, "a view covering the chat steps back").toBeGreaterThan(asks);
     expect(useChat.getState().around["h/desk"]?.around).toBe("m-list");
     expect(useUi.getState().flash?.id).toBe("m-list");
     const thread = rows().find((r) => r.textContent!.startsWith("Thread"))!;
@@ -290,7 +323,7 @@ describe("⌘K finds what is there, wherever Desk keeps it", () => {
     await search("northwind checklist");
     expect(said().filter((r) => r.endsWith("checklist 1"))).toHaveLength(1);
     expect(kinds().filter((k) => k === "Conversation")).toHaveLength(5);
-    expect(screen.getByText(/Only the newest messages from your chat with Desk/)).toBeTruthy();
+    expect(screen.getByText(/There are more messages from your chat with Desk than these/)).toBeTruthy();
   });
 
   it("keeps to what a group and a kind are of", async () => {

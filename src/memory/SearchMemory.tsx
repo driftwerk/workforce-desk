@@ -126,6 +126,7 @@ const openRow = (row: Exclude<Row, { kind: "memory" }>, q: string): void => {
   useUi.getState().closeSettings();
   switch (row.kind) {
     case "session":
+      if (row.away) return useDesk.getState().fail(`${row.text} is on ${row.away}, which Desk isn’t connected to right now.`);
       return openTarget({ kind: "session", sessionId: row.session });
     case "ticket": {
       const board = useBoard.getState();
@@ -154,7 +155,7 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<MemoryFilters>({});
   const [reading, setReading] = useState<MemoryHit | null>(null);
-  const { ran, rows, busy, failed, memory, moreChat } = useEverything(hub, q, filters);
+  const { ran, rows, waiting, failed, memory, more } = useEverything(hub, q, filters);
   // The row chosen is kept by what it is, not by its place: answers still
   // arriving above it never change what Enter opens.
   const [chosen, setChosen] = useState<string | null>(null);
@@ -183,6 +184,7 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
   };
   const notice = searchNotice(memory);
   const short = q.trim().length < MIN_QUERY;
+  const busy = waiting.length > 0;
   const searched = ran !== null && !busy;
 
   return (
@@ -213,7 +215,7 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
               }}
             />
             <SearchFilters groups={groups} filters={filters} onChange={setFilters} />
-            {filters.group && !filters.kind && <p className="small faint">Tickets and Desk’s conversations aren’t in a group, so they’re left out.</p>}
+            {filters.group && (!filters.kind || filters.kind === "exchanges") && <p className="small faint">Tickets and Desk’s conversations aren’t in a group, so they’re left out.</p>}
             {notice && (
               <p className="small faint" role="status">
                 {notice}
@@ -242,7 +244,8 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
                 ))}
               </ul>
             )}
-            {moreChat && <p className="small faint">Only the newest messages from your chat with Desk are here. Search in the chat itself to see the rest.</p>}
+            {count > 0 && busy && <p className="small faint">Still searching: {waiting.join(", ")}.</p>}
+            {searched && more.length > 0 && <p className="small faint">There are more {new Intl.ListFormat("en").format(more)} than these. Add a word to narrow it.</p>}
           </>
         )}
       </div>

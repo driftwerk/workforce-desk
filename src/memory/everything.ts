@@ -6,14 +6,15 @@ import { offersOf, useChat } from "../chat/store";
 import { agentKey, FEATURES } from "../chat/types";
 import { ENGINE_TITLE } from "../engines/engines";
 import { hasWords, matchName, wordsOf } from "../groups/matchName";
+import { useMachineSessions } from "../groups/machines";
 import { groupOf, sessionItem, UNGROUPED } from "../groups/model";
 import { useSessionNames } from "../groups/names";
 import { useLayout } from "../groups/store";
 import type { DeskHub } from "../hub/client";
 import { useMachines } from "../hub/engines";
-import { LOCAL, machineOf, sessionKey } from "../hub/machines";
+import { LOCAL, sessionKey, splitKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
-import type { MemoryHit, MemorySearch, Ticket } from "../hub/types";
+import type { MemoryHit, MemorySearch, Session, Ticket } from "../hub/types";
 import { nameOfMachine } from "../machines/words";
 import { instant } from "../rooms/time";
 import { FOUND_DEADLINE_MS, foundName, NO_FILTERS, searchHubThreads, withDeadline, type FoundOwner, type FoundThread } from "../threads/found";
@@ -42,13 +43,16 @@ interface RowBase {
 export type Row =
   | (RowBase & { kind: "memory"; hit: MemoryHit })
   | (RowBase & { kind: "ticket"; id: string; line: string; text: string })
-  | (RowBase & { kind: "session"; session: string; line: string; text: string })
+  /** `away`: the machine it is on, while Desk can't reach it there. */
+  | (RowBase & { kind: "session"; session: string; away?: string; line: string; text: string })
   | (RowBase & { kind: "message"; agent: string; id: string; line: string; text: string })
   | (RowBase & { kind: "thread"; thread: FoundThread; line: string; text: string });
 
-/** The most messages of Desk's chat a search shows: a word said all day
- *  would fill the list, and ⌘F in the chat reads them all. */
-export const CHAT_ROWS = 5;
+/** The most rows of each kind a search shows, the nearest: a short word
+ *  starts a word of hundreds of tickets, and one said all day would fill the
+ *  list with Desk's chat, which ⌘F there reads whole. Memory's are as many as
+ *  were asked for. */
+export const SHOWN: Readonly<Record<Row["kind"], number>> = { ticket: 20, session: 20, thread: 20, message: 5, memory: SEARCH_LIMIT };
 
 const line = (...parts: (string | null | undefined | false)[]): string => parts.filter(Boolean).join(" · ");
 const plain = (excerpt: string): string => excerpt.replace(/[\uE000\uE001]/g, "");
@@ -63,15 +67,20 @@ export const inOrder = (rows: readonly Row[]): Row[] => {
     .map(({ r }) => r);
 };
 
-/** Ticket `t` as an answer to `q`. `holds`: the hub found it, so its words
- *  are in it somewhere; otherwise only its key and title are looked at. */
-export const ticketRow = (q: string, t: Ticket, board: string | undefined, holds: boolean): Row | null => {
-  const near = keyTest(q)?.(t.key) ? NEAR.named : hasWords(q, `${t.key ?? ""} ${t.title}`) ? NEAR.title : holds ? NEAR.text : null;
-  return near === null ? null : { kind: "ticket", key: `ticket:${t.id}`, id: t.id, near, at: t.updatedAt, line: line("Ticket", t.key, board, STATE_TITLE[t.state], whenOf(t.updatedAt)), text: t.title };
-};
-
 /** Whether `name` has the ticket key `q` in it, whole: `VEL-88 sidebar`. */
 const namesKey = (q: string, name: string): boolean => !!keyTest(q) && ` ${wordsOf(name).join(" ")} `.includes(` ${wordsOf(q).join(" ")} `);
+
+/** Ticket `t` as an answer to `q`. `holds`: the hub found it, so its words
+ *  are in it somewhere; otherwise only its key and title are looked at. A
+ *  key typed is that key alone (ACM-8 isn't ACM-88), and the key counts
+ *  among the title's words only where a number is typed: the letters alone
+ *  are every ticket of the board. */
+export const ticketRow = (q: string, t: Ticket, board: string | undefined, holds: boolean): Row | null => {
+  const isKey = keyTest(q);
+  const titled = isKey ? namesKey(q, t.title) : hasWords(q, /\d/.test(q) ? `${t.key ?? ""} ${t.title}` : t.title);
+  const near = isKey?.(t.key) ? NEAR.named : titled ? NEAR.title : holds ? NEAR.text : null;
+  return near === null ? null : { kind: "ticket", key: `ticket:${t.id}`, id: t.id, near, at: t.updatedAt, line: line("Ticket", t.key, board, STATE_TITLE[t.state], whenOf(t.updatedAt)), text: t.title };
+};
 
 /** What memory answered, as rows. A hub that says whether a hit holds every
  *  word is believed; an older one's hits are judged by what they show. */
@@ -98,6 +107,9 @@ const threadRow = (q: string, t: FoundThread): Row => {
     text: t.name && t.name !== said ? `${name}: ${said}` : said,
   };
 };
+
+/** How long what was found before stays while nothing has answered. */
+const GRACE_MS = 200;
 
 /** Where a search reads, as the person is told of one that didn't answer. */
 type Place = "memory" | "tickets" | "chat" | "threads";
@@ -127,14 +139,18 @@ const asksOf = (hub: DeskHub | null, q: string, { group, kind }: MemoryFilters):
   if (group) return asks;
   const board = useBoard.getState();
   if (!kind && hub && board.supported !== false)
-    asks.tickets = async () => ({ rows: (await hub.searchTickets(q)).flatMap((t) => ticketRow(q, t, board.boards[t.board]?.name, true) ?? []) });
+    asks.tickets = async () => {
+      const found = await hub.searchTickets(q);
+      // The hub stops at twenty without saying there are more.
+      return { more: found.length >= SHOWN.ticket, rows: found.flatMap((t) => ticketRow(q, t, board.boards[t.board]?.name, true) ?? []) };
+    };
   if (kind && kind !== "exchanges") return asks;
   const chat = useChat.getState();
   const local = chat.hubs.find((h) => h.local);
   const agents = local ? chat.roster.filter((a) => a.hubId === local.id) : [];
   const main = agents.find((a) => a.isDefault);
   const offers = main ? offersOf(chat, main) : local && chat.hubFeatures[local.id];
-  if (!local || !offers || (!agents.length && chat.rosterErrors[local.id] !== undefined)) {
+  if (!local || !offers || (!agents.length && (!chat.rosterRead || chat.rosterErrors[local.id] !== undefined))) {
     asks.chat = () => Promise.reject(new Error("Desk’s conversation isn’t ready yet. Try again in a moment."));
     return asks;
   }
@@ -142,7 +158,7 @@ const asksOf = (hub: DeskHub | null, q: string, { group, kind }: MemoryFilters):
     asks.chat = async () => {
       const { matches, more } = await searchDm(local, main.id, q);
       return {
-        more: more || matches.length > CHAT_ROWS,
+        more,
         rows: matches.map((m) => ({
           kind: "message",
           key: `message:${m.id}`,
@@ -157,7 +173,10 @@ const asksOf = (hub: DeskHub | null, q: string, { group, kind }: MemoryFilters):
     };
   if (agents.length && offers.has(FEATURES.threadsSearch)) {
     const owners = new Map<string, FoundOwner>(agents.map((a) => [a.id, { agent: a.id, name: a.name, main: a.isDefault }]));
-    asks.threads = async () => ({ rows: (await searchHubThreads(local, { q, filters: NO_FILTERS, open: null, now: Date.now() }, owners, null)).threads.map((t) => threadRow(q, t)) });
+    asks.threads = async () => {
+      const { threads, next } = await searchHubThreads(local, { q, filters: NO_FILTERS, open: null, now: Date.now() }, owners, null);
+      return { more: next !== null, rows: threads.map((t) => threadRow(q, t)) };
+    };
   }
   return asks;
 };
@@ -167,71 +186,95 @@ const useHeld = (q: string | null, { group, kind }: MemoryFilters): Row[] => {
   const sessions = useDesk((s) => s.sessions);
   const names = useSessionNames();
   const machines = useMachines((s) => s.machines);
+  const engines = useDesk((s) => s.engines);
+  const seen = useMachineSessions((s) => s.seen);
   const layout = useLayout();
   const tickets = useBoard((s) => s.tickets);
   const boards = useBoard((s) => s.boards);
   return useMemo(() => {
     if (!q || kind) return [];
-    const named = Object.values(sessions).flatMap((s): Row[] => {
-      const key = sessionKey(s);
+    const isKey = keyTest(q) !== null;
+    const named = (key: string, s: Pick<Session, "name" | "engine"> & Partial<Session>, away: boolean): Row[] => {
       const inGroup = groupOf(layout, sessionItem(key));
       if (group && inGroup !== group) return [];
-      // By the name shown, or the one it had before you gave it that.
-      const name = names[key] ?? s.name;
-      const how = matchName(q, name);
-      if (!how && !matchName(q, s.name)) return [];
-      const machine = machineOf(s);
+      // By the name shown, or the one it had before you gave it that; a
+      // ticket's key only whole, as tickets are.
+      const name = names[key] ?? s.displayName ?? s.name;
+      const match = (n: string) => (isKey && !namesKey(q, n) ? null : matchName(q, n));
+      const how = match(name);
+      if (!how && !match(s.name)) return [];
+      const { machine } = splitKey(key);
+      const at = s.updatedAt ?? "";
       return [
         {
           kind: "session",
           key: `session:${key}`,
           session: key,
-          near: how === "exact" || namesKey(q, name) ? NEAR.named : NEAR.title,
-          at: s.updatedAt,
+          ...(away ? { away: nameOfMachine(machine, machines) } : {}),
+          near: how && (how === "exact" || isKey) ? NEAR.named : NEAR.title,
+          at,
           line: line(
             "Session",
             ENGINE_TITLE[s.engine],
             machine !== LOCAL && nameOfMachine(machine, machines),
             inGroup !== UNGROUPED && layout.groups.find((g) => g.id === inGroup)?.name,
             !how && `started as ${s.name}`,
-            whenOf(s.updatedAt),
+            away ? "not connected" : s.state === "closed" && "closed",
+            whenOf(at),
           ),
           text: name,
         },
       ];
+    };
+    // A machine's sessions while Desk can't reach it, as the sidebar keeps
+    // them: as last seen.
+    const away = Object.entries(seen).filter(([k]) => {
+      const { machine } = splitKey(k);
+      return !sessions[k] && !engines[machine]?.loaded && machines.some((m) => m.id === machine);
     });
+    const held = [...Object.values(sessions).flatMap((s) => named(sessionKey(s), s, false)), ...away.flatMap(([k, s]) => named(k, s, true))];
     // The hub reads the newest tickets that hold the words; one whose
     // title does is found here however old it is.
-    return group ? named : [...named, ...Object.values(tickets).flatMap((t) => ticketRow(q, t, boards[t.board]?.name, false) ?? [])];
-  }, [q, group, kind, sessions, names, machines, layout, tickets, boards]);
+    return group ? held : [...held, ...Object.values(tickets).flatMap((t) => ticketRow(q, t, boards[t.board]?.name, false) ?? [])];
+  }, [q, group, kind, sessions, names, machines, engines, seen, layout, tickets, boards]);
 };
 
 /** Every row once, the nearer where two places found it: a message a thread
- *  hangs on, or that was said in one, is that thread's; and of Desk's chat
- *  only the newest few. */
-export const together = (rows: readonly Row[]): Row[] => {
+ *  hangs on, or that was said in one, is that thread's. At most `SHOWN` of
+ *  each kind, and the kinds that had more. */
+export const together = (rows: readonly Row[]): { rows: Row[]; cut: Row["kind"][] } => {
   const best = new Map<string, Row>();
   for (const r of rows) {
     const was = best.get(r.key);
     if (!was || r.near < was.near) best.set(r.key, r);
   }
   const threaded = new Set(rows.flatMap((r) => (r.kind === "thread" ? r.thread.matches.map((m) => m.id) : [])));
-  let chat = 0;
-  return inOrder([...best.values()]).filter((r) => r.kind !== "message" || (!threaded.has(r.id) && ++chat <= CHAT_ROWS));
+  const counts = new Map<Row["kind"], number>();
+  const shown = inOrder([...best.values()]).filter((r) => {
+    if (r.kind === "message" && threaded.has(r.id)) return false;
+    const n = (counts.get(r.kind) ?? 0) + 1;
+    counts.set(r.kind, n);
+    return n <= SHOWN[r.kind];
+  });
+  return { rows: shown, cut: [...counts].flatMap(([kind, n]) => (n > SHOWN[kind] ? [kind] : [])) };
 };
+
+/** Each kind that can have more than is shown, as it's told. */
+const MORE: Readonly<Record<Row["kind"], string>> = { ticket: "tickets", session: "sessions", message: "messages from your chat with Desk", thread: "threads", memory: "memories" };
+const KIND_OF: Readonly<Record<Place, Row["kind"]>> = { memory: "memory", tickets: "ticket", chat: "message", threads: "thread" };
 
 export interface Everything {
   /** What was last searched for; null before anything is. */
   ran: string | null;
   rows: Row[];
   /** Places not heard from yet. */
-  busy: boolean;
+  waiting: string[];
   /** Places that didn't answer, each with why. */
   failed: { place: string; why: string }[];
   /** What memory says of its own search. */
   memory: MemorySearch | null;
-  /** Desk's chat holds more than is shown. */
-  moreChat: boolean;
+  /** What there is more of than is shown. */
+  more: string[];
 }
 
 interface Asked {
@@ -251,10 +294,18 @@ export function useEverything(hub: DeskHub | null, q: string, filters: MemoryFil
   useEffect(() => {
     const n = ++turn.current;
     if (query.length < MIN_QUERY) return setAsked(null);
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       const places = Object.entries(asksOf(hub, query, { group, kind })) as [Place, () => Promise<Omit<Answer, "state">>][];
-      setAsked({ q: query, filters: { group, kind }, answers: Object.fromEntries(places.map(([p]) => [p, { state: "asked", rows: [] }])) });
-      const put = (place: Place, answer: Answer) => n === turn.current && setAsked((a) => a && { ...a, answers: { ...a.answers, [place]: answer } });
+      // What the last question found stays until this one's first answer, or
+      // a moment: the list doesn't empty and fill at each word.
+      let next: Asked = { q: query, filters: { group, kind }, answers: Object.fromEntries(places.map(([p]) => [p, { state: "asked", rows: [] }])) };
+      const show = () => n === turn.current && setAsked(next);
+      grace = setTimeout(show, GRACE_MS);
+      const put = (place: Place, answer: Answer) => {
+        next = { ...next, answers: { ...next.answers, [place]: answer } };
+        show();
+      };
       for (const [place, ask] of places)
         withDeadline(
           // Inside a promise, so one that throws at once fails alone too.
@@ -267,19 +318,22 @@ export function useEverything(hub: DeskHub | null, q: string, filters: MemoryFil
     }, DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
+      clearTimeout(grace);
       turn.current++;
     };
   }, [hub, query, group, kind]);
   const held = useHeld(asked?.q ?? null, asked?.filters ?? {});
   return useMemo(() => {
     const answers = Object.entries(asked?.answers ?? {}) as [Place, Answer][];
+    const { rows, cut } = together([...held, ...answers.flatMap(([, a]) => a.rows)]);
+    const more = new Set([...cut, ...answers.flatMap(([p, a]) => (a.more ? [KIND_OF[p]] : []))]);
     return {
       ran: asked?.q ?? null,
-      rows: together([...held, ...answers.flatMap(([, a]) => a.rows)]),
-      busy: answers.some(([, a]) => a.state === "asked"),
+      rows,
+      waiting: answers.flatMap(([p, a]) => (a.state === "asked" ? [PLACE[p]] : [])),
       failed: answers.flatMap(([p, a]) => (a.state === "failed" ? [{ place: PLACE[p], why: a.why ?? "" }] : [])),
       memory: asked?.answers.memory?.memory ?? null,
-      moreChat: !!asked?.answers.chat?.more,
+      more: [...more].map((k) => MORE[k]),
     };
   }, [asked, held]);
 }
