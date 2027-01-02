@@ -584,13 +584,6 @@ button.ticket-chip:hover {
   padding: 1px 7px;
   font-size: 11px;
 }
-.msg-ticket {
-  margin-right: 6px;
-  padding: 0 7px;
-}
-.msg-ticket {
-  margin: 0 2px;
-}
 .ev .ev-ticket {
   grid-column: 3;
   justify-self: start;

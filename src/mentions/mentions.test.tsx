@@ -51,6 +51,14 @@ describe("an agent's message", () => {
     expect(useDesk.getState().openId).toBe(ON_BOX);
   });
 
+  it("links both in a table's cells", () => {
+    withTicket();
+    withSessions([WEB, session(WEB, "Search Index")]);
+    say("| Ticket | Session |\n| --- | --- |\n| ACM-12 | Search Index |\n| `ACM-12` | **Search Index** |");
+    const cells = screen.getAllByRole("cell").map((c) => within(c).queryByRole("link")?.getAttribute("aria-label") ?? null);
+    expect(cells).toEqual(["Open ticket ACM-12: Fix the login, Doing", "Open session Search Index, working", null, "Open session Search Index, working"]);
+  });
+
   it("shows a ticket's sessions beside it, and only those that need you while any does", () => {
     withTicket(linked(WEB, BOX));
     withSessions([WEB, session(WEB, "Search Index")], [ON_BOX, session(BOX, "ACM-12 Login page", { machine: "devbox" })]);
@@ -71,6 +79,21 @@ describe("an agent's message", () => {
     const { container } = say("ACM-12 is done.");
     expect(links()).toEqual(["Open ticket ACM-12: Fix the login, Doing", "Open session ACM-12, working"]);
     expect(container.querySelector(".mention-beside")?.textContent).toBe("session");
+  });
+
+  it("keeps an agent's code and words as written beside what it links", () => {
+    withTicket();
+    const { container } = say("<b>Steps</b>\n```sh\ngit log ACM-12\n\ngit show ACM-12\n```\n\nC:\\work\\ACM-12 is done!ACM-12 and ACM-12");
+    expect(container.querySelector("pre")?.textContent).toContain("git show ACM-12");
+    expect(container.textContent).not.toContain("desk://");
+    expect(container.textContent).toContain("C:\\work\\ACM-12 is done!ACM-12 and ACM-12");
+    expect(links()).toHaveLength(1);
+  });
+
+  it("names both its own words and the session where an agent links one in other words", () => {
+    withSessions([WEB, session(WEB, "Search Index")]);
+    say(`Look at [it](desk://session/${WEB}).`);
+    expect(links()).toEqual(["it: Open session Search Index, working"]);
   });
 
   it("is words again once what it mentions is gone", () => {

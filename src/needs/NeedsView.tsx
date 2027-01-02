@@ -1,3 +1,4 @@
+import { Mentions } from "../mentions/Mentions";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { agoText } from "../board/ticketRich";
@@ -114,12 +115,16 @@ export function DecisionCard({ hubId, need }: { hubId: string; need: Need }) {
         <div className="need-cols">
           <div>
             <div className="sec-label">What it is</div>
-            <p className="need-text">{need.what}</p>
+            <p className="need-text">
+              <Mentions text={need.what} />
+            </p>
           </div>
           {need.why && (
             <div>
               <div className="sec-label">Why it needs you</div>
-              <p className="need-text">{need.why}</p>
+              <p className="need-text">
+                <Mentions text={need.why} />
+              </p>
             </div>
           )}
         </div>

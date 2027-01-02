@@ -64,21 +64,35 @@ describe("ticket keys in a comment", () => {
     ])
       expect(linkTicketKeys(md, known)).toBe(md);
   });
+  it("reads past a line that only starts with a tag, and to the end of a block of HTML", () => {
+    expect(linkTicketKeys("<b>Steps</b>\n```sh\nPLT-2554\n\nPLT-2554\n```\n\nPLT-2554", known)).toBe(`<b>Steps</b>\n\`\`\`sh\nPLT-2554\n\nPLT-2554\n\`\`\`\n\n${link}`);
+    expect(linkTicketKeys("Steps:\n<b>\n```\nPLT-2554\n\nPLT-2554\n```", known)).toBe("Steps:\n<b>\n```\nPLT-2554\n\nPLT-2554\n```");
+    expect(linkTicketKeys("<b>Now</b> PLT-2554", known)).toBe(`<b>Now</b> ${link}`);
+    expect(linkTicketKeys("<pre>\nPLT-2554\n\nPLT-2554\n</pre>\nPLT-2554", known)).toBe(`<pre>\nPLT-2554\n\nPLT-2554\n</pre>\n${link}`);
+    expect(linkTicketKeys("<!-- PLT-2554\n\nPLT-2554 -->\nPLT-2554", known)).toBe(`<!-- PLT-2554\n\nPLT-2554 -->\n${link}`);
+  });
+  it("leaves a key its link would garble: after a backslash or an exclamation mark, or in a reference's title", () => {
+    for (const md of ["C:\\work\\PLT-2554", "Done!PLT-2554 ok", "[ref]: https://x.test\n(PLT-2554)"]) expect(linkTicketKeys(md, known)).toBe(md);
+  });
   it("leaves the unfinished end of words still arriving as it is", () => {
-    const arriving = (md: string) => linkProse(md, (prose) => prose.replace(/PLT-\d+/g, "#"), true);
+    const arriving = (md: string) => linkProse(md, (prose) => prose.replace(/PLT-\d+/g, "#"), () => 0);
     expect(arriving("PLT-1 then PLT-2")).toBe("# then PLT-2");
     expect(arriving("PLT-1 then PLT-2 ")).toBe("# then # ");
     expect(arriving("PLT-1 and `git log PLT-2 ")).toBe("# and `git log PLT-2 ");
     expect(arriving("PLT-1 and [see PLT-2 there](https://x")).toBe("# and [see PLT-2 there](https://x");
     expect(arriving("PLT-1 and `curl https://x.test PLT-2 ")).toBe("# and `curl https://x.test PLT-2 ");
+    expect(arriving("PLT-1 and [the PLT-2 page]")).toBe("# and [the PLT-2 page]");
+    expect(arriving("PLT-1 and [the PLT-2 page] ")).toBe("# and [the # page] ");
     expect(arriving("PLT-1\n\nPLT-2")).toBe("#\n\nPLT-2");
   });
   it("reads a long hostile line in linear time", () => {
-    for (const run of ["[", "![", "[[", "[a", "<", "<a", "`", ":a", ":a[", "> ", "- ", "PLT-1 "]) {
+    for (const run of ["[", "![", "[[", "[a", "<", "<a", "`", ":a", ":a[", "> ", "- ", "x", "[a](", "[]", "PLT-1 "]) {
       const line = run.repeat(Math.ceil(100_000 / run.length));
       const start = performance.now();
       linkTicketKeys(line, known);
-      expect(performance.now() - start).toBeLessThan(250);
+      linkProse(`${line} `, (prose) => prose, () => 0);
+      linkProse(`${line}]) `, (prose) => prose, () => 0);
+      expect(performance.now() - start).toBeLessThan(500);
     }
   });
 });

@@ -1,3 +1,4 @@
+import { Mentions } from "../mentions/Mentions";
 import { useEffect, useMemo, useState } from "react";
 import { driving } from "../crew/charge";
 import { useCharge } from "../crew/chargeStore";
@@ -86,7 +87,11 @@ function Row({ m, session, now, focusKey, answers }: { m: LineMessage; session: 
           {status && ` · ${status}`}
         </span>
       </span>
-      {editable(m) ? <Editable m={m} machine={machineOf(session)} /> : <span className="line-row-text">{m.kind === "ask" ? headlineOf(m) : m.text}</span>}
+      {editable(m) ? <Editable m={m} machine={machineOf(session)} /> : (
+        <span className="line-row-text">
+          <Mentions text={m.kind === "ask" ? headlineOf(m) : m.text} />
+        </span>
+      )}
       {m.kind === "ask" && <QuestionDetails m={m} />}
       {answers && waitsOnYou(m) && (
         <LineAnswer

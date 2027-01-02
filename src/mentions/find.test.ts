@@ -43,6 +43,8 @@ describe("the tickets and sessions words mention", () => {
   it("match a whole name only, as it is written, the longest there is", () => {
     expect(mentioned("Search Index Rebuild and Search Index", "Search Index", "Search Index Rebuild")).toEqual(["session:Search Index Rebuild", "session:Search Index"]);
     expect(mentioned("search index, src/acme-12-login, acme-12-login/src, acme-12-login.ts", "Search Index", "acme-12-login")).toEqual([]);
+    expect(mentioned("Café Noiré, éCafé Noir", "Café Noir")).toEqual([]);
+    expect(mentioned("At Café Noir.", "Café Noir")).toEqual(["session:Café Noir"]);
   });
 
   it("never guess between two sessions of one name, on any machine", () => {
@@ -82,6 +84,14 @@ describe("mentions in markdown", () => {
     expect(linkMentions("On ACM-1", m, true)).toBe("On ACM-1");
     expect(linkMentions("On ACM-12 ", m, true)).toBe(`On ${T} `);
     expect(linkMentions("On ACM-12", m)).toBe(`On ${T}`);
+    const names = mentionsOf([], [named(A, "Search Index"), named(B, "Search Index Rebuild")]);
+    const text = "Search Index Rebuild took over from Search Index today";
+    const done = linkMentions(text, names);
+    for (let i = 1; i < text.length; i++) {
+      const said = linkMentions(text.slice(0, i), names, true);
+      const settled = said.slice(0, said.lastIndexOf(")") + 1);
+      expect(done.startsWith(settled)).toBe(true);
+    }
   });
 });
 

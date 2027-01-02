@@ -62,8 +62,10 @@ function SessionMention({ session: key, beside, still = false, children }: { ses
   const name = useSessionName(key, session?.name ?? "");
   if (!session) return <>{children}</>;
   const line = sessionLine(session);
+  const said = childWords(children);
+  const open = `Open session ${name}, ${line}`;
   return (
-    <MentionAnchor className="mention-session" href={sessionLink(key)} label={`Open session ${name}, ${line}`} title={`${name} · ${line}`}>
+    <MentionAnchor className="mention-session" href={sessionLink(key)} label={said && said !== name ? `${said}: ${open}` : open} title={`${name} · ${line}`}>
       {!still && <span className={`dot dot-${lookOf(session)}`} aria-hidden="true" />}
       <span className="mention-name">{beside ? nameBeside(name, beside) : children}</span>
     </MentionAnchor>

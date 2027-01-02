@@ -11,7 +11,11 @@ export function QuestionDetails({ m }: { m: LineMessage }) {
   return (
     <details className="msg-steps line-question-details">
       <summary className="small">Details</summary>
-      {m.why && <p className="small muted">Why: <Mentions text={m.why} /></p>}
+      {m.why && (
+        <p className="small muted">
+          Why: <Mentions text={m.why} />
+        </p>
+      )}
       {details && <AgentMarkdown text={details} />}
     </details>
   );

@@ -1,4 +1,4 @@
-import { AFTER, BEFORE, KEY, linkProse } from "../board/ticketKeys";
+import { AFTER, BEFORE, KEY, KEYS, linkProse } from "../board/ticketKeys";
 import { ticketIndex } from "../board/store";
 import { heldKey } from "../hub/machines";
 import type { Session, Ticket } from "../hub/types";
@@ -56,7 +56,6 @@ export const namedSessions = steady((sessions: Readonly<Record<string, Session>>
     .map(([key, s]) => ({ key, id: s.id, names: [s.name, s.displayName ?? ""].map(oneLine).filter(Boolean) })),
 );
 
-const KEYS = new RegExp(BEFORE + KEY + AFTER, "g");
 const LEADING_KEY = new RegExp(`^${KEY}(?![A-Za-z0-9])`, "i");
 
 const gathered = (pairs: readonly (readonly [string, string])[]): Map<string, string[]> =>
@@ -111,10 +110,15 @@ const markOf = (name: string): "none" | "one" | "both" => {
   return /[/_-]/.test(name) ? "one" : "both";
 };
 
+const LETTER = /[\p{L}\p{N}\p{M}]/u;
+
 /** How far around a name its marks are looked for. */
 const NEAR = 40;
 
-const isMarked = (name: string, before: string, after: string): boolean => {
+/** Whether `name`, between `before` and `after`, is a session mentioned:
+ *  whole, and marked as it needs to be. */
+const isMentioned = (name: string, before: string, after: string): boolean => {
+  if (LETTER.test(before.slice(-1)) || LETTER.test(after.charAt(0)) || after.startsWith("/")) return false;
   const need = markOf(name);
   if (need === "none") return true;
   const open = /(?:\*{1,3}|["“])$/.exec(before)?.[0] ?? "";
@@ -134,7 +138,7 @@ export const mentionParts = (text: string, m: Known): MentionPart[] => {
     const id = m.tickets.get(said);
     const name = oneLine(said);
     const key = id ? undefined : m.sessions.get(name);
-    const session = key && text[end] !== "/" && isMarked(name, text.slice(Math.max(0, found.index - NEAR), found.index), text.slice(end, end + NEAR)) ? key : undefined;
+    const session = key && isMentioned(name, text.slice(Math.max(0, found.index - NEAR), found.index), text.slice(end, end + NEAR)) ? key : undefined;
     if (!id && !session) continue;
     if (found.index > at) parts.push({ kind: "text", text: text.slice(at, found.index) });
     parts.push(id ? { kind: "ticket", text: said, id } : { kind: "session", text: said, key: session! });
@@ -159,10 +163,21 @@ const written = (p: MentionPart): string => {
   }
 };
 
+/** How many of the last characters of `text` may be the start of a
+ *  session's name of several words. */
+const growing = (text: string, m: Known): number => {
+  const names = [...m.sessions.keys()];
+  const near = text.slice(-Math.max(1, ...names.map((name) => name.length))).replace(/\s/g, " ");
+  const begun = [...near.matchAll(/(?<![A-Za-z0-9])[^ ]/g)]
+    .map(({ index }) => near.slice(index))
+    .find((start) => start.includes(" ") && names.some((name) => name.startsWith(start)));
+  return begun?.length ?? 0;
+};
+
 /** Markdown with each ticket and session it mentions made a link to it;
  *  `arriving` while it is still being said. */
 export const linkMentions = (md: string, m: Known, arriving = false): string =>
-  linkProse(md, (prose) => mentionParts(prose, m).map(written).join(""), arriving);
+  linkProse(md, (prose) => mentionParts(prose, m).map(written).join(""), arriving ? (text) => growing(text, m) : undefined);
 
 /** The sessions of ticket `t` Desk has: who it is given to, those linked
  *  to it, and those named after it. */

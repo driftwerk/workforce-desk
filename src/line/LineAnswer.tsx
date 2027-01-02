@@ -1,3 +1,4 @@
+import { Mentions } from "../mentions/Mentions";
 import { useRef, useState } from "react";
 import { hubOf } from "../hub/store";
 import { useFocusRequest } from "../shell/focus";
@@ -61,10 +62,16 @@ export function LineAnswer({ asking, focusKey, compact = false }: { asking: Aski
       {!compact && (
         <span className="line-answer-ask">
           <span className="small muted">{asking.session} asks</span>
-          <span>{asking.ask}</span>
+          <span>
+            <Mentions text={asking.ask} />
+          </span>
         </span>
       )}
-      {asking.why && <span className="small faint">{asking.why}</span>}
+      {asking.why && (
+        <span className="small faint">
+          <Mentions text={asking.why} />
+        </span>
+      )}
       {(asking.options?.length || asking.draft) && (
         <span className="line-answer-options">
           {asking.draft && (
@@ -79,7 +86,11 @@ export function LineAnswer({ asking, focusKey, compact = false }: { asking: Aski
           ))}
         </span>
       )}
-      {asking.draft && <span className="small muted line-answer-draft">Desk would say: “{asking.draft}”</span>}
+      {asking.draft && (
+        <span className="small muted line-answer-draft">
+          Desk would say: “<Mentions text={asking.draft} />”
+        </span>
+      )}
       <form
         className="line-answer-reply"
         onSubmit={(e) => {
