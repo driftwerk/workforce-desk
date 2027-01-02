@@ -163,7 +163,12 @@ function useFindScroll(scroller: { current: HTMLElement | null }): boolean {
   useEffect(
     () =>
       useFind.subscribe((now, was) => {
-        if (sought(now) && !sought(was) && scroller.current) useUi.getState().setScroll("sidebar", scroller.current.scrollTop);
+        const el = scroller.current;
+        if (!el || !sought(now) || sought(was)) return;
+        // Just started, and still too short for the place kept: that stays.
+        const kept = useUi.getState().scroll.sidebar ?? 0;
+        if (el.scrollTop === 0 && kept > el.scrollHeight - el.clientHeight) return;
+        useUi.getState().setScroll("sidebar", el.scrollTop);
       }),
     [scroller],
   );
@@ -284,7 +289,16 @@ export function Sidebar({
         <FindField />
       </div>
       <div className="side-mid">
-        <div ref={middle} className="side-scroll">
+        <div
+          ref={middle}
+          className="side-scroll"
+          onMouseDown={(e) => {
+            // While finding, a press here leaves focus in the field, so
+            // typing, ↑ ↓ and Escape go on; what it opens may still take it.
+            const had = document.activeElement;
+            if (finding() && had instanceof HTMLElement && had.closest(".find") && !typedIn(e.target)) e.preventDefault();
+          }}
+        >
           {/* Out of sight while finding, not gone: they come back as they were. */}
           <div className="side-rest" hidden={searching}>
             <DashboardsSection />

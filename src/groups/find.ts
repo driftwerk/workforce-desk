@@ -158,6 +158,9 @@ export const moveFind = (by: -1 | 1): void =>
     return to ? { at: to } : {};
   });
 
+/** Selects `key`, as opening it from here does. */
+export const pickFound = (key: ItemKey): void => useFind.setState({ at: key });
+
 export const toggleMore = (): void => useFind.setState((s) => ({ more: !s.more }));
 export const showNeeds = (needs: boolean): void => useFind.setState({ needs, at: null, folded: new Set() });
 export const foldFound = (id: string): void =>

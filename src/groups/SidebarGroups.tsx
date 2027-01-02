@@ -49,7 +49,7 @@ import { useBoard } from "../board/store";
 import { ticketOfRow } from "../board/rowTicket";
 import { homeShort } from "../ui/paths";
 import { Hits, MoreFound, NoneFound } from "./FindParts";
-import { findIn, foldFound, publishFound, rowPress, sectionsOf, sought, useFind, whyOf, type Findable } from "./find";
+import { findIn, foldFound, pickFound, publishFound, rowPress, sectionsOf, showNeeds, sought, useFind, whyOf, type Findable } from "./find";
 import { useSessionNames } from "./names";
 import { ChargeBadge } from "../crew/ChargeBadge";
 import { SessionTicketChip } from "../board/TicketChip";
@@ -774,6 +774,8 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
         hover(null);
         const item = items.get(key);
         if (item && !justDragged.current) {
+          // ↑ and ↓ go on from it.
+          if (finding) pickFound(key);
           stageWanted();
           openItem(item);
           if (finding && key !== inFocus && useDesk.getState().view === "grids") openedFound.current = key;
@@ -819,6 +821,8 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
       return;
     }
     started.current = { q, needs: needsShown, key: selectedKey };
+    // All seen to: one that needs you later is counted, not shown unasked.
+    if (find.needs && !hiddenNeeds.length) showNeeds(false);
     const item = selectedKey ? items.get(selectedKey) : undefined;
     publishFound({
       order: visible,

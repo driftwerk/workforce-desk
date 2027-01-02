@@ -9,7 +9,7 @@ import { useFindShortcut } from "../groups/FindParts";
 import { clearSelection, useSelection } from "../groups/selection";
 import { MAIN_GRID } from "../grids/model";
 import type { GridStorage } from "../grids/storage";
-import { deliver, layOut, startGrids, useGrids } from "../grids/store";
+import { deliver, layOut, setFocus, startGrids, useGrids } from "../grids/store";
 import { useMachines } from "../hub/engines";
 import { useDesk } from "../hub/store";
 import type { Session } from "../hub/types";
@@ -24,6 +24,13 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.2.93") 
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})), emitTo: vi.fn(() => Promise.resolve()) }));
 vi.mock("@xterm/xterm", () => ({ Terminal: class {} }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));
+
+// Which rows are drawn: each draws its name's marks.
+const drawn = vi.hoisted(() => [] as string[]);
+vi.mock("../groups/FindParts", async (real) => {
+  const parts = await real<typeof import("../groups/FindParts")>();
+  return { ...parts, Hits: (p: { q: string; text: string }) => (drawn.push(p.text), parts.Hits(p)) };
+});
 
 // dnd-kit's drags need a real pointer: the groups' handler is taken here and
 // called as a drop would.
@@ -328,5 +335,115 @@ describe("Find a session", () => {
     expect(useUi.getState().settings).toBeNull();
     press("Escape");
     expect(within(document.querySelector<HTMLElement>(".find")!).getByText("⌘P")).toBeTruthy();
+  });
+
+  it("isn't reached with ⌘P behind a dialog or an open menu", () => {
+    sidebar();
+    for (const role of ["dialog", "menu"]) {
+      const { unmount } = render(<div role={role} aria-modal={role === "dialog" ? true : undefined} />);
+      fireEvent.keyDown(document.body, { code: "KeyP", key: "p", metaKey: true });
+      expect(document.activeElement).not.toBe(field());
+      unmount();
+    }
+    fireEvent.keyDown(document.body, { code: "KeyP", key: "p", metaKey: true });
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("keeps focus in the field when a heading or a row is pressed, so the keys go on", () => {
+    sidebar();
+    act(() => field().focus());
+    // At rest, a press does as it always did.
+    expect(fireEvent.mouseDown(row("docs"))).toBe(true);
+    type("acm");
+    expect(fireEvent.mouseDown(document.querySelector(".grp-toggle")!)).toBe(false);
+    expect(fireEvent.mouseDown(row("ACM-1"))).toBe(false);
+    // A click opens it and keeps the results, from which ↓ goes on.
+    fireEvent.click(row("ACM-1"));
+    expect(useDesk.getState().openId).toBe("s2");
+    expect(at()).toBe("ACM-1");
+    press("ArrowDown");
+    expect(at()).toBe("ACM-5");
+  });
+
+  it("clears on Escape on a found row too", () => {
+    sidebar();
+    type("acm");
+    fireEvent.keyDown(row("ACM-1"), { key: "Escape" });
+    expect(field().value).toBe("");
+  });
+
+  it("goes back to the matches once all that need you are seen to, and stays there", () => {
+    const states = (s3: string, s4: string) =>
+      act(() => useDesk.setState((s) => ({ sessions: { ...s.sessions, s2: session("s2", "ACM-1"), s3: session("s3", "web", { state: s3 as never }), s4: session("s4", "docs", { state: s4 as never }) } })));
+    sidebar();
+    type("acm-12");
+    fireEvent.click(screen.getByRole("button", { name: /hidden sessions need you/ }));
+    expect(document.querySelector("[data-find-says]")!.textContent).toMatch(/^3 that need you\. ACM-1,/);
+    states("blocked", "idle");
+    expect(names()).toEqual(["web"]);
+    states("idle", "idle");
+    expect(names()).toEqual(["ACM-12"]);
+    states("idle", "blocked");
+    expect(names()).toEqual(["ACM-12"]);
+    expect(screen.getByRole("button", { name: "1 hidden session needs you Show" })).toBeTruthy();
+  });
+
+  it("keeps groups as they were when focus moves to another pane while finding", () => {
+    useDesk.setState({ view: "grids" });
+    layOut(MAIN_GRID, "halves");
+    deliver(MAIN_GRID, { kind: "session", sessionId: "s1" });
+    deliver(MAIN_GRID, { kind: "session", sessionId: "s4" });
+    const pane = (id: string) => useGrids.getState().grids[MAIN_GRID]!.panes.find((p) => p.content?.kind === "session" && p.content.sessionId === id)!.id;
+    setFocus(MAIN_GRID, pane("s4"));
+    sidebar();
+    const before = layout();
+    type("acm");
+    act(() => setFocus(MAIN_GRID, pane("s1")));
+    expect(layout()).toBe(before);
+    // At rest it opens the group, as ever.
+    press("Escape");
+    act(() => setFocus(MAIN_GRID, pane("s4")));
+    act(() => setFocus(MAIN_GRID, pane("s1")));
+    expect(layout()).not.toBe(before);
+  });
+
+  it("finds a machine's sessions, and leaves one that can't be reached out of those that need you", () => {
+    const devbox = (kind: string) => useMachines.setState({ machines: [{ id: "devbox", name: "devbox", target: "devbox", version: null, state: { kind } } as never], listed: true });
+    devbox("ready");
+    useDesk.setState((s) => ({
+      sessions: { ...s.sessions, "devbox/d1": { ...session("d1", "far-1", { state: "blocked" }), machine: "devbox" } },
+      engines: { devbox: { hub: null as never, connected: true, loaded: true, error: null } },
+    }));
+    sidebar();
+    type("devbox");
+    expect(names()).toEqual(["far-1"]);
+    type("acm-12");
+    expect(screen.getByText("4 hidden sessions need you")).toBeTruthy();
+    act(() => devbox("unreachable"));
+    expect(screen.getByText("3 hidden sessions need you")).toBeTruthy();
+    act(() => useDesk.setState({ engines: {} }));
+  });
+
+  it("draws again only the rows that ↓ changes", () => {
+    sidebar();
+    type("acm");
+    drawn.length = 0;
+    press("ArrowDown");
+    expect(new Set(drawn.filter((t) => t.startsWith("ACM-") && !t.includes("·")))).toEqual(new Set(["ACM-12", "ACM-1"]));
+  });
+
+  it("keeps the place last left when it's used before that could be put back", () => {
+    vi.useFakeTimers();
+    useUi.setState({ scroll: { sidebar: 300 } });
+    const { container } = sidebar();
+    const scroller = container.querySelector<HTMLElement>(".side-scroll")!;
+    type("acm");
+    // Tall enough only now: not moved among the results.
+    Object.defineProperty(scroller, "scrollHeight", { value: 2000, configurable: true });
+    act(() => void vi.advanceTimersByTime(100));
+    expect(scroller.scrollTop).toBe(0);
+    press("Escape");
+    expect(scroller.scrollTop).toBe(300);
+    vi.useRealTimers();
   });
 });

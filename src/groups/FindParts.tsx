@@ -37,7 +37,7 @@ export function FindField() {
   const input = useRef<HTMLInputElement>(null);
   const text = useFind((s) => s.text);
   const on = useFind((s) => sought(s) !== "");
-  const { order, selected, says, count } = useFind((s) => s.results);
+  const { order, selected, says, count, needsShown } = useFind((s) => s.results);
   const keys = useSettings((s) => s.keys.findSession);
   // Asked for from anywhere (⌘P): what was typed is there to type over.
   useFocusRequest(FIND_FOCUS, {
@@ -111,7 +111,7 @@ export function FindField() {
         <kbd aria-hidden="true">{shortcutLabel(keys)}</kbd>
       )}
       <span className="sr-only" aria-live="polite" data-find-says="">
-        {on && <span>{count === 0 ? "No matches. " : `${count} ${count === 1 ? "match" : "matches"}. `}</span>}
+        {on && <span>{needsShown ? `${count} that ${count === 1 ? "needs" : "need"} you. ` : count === 0 ? "No matches. " : `${count} ${count === 1 ? "match" : "matches"}. `}</span>}
         {on && selected && <span>{`${says}, ${order.indexOf(selected) + 1} of ${order.length}`}</span>}
       </span>
     </div>
