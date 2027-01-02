@@ -1,0 +1,53 @@
+name = "Tokyo Night"
+
+[colors]
+background = "#1A1B26"
+signal = "#7AA2F7"
+text = "#C0CAF5"
+
+[colors.override]
+ansiBlack = "#414868"
+ansiBlue = "#7AA2F7"
+ansiBrightBlack = "#787FA1"
+ansiBrightBlue = "#7AA2F7"
+ansiBrightCyan = "#7DCFFF"
+ansiBrightGreen = "#9ECE6A"
+ansiBrightMagenta = "#BB9AF7"
+ansiBrightRed = "#F7768E"
+ansiBrightWhite = "#C0CAF5"
+ansiBrightYellow = "#E0AF68"
+ansiCyan = "#7DCFFF"
+ansiGreen = "#9ECE6A"
+ansiMagenta = "#BB9AF7"
+ansiRed = "#F7768E"
+ansiWhite = "#A9B1D6"
+ansiYellow = "#E0AF68"
+blocked = "#BB9AF7"
+border = "#292E42"
+cardFill = "#24283B"
+done = "#9ECE6A"
+mark1 = "#BB9AF7"
+mark2 = "#73DACA"
+mark3 = "#7AA2F7"
+mark4 = "#9ECE6A"
+mark5 = "#7DCFFF"
+mark6 = "#9D7CD8"
+raised = "#24283B"
+sunken = "#16161E"
+termCursor = "#C0CAF5"
+termText = "#C0CAF5"
+working = "#7DCFFF"
+faint = "#848BA6"
+
+[type]
+display = "Bricolage Grotesque Variable"
+ui = "Figtree Variable"
+mono = "Fira Mono for Powerline"
+size = 15.5
+chat_size = 15.5
+code_size = 15.5
+
+[shape]
+density = "compact"
+corners = "soft"
+
