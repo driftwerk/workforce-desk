@@ -9,9 +9,9 @@ import { useLocalAgent } from "../overview/people";
 import { useOverview } from "../overview/store";
 import { requestFocus } from "../shell/focus";
 import { useHost } from "../shell/host";
-import { heldFor, waitsOnYou } from "../floor/background";
+import { sessionWaits } from "../floor/needs";
 import { useNeedCounts } from "../floor/store";
-import { agentItem, sessionItem } from "../groups/model";
+import { agentItem } from "../groups/model";
 import { PLUGINS, SENSORS, DragChip, MoreIcon, below, type Operation } from "../groups/rows";
 import { useDesk, localSessions } from "../hub/store";
 import type { Board as BoardT, SyncSystem, Ticket, TicketState } from "../hub/types";
@@ -68,10 +68,7 @@ export const useWaiting = (): ((t: Ticket) => boolean) => {
     (t: Ticket) => {
       const a = t.assignee;
       if (!a || t.state === "done" || t.state === "dropped") return false;
-      if (a.kind === "session") {
-        const s = sessions[a.id];
-        return needs.has(sessionItem(a.id)) || (!!s && (waitsOnYou(s) || !!heldFor(s)));
-      }
+      if (a.kind === "session") return sessionWaits(a.id, sessions[a.id], needs);
       return a.kind === "agent" && !!localHub && needs.has(agentItem({ hubId: localHub, id: a.id }));
     },
     [sessions, needs, localHub],

@@ -18,7 +18,7 @@ import { Board } from "./BoardView";
 import { useBoard } from "./store";
 import { useBoardViews } from "./views";
 import { OpenTicket } from "./TicketDetail";
-import { SessionTicketChip, TicketKeys } from "./TicketChip";
+import { SessionTicketChip } from "./TicketChip";
 import { ACME, API, WEB, ticket } from "./testing";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
@@ -457,20 +457,6 @@ describe("a ticket's panel", () => {
     // Oldest first: the older page's row leads.
     expect(within(history).getAllByRole("listitem")[0]!.textContent).toContain("made it need ACM-10");
     expect(within(history).queryByRole("button", { name: "Show older" })).toBeNull();
-  });
-});
-
-describe("a ticket's key in a room message", () => {
-  it("is its chip, opening the ticket; a key no board has stays words", () => {
-    useBoard.setState({ tickets: { t12: ticket(12, { title: "Hash every partner key at rest" }) } });
-    render(
-      <p>
-        <TicketKeys text="Take ACM-12 after XYZ-3." />
-      </p>,
-    );
-    expect(screen.getByText(/XYZ-3\./)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open ticket ACM-12: Hash every partner key at rest" }));
-    expect(useBoard.getState().open).toBe("t12");
   });
 });
 

@@ -507,21 +507,6 @@ export const sortedLanding = (cols: readonly Column[], source: Pick<Ticket, "sta
   return to === source.state ? "sorted" : { state: to };
 };
 
-/** Plain text in parts: its words, and the keys in it of tickets there are
- *  (`known`, upper-case keys), for a chip each. */
-export const keyParts = (text: string, known: ReadonlySet<string>): ({ kind: "text"; text: string } | { kind: "key"; key: string })[] => {
-  const parts: ({ kind: "text"; text: string } | { kind: "key"; key: string })[] = [];
-  let at = 0;
-  for (const m of text.matchAll(/\b[A-Z][A-Z0-9]{1,5}-[1-9]\d*\b/g)) {
-    if (!known.has(m[0])) continue;
-    if (m.index > at) parts.push({ kind: "text", text: text.slice(at, m.index) });
-    parts.push({ kind: "key", key: m[0] });
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) parts.push({ kind: "text", text: text.slice(at) });
-  return parts;
-};
-
 /** A move worked out among the cards shown, placed in the whole column
  *  (`tickets`: the board's, the moved one too): between the card it lands
  *  after and the one truly next to it, hidden by a filter or not, so the

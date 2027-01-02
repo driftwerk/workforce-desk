@@ -1,7 +1,8 @@
 import { agentItem, sessionItem, type ItemKey } from "../groups/model";
-import type { Engine, Who } from "../hub/types";
+import type { Engine, Session, Who } from "../hub/types";
 import { ENGINES, sessionOf } from "../engines/engines";
 import { keyOf, type MachineId } from "../hub/machines";
+import { heldFor, waitsOnYou } from "./background";
 
 /** An agent or session on a hub, and whether that hub is this computer's. */
 export interface OnHub {
@@ -87,3 +88,8 @@ export const countsByItem = (needs: readonly OnHub[]): Map<ItemKey, number> =>
     const key = itemKeyOf(n);
     return counts.set(key, (counts.get(key) ?? 0) + 1);
   }, new Map<ItemKey, number>());
+
+/** Whether session `s` (by its key) needs the person: something waits on
+ *  them for it, or it stopped on what only they can answer. */
+export const sessionWaits = (key: string, s: Session | undefined, needs: ReadonlyMap<ItemKey, number>): boolean =>
+  needs.has(sessionItem(key)) || (!!s && (waitsOnYou(s) || !!heldFor(s)));

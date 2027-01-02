@@ -30,6 +30,7 @@ import { InRoundup, useInRoundup } from "./inRoundup";
 import { RoundupBody, SaidList, type Need } from "./Said";
 import { plainWords } from "./roundup";
 import { Words } from "./Words";
+import { Mentions, SessionNamed, useMentions } from "../mentions/Mentions";
 import { ClosedLines } from "./Closed";
 import { DirectivesCard, DirectivesOpenLine } from "../crew/Directives";
 import { openAgentSettings } from "./AgentPanel";
@@ -118,10 +119,12 @@ export function QuestionBody({ content }: { content: string }) {
     <div className="msg-text overseer">
       <section className="needs" aria-label="Needs you">
         <span className="sec-label">Needs you</span>
-        <p className="needs-q">{first}</p>
+        <p className="needs-q">
+          <Mentions text={first} />
+        </p>
         {rest.map((p, i) => (
           <p key={i} className="muted">
-            {p}
+            <Mentions text={p} />
           </p>
         ))}
       </section>
@@ -248,7 +251,13 @@ const clock = (iso?: string | null): string => {
 // ── 1. What happened ──────────────────────────────────────────────────────
 
 function Ref({ r }: { r: WorkRef }) {
-  if (!r.url || !/^https?:\/\//i.test(r.url)) return <span className="ref">{r.id}</span>;
+  const here = useMentions().tickets.has(r.id);
+  if (here || !r.url || !/^https?:\/\//i.test(r.url))
+    return (
+      <span className="ref">
+        <Mentions text={r.id} />
+      </span>
+    );
   const url = r.url;
   return (
     <a
@@ -285,12 +294,21 @@ function SessionLine({ s }: { s: UpdateSession }) {
     <div className="upd-session">
       <p className="upd-line">
         <span className={`dot dot-${look}`} aria-hidden="true" />
-        <strong>{s.name}</strong> {head}
+        <strong>
+          <SessionNamed id={s.sessionId} still>
+            {s.name}
+          </SessionNamed>
+        </strong>{" "}
+        <Mentions text={head} />
       </p>
-      {rest && <p className="upd-rest muted">{rest}</p>}
+      {rest && (
+        <p className="upd-rest muted">
+          <Mentions text={rest} />
+        </p>
+      )}
       {(purpose || refs.length > 0) && (
         <p className="upd-sub faint">
-          {purpose}
+          {purpose && <Mentions text={purpose} />}
           {purpose && refs.length > 0 && " · "}
           {refs.map((r, i) => (
             <span key={`${r.kind}:${r.id}`}>
@@ -324,14 +342,22 @@ function Head({ update, headline, handled }: { update: MentionedUpdate; headline
   if (!headline && !handled && !sessions.length && !kept.length) return null;
   return (
     <div className="upd-head">
-      {headline && <p className="upd-line">{headline}</p>}
-      {handled && <p className="muted">{handled}</p>}
+      {headline && (
+        <p className="upd-line">
+          <Mentions text={headline} />
+        </p>
+      )}
+      {handled && (
+        <p className="muted">
+          <Mentions text={handled} />
+        </p>
+      )}
       {sessions.map((s) => (
         <SessionLine key={s.sessionId} s={s} />
       ))}
       {kept.map((k, i) => (
         <p key={`kept-${i}`} className="upd-kept">
-          {k}
+          <Mentions text={k} />
         </p>
       ))}
     </div>
@@ -399,7 +425,7 @@ function Parked({ id, text }: { id: string; text: string }) {
   return (
     <li className="dec-row">
       <span className="dec-text muted">
-        {text}
+        <Mentions text={text} />
         {problem && (
           <span className="small state-blocked" role="alert">
             {" "}
@@ -526,7 +552,11 @@ function Update({ update, open, at, boss, bossChat }: { update: MentionedUpdate;
   if (update.brief?.length)
     return (
       <div className="msg-text overseer is-brief">
-        {update.headline && <p className="upd-line">{update.headline}</p>}
+        {update.headline && (
+          <p className="upd-line">
+            <Mentions text={update.headline} />
+          </p>
+        )}
         <WaitingAll update={update} />
         <Brief groups={update.brief} />
         <ClosedLines lines={update.closed} />
@@ -557,7 +587,7 @@ function Told({ text, className, label }: { text: string; className?: string; la
     <p className={className}>
       {label}
       {label && " "}
-      {text}
+      <Mentions text={text} />
     </p>
   );
 }
@@ -577,8 +607,15 @@ function Items({ items }: { items: readonly NeedItem[] }) {
         const [lead, rest] = typeof it === "string" ? firstSentence(it) : [it.text, it.detail ?? ""];
         return (
           <li key={i}>
-            <span className="needs-lead">{lead}</span>
-            {rest ? ` ${rest}` : null}
+            <span className="needs-lead">
+              <Mentions text={lead} />
+            </span>
+            {rest && (
+              <>
+                {" "}
+                <Mentions text={rest} />
+              </>
+            )}
           </li>
         );
       })}
@@ -632,7 +669,9 @@ function Needs({
       ) : (
         <>
           <span className="sec-label">Needs you{waited ? ` · ${waited}` : ""}</span>
-          <p className="needs-q">{question}</p>
+          <p className="needs-q">
+            <Mentions text={question} />
+          </p>
         </>
       )}
       <Items items={items} />
@@ -833,8 +872,15 @@ function DecisionRow({ line, action, why, message, refused, timed }: { line: Dec
     <li className="dec-row">
       {timed && <span className="dec-time">{clock(line.at)}</span>}
       <span className="dec-text">
-        <span className={`dec-action${isUndone ? " dec-undone" : ""}${refused ? " state-blocked" : ""}`}>{action}</span>
-        {why && <span className="muted"> {why}</span>}
+        <span className={`dec-action${isUndone ? " dec-undone" : ""}${refused ? " state-blocked" : ""}`}>
+          <Mentions text={action} />
+        </span>
+        {why && (
+          <span className="muted">
+            {" "}
+            <Mentions text={why} />
+          </span>
+        )}
         {isUndone && (
           <span className="faint small" role="status">
             {" "}
@@ -868,7 +914,7 @@ function DecisionRow({ line, action, why, message, refused, timed }: { line: Dec
       </span>
       {shown && message && (
         <p className="dec-message" id={panel}>
-          {message}
+          <Mentions text={message} />
         </p>
       )}
     </li>

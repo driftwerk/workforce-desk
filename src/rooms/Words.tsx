@@ -1,4 +1,5 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
+import { Mentions } from "../mentions/Mentions";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { ImageBudget } from "../shell/RemoteImage";
 import { leadOf } from "./roundup";
@@ -7,7 +8,7 @@ import { leadOf } from "./roundup";
 export const Rich = ({ text }: { text: string }) => (
   <div className="rnd-rich rich">
     <ImageBudget>
-      <RichMarkdown text={text} />
+      <AgentMarkdown text={text} />
     </ImageBudget>
   </div>
 );
@@ -25,7 +26,7 @@ export function Words({ text, className, ask = "Read more", label, after }: { te
       <p className={className}>
         {label}
         {label && " "}
-        {lead}
+        <Mentions text={lead} />
         {after}
       </p>
       {more && (

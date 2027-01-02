@@ -1,4 +1,4 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
 import { Attachments } from "../attachments/Attachments";
 import { PromptCard } from "../chat/Approvals";
 import { useNeeds } from "../floor/store";
@@ -48,7 +48,7 @@ export function Draft({ roomId, draft, name }: { roomId: string; draft: RoomDraf
         {draft.text && (
           <div className="msg-text rich">
             <ImageBudget>
-              <RichMarkdown text={draft.text} streaming={!stopped} />
+              <AgentMarkdown text={draft.text} streaming={!stopped} />
             </ImageBudget>
           </div>
         )}

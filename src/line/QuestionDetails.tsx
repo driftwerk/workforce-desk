@@ -1,4 +1,5 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
+import { Mentions } from "../mentions/Mentions";
 import type { LineMessage } from "../hub/types";
 import { detailsOf } from "./questions";
 
@@ -10,8 +11,8 @@ export function QuestionDetails({ m }: { m: LineMessage }) {
   return (
     <details className="msg-steps line-question-details">
       <summary className="small">Details</summary>
-      {m.why && <p className="small muted">Why: {m.why}</p>}
-      {details && <RichMarkdown text={details} />}
+      {m.why && <p className="small muted">Why: <Mentions text={m.why} /></p>}
+      {details && <AgentMarkdown text={details} />}
     </details>
   );
 }

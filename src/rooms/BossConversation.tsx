@@ -1,4 +1,5 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
+import { Mentions } from "../mentions/Mentions";
 import { memo, useState, type ReactNode } from "react";
 import { carriesCard } from "../chat/cards";
 import { isWorkingNote } from "../chat/notes";
@@ -89,7 +90,7 @@ function Fold({ className, body, summary, text }: { className: string; body: str
       {open && (
         <div className={`${body} rich`}>
           <ImageBudget>
-            <RichMarkdown text={text} />
+            <AgentMarkdown text={text} />
           </ImageBudget>
         </div>
       )}
@@ -156,7 +157,7 @@ export const NoticeRow = memo(function NoticeRow({ message }: { message: ChatMes
       {text === head ? (
         <span className="ev-text">
           {label}
-          {head}
+          <Mentions text={head} />
         </span>
       ) : (
         <Fold

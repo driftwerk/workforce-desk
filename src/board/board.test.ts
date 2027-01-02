@@ -9,7 +9,6 @@ import {
   historyLine,
   keyOf,
   keyTest,
-  keyParts,
   landing,
   lineAt,
   matches,
@@ -197,19 +196,6 @@ describe("a ticket's history", () => {
     });
     expect(spendOf([row("t12", 1.5), row("t12", null), row("t9", 4), row(null, 2)], "t12")).toEqual({ tokens: 2300, usd: 1.5, calls: 2 });
     expect(sessionsOf({ assignee: WEB, links: [{ kind: "session", session: API.id }, { kind: "session", session: WEB.id }, { kind: "pr", number: 4, url: "" }] })).toEqual([WEB.id, API.id]);
-  });
-});
-
-describe("keys in text", () => {
-  it("are the keys of tickets there are, nothing like them", () => {
-    expect(keyParts("Take ACM-12 after ACM-9, not XYZ-1 or acm-12.", new Set(["ACM-12", "ACM-9"]))).toEqual([
-      { kind: "text", text: "Take " },
-      { kind: "key", key: "ACM-12" },
-      { kind: "text", text: " after " },
-      { kind: "key", key: "ACM-9" },
-      { kind: "text", text: ", not XYZ-1 or acm-12." },
-    ]);
-    expect(keyParts("ACM-120", new Set(["ACM-12"]))).toEqual([{ kind: "text", text: "ACM-120" }]);
   });
 });
 

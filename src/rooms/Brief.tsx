@@ -1,3 +1,4 @@
+import { Mentions, SessionNamed } from "../mentions/Mentions";
 import { useId, useState } from "react";
 import type { BriefGroup, BriefItem } from "../hub/types";
 import { plainError } from "../ui/plainError";
@@ -48,7 +49,7 @@ function Group({ group }: { group: BriefGroup }) {
   const alone = group.leftAlone ?? 0;
   return (
     <section className="brief-group" aria-label={group.label}>
-      <span className="brief-label">{group.label}</span>
+      <span className="brief-label">{group.sessionId ? <SessionNamed id={group.sessionId}>{group.label}</SessionNamed> : group.label}</span>
       <ul className="brief-items">
         {live.map((i) => (
           <Row key={i.id} item={i} />
@@ -124,8 +125,15 @@ export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean 
         {mark}
       </span>
       <span className="brief-text">
-        <span className={`brief-action${isUndone ? " dec-undone" : ""}`}>{what}</span>
-        {item.why && <span className="brief-why"> — {words(item.why)}</span>}
+        <span className={`brief-action${isUndone ? " dec-undone" : ""}`}>
+          <Mentions text={what} />
+        </span>
+        {item.why && (
+          <span className="brief-why">
+            {" — "}
+            <Mentions text={words(item.why)} />
+          </span>
+        )}
         {detail && (
           <button type="button" className="link brief-more" aria-expanded={more} aria-controls={panel} aria-label={`${more ? "Less" : "More"}: ${what}`} onClick={() => setMore((m) => !m)}>
             {more ? "less" : "more"}
@@ -158,7 +166,7 @@ export function Row({ item, quiet = false }: { item: BriefItem; quiet?: boolean 
       </span>
       {more && detail && (
         <div className="brief-detail" id={panel}>
-          {inRoundup ? <Rich text={detail} /> : detail}
+          {inRoundup ? <Rich text={detail} /> : <Mentions text={detail} />}
         </div>
       )}
     </li>

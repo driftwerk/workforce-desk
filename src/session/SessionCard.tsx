@@ -1,4 +1,4 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
 import { useId, useRef, useState } from "react";
 import { usePutInGrid } from "../grids/PutInGrid";
 import { Holding } from "../floor/BossWork";
@@ -211,7 +211,7 @@ export function SessionBody({ session, autoFocus = true }: { session: Session; a
         {session.lastReply && (
           <div className="transcript-tail rich">
             <ImageBudget>
-              <RichMarkdown text={session.lastReply} />
+              <AgentMarkdown text={session.lastReply} />
             </ImageBudget>
           </div>
         )}

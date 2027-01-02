@@ -1,4 +1,4 @@
-import { RichMarkdown } from "@workforce/rich";
+import { AgentMarkdown } from "../mentions/AgentMarkdown";
 import { Actions } from "../chat/Actions";
 import type { Advice } from "../hub/types";
 import { StatusLine, ToolChips } from "../chat/WorkingRow";
@@ -45,7 +45,7 @@ function AdviceStep({ s, advice }: { s: Shown1; advice: Advice }) {
           <p className="muted small">{advice.answer}</p>
         ) : (
           <div className="msg-text rich">
-            <RichMarkdown text={advice.answer} />
+            <AgentMarkdown text={advice.answer} />
           </div>
         )}
         {advice.clipped && <p className="faint small">Cut short here; the agent has the whole answer.</p>}

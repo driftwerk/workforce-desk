@@ -1,4 +1,5 @@
 import type { ClosedLine, ClosedSession } from "../hub/types";
+import { Mentions, SessionNamed } from "../mentions/Mentions";
 import { UNDO_LABEL, useUndo } from "./undo";
 
 // The finished sessions an update speaks of, one line each: those the boss
@@ -41,7 +42,9 @@ function Line({ line }: { line: ClosedLine }) {
             ))}
           </>
         ) : (
-          <span className="brief-action">{line.text}</span>
+          <span className="brief-action">
+            <Mentions text={line.text} />
+          </span>
         )}
       </span>
       <span className="brief-tools" />
@@ -55,7 +58,9 @@ function Name({ session, last }: { session: ClosedSession; last: boolean }) {
   const can = !!session.decisionId && !!session.undo && !isUndone && !fixed;
   return (
     <span className="closed-name">
-      <span className={isUndone ? "dec-undone" : undefined}>{session.name}</span>
+      <span className={isUndone ? "dec-undone" : undefined}>
+        <SessionNamed id={session.sessionId}>{session.name}</SessionNamed>
+      </span>
       {can && (
         <button
           type="button"

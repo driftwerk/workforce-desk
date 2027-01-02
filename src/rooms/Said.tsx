@@ -7,6 +7,7 @@ import { Row } from "./Brief";
 import { countsOf, gather, HAPPENED, IN_NEEDS_YOU, KIND, leadOf, linesOf, plainWords, unnamed, workOf, type Happening, type Work, type WorkOf } from "./roundup";
 import { UNDO_LABEL, useUndo } from "./undo";
 import { Rich, Words } from "./Words";
+import { Mentions, useMentions } from "../mentions/Mentions";
 
 // The boss's updates as a teammate writes them. Shape A: each piece of work
 // in a headline sentence, one or two more with its ids in brackets after,
@@ -112,18 +113,26 @@ export function SaidItem({ said }: { said: Said }) {
   const ids = idsOf(said.ids);
   return (
     <article className={`said said-${said.kind ?? "progress"}`}>
-      <p className="said-head">{said.headline}</p>
+      <p className="said-head">
+        <Mentions text={said.headline} />
+      </p>
       {(said.body || ids) && (
         <p className="said-body">
-          {said.body}
+          {said.body && <Mentions text={said.body} />}
           {said.body && ids ? " " : ""}
-          {ids && <span className="said-ids">{ids}</span>}
+          {ids && (
+            <span className="said-ids">
+              <Mentions text={ids} />
+            </span>
+          )}
         </p>
       )}
       {said.notChecked && (
         <div className="said-gap">
           <span className="said-gap-label">Not checked</span>
-          <p>{said.notChecked}</p>
+          <p>
+            <Mentions text={said.notChecked} />
+          </p>
         </div>
       )}
       {(said.session || (said.did?.length ?? 0) > 0) && (
@@ -165,7 +174,18 @@ function Decided({ line }: { line: Said }) {
         {DECIDED}
       </span>
       <div className="rnd-text">
-        <Words className={isUndone ? "dec-undone" : "rnd-what"} text={line.headline} after={ids && <span className="said-ids"> {ids}</span>} />
+        <Words
+          className={isUndone ? "dec-undone" : "rnd-what"}
+          text={line.headline}
+          after={
+            ids && (
+              <span className="said-ids">
+                {" "}
+                <Mentions text={ids} />
+              </span>
+            )
+          }
+        />
         {/* Its "because …", always: the design's one line of why. */}
         {line.body && <Words className="brief-why" text={line.body} />}
         {why && detail && <Rich text={detail} />}
@@ -356,6 +376,7 @@ function WorkFold({ work, count, summary, tone, children }: { work: Work; count:
  *  isn't that alone, its time, what it says, its ids and its session's
  *  link. */
 function Happened({ line, kind, work }: { line: Said; kind: Happening; work: Work }) {
+  const { tickets } = useMentions();
   const link = line.session;
   const when = clock(line.at);
   const ids = (line.ids ?? []).filter((id) => id !== link?.name);
@@ -372,8 +393,8 @@ function Happened({ line, kind, work }: { line: Said; kind: Happening; work: Wor
       {(ids.length > 0 || link) && (
         <span className="rnd-item-links">
           {ids.map((id) => (
-            <span key={id} className="chip">
-              {id}
+            <span key={id} className={tickets.has(id) ? undefined : "chip"}>
+              <Mentions text={id} />
             </span>
           ))}
           {link && (
@@ -456,7 +477,7 @@ function NeedsYou({ needs, lines, of }: { needs: readonly Need[]; lines: readonl
       </p>
       {elsewhere.map((l) => (
         <p key={l.headline} className="rnd-elsewhere">
-          {l.headline}
+          <Mentions text={l.headline} />
         </p>
       ))}
       {all.length > 0 && (

@@ -229,7 +229,8 @@ export const ticketOfSession = (tickets: Readonly<Record<string, Ticket>>, sessi
 export interface TicketIndex {
   /** Each session's ticket, as `ticketOfSession` says. */
   bySession: ReadonlyMap<string, Ticket>;
-  /** Each ticket by its key, upper-cased. */
+  /** Each ticket by its key, upper-cased; not a key two boards have for
+   *  different work. One issue on two boards is its newest ticket. */
   byKey: ReadonlyMap<string, Ticket>;
 }
 
@@ -242,12 +243,17 @@ export const ticketIndex = (tickets: Readonly<Record<string, Ticket>>): TicketIn
   const assigned = new Map<string, Ticket>();
   const linked = new Map<string, Ticket>();
   const byKey = new Map<string, Ticket>();
+  const shared = new Set<string>();
   for (const t of Object.values(tickets).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))) {
-    if (t.key) byKey.set(t.key.toUpperCase(), t);
+    const key = t.key?.toUpperCase();
+    const newer = key && byKey.get(key);
+    if (key && !newer) byKey.set(key, t);
+    else if (key && newer && (!t.external || t.external.url !== newer.external?.url)) shared.add(key);
     if (t.state === "done" || t.state === "dropped") continue;
     if (t.assignee?.kind === "session" && !assigned.has(t.assignee.id)) assigned.set(t.assignee.id, t);
     for (const l of t.links) if (l.kind === "session" && !linked.has(l.session)) linked.set(l.session, t);
   }
+  for (const key of shared) byKey.delete(key);
   const index = { bySession: new Map([...linked, ...assigned]), byKey };
   indexed = { tickets, index };
   return index;
@@ -256,9 +262,6 @@ export const ticketIndex = (tickets: Readonly<Record<string, Ticket>>): TicketIn
 /** The ticket session `id` works on, kept current. */
 export const useSessionTicket = (id: string | null | undefined): Ticket | null =>
   useBoard((s) => (id ? (ticketIndex(s.tickets).bySession.get(id) ?? null) : null));
-
-/** The tickets by their keys, kept current. */
-export const useTicketKeys = (): ReadonlyMap<string, Ticket> => useBoard((s) => ticketIndex(s.tickets).byKey);
 
 const onEvent = (e: DeskEvent) => {
   const s = useBoard.getState();

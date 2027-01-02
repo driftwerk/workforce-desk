@@ -1,5 +1,6 @@
 import { useChat } from "../chat/store";
 import type { Agent } from "../chat/types";
+import { heldKey } from "../hub/machines";
 import { useDesk } from "../hub/store";
 import { openTarget } from "../shell/navigate";
 
@@ -27,4 +28,4 @@ export const useKnownSession = (id: string | null | undefined): boolean => useDe
 
 /** Opens a session's card beside the main view, even when a grid shows it, if
  *  Desk lists it (else it would open nothing). */
-export const openSession = (id: string): void => openTarget({ kind: "session", sessionId: id }, { beside: true });
+export const openSession = (id: string): void => openTarget({ kind: "session", sessionId: heldKey(useDesk.getState().sessions, id) ?? id }, { beside: true });

@@ -1,7 +1,5 @@
-import { useMemo } from "react";
 import type { Ticket } from "../hub/types";
-import { keyParts } from "./board";
-import { useBoard, useSessionTicket, useTicketKeys } from "./store";
+import { useBoard, useSessionTicket } from "./store";
 
 /** A ticket's key as a chip: opens the ticket beside whatever is shown.
  *  `still` draws it without a button of its own, for rows that are one. */
@@ -50,15 +48,4 @@ export function SessionTicketChip({ session, className = "", still = false, name
 export function EventTicketChip({ id }: { id: string }) {
   const t = useBoard((s) => s.tickets[id]);
   return t ? <TicketChip ticket={t} className="ev-ticket" /> : null;
-}
-
-/** Text with the keys of tickets there are as their chips: `ACM-12`. */
-export function TicketKeys({ text }: { text: string }) {
-  const byKey = useTicketKeys();
-  const parts = useMemo(() => keyParts(text, new Set(byKey.keys())), [text, byKey]);
-  return (
-    <>
-      {parts.map((p, i) => (p.kind === "text" ? p.text : <TicketChip key={i} ticket={byKey.get(p.key)!} className="msg-ticket" />))}
-    </>
-  );
 }
