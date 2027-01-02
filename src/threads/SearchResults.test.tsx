@@ -137,7 +137,7 @@ describe("searching threads", () => {
     answers.threads = { threads: [], more: false };
     render(<Dock />);
     type("nothing like it");
-    expect(await screen.findByText("No threads match “nothing like it”. Search what Desk remembers with ⌘K.")).toBeTruthy();
+    expect(await screen.findByText("No threads match “nothing like it”. Search all of Desk with ⌘K.")).toBeTruthy();
   });
 
   it("searches an older hub's DMs and says, in one line, that it can't search inside threads", async () => {

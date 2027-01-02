@@ -37,6 +37,16 @@ export const showChat = (agent: string): void => {
   chat.openDm(agent);
 };
 
+/** Shows agent `agent`'s chat at message `id`, which flashes: in place where
+ *  the chat has read it, else with the stretch of the chat around it. */
+export const openMessage = (agent: string, id: string): void => {
+  showChat(agent);
+  const chat = useChat.getState();
+  const flash = () => useUi.getState().setFlash(id);
+  if (!chat.around[agent] && messageOf(agent, id)) return flash();
+  void chat.showAround(agent, id).then(flash, useDesk.getState().fail);
+};
+
 /** Opens thread `parent` of agent `agent`'s DM on the stage's far right
  *  over its chat, by `named` or what its message is about; where the
  *  Threads view doesn't show it, beside the DM in Rooms: from a grid's pane

@@ -63,7 +63,7 @@ export const draftsByThread = (drafts: readonly RoomDraft[], all: readonly RoomM
 /** Within this of the top, the earlier page is read. */
 const EARLIER_PX = 80;
 /** How long a message jumped to flashes. */
-const FLASH_MS = 2_000;
+export const FLASH_MS = 2_000;
 
 const NO_DRAFTS: RoomDraft[] = [];
 const NO_MESSAGES: RoomMessage[] = [];

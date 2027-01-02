@@ -1,12 +1,18 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useBoard } from "../board/store";
+import { openInMain } from "../grids/elsewhere";
 import type { DeskHub } from "../hub/client";
 import { LOCAL, sessionKey } from "../hub/machines";
 import { useDesk, useHubOf } from "../hub/store";
 import type { KeptExchange, MemoryHit } from "../hub/types";
+import { openMessage, showChat } from "../rooms/openThread";
 import { openTarget } from "../shell/navigate";
+import { useUi } from "../shell/ui";
+import { selectThread } from "../threads/store";
 import { useModal } from "../ui/Dialog";
 import { listboxKey } from "../ui/listbox";
 import { plainError } from "../ui/plainError";
+import { NEAR, useEverything, type Row } from "./everything";
 import {
   KIND_FILTERS,
   MIN_QUERY,
@@ -14,7 +20,6 @@ import {
   hitText,
   searchNotice,
   sessionOf,
-  useMemorySearch,
   whenOf,
   type MemoryFilters,
   type MemoryKindFilter,
@@ -84,10 +89,11 @@ export function SearchFilters({
 
 /** One hit, as a list shows it: what it is, where from and when, and what
  *  it says; marked when it's from another group than the one written to. */
-export function HitRow({ hit, otherGroup = false }: { hit: MemoryHit; otherGroup?: boolean }) {
+export function HitRow({ hit, otherGroup = false, mark }: { hit: MemoryHit; otherGroup?: boolean; mark?: ReactNode }) {
   return (
     <>
       <span className="memory-result-head">
+        {mark}
         {otherGroup && <span className="chip chip-group small">{hit.groupName ?? "Ungrouped"} · another group</span>}
         <span className="faint small memory-result-line">
           {hitLine(hit)}
@@ -99,36 +105,89 @@ export function HitRow({ hit, otherGroup = false }: { hit: MemoryHit; otherGroup
   );
 }
 
-/** ⌘K: "Search what Desk remembers". Typing searches every session this
- *  computer's Desk kept, narrowed by group or kind; a hit opens to read, and
- *  from there its session. */
+/** A row of ⌘K's list: what it is, where and when, and what it's called or
+ *  says; marked when it is only near to what was typed. */
+function FoundRow({ row }: { row: Row }) {
+  const related = row.near === NEAR.related && <span className="chip small">Related</span>;
+  if (row.kind === "memory") return <HitRow hit={row.hit} mark={related} />;
+  return (
+    <>
+      <span className="memory-result-head">
+        {related}
+        <span className="faint small memory-result-line">{row.line}</span>
+      </span>
+      <span className="memory-result-text">{row.text}</span>
+    </>
+  );
+}
+
+/** Takes the person to what `row` is, `q` searched for in it. */
+const openRow = (row: Exclude<Row, { kind: "memory" }>, q: string): void => {
+  useUi.getState().closeSettings();
+  switch (row.kind) {
+    case "session":
+      return openTarget({ kind: "session", sessionId: row.session });
+    case "ticket": {
+      const board = useBoard.getState();
+      if (!board.tickets[row.id]) void board.fetched(row.id).catch(useDesk.getState().fail);
+      return openInMain({ kind: "ticket", id: row.id });
+    }
+    case "message":
+      return openMessage(row.agent, row.id);
+    case "thread": {
+      const { target, matches, name } = row.thread;
+      if (target.kind === "dm") return openMessage(`${target.hub}/${target.agent}`, matches[0]!.id);
+      if (target.ref.kind !== "dm") return openTarget({ kind: "thread", ref: target.ref });
+      showChat(`${target.ref.hub}/${target.ref.agent}`);
+      return selectThread(target.ref, { q, at: matches[0]!.id }, name);
+    }
+  }
+};
+
+/** ⌘K: searches everything Desk keeps as you type, in one list, what's
+ *  called by the words typed first: tickets, sessions, Desk's conversation
+ *  and threads, and what Desk remembers, narrowed by group or kind. Memory's
+ *  hits open to read, and from there their session; the rest open. */
 export function SearchMemory({ onClose }: { onClose: () => void }) {
   const hub = useHubOf(LOCAL);
   const groups = useMemoryGroups(hub);
   const [q, setQ] = useState("");
   const [filters, setFilters] = useState<MemoryFilters>({});
-  const [active, setActive] = useState(0);
   const [reading, setReading] = useState<MemoryHit | null>(null);
-  const { found, busy, problem } = useMemorySearch(hub, q, filters);
-  const hits = found?.hits ?? [];
+  const { ran, rows, busy, failed, memory, moreChat } = useEverything(hub, q, filters);
+  // The row chosen is kept by what it is, not by its place: answers still
+  // arriving above it never change what Enter opens.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const at = rows.findIndex((r) => r.key === chosen);
+  const active = Math.max(0, at);
+  const firstKey = rows[0]?.key;
   const ref = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
-  const count = hits.length;
+  const count = rows.length;
   const optionId = (i: number) => `${listId}-${i}`;
-  const choose = (i: number) => setReading(hits[i]!);
+  const choose = (i: number) => {
+    const row = rows[i]!;
+    if (row.kind === "memory") return setReading(row.hit);
+    openRow(row, ran ?? "");
+    onClose();
+  };
   const onKeyDown = useModal(ref, () => (reading ? back() : onClose()));
-  useEffect(() => setActive(0), [found]);
+  useEffect(() => setChosen(null), [ran, filters]);
+  useEffect(() => {
+    if (at < 0 && firstKey) setChosen(firstKey);
+  }, [at, firstKey]);
   const back = () => {
     setReading(null);
     requestAnimationFrame(() => field.current?.focus());
   };
-  const notice = searchNotice(found);
+  const notice = searchNotice(memory);
   const short = q.trim().length < MIN_QUERY;
+  const searched = ran !== null && !busy;
 
   return (
     <div className="sheet-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()} onKeyDown={onKeyDown}>
-      <div ref={ref} className="quick-ask memory-palette" role="dialog" aria-modal="true" aria-label="Search what Desk remembers" tabIndex={-1}>
+      <div ref={ref} className="quick-ask memory-palette" role="dialog" aria-modal="true" aria-label="Search Desk" tabIndex={-1}>
         {reading ? (
           <ReadHit hit={reading} hub={hub} onBack={back} onOpened={onClose} />
         ) : (
@@ -137,8 +196,8 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
               ref={field}
               data-autofocus
               value={q}
-              placeholder="Search what Desk remembers"
-              aria-label="Search what Desk remembers"
+              placeholder="Search tickets, sessions, conversations and memory"
+              aria-label="Search Desk"
               role="combobox"
               aria-expanded={count > 0}
               aria-controls={listId}
@@ -146,44 +205,44 @@ export function SearchMemory({ onClose }: { onClose: () => void }) {
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") return;
-                listboxKey(e, count, active, { move: setActive, choose, close: onClose }, { typing: true });
+                const move = (i: number) => {
+                  setChosen(rows[i]!.key);
+                  document.getElementById(optionId(i))?.scrollIntoView({ block: "nearest" });
+                };
+                listboxKey(e, count, active, { move, choose, close: onClose }, { typing: true });
               }}
             />
             <SearchFilters groups={groups} filters={filters} onChange={setFilters} />
+            {filters.group && !filters.kind && <p className="small faint">Tickets and Desk’s conversations aren’t in a group, so they’re left out.</p>}
             {notice && (
               <p className="small faint" role="status">
                 {notice}
               </p>
             )}
-            {problem && (
-              <p className="small state-blocked" role="alert">
-                {problem}
+            {failed.map((f) => (
+              <p key={f.place} className="small state-blocked" role="alert">
+                {f.place} couldn’t be searched: {f.why}
               </p>
-            )}
+            ))}
             {short ? (
-              <p className="small faint">What sessions said and decided, the to-dos they left, and facts Desk noted.</p>
-            ) : found && hits.length === 0 ? (
-              <p className="small faint">Nothing found.</p>
+              <p className="small faint">Tickets and sessions by name, what you and Desk said, and what sessions said and decided.</p>
+            ) : searched && count === 0 ? (
+              <p className="small faint">{failed.length ? "Nothing found in the rest." : "Nothing found."}</p>
+            ) : searched && rows[0]!.near === NEAR.related ? (
+              <p className="small faint">Nothing has all of those words. These are related.</p>
             ) : (
-              !found && busy && <p className="small faint">Searching…</p>
+              busy && count === 0 && <p className="small faint">Searching…</p>
             )}
-            {hits.length > 0 && (
-              <ul className="memory-results" role="listbox" id={listId} aria-label="What Desk remembers">
-                {hits.map((h, i) => (
-                  <li
-                    key={`${h.session}:${h.at}:${i}`}
-                    id={optionId(i)}
-                    role="option"
-                    aria-selected={i === active}
-                    className="memory-result"
-                    onMouseEnter={() => setActive(i)}
-                    onClick={() => setReading(h)}
-                  >
-                    <HitRow hit={h} />
+            {count > 0 && (
+              <ul className="memory-results" role="listbox" id={listId} aria-label="Results">
+                {rows.map((r, i) => (
+                  <li key={r.key} id={optionId(i)} role="option" aria-selected={i === active} className="memory-result" onMouseMove={() => setChosen(r.key)} onClick={() => choose(i)}>
+                    <FoundRow row={r} />
                   </li>
                 ))}
               </ul>
             )}
+            {moreChat && <p className="small faint">Only the newest messages from your chat with Desk are here. Search in the chat itself to see the rest.</p>}
           </>
         )}
       </div>

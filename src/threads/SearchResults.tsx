@@ -205,7 +205,7 @@ export function FoundList({ agent, q, rows }: { agent: string; q: string; rows: 
       )}
       <div className="threads-scroll found-scroll">
         {searched && found.answered && !found.loading && !found.failed.length && !found.stopped.length && !found.threads.length ? (
-          <p className="threads-empty">No threads match “{q}”. Search what Desk remembers with ⌘K.</p>
+          <p className="threads-empty">No threads match “{q}”. Search all of Desk with ⌘K.</p>
         ) : searched ? (
           found.threads.map((t) => <FoundGroup key={t.key} t={t} terms={terms} q={q} now={now} on={on} />)
         ) : null}
