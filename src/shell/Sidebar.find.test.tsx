@@ -153,6 +153,17 @@ describe("Find a session", () => {
     expect(row("docs").querySelector(".gi-why")!.textContent).toBe("ACM-7 · Restore a backup");
   });
 
+  it("marks a group's name when that is what matches", () => {
+    sidebar();
+    const marked = () => [...document.querySelectorAll(".grp-name mark")].map((m) => m.textContent);
+    type("beta");
+    expect(names()).toEqual(["docs"]);
+    expect(marked()).toEqual(["Beta"]);
+    // Sessions' own names match: the heading isn't why they're here.
+    type("acm");
+    expect(marked()).toEqual([]);
+  });
+
   it("moves with the arrows, and Enter opens the one selected and puts the sidebar back", () => {
     sidebar();
     const before = layout();
@@ -237,6 +248,8 @@ describe("Find a session", () => {
     // ACM-1, web and docs wait on you.
     fireEvent.click(screen.getByRole("button", { name: "3 hidden sessions need you Show" }));
     expect(names()).toEqual(["ACM-1", "web", "docs"]);
+    // They don't answer what was typed: nothing in them is marked.
+    expect(document.querySelector(".side-scroll mark")).toBeNull();
     expect(heads()).toEqual(["Acme 2 of 3", "Beta 1 of 1"]);
     fireEvent.click(screen.getByRole("button", { name: "Showing 3 that need you Back" }));
     expect(names()).toEqual(["ACM-12"]);
@@ -417,6 +430,7 @@ describe("Find a session", () => {
     sidebar();
     type("devbox");
     expect(names()).toEqual(["far-1"]);
+    expect(row("far-1").querySelector(".gi-machine mark")!.textContent).toBe("devbox");
     type("acm-12");
     expect(screen.getByText("4 hidden sessions need you")).toBeTruthy();
     act(() => devbox("unreachable"));

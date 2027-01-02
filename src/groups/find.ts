@@ -32,6 +32,8 @@ export interface Found {
   /** The groups with a match, each with its matches only, in the sidebar's
    *  order. */
   sections: Section[];
+  /** Some session's name matches: `matches` holds those alone. */
+  named: boolean;
   matches: ItemKey[];
   /** Those that mention it elsewhere than in their name, while some names
    *  match: behind a line of their own. */
@@ -64,7 +66,7 @@ export const findIn = (q: string, shown: readonly Shown[], about: (key: ItemKey)
     if (how === "exact") exact ??= key;
   }
   const matches = named.length ? named : more;
-  return { sections: sectionsOf(shown, new Set(matches)), matches, more: named.length ? more : [], first: exact ?? matches[0] ?? null };
+  return { sections: sectionsOf(shown, new Set(matches)), named: named.length > 0, matches, more: named.length ? more : [], first: exact ?? matches[0] ?? null };
 };
 
 /** The second line that says why a row is there when its name doesn't: its

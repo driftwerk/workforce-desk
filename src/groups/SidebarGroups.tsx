@@ -75,6 +75,7 @@ import {
 } from "./store";
 import { ENGINE_SHORT } from "../engines/engines";
 import { LOCAL, machineOf, sessionKey, splitKey, useMachines, type MachineId } from "../machines/engines";
+import { matchName } from "./matchName";
 import { MachineTag } from "../machines/OnMachine";
 import { offlineWord } from "../machines/words";
 import { useMachineSessions, type Seen } from "./machines";
@@ -308,8 +309,10 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
     const inGroup = groupOfItem.get(key) ?? UNGROUPED;
     const group = inGroup === UNGROUPED ? null : groupName(inGroup);
     if (item.kind === "agent") {
+      // No tag on its row says its hub, as one says a session's machine: the
+      // second line does, as it says a folder.
       const local = hubs.find((h) => h.id === item.agent.hubId)?.local;
-      return { name, title: null, group, place: local ? null : hubLabel(item.agent.hubId), folder: null, was: null };
+      return { name, title: null, group, place: null, folder: local ? null : hubLabel(item.agent.hubId), was: null };
     }
     const machine = machineOfRow(item);
     const hubName = item.kind === "away" ? item.seen.name : item.session.name;
@@ -1096,6 +1099,8 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
     const item = items.get(key)!;
     const about = finding ? aboutOf(key) : null;
     const at = selectedKey === key;
+    // Those shown because they need you answer nothing that was typed.
+    const why = about && !needsShown ? whyOf(q, about, grouped) : null;
     return (
       <ItemRow
         key={key}
@@ -1115,8 +1120,9 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
         actions={rowActions}
         removable={closable(item) || (bulk && picked.has(key))}
         selected={bulk ? picked.has(key) : undefined}
-        q={finding ? q : undefined}
-        why={about ? (whyOf(q, about, grouped) ?? (at ? about.title : null)) : null}
+        q={finding ? (needsShown ? "" : q) : undefined}
+        markPlace={!!about && !needsShown && !matchName(q, about.name)}
+        why={why ?? (at && about ? about.title : null)}
         at={at}
       />
     );
@@ -1200,6 +1206,8 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
             key={g.id}
             group={g}
             of={finding ? g.of : undefined}
+            // Only where no session's name matched: else the heading isn't why.
+            q={found && !found.named && !needsShown && g.id !== UNGROUPED ? q : undefined}
             boss={g.id === UNGROUPED ? null : groupBoss(g.id)}
             sealed={g.id !== UNGROUPED && isSealed(manager, g.id) && !bossOfGroup(manager, g.id)}
             onBoss={openBoss}
@@ -1301,6 +1309,7 @@ export function SidebarGroups({ onNewSession, onSearchSaid }: { onNewSession?: (
 function GroupSection({
   group,
   of,
+  q,
   boss,
   sealed,
   onBoss,
@@ -1322,6 +1331,8 @@ function GroupSection({
   group: Shown;
   /** While finding: how many it has in all, `group` holding those found. */
   of?: number;
+  /** What is looked for, marked in its name. */
+  q?: string;
   /** Its boss, when it has one. */
   boss: GroupBoss | null;
   /** Closed to everyone but the person, with no boss now. */
@@ -1422,7 +1433,7 @@ function GroupSection({
                 </svg>
               </span>
               {!fixed && <GroupDot id={group.id} />}
-              <span className="grp-name">{group.name}</span>
+              <span className="grp-name">{q ? <Hits q={q} text={group.name} /> : group.name}</span>
               {noted ? (
                 // Shown at the header's end; said here, with its name.
                 <span className="sr-only">
@@ -1513,6 +1524,7 @@ function ItemRowOf({
   removable,
   selected,
   q,
+  markPlace,
   why,
   at,
 }: {
@@ -1541,6 +1553,8 @@ function ItemRowOf({
   selected: boolean | undefined;
   /** What is looked for, marked in what the row says; undefined when nothing is. */
   q: string | undefined;
+  /** Its name doesn't answer it: its machine's is marked where that does. */
+  markPlace: boolean;
   /** A second line: why it was found, or the selected one's ticket. */
   why: string | null;
   /** The one found that Enter opens. */
@@ -1571,7 +1585,7 @@ function ItemRowOf({
       nameClass={item.kind === "agent" ? "display" : "mono"}
       meta={
         <>
-          {item.kind === "agent" ? <AgentListChip chatKey={agentKey(item.agent)} /> : <MachineTag machine={machineOfRow(item)} />}
+          {item.kind === "agent" ? <AgentListChip chatKey={agentKey(item.agent)} /> : <MachineTag machine={machineOfRow(item)} text={markPlace ? (name) => <Hits q={q ?? ""} text={name} /> : undefined} />}
           {meta && <span className={`gi-meta small ${session && !away && waitsOnYou(session) ? "state-blocked" : "faint"}`}>{meta}</span>}
           {boss && <BossTag id={bossId} says={boss} />}
         </>

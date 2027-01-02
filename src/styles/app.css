@@ -564,7 +564,8 @@ body.side-resizing * {
   width: 20px;
   height: 20px;
 }
-.gi mark {
+.gi mark,
+.grp-name mark {
   border-radius: 3px;
   background: color-mix(in srgb, var(--signal) 32%, transparent);
   color: var(--text);
@@ -5901,8 +5902,20 @@ body.line-resizing * {
 
 @container sidebar (max-width: 260px) {
   .gi-meta,
-  .gi-machine {
+  /* One that says why a row was found stays. */
+  .gi-machine:not(:has(mark)) {
     display: none;
+  }
+  /* Beside the machine that was found, or the ↩ and a boss's crown, a long
+     name gives way first, so they stay on its line; one as short as a
+     ticket's key stays whole. */
+  .gi.found:has(> .gi-machine mark) > .gi-name {
+    flex-basis: 0;
+    min-width: 7ch;
+  }
+  .gi.found-at:has(> .gi-boss) > .gi-name {
+    flex-basis: 0;
+    min-width: 5ch;
   }
 }
 /* Found rows in a narrow sidebar (its own padding isn't counted here: the
@@ -5921,7 +5934,7 @@ body.line-resizing * {
     margin-right: 0;
   }
   .gi.found-at .gi-meta:not(.state-blocked),
-  .gi.found-at .gi-machine:has(~ .gi-meta.state-blocked) {
+  .gi.found-at .gi-machine:not(:has(mark)):has(~ .gi-meta.state-blocked) {
     display: none;
   }
 }

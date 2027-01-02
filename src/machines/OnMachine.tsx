@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { LOCAL, useMachines, type MachineId } from "./engines";
 import { offlineWord } from "./words";
 
@@ -27,7 +28,7 @@ export function OnMachine({ machine, className = "" }: { machine: MachineId | nu
 /** A sidebar row's machine: its name in a small tag after the session's
  *  name (none for this computer's), amber while it can't be reached, saying
  *  why in its title. */
-export function MachineTag({ machine }: { machine: MachineId | null | undefined }) {
+export function MachineTag({ machine, text }: { machine: MachineId | null | undefined; /** Draws its name, as marked. */ text?: (name: string) => ReactNode }) {
   const remote = !!machine && machine !== LOCAL;
   const m = useMachines((s) => (remote ? s.machines.find((x) => x.id === machine) : undefined));
   if (!remote) return null;
@@ -35,7 +36,7 @@ export function MachineTag({ machine }: { machine: MachineId | null | undefined 
   const off = m ? offlineWord(m.state) : null;
   return (
     <span className={`chip gi-machine ${off ? "chip-machine-off" : ""}`} title={off ? `${name} is ${off}` : `Runs on ${name}`}>
-      {name}
+      {text ? text(name) : name}
     </span>
   );
 }
