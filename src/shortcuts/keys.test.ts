@@ -313,7 +313,7 @@ describe("shortcut keys on Windows and Linux", () => {
   it("refuse keys that would be another shortcut's in a terminal", () => {
     const d = defaultShortcuts("linux");
     expect(clash(d, "fillPane", "Control+Shift+T", "linux")).toBe("In a terminal, Ctrl+Shift+T is already New terminal — choose another");
-    expect(clash(d, "newSession", "Control+K", "linux")).toBe("Ctrl+K is already Search what Desk remembers — choose another");
+    expect(clash(d, "newSession", "Control+K", "linux")).toBe("Ctrl+K is already Search Desk — choose another");
     expect(clash({ ...d, searchMemory: "Control+Alt+K" }, "newSession", "Control+K", "linux")).toBe("In a terminal, Ctrl+Shift+K is already Ask anyone — choose another");
     expect(clash(defaultShortcuts("macos"), "fillPane", "Shift+Super+T", "macos")).toBeNull();
     expect(resolve({ fillPane: "Control+Shift+T" }, "linux").chosen).toEqual({});

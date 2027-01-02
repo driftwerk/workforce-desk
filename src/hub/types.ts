@@ -3077,6 +3077,9 @@ export interface MemoryHit {
   name: string | null;
   engine: Engine | null;
   groupName: string | null;
+  /** It holds every word searched for, rather than being only near in
+   *  meaning; absent from older hubs. */
+  words?: boolean;
 }
 
 export interface MemorySearch {

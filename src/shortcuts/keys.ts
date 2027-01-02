@@ -109,8 +109,8 @@ export const SHORTCUTS = [
   { id: "unread", name: "Unread", about: "Opens the Unread page: everything new for you, everywhere.", keys: "Shift+Primary+U", scope: "app", terminal: false },
   {
     id: "searchMemory",
-    name: "Search what Desk remembers",
-    about: "Searches what your sessions said and decided, the to-dos they left and the facts Desk noted.",
+    name: "Search Desk",
+    about: "Searches your tickets, your sessions by name, what you and Desk said, and what your sessions said and decided.",
     keys: "Primary+K",
     scope: "app",
     terminal: false,
