@@ -7,6 +7,7 @@
 mod asks;
 mod computers;
 mod files;
+mod fish;
 mod front;
 mod hubs;
 mod model;
@@ -21,10 +22,12 @@ mod screen;
 mod sockets;
 mod speaker;
 mod vault;
+mod voice_keys;
 mod wire;
 
 pub use computers::{Computers, Unknown};
 pub use files::Upload;
+pub use fish::{Unspoken, Words};
 pub use front::Front;
 pub use hubs::{End, Hub, HubState, Hubs, Joining, Shown, Step, Untold};
 pub use model::model_name;
@@ -36,4 +39,5 @@ pub use screen::Screen;
 pub use sockets::{Frame, Gives, Sockets};
 pub use speaker::Speaker;
 pub use vault::{Unreadable, Vault};
+pub use voice_keys::VoiceKeys;
 pub use wire::{Unanswered, Why, Wire};

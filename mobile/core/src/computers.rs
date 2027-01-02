@@ -5,7 +5,7 @@ use desk_mobile_link::{Code, Dial, Erase, Known, Link, NotPaired, State, pair};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -13,12 +13,23 @@ use crate::record::{Computer, LinkState, Record, Unsent};
 use crate::records::Records;
 use crate::saved::{DataKey, Name, Saved};
 use crate::vault::{Unreadable, Vault};
+use crate::voice_keys::{Told, VoiceKeys, lets_nothing};
 
 const COUNT_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long, and how often, it is tried to keep a computer just paired: the
 /// phone may lock as the person allows it there.
 const KEPT_WITHIN: Duration = Duration::from_secs(5 * 60);
 const KEPT_AGAIN: Duration = Duration::from_secs(1);
+/// How long after a computer couldn't say what its voice key is it is asked
+/// again, in turn: after the last, once it is connected to anew or its voices
+/// change.
+const KEY_AGAIN: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+];
+const KEY: &str = "/api/desk/voices/key";
+const VOICES: &str = "/api/desk/voices";
 
 /// No computer of that id, or none that may be asked any more.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +41,7 @@ pub struct Unknown;
 pub struct Computers {
     records: Records,
     saved: Saved,
+    voice_keys: VoiceKeys,
     dial: Dial,
     clock: fn() -> SystemTime,
     kept: Mutex<Kept>,
@@ -63,6 +75,9 @@ struct Entry {
     /// Whether the app was put away since it was last heard to be online: how
     /// long that lasted can't be known.
     put_away: bool,
+    /// Held while it is asked for its voice key: of two answers the later
+    /// counts.
+    asks_for_key: Arc<AsyncMutex<()>>,
 }
 
 impl Entry {
@@ -119,14 +134,21 @@ impl Kept {
 }
 
 impl Computers {
-    /// Those in `vault`, with what is saved of them in `saved`, reached with
-    /// `dial`. Called on the runtime their links are to run on.
-    pub fn new(vault: Box<dyn Vault>, saved: Saved, dial: Dial) -> Arc<Self> {
-        Self::with_clock(vault, saved, dial, SystemTime::now)
+    /// Those in `vault`, with what is saved of them in `saved` and the keys
+    /// they gave in `voice_keys`, reached with `dial`. Called on the runtime
+    /// their links are to run on.
+    pub fn new(
+        vault: Box<dyn Vault>,
+        voice_keys: VoiceKeys,
+        saved: Saved,
+        dial: Dial,
+    ) -> Arc<Self> {
+        Self::with_clock(vault, voice_keys, saved, dial, SystemTime::now)
     }
 
     pub(crate) fn with_clock(
         vault: Box<dyn Vault>,
+        voice_keys: VoiceKeys,
         saved: Saved,
         dial: Dial,
         clock: fn() -> SystemTime,
@@ -135,6 +157,7 @@ impl Computers {
         let computers = Arc::new(Self {
             records: Records::new(vault, "computer", ran_here),
             saved,
+            voice_keys,
             dial,
             clock,
             kept: Mutex::default(),
@@ -156,6 +179,7 @@ impl Computers {
             return;
         }
         let records = self.records.read_all(|| {
+            self.voice_keys.forget_all()?;
             let forgotten = self.saved.forget_all();
             forgotten.map_err(|why| Unreadable(why.to_string()))
         });
@@ -188,6 +212,7 @@ impl Computers {
             state: State::Connecting,
             link,
             put_away: false,
+            asks_for_key: Arc::default(),
         }
     }
 
@@ -198,7 +223,11 @@ impl Computers {
         let hears = Arc::downgrade(self);
         tokio::spawn(link.follow(move |state| {
             if let Some(computers) = hears.upgrade() {
+                let is_online = matches!(state, State::Online(_));
                 computers.heard(id, state);
+                if is_online {
+                    computers.asks_for_key(id);
+                }
             }
         }));
         link
@@ -235,9 +264,12 @@ impl Computers {
             entry.record.unsent = Some(self.unsent(&entry.record));
         }
         entry.record.key = DataKey::generate();
+        // First, as it can be deleted even while the phone is locked.
+        let forgotten = self.voice_keys.forget(id);
         let erased = self
             .records
             .write(id, &entry.record)
+            .and(forgotten)
             .map_err(|why| why.to_string())
             .and_then(|()| self.saved.forget(id).map_err(|why| why.to_string()));
         if let Err(why) = &erased {
@@ -289,10 +321,11 @@ impl Computers {
         for entry in kept.entries.iter_mut().flatten() {
             if entry.is_online() {
                 entry.record.seen(now);
-            } else if entry.record.count(now)
-                && let Err(why) = self.saved.forget_received(entry.record.id)
-            {
-                tracing::error!(error = %why, "what is saved of a computer couldn't be deleted");
+            } else if entry.record.count(now) {
+                if let Err(why) = self.saved.forget_received(entry.record.id) {
+                    tracing::error!(error = %why, "what is saved of a computer couldn't be deleted");
+                }
+                self.forget_key(entry.record.id);
             }
             self.records.write_soon(entry.record.id, &entry.record);
         }
@@ -409,6 +442,7 @@ impl Computers {
         if kept.entry(id).is_none() {
             return Ok(());
         }
+        self.voice_keys.forget(id).map_err(|why| why.to_string())?;
         self.saved.forget(id).map_err(|why| why.to_string())?;
         self.records.delete(id).map_err(|why| why.to_string())?;
         if let Some(entries) = &mut kept.entries {
@@ -552,6 +586,87 @@ impl Computers {
     /// Hears each time what is saved of the voices chosen changes.
     pub(crate) fn chosen(&self) -> watch::Receiver<()> {
         self.chosen.subscribe()
+    }
+
+    pub(crate) fn voice_keys(&self) -> &VoiceKeys {
+        &self.voice_keys
+    }
+
+    fn forget_key(&self, id: Uuid) {
+        if let Err(why) = self.voice_keys.forget(id) {
+            tracing::error!(error = %why, "a voice key couldn't be deleted");
+        }
+    }
+
+    /// Asks a computer for the key its agents speak with, so that the phone
+    /// can ask for their voices itself. It may have changed.
+    pub(crate) fn asks_for_key(self: &Arc<Self>, id: Uuid) {
+        let computers = Arc::downgrade(self);
+        tokio::spawn(async move {
+            for again in KEY_AGAIN.into_iter().map(Some).chain([None]) {
+                let Some(computers) = computers.upgrade() else {
+                    return;
+                };
+                if !computers.has_to_ask_again(id).await {
+                    return;
+                }
+                drop(computers);
+                match again {
+                    Some(after) => sleep(after).await,
+                    None => tracing::warn!("a computer couldn't say what its voice key is"),
+                }
+            }
+        });
+    }
+
+    /// Asks once; whether the computer couldn't say.
+    async fn has_to_ask_again(&self, id: Uuid) -> bool {
+        let Some(asks) = self
+            .kept()
+            .entry(id)
+            .map(|entry| Arc::clone(&entry.asks_for_key))
+        else {
+            return false;
+        };
+        let _asks = asks.lock().await;
+        let Ok(link) = self.link_to(id) else {
+            return false;
+        };
+        let has = self.voice_keys.hash(id);
+        let asks = serde_json::json!({ "has": has }).to_string();
+        let body = Some(("application/json", asks.into()));
+        let Ok(answer) = link.request("POST", KEY, body).await else {
+            return matches!(link.state(), State::Online(_));
+        };
+        let mut told = Told::of(&answer);
+        if told == Told::Refused {
+            let Ok(voices) = link.request("GET", VOICES, None).await else {
+                return matches!(link.state(), State::Online(_));
+            };
+            told = match lets_nothing(&voices) {
+                true => Told::None,
+                false => Told::Stays,
+            };
+        }
+        // Nothing is kept of one that removed this phone meanwhile.
+        let mut kept = self.kept();
+        if kept.key(id).is_err() {
+            return false;
+        }
+        match told {
+            Told::Key(key) => {
+                if let Err(why) = self.voice_keys.keep(id, key) {
+                    tracing::warn!(error = %why, "a voice key wasn't kept");
+                }
+                false
+            }
+            Told::None => {
+                self.forget_key(id);
+                false
+            }
+            Told::Stays | Told::Refused => false,
+            Told::Again => true,
+        }
     }
 
     /// Where what is saved of a computer is, and the key it is under.

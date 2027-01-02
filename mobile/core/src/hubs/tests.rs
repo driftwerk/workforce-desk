@@ -11,8 +11,9 @@ use tokio::net::TcpListener;
 use super::fake::{CODE, FakeHub};
 use super::*;
 use crate::asks::Asks;
+use crate::fish::testing::nowhere;
 use crate::vault::testing::Keychain;
-use crate::{Computers, Frame, Name, Places, Saved, Sockets, Upload, Why};
+use crate::{Computers, Frame, Name, Places, Saved, Sockets, Upload, VoiceKeys, Why};
 
 const REQUEST: &str = "POST /api/pair/device/request";
 const STATUS: &str = "GET /api/pair/device/status/";
@@ -45,6 +46,10 @@ static LOG: LazyLock<Log> = LazyLock::new(|| {
         .init();
     log
 });
+
+fn no_keys() -> VoiceKeys {
+    VoiceKeys::with(Box::new(Keychain::default()), nowhere())
+}
 
 struct Phone {
     folder: TempDir,
@@ -1071,7 +1076,12 @@ async fn hubs_and_computers_are_kept_apart_and_each_asked_only_its_own() {
     let desk = Desk::new([]);
     let computers = || {
         let saved = Saved::at(phone.folder.path().join("saved"));
-        Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial())
+        Computers::new(
+            Box::new(phone.keychain.clone()),
+            no_keys(),
+            saved,
+            desk.dial(),
+        )
     };
     let first = computers();
     let computer = first.pair(&desk.code(), "Phone", |_| {}).await.unwrap();
@@ -1155,7 +1165,12 @@ async fn a_hubs_socket_is_opened_with_the_token_beside_its_address() {
     let id = app.connect(&hub).await;
     let saved = Saved::at(phone.folder.path().join("saved"));
     let desk = Desk::new([]);
-    let computers = Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial());
+    let computers = Computers::new(
+        Box::new(phone.keychain.clone()),
+        no_keys(),
+        saved,
+        desk.dial(),
+    );
     let places = Places::new(computers, Arc::clone(&app.hubs));
     let sockets = Sockets::default();
     let (gives, mut given) = tokio::sync::mpsc::unbounded_channel();
@@ -1202,7 +1217,12 @@ async fn a_place_is_reached_without_a_page_and_says_why_it_isnt() {
     let id = app.connect(&hub).await;
     let saved = Saved::at(phone.folder.path().join("saved"));
     let desk = Desk::new([]);
-    let computers = Computers::new(Box::new(phone.keychain.clone()), saved, desk.dial());
+    let computers = Computers::new(
+        Box::new(phone.keychain.clone()),
+        no_keys(),
+        saved,
+        desk.dial(),
+    );
     let computer = computers.pair(&desk.code(), "Phone", |_| {}).await.unwrap();
     let places = Places::new(Arc::clone(&computers), Arc::clone(&app.hubs));
     assert!(places.is_hub(id) && !places.is_hub(computer));
@@ -1333,6 +1353,7 @@ fn places(phone: &Phone, app: &App) -> Places {
     let saved = Saved::at(phone.folder.path().join("saved"));
     let computers = Computers::new(
         Box::new(phone.keychain.clone()),
+        no_keys(),
         saved,
         Desk::new([]).dial(),
     );

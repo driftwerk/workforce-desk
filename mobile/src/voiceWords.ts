@@ -58,8 +58,11 @@ export const nameVoice = (voices: Voices, here: readonly VoiceHere[], voice: Voi
   };
 };
 
+/** Who this iPhone asks itself, with the key your computer gave it. */
+const DIRECT = "Fish Audio";
+
 /** Where the words go of an agent whose voice `maker` makes. */
-export const sentWords = (maker: string, whose: string, voice = `${whose} voice`): string => `${maker} makes ${voice}, so the words of ${whose} replies go to it through your computer.`;
+export const sentWords = (maker: string, whose: string, voice = `${whose} voice`): string => `${maker} makes ${voice}, so the words of ${whose} replies go to it${maker === DIRECT ? ", straight from this iPhone or" : ""} through your computer.`;
 
 /** Where the words go that `voice` says. */
 export const privacyWords = (voice: Voice, maker: string, whose: string): string =>
@@ -69,7 +72,7 @@ export const privacyWords = (voice: Voice, maker: string, whose: string): string
 export const allSentWords = (makers: readonly string[]): string =>
   makers.length === 0
     ? "Your agents’ voices are made on this iPhone. Nothing is sent."
-    : `${makers.join(" and ")} ${makers.length === 1 ? "makes" : "make"} voices for your agents, so the words of those agents’ replies go to ${makers.length === 1 ? "it" : "them"} through your computer.`;
+    : `${makers.join(" and ")} ${makers.length === 1 ? "makes" : "make"} voices for your agents, so the words of those agents’ replies go to ${makers.length === 1 ? "it" : "them"}${makers.includes(DIRECT) ? ", straight from this iPhone or" : ""} through your computer.`;
 
 /** Why a sample didn't come from `provider`. */
 export const sampleWords = (e: unknown, provider: string, isOnline: boolean): string => {

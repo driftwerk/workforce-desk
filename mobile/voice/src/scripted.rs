@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use desk_mobile_core::{Unanswered, Why as Away, Wire};
+use desk_mobile_core::{Unanswered, Unspoken, Why as Away, Wire, Words};
 use desk_mobile_models::Unheld;
 use desk_mobile_sound::{Done, Ended, Hears, Route, State, Why};
 use desk_mobile_talk::{Answer, Coming, Way};
@@ -358,6 +358,13 @@ pub enum Comes {
     Never,
 }
 
+/// What the next sentence the phone asks for itself comes to.
+pub enum Itself {
+    After(Duration),
+    Not(Unspoken),
+    Never,
+}
+
 /// How loud the voice a computer makes is.
 pub const OWN: f32 = 0.5;
 /// How many samples it makes of each word.
@@ -383,6 +390,13 @@ struct Speaks {
     voices: Value,
     comes: VecDeque<Comes>,
     asked: Vec<String>,
+    /// Whether the phone has its key, and how what it asks with that itself
+    /// comes out: whole unless a test says otherwise.
+    has_key: bool,
+    itself: VecDeque<Itself>,
+    said_itself: Vec<Words>,
+    /// How often it was to be asked for its key.
+    asked_for_key: usize,
     kept: Option<String>,
     choices: Option<String>,
     reconnects: Vec<bool>,
@@ -395,6 +409,7 @@ struct Speaks {
 pub struct Computer {
     is_online: watch::Sender<bool>,
     chosen: watch::Sender<()>,
+    key_changed: watch::Sender<()>,
     inside: Mutex<Speaks>,
 }
 
@@ -440,6 +455,7 @@ impl Computer {
         Arc::new(Self {
             is_online: watch::Sender::new(true),
             chosen: watch::Sender::default(),
+            key_changed: watch::Sender::default(),
             inside: Mutex::new(Speaks {
                 has_feature: true,
                 has_hearing: true,
@@ -451,6 +467,10 @@ impl Computer {
                 voices: voices(),
                 comes: VecDeque::new(),
                 asked: Vec::new(),
+                has_key: false,
+                itself: VecDeque::new(),
+                said_itself: Vec::new(),
+                asked_for_key: 0,
                 kept: None,
                 choices: None,
                 reconnects: Vec::new(),
@@ -503,6 +523,25 @@ impl Computer {
 
     pub fn next(&self, comes: Comes) {
         self.inside().comes.push_back(comes);
+    }
+
+    /// The phone gets its key, or another.
+    pub fn gives_key(&self) {
+        self.inside().has_key = true;
+        self.key_changed.send_replace(());
+    }
+
+    pub fn next_itself(&self, itself: Itself) {
+        self.inside().itself.push_back(itself);
+    }
+
+    /// What the phone asked for itself, in turn.
+    pub fn said_itself(&self) -> Vec<Words> {
+        self.inside().said_itself.clone()
+    }
+
+    pub fn asked_for_key(&self) -> usize {
+        self.inside().asked_for_key
     }
 
     pub fn is_online(&self, is_online: bool) {
@@ -589,6 +628,7 @@ impl Way for At {
         let features = [
             (inside.has_feature, "desk.phone_voices"),
             (inside.has_hearing, "desk.phone_hearing"),
+            (true, "desk.phone_voice_key"),
         ];
         let features: Vec<_> = features
             .iter()
@@ -678,6 +718,42 @@ impl crate::Computer for At {
 
     fn chosen(&self) -> watch::Receiver<()> {
         self.0.chosen.subscribe()
+    }
+
+    fn has_key(&self) -> bool {
+        self.0.inside().has_key
+    }
+
+    fn key_changed(&self) -> watch::Receiver<()> {
+        self.0.key_changed.subscribe()
+    }
+
+    fn asks_for_key(&self) {
+        self.0.inside().asked_for_key += 1;
+    }
+
+    fn says_itself(
+        &self,
+        words: Words,
+    ) -> Pin<Box<dyn Future<Output = Result<Answer, Unspoken>> + Send>> {
+        let count = words.text.split(' ').count();
+        let comes = {
+            let mut inside = self.0.inside();
+            inside.said_itself.push(words);
+            inside.itself.pop_front()
+        };
+        Box::pin(async move {
+            match comes.unwrap_or(Itself::After(Duration::ZERO)) {
+                Itself::After(after) => sleep(after).await,
+                Itself::Not(why) => return Err(why),
+                Itself::Never => pending().await,
+            }
+            Ok(Answer {
+                status: 200,
+                content_type: Some("audio/wav".to_owned()),
+                body: sound(count * LENGTH).into(),
+            })
+        })
     }
 
     fn hear(&self, agent: &str, sound: Vec<u8>) -> Coming<Answer> {

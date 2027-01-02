@@ -504,6 +504,9 @@ export interface TalkTimes {
   /** Who made the first sentence, and how long that alone took. */
   voice: VoiceMaker | null;
   made: number | null;
+  /** Whether this iPhone asked for it itself, rather than its computer; not
+   *  known of older ones, nor told of the built-in voice. */
+  byPhone?: boolean | null;
   /** Who was asked first and couldn't, and how long that took on top. */
   tried: VoiceMaker | null;
   triedFor: number | null;

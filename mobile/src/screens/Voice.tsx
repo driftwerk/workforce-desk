@@ -145,10 +145,11 @@ function Makers({ waits }: { waits: readonly Waited[] }) {
       <div className="card fetch">
         <h3>Making the first sentence</h3>
         <ul className="sizes">
-          {makers.map(({ by, in: took, failed }) => (
-            <li key={by}>
+          {makers.map(({ by, byPhone, in: took, failed }) => (
+            <li key={byPhone ? `${by} itself` : by}>
               <span>
                 {MAKER_WORDS[by]}
+                {byPhone && ", straight from this iPhone"}
                 {failed && (
                   <small className="muted">
                     Failed {failed.times === 1 ? "once" : `${failed.times} times`}, after {seconds(failed.after)}

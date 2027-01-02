@@ -33,6 +33,9 @@ use crate::wire::{Dial, Way};
 
 pub const LONG: usize = 3 * 1024 * 1024;
 
+/// What a test has paths answered with, whatever they would be.
+pub type Instead = Arc<Mutex<HashMap<&'static str, (u16, String)>>>;
+
 /// What the next phone to dial meets.
 pub enum Next {
     /// The relay turns it away.
@@ -62,6 +65,7 @@ pub struct Computer {
     /// How many of what it was asked were let go of before it answered.
     pub cancelled: AtomicUsize,
     pub asked: Arc<Mutex<Vec<String>>>,
+    pub instead: Instead,
     /// Ends the connection there is.
     pub hang_up: Notify,
     /// Said as each connection ends.
@@ -102,6 +106,7 @@ impl Computer {
             introduced: Mutex::default(),
             cancelled: AtomicUsize::new(0),
             asked: Arc::default(),
+            instead: Arc::default(),
             hang_up: Notify::new(),
             left: Notify::new(),
         })
@@ -228,7 +233,8 @@ impl Computer {
                 Some(Event::Opened { stream, .. }) => {
                     let (ours, theirs) = tokio::io::duplex(16 * 1024);
                     streams.add(stream, ours);
-                    tokio::spawn(serve(theirs, Arc::clone(&self.asked)));
+                    let (asked, instead) = (Arc::clone(&self.asked), Arc::clone(&self.instead));
+                    tokio::spawn(serve(theirs, asked, instead));
                 }
                 Some(Event::Erased) if hears => {
                     self.erased.store(true, Ordering::SeqCst);
@@ -252,8 +258,8 @@ impl Computer {
     }
 }
 
-async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>) {
-    let hub = service_fn(move |request| hub(request, Arc::clone(&asked)));
+async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>, instead: Instead) {
+    let hub = service_fn(move |request| hub(request, Arc::clone(&asked), Arc::clone(&instead)));
     let _ = http1::Builder::new()
         .serve_connection(TokioIo::new(io), hub)
         .with_upgrades()
@@ -263,6 +269,7 @@ async fn serve(io: DuplexStream, asked: Arc<Mutex<Vec<String>>>) {
 async fn hub(
     request: Request<Incoming>,
     asked: Arc<Mutex<Vec<String>>>,
+    instead: Instead,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = request.uri().path().to_owned();
     asked.lock().unwrap().push(path.clone());
@@ -299,6 +306,14 @@ async fn hub(
             .unwrap());
     }
     let sent = request.collect().await.unwrap().to_bytes();
+    let instead = instead.lock().unwrap().get(path.as_str()).cloned();
+    if let Some((status, body)) = instead {
+        return Ok(Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, "application/json")
+            .body(Full::from(body))
+            .unwrap());
+    }
     let (status, body) = match path.as_str() {
         "/echo" => (StatusCode::OK, sent),
         "/long" => (StatusCode::OK, vec![7; LONG].into()),

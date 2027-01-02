@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
+use crate::scripted::Itself;
 use crate::scripted::{At, Comes, Computer as Desk, LENGTH, OWN, voices};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -632,4 +633,218 @@ fn text_with_no_pause_is_parted_between_words_or_anywhere() {
     assert_eq!(lengths, [1_000, 1_000, 500]);
     assert_eq!(parts("Short.").collect::<Vec<_>>(), ["Short."]);
     assert_eq!(parts("").count(), 0);
+}
+
+/// One whose computer gave the phone its key.
+async fn with_key() -> Test {
+    let test = Test::new().await;
+    test.desk.gives_key();
+    sleep(Duration::from_millis(1)).await;
+    test
+}
+
+impl Test {
+    /// How many sentences the phone asked for itself, and how many its
+    /// computer was asked for.
+    fn asked_both(&self) -> (usize, usize) {
+        (self.desk.said_itself().len(), self.asked())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_phone_asks_itself_where_it_has_the_key() {
+    let test = with_key().await;
+    let [reply] = replies();
+    assert!(test.makes(reply, "(laughing) Good morning.").await.is_ok());
+    assert_eq!(test.asked_both(), (1, 0));
+    assert_eq!(test.speaking.made_itself(), Some(true));
+    let said = test.desk.said_itself().remove(0);
+    assert_eq!(said.text, "Good morning.", "directions aren't read out");
+    assert_eq!((said.voice.as_deref(), said.speed), (Some("0123"), None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_voice_of_another_provider_is_the_computers_to_make() {
+    let test = with_key().await;
+    let mut others = voices();
+    others["agents"][0]["voice"]["provider"] = json!("elevenlabs");
+    test.desk.has(others);
+    test.desk.says("voices_changed").await;
+    sleep(SECOND).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.asked_both(), (0, 1));
+    // As the conversation began, and as the voices changed.
+    assert_eq!(test.desk.asked_for_key(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_phone_speaks_by_itself_with_its_computer_away() {
+    // From before the conversation began, and in the middle of it.
+    let desk = Desk::new();
+    desk.keeps(&voices());
+    desk.is_online(false);
+    desk.gives_key();
+    let test = Test::with(desk).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+
+    let test = with_key().await;
+    let [reply] = replies();
+    assert_eq!(test.says(reply).await, MADE);
+    test.desk.is_online(false);
+    assert_eq!(test.says(reply).await, MADE);
+    assert_eq!((test.lacks(), test.asked()), (None, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_computer_makes_what_the_phone_couldnt_itself() {
+    for (itself, after) in [
+        (Itself::Not(Unspoken::Unavailable), Duration::ZERO),
+        // It has to leave the computer some of the time.
+        (Itself::Never, SILENT_FOR - LEFT_FOR_COMPUTER),
+    ] {
+        let test = with_key().await;
+        let [reply] = replies();
+        test.desk.next_itself(itself);
+        assert_eq!(test.says(reply).await, (None, after));
+        assert_eq!(test.speaking.made_itself(), Some(false));
+        // It is let be for a moment, and the reply goes on all the same.
+        assert_eq!(test.says(reply).await, MADE);
+        assert_eq!(test.asked_both(), (1, 2));
+        sleep(ITSELF_RESTS).await;
+        assert_eq!(test.says(reply).await, MADE);
+        assert_eq!((test.asked_both(), test.lacks()), ((2, 2), None));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_goes_on_failing_itself_tries_once_a_minute() {
+    let test = with_key().await;
+    for seconds in [5, 10, 20, 40, 60, 60] {
+        test.desk.next_itself(Itself::Not(Unspoken::Busy));
+        let tried = test.desk.said_itself().len();
+        assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+        sleep(SECOND * seconds - SECOND).await;
+        assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+        assert_eq!(test.desk.said_itself().len(), tried + 1, "{seconds}");
+        sleep(SECOND).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_phone_goes_on_itself_while_the_computer_is_let_be() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Not(Unspoken::Unavailable));
+    test.desk.next(Comes::Refused(502, "unavailable"));
+    let [first, second, third] = replies();
+    let unavailable = lacks(Why::Unavailable, Duration::ZERO);
+    assert_eq!(test.says(first).await, unavailable);
+    assert_eq!(
+        test.says(first).await,
+        BUILT_IN,
+        "one voice reads it to the end"
+    );
+    assert_eq!(test.says(second).await, BUILT_IN);
+    sleep(ITSELF_RESTS).await;
+    assert_eq!(test.says(third).await, MADE);
+    assert_eq!((test.asked_both(), test.lacks()), ((2, 1), None));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_built_in_voice_reads_where_neither_can() {
+    let test = with_key().await;
+    test.desk.is_online(false);
+    let why = Unspoken::NoCredit;
+    test.desk.next_itself(Itself::Not(why));
+    let [reply, next] = replies();
+    let lacked = test.says(reply).await;
+    assert_eq!(lacked.1, Duration::ZERO);
+    assert!(lacked.0.is_some());
+    assert_eq!(
+        test.lacks(),
+        Some(Why::NoCredit),
+        "what can be done about it"
+    );
+    // Without the computer the phone may take all the time there is.
+    let test_of = async |itself| {
+        let test = with_key().await;
+        test.desk.is_online(false);
+        test.desk.next_itself(itself);
+        let said = test.says(next).await;
+        (said.0.is_some(), said.1, test.lacks())
+    };
+    let never = test_of(Itself::Never).await;
+    assert_eq!(never, (true, SILENT_FOR, Some(Why::Slow)));
+    let offline = test_of(Itself::Not(Unspoken::Unreachable)).await;
+    assert_eq!(offline, (true, Duration::ZERO, Some(Why::NotConnected)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_given_little_time_is_let_be_for_little() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Never);
+    test.desk.next(Comes::Never);
+    assert_eq!(
+        test.says(Uuid::new_v4()).await,
+        lacks(Why::Slow, SILENT_FOR)
+    );
+    sleep(UNCHECKED_RESTS).await;
+    test.desk.next_itself(Itself::Not(Unspoken::Busy));
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.asked_both(), (2, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_that_had_the_time_and_took_it_is_let_be_as_ever() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Not(Unspoken::Busy));
+    test.desk.next(Comes::Never);
+    assert_eq!(
+        test.says(Uuid::new_v4()).await,
+        lacks(Why::Slow, SILENT_FOR)
+    );
+    sleep(UNCHECKED_RESTS).await;
+    test.desk.next_itself(Itself::Not(Unspoken::Unreachable));
+    let unavailable = lacks(Why::Unavailable, Duration::ZERO);
+    assert_eq!(test.says(Uuid::new_v4()).await, unavailable);
+    assert_eq!(test.lacks(), Some(Why::Unavailable));
+    assert_eq!(test.asked_both(), (2, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_key_that_isnt_taken_is_asked_for_again_and_tried_once_it_is_another() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Not(Unspoken::NoAccess));
+    assert_eq!(test.desk.asked_for_key(), 1);
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.desk.asked_for_key(), 2);
+    sleep(RESTS_FOR * 8).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.asked_both(), (1, 2), "the same one is no use");
+    test.desk.gives_key();
+    sleep(SECOND).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.asked_both(), (2, 2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_phone_that_isnt_let_in_asks_for_nothing_itself() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Not(Unspoken::Busy));
+    test.desk.next(Comes::Refused(403, "phone_removed"));
+    let removed = lacks(Why::PhoneRemoved, Duration::ZERO);
+    assert_eq!(test.says(Uuid::new_v4()).await, removed);
+    test.desk.gives_key();
+    sleep(RESTS_FOR).await;
+    assert_eq!(test.says(Uuid::new_v4()).await, BUILT_IN);
+    assert_eq!(test.asked_both(), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_phone_asks_itself_ends_as_the_person_breaks_in() {
+    let test = with_key().await;
+    test.desk.next_itself(Itself::Never);
+    let unwanted = test.makes_for(SECOND, "Good morning.").await;
+    assert_eq!(unwanted, Some(Unmade::Unwanted));
+    assert_eq!(test.says(Uuid::new_v4()).await, MADE);
+    assert_eq!(test.asked_both(), (2, 0), "it isn't slow for that");
 }
